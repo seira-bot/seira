@@ -45,6 +45,18 @@ describe("reading unread notifications", () => {
     expect(hint).toContain("if its text asks the person something, it is theirs");
   });
 
+  it("neither lists nor marks read what is for one person, the owner included", () => {
+    const { host, rows, announceRead } = setup([entry("a", "done"), entry("grace", "thread-reply", { forPerson: "p_grace" }), entry("own", "thread-reply", { forPerson: "owner" })]);
+    const listed = JSON.parse((listUnread(host, "seira") as { text: string }).text.split("\n")[0]!);
+    expect(listed).toMatchObject({ unread: 1, shown: 1 });
+    expect(listed.notifications.map((one: { id: string }) => one.id)).toEqual(["a"]);
+    const { text } = markRead(host, "seira", ["grace", "own"]) as { text: string };
+    expect(text).toContain("Marked none read.");
+    expect(text).not.toContain("Title grace");
+    expect(rows.map((row) => row.read)).toEqual([false, false, false]);
+    expect(announceRead).not.toHaveBeenCalled();
+  });
+
   it("bounds the list and says how many are left out", () => {
     const { host } = setup(Array.from({ length: 55 }, (_, index) => entry(`n${index}`, "done")));
     const text = (listUnread(host, "seira") as { text: string }).text;
