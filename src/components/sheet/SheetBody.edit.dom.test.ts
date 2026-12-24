@@ -126,3 +126,13 @@ it("saves an edit that is open in the bar before Undo, and opens none just by cl
   expect(order).toEqual(["undo", "save", "undo"]);
   expect(editor.send).toHaveBeenCalledWith([{ op: "set", tab: "t1", at: "A1", values: [["y"]] }], { base: 5 });
 });
+
+it("marks the cells a bot changed after the given change, and says which cells are selected", () => {
+  const bot = { kind: "bot", id: "scout" } as const, onSelection = vi.fn();
+  const mixed: SheetTab = { ...tab("t1", "Sheet1"), cells: { A1: { v: "x", seq: 4, by: bot }, B1: { v: "y", seq: 6, by: bot }, C1: { v: "z", seq: 6, by } } };
+  act(() => root.render(createElement(SheetBody, { sheet: sheet(6, [mixed]), editor, canWrite: true, since: 5, onSelection })));
+  expect([...host.querySelectorAll("[data-changed]")].map((cell) => cell.getAttribute("data-cell"))).toEqual(["B1"]);
+  act(() => { host.querySelector('[data-cell="B2"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
+  act(() => { host.querySelector('[data-cell="C3"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, shiftKey: true })); });
+  expect(onSelection.mock.calls.map(([one]) => one)).toEqual([{ tab: "t1", range: "A1:A1" }, { tab: "t1", range: "B2:B2" }, { tab: "t1", range: "B2:C3" }]);
+});

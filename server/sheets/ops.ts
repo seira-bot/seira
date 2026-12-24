@@ -94,10 +94,10 @@ const count = (value: unknown): number | null => (value === undefined ? 1 : type
 export function applySheetOps(
   input: readonly SheetTab[],
   ops: readonly unknown[],
-  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number; cellsPerWrite?: number; hadTab?: (id: string) => boolean },
+  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number; cellsPerWrite?: number; stylesPerWrite?: number; hadTab?: (id: string) => boolean },
 ): SheetApplyResult {
   const { author, seq, base } = context;
-  const cellsPerWrite = context.cellsPerWrite ?? L.cellsPerWrite;
+  const cellsPerWrite = context.cellsPerWrite ?? L.cellsPerWrite, stylesPerWrite = context.stylesPerWrite ?? L.styled;
   const inverse: SheetOp[] = [];
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
   const refused: Refusal[] = [];
@@ -317,6 +317,8 @@ export function applySheetOps(
             (tab![key] as Record<string, unknown>) = next;
           }
         }
+        // Rows or columns added at the end move nothing.
+        if (atIndex < size) tab!.moved = seq;
         if (rowsOp) tab!.rows += delta;
         else tab!.columns += delta;
         const failed = rewriteAll(check, tab!.name, (formula, here) => shiftIn(formula, { here: here.name, tab: tab!.name, axis: rowsOp ? "row" : "col", at: atIndex, count: delta }), tab!);
@@ -344,8 +346,8 @@ export function applySheetOps(
       case "style": {
         const next = new Map<string, SheetStyle | null>();
         // Security: counted before the work and for the whole write, so a batch of large ranges can't hold up the server.
-        const spend = (n: number): boolean => (styledCells += n) <= L.styled;
-        const tooMany = `One write styles at most ${L.styled} cells. Choose a smaller range.`;
+        const spend = (n: number): boolean => (styledCells += n) <= stylesPerWrite;
+        const tooMany = `One write styles at most ${stylesPerWrite} cells. Choose a smaller range.`;
         if (raw.cells !== undefined) {
           if (!record(raw.cells)) return refuse("bad_op", "cells is an object of addresses and styles.");
           const wanted = Object.entries(raw.cells);

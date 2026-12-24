@@ -213,6 +213,7 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
   });
   if (snapshot.documents) strip(snapshot.documents, (db) => {
     deleteWhereIn(db, "document_writes", "document_id", selectWhereIn(db, "documents", "id", "thread_id", threads));
+    deleteWhereIn(db, "sheet_writes", "sheet_id", selectWhereIn(db, "sheets", "id", "thread_id", threads));
     for (const table of ["documents", "sheets"]) deleteWhereIn(db, table, "thread_id", threads);
   });
   const removed = new Set<string>();

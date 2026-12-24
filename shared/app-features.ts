@@ -223,7 +223,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "sheets",
     name: "Sheets",
     place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
-    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Downloads as .xlsx or .csv. A person's newer edit is kept.",
+    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
   },

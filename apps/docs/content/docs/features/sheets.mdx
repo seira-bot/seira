@@ -50,6 +50,8 @@ While a sheet is open beside the chat, a message you send is about it: "add a to
 
 Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
 
+**Undo** on the card takes back everything that card shows: cells, formats, looks, rows, columns and tabs. A cell that you or a bot changed after it stays as it is, and the card says how many did. When someone moved rows or columns since, or wrote in a row, column or tab that the change added, a change to rows, columns or tabs can't be undone. Each sheet keeps the newest 50 changes for Undo. In a room, the card has no Undo.
+
 A cell you changed after the bot last read it is never overwritten: the bot's change is refused, and the bot reads the sheet again first. The same holds for you: if the bot changed a cell, a row or a tab you were working on, your change is refused, the sheet shows the bot's version, and it says so above the cells.
 
 ## Download it
