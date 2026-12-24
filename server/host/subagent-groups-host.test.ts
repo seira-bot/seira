@@ -195,7 +195,7 @@ describe("the notification of a result", () => {
   });
 });
 
-it("says with the results that the person's own files did not change, only when a task changed the copy", async () => {
+it("says with the results that the copy is not kept, only when a task changed the copy", async () => {
   const { host, store } = boot(), at = chat(store);
   const results = () => store.messagesFor(at.threadId).filter((message) => message.subagentGroupReport).map(({ text }) => text!.includes("Your own files are as they were"));
   await approved(host, at, task("w", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
@@ -434,8 +434,8 @@ describe("a proposal", () => {
     await host.approve(group.id, group.digest, asked(ADA));
     await wait();
     expect(host.stopGroup(group.id, asked(BO))).toEqual({ ok: false, reason: "not_yours" });
-    expect(host.may(host.get(group.id) as SubagentGroup, asked(BO))).toEqual({ approve: false, stop: false });
-    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true, message: true });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(BO))).toEqual({ approve: false, stop: false, changes: false });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true, message: true, changes: false });
     expect(live.get("a")!.run.signal.aborted).toBe(false);
     expect(host.stopGroup(group.id, asked(ADA), "b")).toEqual({ ok: true });
     expect(live.get("a")!.run.signal.aborted).toBe(false);
@@ -544,12 +544,12 @@ describe("a proposal", () => {
   it("cannot be approved while the bot is paused, nor stopped once it is over", async () => {
     let paused = false;
     const { host, group } = await shownPlan({ paused: () => paused });
-    expect(host.may(group, asked(ADA))).toEqual({ approve: true, stop: true });
+    expect(host.may(group, asked(ADA))).toEqual({ approve: true, stop: true, changes: false });
     paused = true;
-    expect(host.may(group, asked(ADA))).toEqual({ approve: false, stop: true });
+    expect(host.may(group, asked(ADA))).toEqual({ approve: false, stop: true, changes: false });
     host.stopGroup(group.id, asked(ADA));
     paused = false;
-    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: false });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: false, changes: false });
   });
 
   it("goes on when its line cannot be changed", async () => {

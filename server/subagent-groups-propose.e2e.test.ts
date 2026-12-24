@@ -1,15 +1,22 @@
 // A bot proposes a group of helper tasks with its tool, on a whole server with the scripted engine. Only a person's own
 // request approves it or stops it: not the token the bot's turn holds, and not a limited device.
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
 import type { SubagentGroupView } from "../shared/subagent-group.ts";
+import { planBox } from "./bot-box/plan.ts";
 import { GROUP_REFUSAL } from "./routes/subagent-group-actions.ts";
+import type { PlannedTask } from "./subagent-groups/plan.ts";
+import { groupStore, LOCAL_APPROVER, planDigest } from "./subagent-groups/store.ts";
+import { createGroupWorkspaces } from "./subagent-groups/workspaces.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
+import { BINDING } from "./testing/provider-binding.ts";
 
 const CAPABILITY_KEY = "subagent-groups-fixture-capability", MODEL = "claude-sonnet-5";
 const tasks = [
@@ -77,7 +84,7 @@ it("runs once a person approved the plan that they saw, and returns its result",
   expect((await ask("PUT", "/api/subagent-groups/models", { models: [{ instanceId: "claude", model: MODEL }] })).status).toBe(200);
   const group = await proposed(), at = `/api/subagent-groups/${group.id}`;
   expect(group).toMatchObject({ phase: "proposed", threadId: bot.activeTaskId, may: { approve: true, stop: true }, tasks: [{ id: "read", selection: { instanceId: "claude", model: MODEL } }, { id: "sum", after: ["read"] }] });
-  expect((await view(group.id, tablet)).may).toEqual({ approve: false, stop: false });
+  expect((await view(group.id, tablet)).may).toEqual({ approve: false, stop: false, changes: false });
 
   const token = await capability();
   for (const path of [`${at}/approve`, `${at}/stop`]) {
@@ -104,6 +111,42 @@ it("runs nothing once a person stopped the proposal", async () => {
   expect(await ask("POST", `${at}/approve`, { digest: group.digest })).toMatchObject({ status: 409, body: { reason: "withdrawn" } });
   expect((await cards()).at(-1)).toMatchObject({ text: "The proposed helper tasks were withdrawn. Nothing ran.", subagentGroup: { phase: "withdrawn" } });
   expect(turns()).toBe(before);
+}, hostTimeout(60_000));
+
+// No other system has a box that a task may change files in.
+it.skipIf(process.platform !== "linux")("brings the files that a task changed into the chat's folder for the person alone, not for the bot's own token or a limited device", async () => {
+  const { dataDir } = fixture.info, bots = (await ask("GET", "/api/bots")).body.bots as Array<{ tasks: Array<{ threadId: string; cwd?: string }> }>;
+  const folder = bots.flatMap(({ tasks: chats }) => chats).find(({ threadId }) => threadId === bot.activeTaskId)!.cwd!, spaces = realpathSync(mkdtempSync(join(tmpdir(), "seira-group-spaces-")));
+  const plan: PlannedTask = { id: "edit", title: "Edit", instructions: "Edit.", job: "write", access: "write", writes: ["made/"], after: [], selection: { instanceId: "claude", model: MODEL }, approvalMode: "ask", provider: BINDING, skipped: [] };
+  const limits = { group: 1, taskMs: 3_600_000, groupMs: 3_600_000 }, now = Date.now(), id = randomUUID();
+  // The stand-in for a run: the fixture has no box to run a writer in.
+  const files = createGroupWorkspaces({ storeDir: join(dataDir, "subagent-groups"), workspacesDir: spaces, dataDir, box: { view: (request) => ({ plan: planBox({ dataDir, home: homedir(), codeRoots: [], engineRoots: [], bridges: [] }, request) }) } });
+  await files.freeze(id, folder);
+  writeFileSync(join((await files.openWriter(id, plan)).cwd, "made", "by-helper.txt"), "made\n");
+  const { changes } = await files.collect(id, plan);
+  const db = new DatabaseSync(join(dataDir, "runtime.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    groupStore(db, (run) => run()).insert({ version: 1, id, chat: { botId: bot.id, threadId: bot.activeTaskId }, phase: "delivered", limits, digest: planDigest([plan], limits), createdAt: now, approvedAt: now, approvedBy: LOCAL_APPROVER, deadlineAt: now + 1, finishedAt: now, tasks: [{ plan, status: "completed", outcome: "done", text: "Made it.", changes: changes!, starts: 1 }] });
+  } finally { db.close(); }
+
+  const at = `/api/subagent-groups/${id}`, token = await capability(), made = join(folder, "made", "by-helper.txt");
+  expect(await view(id)).toMatchObject({ phase: "done", may: { changes: true }, tasks: [{ changes: { state: "kept", files: 1, list: [{ path: "made/by-helper.txt", change: "added" }] } }] });
+  for (const action of ["bring", "discard"]) for (const [who, holds] of [["the bot's own token", token], ["another person", tablet], ["an unknown token", "nobody"]] as const) {
+    expect((await ask("POST", `${at}/${action}`, { taskId: "edit" }, holds)).status, `${who}: ${action}`).toBeGreaterThanOrEqual(401);
+  }
+  expect((await ask("POST", `${at}/bring`, { taskId: "edit" }, token)).status).toBe(403);
+  expect((await ask("POST", `${at}/bring`, { taskId: "edit" }, tablet)).status).toBe(403);
+  expect([existsSync(made), (await view(id)).tasks[0]!.changes!.state]).toEqual([false, "kept"]);
+
+  mkdirSync(join(folder, "made"), { recursive: true });
+  writeFileSync(made, "mine\n");
+  expect(await ask("POST", `${at}/bring`, { taskId: "edit" })).toMatchObject({ status: 409, body: { reason: "conflict", files: ["made/by-helper.txt"] } });
+  expect(readFileSync(made, "utf8")).toBe("mine\n");
+  rmSync(made);
+  expect(await ask("POST", `${at}/bring`, { taskId: "edit" })).toMatchObject({ status: 200, body: { may: { changes: false }, tasks: [{ changes: { state: "brought", files: 1 } }] } });
+  expect(readFileSync(made, "utf8")).toBe("made\n");
+  rmSync(spaces, { recursive: true, force: true });
 }, hostTimeout(60_000));
 
 it("takes no proposal from the run of a webhook, nor in the chat that got its text", async () => {

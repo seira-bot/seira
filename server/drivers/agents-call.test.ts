@@ -564,6 +564,17 @@ describe("coordinate_bots", () => {
     return { result, calls };
   }
 
+  it("passes waits_for on, and refuses a value that is not a short list of ids", async () => {
+    const { calls } = await coordinate({ ...BASE, waits_for: [" as_1 ", ""] });
+    expect(calls[0]!.body).toEqual({ botIds: ["bot-scout"], message: "Review the draft.", waits_for: ["as_1"] });
+    for (const blank of [[], [""], null]) expect((await coordinate({ ...BASE, waits_for: blank })).calls[0]!.body, JSON.stringify(blank)).not.toHaveProperty("waits_for");
+    for (const ids of [[1], Array.from({ length: 11 }, (_, i) => `as_${i}`)]) {
+      const refused = await coordinate({ ...BASE, waits_for: ids });
+      expect(refused.result.isError, JSON.stringify(ids)).toBe(true);
+      expect(refused.calls).toEqual([]);
+    }
+  });
+
   it("passes files on as given, and refuses a files value that is not a short list of paths", async () => {
     const { result, calls } = await coordinate({ ...BASE, files: ["report.pdf", "/home/cua/workspace/chart.png"] });
     expect(result.isError).toBeFalsy();

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 import type { Message } from "@/state/store";
-import type { SubagentGroupField, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
+import type { SubagentGroupChangesView, SubagentGroupField, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
 
 const f = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; body?: unknown }>,
@@ -64,7 +64,7 @@ it("shows the whole plan: the model, the files, what a task waits for and why a 
   expect(row("a").textContent).toContain("Reads a copy of this chat's folder and changes these files in it: src/, a.md");
   expect([...row("a").querySelectorAll("p > bdi")].map((one) => one.textContent)).toEqual(["Task a", "src/", "a.md"]);
   expect(row("a").textContent).toContain("Full access");
-  expect(words()).toContain("Your own files stay as they are.");
+  expect(words()).toContain("Your own files stay as they are while the tasks run. When all of them are over, you choose here");
   expect(words()).toContain("A helper may also search the web");
   expect(row("a").textContent).toContain("Not Claude · Opus: its provider is signed out");
   expect(row("b").textContent).toContain("gone · m1 · High effort");
@@ -167,7 +167,91 @@ it("says when a task may change any file, and says nothing of a copy when no tas
   expect(row("a").textContent).toContain("may change any file in it");
   f.answer = async () => plan({ phase: "running" });
   await show(line("running"));
-  expect(words()).not.toContain("Your own files stay as they are.");
+  expect(words()).not.toContain("Your own files stay as they are");
+});
+
+const changes = (more: Partial<SubagentGroupChangesView> = {}): SubagentGroupChangesView => ({ state: "kept", files: 4, until: 1_800_000_000_000, list: [{ path: "src/a.ts", change: "changed" }, { path: "src/b.ts", change: "added" }, { path: ".gitattributes", change: "added", blocked: "git" }, { path: "src/run.sh", change: "changed", runs: true }], ...more });
+const over = (one: SubagentGroupChangesView, may = true) => plan({ phase: "done", may: { approve: false, stop: false, changes: may }, tasks: [task("a", { status: "completed", access: "write", writes: ["."], changes: one }), task("b", { status: "completed" })] });
+const finished = (more: Partial<Line> = {}) => line("done", { tasks: { total: 2, queued: 0, running: 0, completed: 2 }, kept: 1, ...more });
+
+it("shows the files that a task changed, and brings them in once the person says so", async () => {
+  f.answer = async (_path, body) => over(changes(body ? { state: "brought", list: undefined, until: undefined, skipped: { files: 3, paths: [".gitattributes", "link"] } } : {}));
+  await show(finished());
+  expect(row("a").textContent).toContain("4 changed files");
+  expect(row("a").textContent, "before the list is opened").toContain("These files can't be brought in:.gitattributes Not brought in: its name starts with .git.");
+  expect(row("a").textContent).toContain("These files can be started as programs once they are in the folder:src/run.sh");
+  expect(row("a").textContent).toContain("Not in the folder yet. The changes are kept until ");
+  expect(words()).not.toContain("src/a.ts");
+  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Files that Task a changed"]')!.click(); });
+  expect([...row("a").querySelectorAll('ul[aria-label="Files that Task a changed"] li')].map((one) => one.textContent)).toEqual(["src/a.ts changed", "src/b.ts new", ".gitattributes new", "src/run.sh changed"]);
+  await click("Bring the changes of Task a into the folder");
+  expect(posts()).toEqual([{ path: `${AT}/bring`, body: { taskId: "a" } }]);
+  expect(row("a").textContent).toContain("The changes are in this chat's folder.These files were not brought in:.gitattributeslinkand 1 more");
+  expect(button("Discard the changes of Task a")).toBeUndefined();
+});
+
+it("discards the changes of a task", async () => {
+  f.answer = async (_path, body) => over(changes(body ? { state: "discarded", list: undefined } : {}));
+  await show(finished());
+  await click("Discard the changes of Task a");
+  expect(posts()).toEqual([{ path: `${AT}/discard`, body: { taskId: "a" } }]);
+  expect(row("a").textContent).toContain("The changes were discarded.");
+});
+
+it("names the files that changed in the folder, says that nothing was written, and leaves the choice", async () => {
+  f.answer = async (_path, body) => { if (body) throw refused("conflict", { files: ["src/a.ts"] }); return over(changes()); };
+  await show(finished());
+  await click("Bring the changes of Task a into the folder");
+  expect(row("a").querySelector('[role="alert"]')!.textContent).toBe("Nothing was changed. These files are not as they were when the copy was made, so your version stays:src/a.ts");
+  expect(row("b").querySelector('[role="alert"]')).toBeNull();
+  expect(button("Discard the changes of Task a")).toBeDefined();
+  f.answer = async (_path, body) => { if (body) throw refused("not_yours", {}, 403); return over(changes()); };
+  await click("Discard the changes of Task a");
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("Only the person who approved these helper tasks can bring in or discard their changes.");
+});
+
+it("says which files are still changed after a try that went wrong, and what a cut one can have left", async () => {
+  f.answer = async (_path, body) => { if (body) throw refused("partly", { files: ["src/a.ts"] }); return over(changes({ cut: true, left: { files: 1, paths: ["src/b.ts"] } })); };
+  await show(finished());
+  expect(row("a").textContent).toContain("so some of them can be in the folder already.");
+  expect(row("a").textContent).not.toContain("Not in the folder yet");
+  expect(row("a").textContent).toMatch(/Seira did not put these files back .*:src\/b\.ts/);
+  await click("Discard the changes of Task a");
+  expect(row("a").querySelector('[role="alert"]')!.textContent).toBe("That didn't work, and these files could not be put back as they were. Seira keeps your earlier versions. Try again to put them back:src/a.ts");
+  expect(row("a").textContent).not.toContain("The changes were discarded.");
+});
+
+it("offers no choice to someone else, while tasks run, in a forked chat, nor to bring in what never is", async () => {
+  const choices = () => [...host.querySelectorAll("button")].map((one) => one.textContent).filter((text) => /Bring|Discard/.test(text ?? ""));
+  f.answer = async () => over(changes(), false);
+  await show(finished());
+  expect([choices(), row("a").textContent!.includes("4 changed files")]).toEqual([[], true]);
+  f.answer = async () => ({ ...over(changes()), threadId: "first" });
+  await show(finished({ kept: 2 }));
+  expect(choices()).toEqual([]);
+  f.answer = async () => over(changes({ files: 1, list: [{ path: "l", change: "added", blocked: "link" }] }));
+  await show(finished({ kept: 3 }));
+  expect(choices()).toEqual(["Discard changes"]);
+});
+
+it("says what became of changes that are not kept, and asks again when they were decided on elsewhere", async () => {
+  f.answer = async () => over(changes());
+  await show(finished());
+  f.answer = async () => over({ state: "gone", files: 3 });
+  await show(finished({ kept: undefined }));
+  expect(row("a").textContent).toContain("The changes are not kept any more.");
+  f.answer = async () => over({ state: "not_kept", files: 2000 });
+  await show(finished({ kept: 5 }));
+  expect(row("a").textContent).toContain("It changed more than Seira can keep");
+  f.answer = async () => over({ state: "no_room", files: 1, ignored: 2 });
+  await show(finished({ kept: 6 }));
+  expect(row("a").textContent).toContain("Other changes that wait took all the room, so only its result remains.2 files or folders were left out, because the folder's .gitignore covers them.");
+  f.answer = async () => over({ state: "undoing", files: 1 });
+  await show(finished({ kept: 8 }));
+  expect(row("a").textContent).toContain("some of them can still be in the folder");
+  f.answer = async () => over({ state: "ignored", files: 1 });
+  await show(finished({ kept: 7 }));
+  expect(row("a").textContent).toContain("The folder's .gitignore covers everything that it made");
 });
 
 it("offers no approval once the line says that the tasks are over, whatever an older answer says", async () => {
@@ -236,7 +320,7 @@ it("can load the plan again after a failure, and says when the tasks are gone", 
 
 const running = (more: Partial<SubagentGroupTaskView> = {}, view: Partial<SubagentGroupView> = {}) =>
   plan({ phase: "running", tasks: [task("a", { status: "running", takesMessages: true, ...more }), task("b")], may: { approve: false, stop: true, message: true }, ...view });
-const finished = (more: Partial<SubagentGroupTaskView> = {}) =>
+const completed = (more: Partial<SubagentGroupTaskView> = {}) =>
   plan({ phase: "done", tasks: [task("a", { status: "completed", text: "Found it.", ...more }), task("b", { status: "failed", outcome: "expired" })], may: { approve: false, stop: false, followUp: true } });
 const box = () => host.querySelector("textarea")!;
 const type = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text); box().dispatchEvent(new Event("input", { bubbles: true })); });
@@ -291,7 +375,7 @@ it("says that an AI provider takes no message, and offers nobody else a way to w
 });
 
 it("asks for a plan to go on from a task that is done, with less file access at most, and leads to it", async () => {
-  const over = finished({ job: "write", access: "write", writes: ["src/"], approvalMode: "full" });
+  const over = completed({ job: "write", access: "write", writes: ["src/"], approvalMode: "full" });
   f.answer = async () => over;
   await show(line("done"));
   expect(button("Follow up on Task b"), "a task that failed").toBeUndefined();
@@ -317,7 +401,7 @@ it("keeps what was typed when the task ends meanwhile, and shows in the plan all
   await show(line("running"));
   await click("Write to Task a");
   await type("And the tests.");
-  f.answer = async () => finished();
+  f.answer = async () => completed();
   await show(line("done"));
   expect(box().value).toBe("And the tests.");
   expect(button("Make the plan")).toBeDefined();
@@ -382,4 +466,15 @@ it("can't tell whether a message arrived when a proxy answers for Seira, and say
   f.answer = async (_path, body) => { if (body) throw refused("spend_cap"); return running(); };
   await key("Enter");
   expect(alert()).toBe("A spending limit is reached or couldn't be checked, so your message was not sent.");
+});
+
+it("says before a follow-up that the changes of the task are not in the folder yet, and only while they wait", async () => {
+  const files: Partial<SubagentGroupTaskView> = { job: "write", access: "write", writes: ["src/"] }, hint = "The changes of this task are not in the folder yet.";
+  f.answer = async () => completed({ ...files, changes: changes() });
+  await show(line("done"));
+  await click("Follow up on Task a");
+  expect(row("a").querySelector("form")!.textContent).toContain(hint);
+  f.answer = async () => completed({ ...files, changes: changes({ state: "brought" }) });
+  await show(line("done", { tasks: { total: 2, queued: 0, running: 0, completed: 2 } }));
+  expect(row("a").querySelector("form")!.textContent).not.toContain(hint);
 });

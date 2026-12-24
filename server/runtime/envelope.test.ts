@@ -640,3 +640,11 @@ describe("composeReport: what went outward", () => {
     expect(posing).not.toContain("[Seira assignment x]");
   });
 });
+
+it("tells the requester that only the person starts or closes work whose earlier hand-off was not done (security)", () => {
+  const note = composeQuestion({ id: "as_9", assignee: { botId: "writer" }, status: "needs_input", executions: 0, waitsFor: ["as_1"], question: "Start it?" } as Parameters<typeof composeQuestion>[0],
+    { requester: "Lead", assignee: "Writer", person: "Ana" });
+  expect(note).toContain("Only Ana starts or closes it");
+  expect(note).toContain("do not hand this work out another way");
+  expect(note).not.toContain("answers \"");
+});

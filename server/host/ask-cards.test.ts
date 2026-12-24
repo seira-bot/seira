@@ -9,7 +9,7 @@ import { askToolName, createAskCards, type AskCardsDeps } from "./ask-cards.ts";
 const AUTH = { kind: "session", scopes: ["client"], session: { id: "s", email: "cleo@acme.test" } } as unknown as RequestAuth;
 const QUESTION = "What wording should the new footer text use?";
 
-function world(options: { inboxThread?: string; live?: string[] } = {}) {
+function world(options: { inboxThread?: string; live?: string[]; busy?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const bots = [
@@ -52,6 +52,7 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
     notify: (notification) => { if (notification) notified.push(notification); },
     copiedInto: (inboxThreadId) => inboxThreadId === options.inboxThread,
     live: (_threadId, requestId) => (options.live ?? []).includes(requestId),
+    busy: () => options.busy === true,
     answerCard: vi.fn(async (input) => {
       if (refuse) return { ok: false as const, ...refuse };
       answers.push({ threadId: input.threadId, requestId: input.requestId, message: input.message });
@@ -59,6 +60,14 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
     }),
     answeredIn: (threadId, requestId) => (threadId === "inbox" && requestId.startsWith("req") ? "work" : threadId),
     now: () => 0,
+    startBlocked: (id) => {
+      const parked = nodes.get(id);
+      if (!parked?.blocked) return false;
+      answered.push({ id, text: "(start)" });
+      nodes.set(id, { ...parked, status: "queued", question: undefined, blocked: undefined } as HandoffView);
+      return true;
+    },
+    closeBlocked: (id) => { answered.push({ id, text: "(close)" }); nodes.set(id, { ...nodes.get(id)!, status: "cancelled" } as HandoffView); },
     answerNode: (id, text) => {
       const parked = nodes.get(id);
       if (!parked || parked.status !== "waiting") return false;
@@ -423,5 +432,74 @@ describe("askToolName", () => {
     expect(askToolName(bot({ allow: ["mcp:agents:*"] }), claude)).toBeUndefined();
     expect(askToolName(bot(), () => undefined)).toBeUndefined();
     expect(askToolName(null, claude)).toBeUndefined();
+  });
+});
+
+describe("work whose earlier hand-off was not done", () => {
+  const question = "This waited for work by Scout that was not done.";
+  const parked = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world(options);
+    w.cards.park(w.node({ executions: 0, startedAt: undefined, blocked: true, waitsFor: ["as_0"], question }), question);
+    const message = w.rows("work").find((row) => row.card)!, card = message.card!;
+    return { ...w, message, card, requestId: card.requestId! };
+  };
+
+  it("offers to start it or to close it, and does what is picked", () => {
+    const start = parked();
+    expect(start.card).toMatchObject({ subtitle: question, options: ["Start it anyway", "Close it"] });
+    expect(start.cards.answerParked("work", start.requestId, "Start it anyway")).toBe(true);
+    expect(start.answered).toEqual([{ id: "as_1", text: "(start)" }]);
+    const close = parked();
+    expect(close.cards.answerParked("work", close.requestId, "Close it")).toBe(true);
+    expect(close.answered).toEqual([{ id: "as_1", text: "(close)" }]);
+    const typed = parked();
+    expect(typed.cards.answerParked("work", typed.requestId, "Use the old list")).toBe(true);
+    expect(typed.answered).toEqual([{ id: "as_1", text: "Use the old list" }]);
+  });
+
+  it("closes it when the person types that they close it, through the card's check on who may answer (security)", async () => {
+    const w = parked();
+    expect(await w.cards.typed(AUTH, "work", "close it.", undefined, {})).toMatchObject({ status: 202 });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "close it." }]);
+    expect(w.cards.answerParked("work", w.requestId, "close it.")).toBe(true);
+    expect(w.answered).toEqual([{ id: "as_1", text: "(close)" }]);
+    const refused = parked();
+    refused.refuse({ status: 403, error: "not yours" });
+    expect(await refused.cards.typed(AUTH, "work", "Start it anyway", undefined, {})).toMatchObject({ status: 403 });
+    expect(refused.answered).toEqual([]);
+  });
+
+  it("starts nothing with a line that was not about the card: other words, or a line for the running turn (security)", async () => {
+    const w = parked();
+    expect(await w.cards.typed(AUTH, "work", "and keep it short please", undefined, {})).toBeNull();
+    const busy = parked({ busy: true });
+    expect(await busy.cards.typed(AUTH, "work", "Start it anyway", undefined, {})).toBeNull();
+    expect([...w.answers, ...busy.answers]).toEqual([]);
+    expect(await busy.cards.typed(AUTH, "work", "Use the old list", busy.message, {})).toMatchObject({ status: 202 });
+    expect(busy.answers).toEqual([{ threadId: "work", requestId: busy.requestId, message: "Use the old list" }]);
+  });
+
+  it("leaves a typed line to the ordinary question that waits in the same conversation, unless it replies to the card", async () => {
+    const w = parked();
+    w.cards.park(w.node({ id: "as_2", question: QUESTION }), QUESTION);
+    expect(await w.cards.typed(AUTH, "work", "Close it", undefined, {})).toBeNull();
+    w.cards.answeredInWords("work", "Just the footer");
+    expect(w.rows("work").filter((row) => row.card?.answered).map((row) => row.card!.requestId)).toEqual(["needs-input-as_2-1"]);
+    const card = w.rows("work").find((row) => row.card?.requestId === w.requestId);
+    expect(await w.cards.typed(AUTH, "work", "Start it anyway", card, {})).toMatchObject({ status: 202 });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "Start it anyway" }]);
+  });
+
+  it("goes through the same check as a tap on the card when the Board decides it (security)", async () => {
+    const w = parked();
+    const auth = { kind: "loopback", scopes: ["client"] } as Parameters<typeof w.cards.decideBlocked>[0];
+    expect(await w.cards.decideBlocked(auth, "as_1", "close")).toEqual({ ok: true });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "Close it" }]);
+    w.refuse({ status: 403, error: "not yours" });
+    expect(await w.cards.decideBlocked(auth, "as_1", "start")).toEqual({ ok: false, status: 403, error: "not yours" });
+    expect(w.answered).toEqual([]);
+    const usual = "Which list? Default: the March list";
+    w.cards.park(w.node({ question: usual }), usual); // its card has a choice too
+    expect(await w.cards.decideBlocked(auth, "as_1", "start")).toMatchObject({ ok: false, status: 409 });
   });
 });

@@ -4,6 +4,7 @@ import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { SUBAGENT_WORDS_MAX } from "../../shared/subagent-group.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { isModelVariant } from "../contracts.ts";
+import { blockedPath, trimSlash } from "./change-paths.ts";
 
 export const MAX_GROUP_TASKS = 5;
 const INSTRUCTIONS_MAX = SUBAGENT_WORDS_MAX.followUp;
@@ -79,13 +80,14 @@ export type ProposalProblem =
   | { code: "writes_without_access"; taskId: string }
   | { code: "writes_missing"; taskId: string }
   | { code: "invalid_write_path"; taskId: string; path: string }
+  | { code: "blocked_write_path"; taskId: string; path: string }
   | { code: "overlapping_writes"; taskIds: [string, string]; paths: [string, string] };
 
 /** The path's segments as every file system Seira runs on would compare them, or null for a path that is not a plain
  * name inside the workspace. Security invariant: a name that an OS resolves to another one is refused, never compared:
  * Windows drops a trailing dot or space, reads "a:b" as a stream, "GIT~1" as a short name and "NUL.txt" as a device, macOS
  * HFS+ and ext4 with casefold ignore unseen characters, and Node writes every lone surrogate as U+FFFD. `.git` is refused because Git runs programs named in it. */
-function writeSegments(path: string): string[] | null {
+export function writeSegments(path: string): string[] | null {
   if (path === ".") return [];
   const segments = path.replace(/\/$/, "").split("/");
   const plain = segments.every((segment) => segment !== "" && !/[\\:*?"<>|]|~\d|[. ]$|^\s/.test(segment) && !UNSEEN.test(segment));
@@ -164,6 +166,7 @@ export function checkProposal(raw: unknown): ProposalResult {
     writes: [...new Set(task.writes)],
     after: [...new Set(task.after)],
   }));
-  const problems = groupProblems(tasks);
+  const never = tasks.flatMap(({ id, writes }) => writes.flatMap((path) => (writeSegments(path)?.length && blockedPath(trimSlash(path)) !== null ? [{ code: "blocked_write_path" as const, taskId: id, path }] : [])));
+  const problems = [...groupProblems(tasks), ...never];
   return problems.length ? { ok: false, problems } : { ok: true, tasks };
 }

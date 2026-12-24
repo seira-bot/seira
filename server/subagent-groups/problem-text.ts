@@ -34,6 +34,7 @@ export function groupProblemText(problem: GroupProblem): string {
     case "writes_without_access": return `Task "${problem.taskId}": it names files to change, but its access is not "write".`;
     case "writes_missing": return `Task "${problem.taskId}": it changes files, so "writes" must name them.`;
     case "invalid_write_path": return `Task "${problem.taskId}": "${problem.path}" is not a plain path inside the folder of this chat.`;
+    case "blocked_write_path": return `Task "${problem.taskId}": changes to "${problem.path}" are never brought into the folder, because git or an AI engine takes programs or instructions from there. Say what should change there in the chat instead.`;
     case "overlapping_writes": return `Tasks "${problem.taskIds[0]}" and "${problem.taskIds[1]}": both would change "${problem.paths[1]}".`;
     case "level_not_allowed": return `Task "${problem.taskId}": it cannot run at the approval level "${problem.approvalMode}" here.`;
     case "writes_not_allowed": return `Task "${problem.taskId}": helpers cannot change files in this chat.`;

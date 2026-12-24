@@ -774,7 +774,7 @@ export function createBotLink(deps: BotLinkDeps) {
     // there, and its result comes back to the room, as for any bot outside a room.
     return context.problem ? context.problem
       : call.groupId && call.groupId !== context.address.groupId ? `${place}'s bots are in no room here: hand it to the bot from your own conversation, or from the room you are speaking in`
-      : call.answers || call.post || call.ownThread ? `That does not reach ${place} yet: send the bot plain work or a question instead`
+      : call.waitsFor?.length ? `Work for ${place} cannot wait for other work here yet: send it when that work is done, without waits_for` : call.answers || call.post || call.ownThread ? `That does not reach ${place} yet: send the bot plain work or a question instead`
       : call.consult && call.reply === "none" ? "consult asks a question whose answer comes back to you; leave reply out" : null;
   }
   /** The coordinator's host with other places' bots in it: their nodes run there, every other node as before. */

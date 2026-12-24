@@ -38,7 +38,7 @@ export function lowerInPlace(bot: BotRecord): Lowered[] {
   const lowered = conversationsAboveOwnLevel(bot);
   for (const { threadId, level } of lowered) {
     const task = bot.tasks?.find((one) => one.threadId === threadId);
-    if (task) Object.assign(task, { approvalMode: level, autoApprove: level === "auto" });
+    if (task) Object.assign(task, { approvalMode: level, autoApprove: level === "auto", handedLevel: undefined });
   }
   return lowered;
 }

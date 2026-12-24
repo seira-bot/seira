@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { HandoffPace } from "../handoff-ticks.ts";
 import { clip } from "../runtime/tree.ts";
+import type { TaskChanges } from "./kept-changes.ts";
 import type { PlannedTask } from "./plan.ts";
 import { endTask, ended, planDigest, settleGroup, type GroupStore, type GroupTask, type PlanLimits, type SubagentGroup } from "./store.ts";
 
@@ -46,7 +47,7 @@ export interface TaskRun {
 }
 
 export type TaskRunResult =
-  | { ok: true; text: string }
+  | { ok: true; text: string; changes?: TaskChanges }
   | { ok: false; outcome: "provider_error" | "stalled" | "denied" | "refused" | "model_not_allowed"; text: string };
 
 export interface GroupResult {
@@ -180,7 +181,7 @@ export function createGroupScheduler({ store: stored, runner, changed = () => {}
       const task = taskOf(group, taskId);
       if (task?.status !== "running") continue;
       if (isDue(group, task, at)) endTask(task, at, "failed", { outcome: "expired" });
-      else if (result.ok) endTask(task, at, "completed", { outcome: "done", text: result.text });
+      else if (result.ok) endTask(task, at, "completed", { outcome: "done", text: result.text, ...(result.changes ? { changes: result.changes } : {}) });
       else endTask(task, at, "failed", { outcome: result.outcome, text: result.text });
       changed = true;
     }

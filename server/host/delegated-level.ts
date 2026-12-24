@@ -1,9 +1,10 @@
 // A Chief of Staff's level flows down every hop of the work it hands out, a teammate's teammate too, in threads and in
 // rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md).
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import { levelWithin, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { delegatedApprovalMode } from "../auto-approve.ts";
 import { chiefLevel } from "../chief-level.ts";
 import type { HandoffView, RoomAddress } from "../coordinator.ts";
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Store } from "../store.ts";
 
 /** A conversation that hands work on, and the node its turn runs: its parents lead up the chain. */
@@ -58,7 +59,7 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     const own = deps.turnLevel(store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
     const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
     if (!passed || store.taskByThread(target.id, threadId)?.approvalMode === passed.level) return;
-    store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
+    store.patchTask(target.id, threadId, { approvalMode: passed.level, handedLevel: passed.level, autoApprove: false, alwaysAllow: [] });
     const name = NAMES[passed.level] ?? passed.level;
     const via = passed.chief.id === from.id ? "" : `from ${passed.chief.name}, `;
     store.appendMessage(threadId, {
@@ -66,6 +67,21 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
       kind: "activity",
       tool: { name: `${name} — handed on by ${from.name}, ${via}a Chief of Staff on ${name}`, ok: true },
     });
+  }
+
+  /** Work that waited starts now: a thread that a Chief's hand-off put on its level (`handedLevel`) keeps no more of it than
+   * the Chief's conversation still hands down. A level without that mark is the person's own choice. */
+  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined): void {
+    const bot = store.bot(target.botId);
+    const { approvalMode: mode, handedLevel } = store.taskByThread(target.botId, target.threadId) ?? {};
+    if (!bot || !mode || mode !== handedLevel) return;
+    const own = deps.turnLevel(bot, true, target.threadId);
+    const handed = handedDown(source, bot, "ask")?.level ?? "ask";
+    const now = own !== "custom" && !levelWithin(own, handed) ? own : handed;
+    if (levelWithin(mode, now)) return;
+    store.patchTask(target.botId, target.threadId, { approvalMode: now, handedLevel: now, autoApprove: false, alwaysAllow: [] });
+    store.appendMessage(target.threadId, { role: "bot", kind: "activity",
+      tool: { name: serverLine(conversationLanguage(target.threadId), "server.teammates.levelLowered"), ok: true } });
   }
 
   /** A room thread is shared, so a Chief's level rides the hand-off (`source`, the requester's node) and never lands on it. */
@@ -86,5 +102,5 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     return { level, ...(passed?.level === level ? { chief: passed.chiefMode } : {}), driverKind: deps.driverKind(running) };
   }
 
-  return { apply, roomTurn, levelOf };
+  return { apply, lower, roomTurn, levelOf };
 }

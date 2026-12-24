@@ -138,13 +138,16 @@ for (const [boxName, isReal] of Object.entries(boxes)) {
     it.each([...engines, OPENCODE])("keeps what %s wrote in its paths, once its process has stopped", async (_name, engine) => {
       const instance = await start(engine, `echo $$ > api/pid; echo new > api/new.txt; echo "$0" > api/a.txt`);
       const { run, plans } = runner(engine, instance);
-      expect(await run(task(engine))).toEqual({ ok: true, text: expect.any(String) });
+      expect(await run(task(engine))).toEqual({ ok: true, text: expect.any(String), changes: { state: "kept", files: 3 } });
       expect(plans.length).toBeGreaterThan(0);
       if (!isReal) expect(alive(Number(await stored("api/pid")))).toBe(false);
       expect(await stored("api/new.txt")).toBe("new\n");
       expect(readFileSync(join(folder, "api/a.txt"), "utf8")).toBe("a");
       expect(readdirSync(join(folder, "api"))).toEqual(["a.txt"]);
       expect(left()).toEqual(["reader"]);
+      // Kept for the person, who has it only once they bring it in.
+      expect(await workspaces.bring("group", task(engine), folder, () => true)).toEqual({ ok: true });
+      expect(readdirSync(join(folder, "api")).sort()).toEqual(["a.txt", "new.txt", "pid"]);
     }, 60_000);
 
     it.skipIf(isReal)("runs Claude Code at the approved level, with no rule of its own against the task's paths", async () => {

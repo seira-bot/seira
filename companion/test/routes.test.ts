@@ -179,6 +179,8 @@ describe("what the app may do", () => {
     ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/stop"],
     ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/message"],
     ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/follow-up"],
+    ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/bring"],
+    ["POST", "/api/subagent-groups/8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11/discard"],
   ];
 
   for (const [method, path] of calls) {

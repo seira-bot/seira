@@ -88,6 +88,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
   askedAt?: number;
+  /** The approval level that a Chief's hand-off put here (host/delegated-level.ts); any other change of the level clears it. */ handedLevel?: ApprovalMode;
   imported?: ImportedThreadMark;
   /** Epoch ms when the removal of this trashed thread began; a later sweep finishes a removal that a stop cut short. */
   purgingAt?: number;
@@ -101,7 +102,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   keptSince?: number;
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles" | "keptSince";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "handedLevel" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles" | "keptSince";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -113,15 +114,15 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, keptSince: _keptSince, ...stored } = task;
+    surfaceSource, askedAt: _askedAt, handedLevel: _handedLevel, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, keptSince: _keptSince, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
 
-const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[] };
+const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[], handedLevel: undefined };
 
 const TASK_PATCH_FIELDS = [
-  "title", "projectId", "modelSelection", "aiPool", "approvalMode", "autoApprove", "alwaysAllow",
+  "title", "projectId", "modelSelection", "aiPool", "approvalMode", "handedLevel", "autoApprove", "alwaysAllow",
   "unread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
   "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "whatsapp", "outside", "tracked", "untrackedAt",
 ] as const satisfies readonly (keyof TaskRecord)[];
@@ -2035,7 +2036,7 @@ export class Store {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
-    if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
+    if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null; if (Object.hasOwn(patch, "approvalMode") && !Object.hasOwn(patch, "handedLevel")) patch = { ...patch, handedLevel: undefined };
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
     const takenBack = (["unread", "archivedAt", "snoozedUntil", "pinned"] as const).some((key) => key in patch && !patch[key] && task[key] !== undefined && task[key] !== false);
     this.commitBotChange(bot, "the thread change", () => {
@@ -2122,7 +2123,7 @@ export class Store {
     const bot = this.own(botId);
     if (!bot) return null;
     const patch = { approvalMode: mode, autoApprove: mode === "auto" }; // saved grants stay through Full access, unused there, so a later Ask keeps them
-    const tasks = (bot.tasks ?? []).map(task => ({ ...task, ...patch }));
+    const tasks = (bot.tasks ?? []).map(task => ({ ...task, ...patch, handedLevel: undefined }));
     const next = { ...bot, ...patch, approvalGrant: undefined, tasks };
     this.saveBots(this.bots.map(candidate => candidate === bot ? next : candidate));
     bot.tasks?.forEach((task, index) => Object.assign(task, tasks[index]));

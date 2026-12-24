@@ -40,6 +40,8 @@ export interface HandoffRow {
   outcomeDetail?: string;
   question?: string;
   decide?: unknown;
+  /** While it has not started: the hand-offs that must be done first. */
+  waitsFor?: readonly string[];
 }
 
 interface ThreadRow {
@@ -127,6 +129,7 @@ export const plainTitle = (text: string): string => plainLine(text, BOARD_TITLE_
 
 function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
+  const byId = new Map(rows.map((row) => [row.id, row]));
   const cards: BoardCard[] = [];
   for (const row of rows) {
     if (!row.parentId || row.status === "source" || row.status === "cancelled" || row.mode === "notify" || row.statusOnly) continue;
@@ -137,6 +140,8 @@ function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "th
       ...(row.groupId ? { groupId: row.groupId } : {}),
       ...(fromBot && viewer.bot(fromBot) ? { fromBotId: fromBot } : {}),
       brief: row.text.length > BRIEF_CHARS ? `${row.text.slice(0, BRIEF_CHARS - 1)}…` : row.text,
+      // Security invariant: an earlier hand-off that the viewer may not see is not named.
+      ...(row.waitsFor ? { waitsFor: row.waitsFor.filter((id) => ((earlier) => earlier && earlier.status !== "completed" && viewer.thread(earlier.threadId))(byId.get(id))).map((id) => `handoff:${id}`) } : {}),
       createdAt: row.createdAt, updatedAt: row.lastProgressAt ?? row.startedAt ?? row.createdAt,
     };
     if (row.status === "queued") cards.push({ ...base, column: "todo", state: "queued", group: "next" });

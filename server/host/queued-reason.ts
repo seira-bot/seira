@@ -15,6 +15,7 @@ export interface QueuedReasonDeps {
 /** `showTitle`: name the busy threads it allows; only for the receiver itself, whose own threads they are. Otherwise just the count. */
 export function createQueuedReason(deps: QueuedReasonDeps) {
   return (node: HandoffView, showTitle?: (threadId: string) => boolean): string => {
+    if (node.waitsFor?.length) return "waiting for the hand-offs it waits for to be done first";
     const card = deps.behindPerson(node);
     if (card) return `waiting for a free slot: that teammate is waiting on the person's ${card.kind === "question" ? "answer" : card.kind} in its thread ${JSON.stringify(card.title)}; tell the person to open it`;
     // A room's handoff waits on the room, not on these.

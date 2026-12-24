@@ -1,7 +1,7 @@
 // The server's one scheduler of subagent groups: its timer, where a result lands, and what ends a group from outside it.
 import { isDeepStrictEqual } from "node:util";
 
-import type { SubagentGroupField } from "../../shared/subagent-group.ts";
+import type { SubagentGroupChangesView, SubagentGroupField } from "../../shared/subagent-group.ts";
 import type { Command } from "../commands.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { createHandoffTicks } from "../handoff-ticks.ts";
@@ -16,6 +16,7 @@ import { authorityProblem, planGroup, providerProblem, startProblem, type GroupA
 import { createProviderBinder } from "../subagent-groups/provider-binding.ts";
 import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
+import { createGroupChanges, KEEP_CHANGES_DAYS, type ChangesAction, type GroupDecision } from "./subagent-group-changes.ts";
 import { createGroupLine } from "./subagent-group-line.ts";
 import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice.ts";
 import { createGroupWords } from "./subagent-group-words.ts";
@@ -84,8 +85,12 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
   review(): void;
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
   approve(id: string, digest: string, auth: RequestAuth): Promise<GroupApproval>;
-  /** Whether the person who sent the request may approve or stop this group now, or write to its tasks. */
-  may(group: SubagentGroup, auth: RequestAuth): { approve: boolean; stop: boolean; message?: true; followUp?: true };
+  /** Whether the person who sent the request may approve or stop this group now, write to its tasks, or decide on its kept changes. */
+  may(group: SubagentGroup, auth: RequestAuth): { approve: boolean; stop: boolean; message?: true; followUp?: true; changes: boolean };
+  /** The changed files of each task that changed any. */
+  changes(group: SubagentGroup): ReadonlyMap<string, SubagentGroupChangesView>;
+  /** Brings the changes of one task into the chat's folder, or discards them, for the person who sent the request. */
+  decide(id: string, taskId: string, action: ChangesAction, auth: RequestAuth): Promise<GroupDecision>;
   /** Ends one task, or without `taskId` the whole group, for the person who sent the request. */
   stopGroup(id: string, auth: RequestAuth, taskId?: string): GroupStop;
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
@@ -113,6 +118,10 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   // Chats are deleted while the server still boots: what a group does about that waits for the start.
   const held = () => !started || deps.held();
   const ticks = createHandoffTicks();
+  const changes = createGroupChanges({
+    groups: deps.groups, workspaces, approver: deps.approver, standing: deps.standing, folder: deps.folder, held, log, changed: line.redraw, now: deps.now ?? Date.now,
+    hasChat: ({ botId, threadId }) => Boolean(store.taskByThread(botId, threadId) ?? store.trashedTaskByThread(botId, threadId)),
+  });
 
   function reasonOf({ status, outcome, skippedFor, text }: TaskReport, titles: ReadonlyMap<string, string>, language: string | undefined): string {
     if (status === "skipped") return serverLine(language, "server.subagentGroup.skipped", { task: titles.get(skippedFor ?? "") ?? skippedFor ?? "" });
@@ -122,19 +131,21 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     return serverLine(language, "server.subagentGroup.failed", { reason: text ?? "" });
   }
 
-  /** Whether a completed task changed the group's copy of the files, which goes away with the group. */
-  function changedCopy(groupId: string): boolean {
+  /** What the results say of the copy that a completed task changed, or null when none did. */
+  function copyText(groupId: string, language: string | undefined): string | null {
     const group = deps.groups.get(groupId);
-    return !!group && group !== "unreadable" && group.tasks.some(({ plan, status }) => plan.access === "write" && status === "completed");
+    const writers = group && group !== "unreadable" ? group.tasks.filter(({ plan, status }) => plan.access === "write" && status === "completed") : [];
+    if (writers.some((task) => task.changes?.state === "kept")) return serverLine(language, "server.subagentGroup.kept", { days: KEEP_CHANGES_DAYS });
+    return writers.length ? serverLine(language, "server.subagentGroup.copy") : null;
   }
 
   function resultText({ groupId, tasks }: GroupResult, language: string | undefined): string {
     const titles = new Map(tasks.map(({ id, title }) => [id, title]));
-    const done = tasks.filter(({ status }) => status === "completed").length;
+    const done = tasks.filter(({ status }) => status === "completed").length, copy = copyText(groupId, language);
     return [
       serverLine(language, "server.subagentGroup.result", { done, total: tasks.length }),
       ...tasks.map((task) => task.status === "completed" ? `**${task.title}**\n\n${task.text ?? ""}` : `**${task.title}**: ${reasonOf(task, titles, language)}`),
-      ...(changedCopy(groupId) ? [serverLine(language, "server.subagentGroup.copy")] : []),
+      ...(copy === null ? [] : [copy]),
     ].join("\n\n");
   }
 
@@ -207,7 +218,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         say(bot, threadId, serverLine(deps.language(threadId), "server.subagentGroup.unreadable"), { kind: "subagent-group.unreadable", key: groupId });
         return "told";
       },
-      clean: (keep) => workspaces.removeOthers(keep),
+      clean: async (keep) => workspaces.removeOthers(keep, changes.waiting(), (groupId, taskId, left) => changes.undone(groupId, taskId, "gone", left)),
     },
   });
 
@@ -282,6 +293,8 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
 
   deps.onChange((change) => {
     if (change.type === "bot") reviewSoon();
+    if (change.type === "bot.deleted") changes.drop("gone", ({ chat }) => chat.botId === change.botId);
+    if (change.type === "thread.deleted") changes.drop("gone", ({ chat }) => chat.threadId === change.threadId);
     if (change.type === "bot.deleted") scheduler.cancelGroups(({ chat }) => chat.botId === change.botId, { gone: true });
     else if (change.type === "thread.deleted" || change.type === "thread.trashed") scheduler.cancelGroups(({ chat }) => chat.threadId === change.threadId, { gone: true });
   });
@@ -323,7 +336,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     },
     review: reviewSoon,
     get: scheduler.get, cancel: scheduler.cancel, working: scheduler.working, approversIn: scheduler.approversIn, open: scheduler.open, cut: scheduler.cut,
-    endAll() { owners += 1; try { scheduler.endAll(); } finally { grants.clear(); deps.groups.providers.clear(); } },
+    endAll() { owners += 1; changes.drop("discarded", () => true); try { scheduler.endAll(); } finally { grants.clear(); deps.groups.providers.clear(); } },
     async approve(id, digest, auth) {
       const asks = (): { group: SubagentGroup; by: string } | Extract<GroupApproval, { ok: false }> => {
         const group = scheduler.get(id);
@@ -351,8 +364,11 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       approve: group.phase === "proposed" && !deps.paused(group.chat.botId) && deps.approver(auth, group) !== null,
       stop: (group.phase === "proposed" || group.phase === "running") && deps.mayStop(auth, group),
       ...words.may(group, auth),
+      changes: changes.may(group, auth),
     }),
     message: words.message, followUp: words.followUp, takes: words.takes,
+    changes: changes.view,
+    decide: changes.decide,
     stopGroup(id, auth, taskId) {
       const group = scheduler.get(id);
       if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
@@ -366,13 +382,13 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       return any;
     },
     stopBot: (botId) => scheduler.cancelGroups(({ chat }) => chat.botId === botId),
-    approverLeft(person) { scheduler.cancelGroups(({ approvedBy }) => approvedBy === person); grants.forget(person); },
+    approverLeft(person) { scheduler.cancelGroups(({ approvedBy }) => approvedBy === person); changes.drop("discarded", ({ approvedBy }) => approvedBy === person); grants.forget(person); },
     stopInstances,
     start() {
       started = true;
       if (!scheduler.working()) removeTaskLogs();
       if (!held()) mendLines();
-      ticks.start({ tick() { review(); scheduler.tick(); }, pace: scheduler.pace });
+      ticks.start({ tick() { review(); if (!held()) changes.sweep(); scheduler.tick(); }, pace: scheduler.pace });
     },
     stop: ticks.stop,
     close() { closed = true; scheduler.close(); ticks.stop(); },

@@ -36,6 +36,20 @@ describe("Store", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
+  it("keeps the mark of a Chief's level until the level is changed in any other way (security)", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Ada" });
+    const mark = () => new Store(selection).taskByThread(bot.id, bot.threadId)?.handedLevel;
+    const hand = () => { store.patchTask(bot.id, bot.threadId, { approvalMode: "auto", handedLevel: "auto" }); store.patchTask(bot.id, bot.threadId, { title: "Work" }); expect(mark()).toBe("auto"); };
+    hand(); store.patchTask(bot.id, bot.threadId, { approvalMode: "auto" });
+    expect(mark()).toBeUndefined();
+    hand(); store.setAllThreadApprovalMode(bot.id, "auto");
+    expect(mark()).toBeUndefined();
+    hand(); store.patchBot(bot.id, { approvalMode: "ask", keepsOwnLevel: true }, { lowerToOwnLevel: () => {} });
+    expect(mark()).toBeUndefined();
+    expect(toWireTask({ ...store.taskByThread(bot.id, bot.threadId)!, handedLevel: "auto" }, selection())).not.toHaveProperty("handedLevel");
+  });
+
   it("retains tool selection across restarts and distinguishes clearing from no tools", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Scoped drafter" });

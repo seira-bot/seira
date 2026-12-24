@@ -81,6 +81,7 @@ export function HelperTaskWords({ task, mode: now, busy, onSend, onShowPlan }: {
           </label>
           <p id={hintId} role={kept ? "status" : undefined} className="text-[12px] leading-4 text-ink-tertiary">
             {t(kept ? (ended(task.status) ? "helperTasks.words.over" : "helperTasks.words.notNow") : mode === "message" ? "helperTasks.words.messageHint" : task.access === "write" ? "helperTasks.words.followUpHintFiles" : "helperTasks.words.followUpHint")}
+            {!kept && mode === "followUp" && task.changes?.state === "kept" && ` ${t("helperTasks.words.followUpKept")}`}
           </p>
           {!kept && mode === "followUp" && task.access !== "none" && (
             <div className={cn("flex flex-wrap items-center gap-2", SMALL)}>
