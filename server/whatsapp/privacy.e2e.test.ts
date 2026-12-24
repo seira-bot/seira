@@ -1,5 +1,6 @@
 // What a real server keeps of WhatsApp on disk and in its log: a chat in Keep private, the words and people of every
 // chat, and the file modes. The WhatsApp program is a stand-in.
+import { chatId } from "./agent-tools.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,8 +86,8 @@ it.skipIf(process.platform === "win32")("keeps nothing of a chat in Keep private
   const first = Number(readFileSync(pid, "utf8"));
   process.kill(first, "SIGKILL");
   await expect.poll(() => Number(bytesOf(pid).toString()), { timeout: hostTimeout(15_000) }).not.toBe(first);
-  await post(`/api/whatsapp/numbers/n1/chats/${encodeURIComponent(OPEN)}/messages/A1/unsend`, "{}");
-  await post(`/api/whatsapp/numbers/n1/chats/${encodeURIComponent(PRIVATE)}/answer-now`, "{}");
+  await post(`/api/whatsapp/numbers/n1/chats/${chatId("n1", OPEN)}/messages/1/unsend`, "{}");
+  await post(`/api/whatsapp/numbers/n1/chats/${chatId("n1", PRIVATE)}/answer-now`, "{}");
   expect((await fetch(`${url}/api/whatsapp/numbers/n1`, { method: "DELETE", headers: { "content-type": "application/json", origin: url }, body: "{}" })).status).toBeLessThan(300);
   await server.stop();
   expect(modes()).toEqual({ open: [], files: expect.arrayContaining(["chats.db", "numbers.json", "removals.json"]) });

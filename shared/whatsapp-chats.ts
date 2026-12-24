@@ -15,6 +15,9 @@ export interface WhatsAppChatHandler {
   kind: "bot" | "department";
 }
 
+/** The bot or the department that the person gives a chat to. */
+export type WhatsAppHandTo = Pick<WhatsAppChatHandler, "id" | "kind">;
+
 /** A community has a name that people outside give it, so two of them can have the same one. */
 export interface WhatsAppCommunity {
   id: string;

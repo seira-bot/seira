@@ -197,6 +197,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     const turn = { ok: false, left: false };
     /** The chat of this conversation. Its address can change while the turn runs, and `chat` can name another person then. */
     const here = (): string | undefined => delivery.chatOfThread(bot, threadId)?.chat;
+    /** Somebody gave the chat to another bot while the turn started. The messages are for that one, so they stay due. */
+    const givenAway = (place: string | undefined): boolean => place !== undefined && delivery.chat(numberId, place).owner?.bot !== bot;
     const ended = (ok: boolean): void => {
       if (stopped) return;
       turns.delete(threadId);
@@ -227,6 +229,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       const code = codeOf(error);
       turns.delete(threadId);
       const mine = here();
+      if (givenAway(mine)) return run();
       if (mine !== undefined) {
         delivery.setWaiting(numberId, mine, state.waiting);
         delivery.setOwner(numberId, mine, state.owner?.bot, state.owner?.activeAt ?? 0);
@@ -243,6 +246,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     }
     written.delete(threadId);
     if (stopped) return;
+    if (givenAway(here())) return run();
     finish(false);
     if (by !== "owner") delivery.setLastPicked(numberId, holder, bot);
   }

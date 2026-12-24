@@ -5,6 +5,7 @@ import { cannotPost, type ChatFacts, type Departments, mayAct, mayBePrivatePerso
 import { readChatText, readListText } from "./bot-prompt.ts";
 import type { ChatStore, StoredChat } from "./chat-store.ts";
 import type { WhatsAppDelivery } from "./deliver.ts";
+import { giveChat } from "./give-chat.ts";
 import type { WaNumber } from "./numbers-config.ts";
 import { isSetApart } from "./chat-address.ts";
 import { mayHaveLeft, type WhatsAppSender } from "./send.ts";
@@ -367,10 +368,8 @@ export function createWhatsAppTools(deps: WhatsAppToolsDeps): WhatsAppTools {
     if (named.length > 1) return refuse(`More than one bot has that name. Use the id: ${named.join(", ")}.`);
     if (named.length === 0) return refuse(others.length === 0 ? "No other bot can answer this chat. Leave it to the person: tell them why, and end your turn." : `That bot can't answer this chat. These can: ${list}.`);
     const next = named[0]!;
-    chats.delivery.setOwner(numberId, chat, next, now());
     chats.outbox.note(numberId, "handoff", `${caller.bot} ${next}`);
-    const onlyMentions = found.facts.kind === "group" && found.number.groups === "mentioned";
-    if ((caller.fenced || found.waiting) && chats.delivery.giveAgain(numberId, chat, onlyMentions ? deps.ownAddresses(numberId) ?? [] : undefined)) deps.delivery.run();
+    giveChat({ chats, run: deps.delivery.run, ownAddresses: deps.ownAddresses, now }, found.number, { address: chat, kind: found.facts.kind }, next, caller.fenced || found.waiting);
     return { ok: true, text: `${deps.botName(next) ?? "The other bot"} has the chat now. Write nothing more in it.` };
   }
 
