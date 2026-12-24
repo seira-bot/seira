@@ -378,7 +378,7 @@ export class RuntimeCoordinator implements Coordinator {
     const existing = this.store.get(req.id);
     if (existing) return this.project(existing);
     const { address, opener } = req;
-    const asked = messageWords(req.asked ?? "").slice(0, ASKED_MAX);
+    const asked = messageWords((req.asked ?? "").slice(0, BRIEF_MAX)).slice(0, ASKED_MAX);
     const row = this.runtime.begin({
       id: req.id,
       origin: opener?.origin ?? runtimeOrigin(req.origin, address),
