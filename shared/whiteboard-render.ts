@@ -4,10 +4,10 @@ import {
 } from "./whiteboard-geometry.ts";
 import type { WhiteboardPoint } from "./whiteboard-geometry.ts";
 import { boxLoop, MARKER_FONT_FAMILY, markerLine, markerPath, shapeLoop } from "./whiteboard-marker.ts";
-import { backgroundColor, fillColor, inkColor, mutedColor } from "./whiteboard-palette.ts";
+import { backgroundColor, fillColor, hintOnFill, inkColor, mutedColor, textOnFill } from "./whiteboard-palette.ts";
 import type { WhiteboardTheme } from "./whiteboard-palette.ts";
 import { newRouteBudget, ObstacleIndex, routeArrow } from "./whiteboard-route.ts";
-import { num, shapeGeometry, shapeMarkup } from "./whiteboard-shape.ts";
+import { num, shapeGeometry, shapeMarkup, shapeTextBox } from "./whiteboard-shape.ts";
 import type { RouteBudget } from "./whiteboard-route.ts";
 import { sanitizeBoardSvg } from "./whiteboard-svg.ts";
 import type {
@@ -97,13 +97,14 @@ function drawShape(el: WhiteboardShape, paint: Paint): string {
     ? `${shapePath(el)} fill="${fill}"/><path d="${markerPath(shapeLoop(el.kind, el), el.id, true)}" fill="${stroke}"/>`
     : `${shapePath(el)} fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>`;
   const size = el.size ?? "m";
-  const inner = Math.max(el.w - 2 * WHITEBOARD_PADDING, 1);
+  const area = shapeTextBox(el.kind, el);
+  const inner = Math.max(area.w - 2 * WHITEBOARD_PADDING, 1);
   const label = el.text ?? "";
   const shown = label !== "" ? label : el.hint ?? "";
   if (shown === "") return geometry;
-  const color = label !== "" ? inkColor("ink", paint.theme, paint.brand) : mutedColor(paint.theme);
-  const top = el.y + (el.h - textHeightOf(shown, size, inner)) / 2;
-  return `${geometry}${textBlock(shown, size, { x: el.x + WHITEBOARD_PADDING, y: top, w: inner }, "center", color, "normal", hand)}`;
+  const color = (label !== "" ? textOnFill : hintOnFill)(el.fill, paint.theme, paint.brand);
+  const top = area.y + (area.h - textHeightOf(shown, size, inner)) / 2;
+  return `${geometry}${textBlock(shown, size, { x: area.x + WHITEBOARD_PADDING, y: top, w: inner }, "center", color, "normal", hand)}`;
 }
 
 function drawSticky(el: Extract<WhiteboardElement, { type: "sticky" }>, paint: Paint): string {
@@ -114,8 +115,8 @@ function drawSticky(el: Extract<WhiteboardElement, { type: "sticky" }>, paint: P
   const box = `<rect x="${num(el.x)}" y="${num(el.y)}" width="${num(el.w)}" height="${num(el.h)}" rx="4" fill="${fillColor(el.color, paint.theme, paint.brand)}"${edge}/>${outline}`;
   const shown = el.text !== "" ? el.text : el.hint ?? "";
   if (shown === "") return box;
-  const color = el.text !== "" ? ink : mutedColor(paint.theme);
-  return `${box}${textBlock(shown, "m", { x: el.x + WHITEBOARD_PADDING, y: el.y + WHITEBOARD_PADDING, w: Math.max(el.w - 2 * WHITEBOARD_PADDING, 1) }, "left", color, "normal", hand)}`;
+  const color = (el.text !== "" ? textOnFill : hintOnFill)(el.color, paint.theme, paint.brand);
+  return `${box}${textBlock(shown, el.size ?? "m", { x: el.x + WHITEBOARD_PADDING, y: el.y + WHITEBOARD_PADDING, w: Math.max(el.w - 2 * WHITEBOARD_PADDING, 1) }, "left", color, "normal", hand)}`;
 }
 
 function drawText(el: Extract<WhiteboardElement, { type: "text" }>, paint: Paint): string {
@@ -185,7 +186,7 @@ function drawTable(el: Extract<WhiteboardElement, { type: "table" }>, paint: Pai
       const cell = row[c] ?? "";
       if (cell === "") continue;
       const top = y + (rowHeights[r]! - textHeightOf(cell, WHITEBOARD_CELL_SIZE, colWidth - 2 * WHITEBOARD_CELL_PADDING)) / 2;
-      out += textBlock(cell, WHITEBOARD_CELL_SIZE, { x: x + WHITEBOARD_CELL_PADDING, y: top, w: colWidth - 2 * WHITEBOARD_CELL_PADDING }, "left", ink, r === 0 ? "bold" : "normal");
+      out += textBlock(cell, WHITEBOARD_CELL_SIZE, { x: x + WHITEBOARD_CELL_PADDING, y: top, w: colWidth - 2 * WHITEBOARD_CELL_PADDING }, "left", textOnFill(fills.get(`${r},${c}`), paint.theme, paint.brand), r === 0 ? "bold" : "normal");
     }
     y += rowHeights[r]!;
   });

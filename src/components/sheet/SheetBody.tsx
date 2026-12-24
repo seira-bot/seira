@@ -1,13 +1,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 
 import { createEvaluator, isFormula, type CellValue } from "../../../shared/sheet-formula";
 import { alignsRight, formatCellValue } from "../../../shared/sheet-format";
-import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetTab } from "../../../shared/sheet";
+import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
+import { alignClass, fillColor, fillText, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
+import { boxRange, inBox, summarize } from "./sheet-summary";
+import { SheetToolbar } from "./SheetToolbar";
 import type { SheetEditor } from "./use-sheet-editor";
 
 const ROW_H = 28;
@@ -31,8 +35,8 @@ export function pastedRows(text: string): string[][] {
   return lines.map((line) => line.split("\t"));
 }
 
-/** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, a formula
- * bar above it and the tabs below. */
+/** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
+ * and a formula bar above it, and the tabs and the sum of the selection below. */
 export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; editor: SheetEditor; canWrite: boolean }) {
   const [tabId, setTabId] = useState(sheet.tabs[0]!.id);
   const tab = sheet.tabs.find((one) => one.id === tabId) ?? sheet.tabs[0]!;
@@ -44,6 +48,12 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const dragging = useRef(false);
+  useEffect(() => {
+    const stop = () => { dragging.current = false; };
+    window.addEventListener("pointerup", stop);
+    return () => window.removeEventListener("pointerup", stop);
+  }, []);
   const locale = activeLocale();
 
   const raw = (at: CellPosition): string => {
@@ -83,8 +93,9 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   };
   const startEdit = (text?: string) => {
     if (!canWrite) return;
-    setEditing({ tab: tab.id, at: active, text: text ?? raw(active), base: sheet.seq });
-    requestAnimationFrame(() => input.current?.focus());
+    // In the same key press, so the next letter already goes into the cell.
+    flushSync(() => setEditing({ tab: tab.id, at: active, text: text ?? raw(active), base: sheet.seq }));
+    input.current?.focus();
   };
   const commit = (move?: { row: number; col: number }) => {
     if (!editing) return;
@@ -98,11 +109,40 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   const cancel = () => { setEditing(null); focusGrid(); };
   const clearSelection = () => {
     if (!canWrite) return;
-    send([{ op: "clear", tab: tab.id, range: `${cellAddress({ row: box.top, col: box.left })}:${cellAddress({ row: box.bottom, col: box.right })}` }]);
+    send([{ op: "clear", tab: tab.id, range: boxRange(box) }]);
   };
+  const setFormat = (format: SheetFormat | null) => {
+    send([{ op: "format", tab: tab.id, columns: `${columnName(box.left)}:${columnName(box.right)}`, format }]);
+    focusGrid();
+  };
+  const setDecimals = (by: 1 | -1) => {
+    const ops: SheetOp[] = [];
+    for (let col = box.left; col <= box.right; col++) {
+      const format = withDecimals(formatOf(col), by);
+      if (format) ops.push({ op: "format", tab: tab.id, columns: columnName(col), format });
+    }
+    if (ops.length) send(ops);
+    focusGrid();
+  };
+  const setStyle = (style: SheetStylePatch) => {
+    send([{ op: "style", tab: tab.id, range: boxRange(box), style }]);
+    focusGrid();
+  };
+  const activeStyle = tab.styles?.[cellAddress(active)];
+  const summary = useMemo(() => {
+    const { top, bottom, left, right } = bounds(selection);
+    if (top === bottom && left === right) return null;
+    const found = summarize(tabs.find((one) => one.id === tab.id)!, { top, bottom, left, right }, (address) => evaluator.value(tab.id, address));
+    return found.count > 1 ? found : null;
+  }, [selection, tabs, tab.id, evaluator]);
 
   const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editing || event.target !== scroll.current) return;
+    if (canWrite && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      const act = key === "z" ? (event.shiftKey ? editor.redo : editor.undo) : key === "y" ? editor.redo : key === "b" ? () => setStyle({ bold: activeStyle?.bold !== true }) : null;
+      if (act) { event.preventDefault(); act(); return; }
+    }
     const step: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     const move = step[event.key];
     if (move) {
@@ -165,15 +205,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
   const formatItems = (col: number): InlineMenuItem[] => {
     const current = formatOf(col);
     const set = (format: SheetFormat | null) => send([{ op: "format", tab: tab.id, columns: columnName(col), format }]);
-    const choices: Array<[Parameters<typeof t>[0], SheetFormat | null]> = [
-      ["sheet.format.automatic", null], ["sheet.format.text", { kind: "text" }], ["sheet.format.number", { kind: "number", decimals: 2 }],
-      ["sheet.format.percent", { kind: "percent", decimals: 1 }], ["sheet.format.date", { kind: "date" }],
-      ["sheet.format.idr", { kind: "currency", currency: "IDR", decimals: 0 }], ["sheet.format.usd", { kind: "currency", currency: "USD", decimals: 2 }],
-      ["sheet.format.eur", { kind: "currency", currency: "EUR", decimals: 2 }],
-    ];
-    return choices.map(([key, format]) => ({
-      key, label: t(key), checked: format === null ? current === undefined : current?.kind === format.kind && current.currency === format.currency, onSelect: () => set(format),
-    }));
+    return FORMAT_CHOICES.map(({ key, format }) => ({ key, label: t(key), checked: sameFormat(current, format), onSelect: () => set(format) }));
   };
   const columnMenu = (col: number): InlineMenuItem[] => [
     { key: "left", label: t("sheet.column.insertLeft"), disabled: tab.columns >= SHEET_LIMITS.columns, onSelect: () => send([{ op: "insert_columns", tab: tab.id, at: columnName(col) }]) },
@@ -200,15 +232,21 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
 
   const scrollTop = rows.scrollOffset ?? 0, scrollLeft = cols.scrollOffset ?? 0;
   const left = (col: number) => cols.getVirtualItems().find((item) => item.index === col)?.start ?? NUM_W + Array.from({ length: col }, (_, i) => widthOf(i)).reduce((a, b) => a + b, 0);
+  // A sum of dates is no date.
+  const sumFormat = formatOf(active.col)?.kind === "date" ? undefined : formatOf(active.col);
   const activeText = editing ? editing.text : raw(active);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {canWrite && (
+        // An open edit is saved before a tool runs, or it would be saved over what the tool did.
+        <div onClickCapture={() => commit()}><SheetToolbar format={formatOf(active.col)} style={activeStyle} align={activeStyle?.align ?? (alignsRight(shown(active).value) ? "right" : "left")}
+          history={editor} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
+      )}
       <div className="flex items-center gap-2 border-b border-hairline/40 px-3 py-1.5">
         <span data-sheet-address className="w-14 shrink-0 rounded bg-ink/[0.04] px-2 py-0.5 text-center font-mono text-[12px] text-ink-secondary">{cellAddress(active)}</span>
         <span aria-hidden className="text-[13px] italic text-ink-tertiary">fx</span>
         <input data-sheet-formula value={activeText} readOnly={!canWrite} aria-label={t("sheet.formulaBar")} dir="auto"
-          onFocus={() => { if (canWrite && !editing) setEditing({ tab: tab.id, at: active, text: raw(active), base: sheet.seq }); }}
           onChange={(event) => setEditing((was) => (was ? { ...was, text: event.target.value } : { tab: tab.id, at: active, text: event.target.value, base: sheet.seq }))}
           onKeyDown={onEditKey}
           className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 font-mono text-[13px] text-ink outline-none focus:bg-ink/[0.04]" />
@@ -221,16 +259,18 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
           {rows.getVirtualItems().map((row) => cols.getVirtualItems().map((col) => {
             const at = { row: row.index, col: col.index };
             const { text, value } = shown(at);
-            const inside = row.index >= box.top && row.index <= box.bottom && col.index >= box.left && col.index <= box.right;
+            const inside = inBox(box, at), style = tab.styles?.[cellAddress(at)];
             const isActive = row.index === active.row && col.index === active.col;
             return (
               <div key={`${row.index}:${col.index}`} id={`sheet-cell-${cellAddress(at)}`} role="gridcell" aria-selected={inside}
                 data-cell={cellAddress(at)}
-                onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); }}
+                onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
+                onPointerEnter={() => { if (dragging.current) select(at, true); }}
                 onDoubleClick={() => startEdit()}
-                style={{ top: row.start, left: col.start, width: col.size, height: row.size }}
-                className={cn("absolute truncate border-b border-e border-hairline/30 px-1.5 text-[13px] leading-[27px] text-ink",
-                  alignsRight(value) && "text-end tabular-nums", inside && !isActive && "bg-accent/10", isActive && "z-[1] outline outline-2 -outline-offset-1 outline-accent")}>
+                style={{ top: row.start, left: col.start, width: col.size, height: row.size, backgroundColor: fillColor(style?.fill), color: fillText(style?.fill) }}
+                className={cn("absolute select-none truncate border-b border-e border-hairline/30 px-1.5 text-[13px] leading-[27px] text-ink",
+                  alignClass(style?.align, alignsRight(value)), alignsRight(value) && "tabular-nums", style?.bold && "font-semibold",
+                  inside && !isActive && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_12%,transparent),color-mix(in_srgb,var(--color-accent)_12%,transparent))]", isActive && "z-[1] outline outline-2 -outline-offset-1 outline-accent")}>
                 {text}
               </div>
             );
@@ -245,7 +285,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
             <div className="absolute start-0 top-0 z-[1] border-b border-e border-hairline/40 bg-raised" style={{ left: scrollLeft, width: NUM_W, height: HEAD_H }} />
             {cols.getVirtualItems().map((col) => (
               <div key={col.index} role="columnheader" data-column={columnName(col.index)} style={{ left: col.start, width: col.size, height: HEAD_H }}
-                className={cn("absolute top-0 flex items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] font-medium text-ink-secondary",
+                className={cn("absolute top-0 flex select-none items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] font-medium text-ink-secondary",
                   col.index >= box.left && col.index <= box.right && "bg-accent/15 text-ink")}
                 onPointerDown={(event) => { if ((event.target as HTMLElement).closest("button,[data-resize]")) return; setSelection({ anchor: { row: 0, col: col.index }, focus: { row: tab.rows - 1, col: col.index } }); focusGrid(); }}>
                 {columnName(col.index)}
@@ -261,7 +301,7 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
           </div>
           {rows.getVirtualItems().map((row) => (
             <div key={row.index} role="rowheader" data-row={row.index + 1} style={{ top: row.start, left: scrollLeft, width: NUM_W, height: row.size }}
-              className={cn("absolute z-[2] flex items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] text-ink-secondary",
+              className={cn("absolute z-[2] flex select-none items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] text-ink-secondary",
                 row.index >= box.top && row.index <= box.bottom && "bg-accent/15 text-ink", canWrite && row.index === active.row && "justify-start ps-1.5")}
               onPointerDown={(event) => { if ((event.target as HTMLElement).closest("button")) return; setSelection({ anchor: { row: row.index, col: 0 }, focus: { row: row.index, col: tab.columns - 1 } }); focusGrid(); }}>
               {row.index + 1}
@@ -282,7 +322,8 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
           </div>
         )}
       </div>
-      <div role="tablist" aria-label={t("sheet.tabs")} className="flex items-center gap-1 overflow-x-auto border-t border-hairline/40 px-2 py-1.5">
+      <div className="flex items-center border-t border-hairline/40">
+      <div role="tablist" aria-label={t("sheet.tabs")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-1.5">
         {sheet.tabs.map((one) => renaming?.id === one.id ? (
           <input key={one.id} autoFocus value={renaming.name} maxLength={SHEET_LIMITS.tabName} aria-label={t("sheet.tab.rename")}
             onChange={(event) => setRenaming({ id: one.id, name: event.target.value })} onBlur={finishRename}
@@ -307,6 +348,14 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
             <Plus size={16} aria-hidden />
           </button>
         )}
+      </div>
+      {summary && (
+        <div data-sheet-summary className="flex shrink-0 items-center gap-3 px-3 text-[12px] leading-4 tabular-nums text-ink-secondary">
+          {summary.numbers > 0 && <span>{t("sheet.summary.sum", { value: formatCellValue(summary.sum, sumFormat, locale) })}</span>}
+          {summary.numbers > 0 && <span>{t("sheet.summary.average", { value: formatCellValue(summary.sum / summary.numbers, sumFormat, locale) })}</span>}
+          <span>{t("sheet.summary.count", { value: String(summary.count) })}</span>
+        </div>
+      )}
       </div>
     </div>
   );

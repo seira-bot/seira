@@ -45,17 +45,29 @@ const ADD: { key: TypeKey; block: DocumentBlockContent }[] = [
 /** The blocks of a document. A person who may write edits one block at a time in place; the rest show as Markdown. */
 export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; editor: DocumentEditor; canWrite: boolean }) {
   const [focus, setFocus] = useState<Focus | null>(null);
-  const numbers = listNumbers(doc.blocks);
-  const blocks = doc.blocks;
+  const blocks = editor.blocks(doc);
+  const numbers = listNumbers(blocks);
   const textual = blocks.filter((block) => isText(block.type));
+  // A new block that can't be saved is gone, its text back in the block before it. The caret follows in the same render,
+  // so the next letter has a field.
+  const madeFrom = useRef(new Map<string, string>());
+  if (focus && !textual.some((block) => block.id === focus.id)) {
+    let id: string | undefined = focus.id;
+    while (id && !textual.some((block) => block.id === id)) id = madeFrom.current.get(id);
+    setFocus(id ? { id, caret: "end" } : null);
+  }
 
   const goTo = (id: string | undefined, caret: Focus["caret"]) => { if (id) setFocus({ id, caret }); };
   const neighbour = (id: string, step: -1 | 1) => textual[textual.findIndex((block) => block.id === id) + step]?.id;
 
+  const writeIn = (id: string | undefined, from?: string) => {
+    if (!id) return;
+    if (from) madeFrom.current.set(id, from);
+    setFocus({ id, caret: 0 });
+  };
   const insert = (after: string | null | undefined, block: DocumentBlockContent) => {
-    void editor.change([{ op: "insert", ...(after === undefined ? {} : { after }), block }]).then((added) => {
-      if (added?.[0] && isText(block.type)) setFocus({ id: added[0], caret: 0 });
-    });
+    const change = editor.change([{ op: "insert", ...(after === undefined ? {} : { after }), block }]);
+    if (isText(block.type)) writeIn(change.added[0], after ?? undefined);
   };
 
   const onKey = (block: DocumentBlock, event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -64,14 +76,13 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
     const collapsed = field.selectionStart === field.selectionEnd, at = field.selectionStart;
     if (event.key === "Enter" && !event.shiftKey && block.type !== "code") {
       event.preventDefault();
-      const split = splitOps(block, text, at);
-      void editor.change(split.ops).then((added) => { if (added?.[0]) setFocus({ id: added[0], caret: 0 }); });
+      writeIn(editor.change(splitOps(block, text, at).ops).added[0], block.id);
       return;
     }
     if (event.key === "Backspace" && collapsed && at === 0) {
       if (block.type !== "paragraph") {
         event.preventDefault();
-        void editor.change([{ op: "update", id: block.id, set: { type: "paragraph" } }]);
+        editor.change([{ op: "update", id: block.id, set: { type: "paragraph" } }]);
         return;
       }
       const previous = blocks[blocks.findIndex((one) => one.id === block.id) - 1];
@@ -79,18 +90,19 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
       event.preventDefault();
       if (isText(previous.type)) {
         const joined = editor.text(previous);
-        void editor.change([{ op: "update", id: previous.id, set: { text: joined + text } }, { op: "delete", id: block.id }]).then((added) => {
-          if (added) setFocus({ id: previous.id, caret: joined.length });
-        });
+        editor.change([{ op: "update", id: previous.id, set: { text: joined + text } }, { op: "delete", id: block.id }]);
+        setFocus({ id: previous.id, caret: joined.length });
       } else if (text === "") {
-        void editor.change([{ op: "delete", id: block.id }]).then(() => goTo(neighbour(block.id, -1), "end"));
+        const up = neighbour(block.id, -1);
+        editor.change([{ op: "delete", id: block.id }]);
+        goTo(up, "end");
       }
       return;
     }
     if (event.key === "Tab" && isList(block.type)) {
       event.preventDefault();
       const indent = Math.max(0, Math.min(4, (block.indent ?? 0) + (event.shiftKey ? -1 : 1)));
-      if (indent !== (block.indent ?? 0)) void editor.change([{ op: "update", id: block.id, set: { indent } }]);
+      if (indent !== (block.indent ?? 0)) editor.change([{ op: "update", id: block.id, set: { indent } }]);
       return;
     }
     if (event.key === "ArrowUp" && collapsed && !text.slice(0, at).includes("\n")) {
@@ -107,7 +119,8 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
   const onType = (block: DocumentBlock, value: string) => {
     const turned = block.type === "paragraph" ? shortcut(value) : null;
     if (!turned) return editor.type(block.id, value.slice(0, DOCUMENT_LIMITS.text));
-    void editor.change([{ op: "update", id: block.id, set: { ...turned.set, text: turned.rest } }]).then(() => setFocus({ id: block.id, caret: 0 }));
+    editor.change([{ op: "update", id: block.id, set: { ...turned.set, text: turned.rest } }]);
+    setFocus({ id: block.id, caret: 0 });
   };
 
   const menu = (block: DocumentBlock, index: number): InlineMenuItem[] => [
@@ -115,15 +128,15 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
       key: "turn", label: t("document.block.turnInto"),
       submenu: TURN_INTO.map(({ key, set }) => ({
         key, label: t(`document.type.${key}`), checked: styleKey(block) === key,
-        onSelect: () => void editor.change([{ op: "update", id: block.id, set }]),
+        onSelect: () => editor.change([{ op: "update", id: block.id, set }]),
       })),
     }] : []),
     { key: "up", label: t("document.block.moveUp"), icon: <ArrowUp size={16} />, disabled: index === 0,
-      onSelect: () => void editor.change([{ op: "move", id: block.id, after: index > 1 ? blocks[index - 2]!.id : null }]) },
+      onSelect: () => editor.change([{ op: "move", id: block.id, after: index > 1 ? blocks[index - 2]!.id : null }]) },
     { key: "down", label: t("document.block.moveDown"), icon: <ArrowDown size={16} />, disabled: index === blocks.length - 1,
-      onSelect: () => void editor.change([{ op: "move", id: block.id, after: blocks[index + 1]!.id }]) },
+      onSelect: () => editor.change([{ op: "move", id: block.id, after: blocks[index + 1]!.id }]) },
     { key: "delete", label: t("document.block.delete"), icon: <Trash2 size={16} />, danger: true, separatorBefore: true,
-      onSelect: () => void editor.change([{ op: "delete", id: block.id }]) },
+      onSelect: () => editor.change([{ op: "delete", id: block.id }]) },
   ];
 
   return (
@@ -137,13 +150,13 @@ export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; ed
             </div>
           )}
           <BlockMark block={block} number={numbers.get(block.id) ?? 1} canWrite={canWrite}
-            onCheck={(checked) => void editor.change([{ op: "update", id: block.id, set: { checked } }])} />
+            onCheck={(checked) => editor.change([{ op: "update", id: block.id, set: { checked } }])} />
           <div className="min-w-0 flex-1">
             {block.type === "divider" && <hr className="my-3 border-hairline/60" />}
             {block.type === "table" && <TableBlock block={block} canWrite={canWrite} editor={editor} />}
             {isText(block.type) && (
               focus?.id === block.id && canWrite
-                ? <BlockField block={block} value={editor.text(block)} caret={focus.caret} onChange={(value) => onType(block, value)} onKey={(event) => onKey(block, event)}
+                ? <BlockField block={block} value={editor.text(block)} focus={focus} onChange={(value) => onType(block, value)} onKey={(event) => onKey(block, event)}
                     onBlur={() => setFocus((was) => (was?.id === block.id ? null : was))} />
                 : <BlockText block={block} text={editor.text(block)} onEdit={canWrite ? () => setFocus({ id: block.id, caret: "end" }) : undefined} />
             )}
@@ -188,8 +201,8 @@ function BlockText({ block, text, onEdit }: { block: DocumentBlock; text: string
   );
 }
 
-function BlockField({ block, value, caret, onChange, onKey, onBlur }: {
-  block: DocumentBlock; value: string; caret: Focus["caret"];
+function BlockField({ block, value, focus, onChange, onKey, onBlur }: {
+  block: DocumentBlock; value: string; focus: Focus;
   onChange(value: string): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void; onBlur(): void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -197,10 +210,10 @@ function BlockField({ block, value, caret, onChange, onKey, onBlur }: {
     const field = ref.current;
     if (!field) return;
     field.focus({ preventScroll: false });
-    const at = caret === "end" ? field.value.length : Math.min(caret, field.value.length);
+    const at = focus.caret === "end" ? field.value.length : Math.min(focus.caret, field.value.length);
     field.setSelectionRange(at, at);
     // Only when the caret is asked to move, not on every keystroke.
-  }, [caret]);
+  }, [focus]);
   const style = TEXT_STYLE[styleKey(block)] ?? TEXT_STYLE.paragraph;
   const frame = block.type === "code" ? "rounded-lg bg-inset px-3 py-2" : block.type === "quote" ? "border-s-2 border-hairline ps-3" : "";
   return (
@@ -219,7 +232,7 @@ function TableBlock({ block, canWrite, editor }: { block: DocumentBlock; canWrit
   const save = (next: string[][]) => {
     const seen = from ?? block.seq;
     setFrom(null);
-    void editor.change([{ op: "update", id: block.id, seen, set: { rows: next } }]);
+    editor.change([{ op: "update", id: block.id, seen, set: { rows: next } }]);
   };
   const columns = rows[0]?.length ?? 0;
   const L = DOCUMENT_LIMITS;

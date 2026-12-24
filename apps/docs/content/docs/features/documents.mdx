@@ -34,6 +34,8 @@ While a document is open beside the chat, a message you send is about it: "make 
 
 Each change the bot makes shows as a Document card in the chat, with how many blocks it added, changed and removed. When the bot changes the same document again right away, the same card counts on.
 
+**Undo** on the card takes back everything that card counts: added blocks go away, changed blocks get their old text back, deleted blocks return to their old place, and a new title is replaced by the old one. A block that someone changed after the bot stays as it is, and the card says how many. In a room, the card shows no **Undo**. You need the same access as for editing the document.
+
 A block you changed after the bot last read the document is never overwritten: the bot's change to it is refused, and the bot reads the document again first. The same holds for you: if the bot changed a block you were typing in, your editor shows the bot's version and says so.
 
 ## Download it

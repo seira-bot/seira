@@ -73,7 +73,8 @@ function indexPage(byArea: Map<ErrorArea, DocEntry[]>): string {
     "or warns. When a chat's turn fails because of its engine or AI provider, the failed turn shows a code such as",
     "`SEI-ENG-305` after its sentence. When a step fails because its MCP server does, the step's line ends with a code such as",
     "`SEI-TOOL-302`. When a bot package or an export from another AI app can't be imported, the reason ends with a code such",
-    "as `SEI-BOT-147`.",
+    "as `SEI-BOT-147`. When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as",
+    "`SEI-VOICE-204` or `SEI-TOOL-304`.",
     "",
     "## Reading a code",
     "",
@@ -125,6 +126,7 @@ function indexPage(byArea: Map<ErrorArea, DocEntry[]>): string {
     "keyed by `engine.<kind>` or `provider.<code>`, and the chat shows it after the failed turn's sentence. A failure of an",
     "MCP server is there too, keyed by `mcp.<kind>`. A tool's own error has no code, because the server answered. An import that",
     "stopped is keyed by `package.<kind>`, `grok.<kind>` or `import.<kind>` (`shared/import-error-codes.ts`).",
+    "A failed OpenAI readout is keyed by `voice.<code>`, and a failed X or research call by `research.<code>`.",
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -150,6 +152,7 @@ export function errorCodesSitePage(): string {
     "When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.",
     "When a step fails because its MCP server does, the step's line ends with a code such as `SEI-TOOL-302`.",
     "When a bot package or an export from another AI app can't be imported, the reason ends with a code such as `SEI-BOT-147`.",
+    "When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as `SEI-VOICE-204` or `SEI-TOOL-304`.",
     "",
     "`SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.",
     "",

@@ -4,14 +4,19 @@ import { OpenAiVoiceError } from "./openai.ts";
 
 export function voiceFailure(error: unknown) {
   if (error instanceof OpenAiVoiceError) {
-    return { status: error.errorKey === "voice.openai.error.key" ? 409 : 502, body: { error: error.message, errorKey: error.errorKey } };
+    return { status: error.errorKey === "voice.openai.error.key" ? 409 : 502, body: { error: error.message, errorKey: error.errorKey, errorCode: error.errorCode } };
   }
   if (error instanceof DeepSeekSpeechError) return { status: error.status === 499 ? 502 : error.status, body: { error: error.message } };
   if (error instanceof NoVoiceConfigured) return { status: 409, body: { error: error.message } };
   return undefined;
 }
 
+/** The bot's tool passes on only the sentence, so an OpenAI failure has its code in it. */
 export function voiceNoteFailure(error: unknown) {
+  if (error instanceof OpenAiVoiceError) {
+    const { status, body } = voiceFailure(error)!;
+    return { status, body: { ...body, error: `${error.message} (${error.errorCode})` } };
+  }
   const known = voiceFailure(error);
   if (known) return known;
   const status = (error as { status?: number } | null)?.status;

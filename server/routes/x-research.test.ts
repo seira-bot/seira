@@ -100,10 +100,10 @@ describe("X research internal routes", () => {
   it("turns provider failures into 404 or 502 with the plain sentence, never 401", async () => {
     const gone = enabled(fakeClient({ post: vi.fn(async () => { throw new XResearchError("not_found", X_MESSAGES.postNotFound); }) }));
     expect(await callInternal(gone.handler, { path: "/api/internal/x/post", body: { post: "42" } }))
-      .toMatchObject({ status: 404, body: { error: X_MESSAGES.postNotFound, code: "not_found" } });
+      .toMatchObject({ status: 404, body: { error: X_MESSAGES.postNotFound, code: "not_found", errorCode: "SEI-TOOL-106" } });
     const badToken = enabled(fakeClient({ search: vi.fn(async () => { throw new XResearchError("bad_key", X_MESSAGES.badKey); }) }));
     expect(await callInternal(badToken.handler, { body: { query: "seira" } }))
-      .toMatchObject({ status: 502, body: { error: X_MESSAGES.badKey, code: "bad_key" } });
+      .toMatchObject({ status: 502, body: { error: X_MESSAGES.badKey, code: "bad_key", errorCode: "SEI-TOOL-210" } });
   });
 
   it("tells a Cloud home's bot the relay refused the Cloud's token, never to sign in again", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  backgroundColor, contrastRatio, fillColor, inkColor, mutedColor, WHITEBOARD_FILLS, WHITEBOARD_INKS, WHITEBOARD_PALETTE,
+  backgroundColor, contrastRatio, fillColor, hintOnFill, inkColor, mutedColor, textOnFill, WHITEBOARD_FILLS, WHITEBOARD_INKS, WHITEBOARD_PALETTE,
 } from "./whiteboard-palette.ts";
 
 const themes = ["light", "dark"] as const;
@@ -24,10 +24,11 @@ describe("contrast", () => {
     expect(contrastRatio("#777777", "#777777")).toBe(1);
   });
 
-  it("keeps ink text at 4.5:1 or more on every fill in both themes", () => {
+  it("keeps text and hints at 4.5:1 or more on every fill in both themes", () => {
     for (const theme of themes) {
       for (const fill of WHITEBOARD_FILLS) {
-        expect(contrastRatio(inkColor("ink", theme), fillColor(fill, theme)), `${theme} ${fill}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(textOnFill(fill, theme), fillColor(fill, theme)), `${theme} ${fill}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(hintOnFill(fill, theme), fillColor(fill, theme)), `${theme} hint on ${fill}`).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
@@ -39,6 +40,20 @@ describe("contrast", () => {
       }
       expect(contrastRatio(mutedColor(theme), backgroundColor(theme))).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe("textOnFill", () => {
+  it("keeps the theme's ink on white and dark text on a coloured fill in both themes", () => {
+    expect(textOnFill("white", "dark")).toBe(WHITEBOARD_PALETTE.dark.inks.ink);
+    expect(textOnFill(undefined, "dark")).toBe(WHITEBOARD_PALETTE.dark.inks.ink);
+    expect(textOnFill("yellow", "dark")).toBe(WHITEBOARD_PALETTE.dark.onFill);
+  });
+
+  it("picks the readable text for a brand colour, and the ink when the board lacks it", () => {
+    const brand = (primary: string) => ({ colors: { primary } }) as unknown as Parameters<typeof textOnFill>[2];
+    for (const color of ["#0b1f4d", "#ffe45c"]) expect(contrastRatio(textOnFill("brand:primary", "dark", brand(color)), color)).toBeGreaterThanOrEqual(4.5);
+    expect(textOnFill("brand:primary", "dark")).toBe(WHITEBOARD_PALETTE.dark.inks.ink);
   });
 });
 

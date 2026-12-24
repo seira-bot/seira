@@ -106,6 +106,19 @@ export const RESET_INPUTS = [
  */
 export const WHATSAPP_INPUTS = ["seira-wa/", ".cargo/", "Cargo.toml", "clippy.toml", ".clippy.toml", "scripts/scan-seira-wa-licenses.mjs", ".github/workflows/ci.yml", "scripts/ci-heavy.mjs"];
 
+/** Files that decide what the phone workflow capture records. A path that ends in "/" is a folder. */
+export const PHONE_FIXTURE_INPUTS = [
+  "scripts/capture-companion-fixtures.mjs",
+  "server/routes/workflows.ts",
+  "server/workflows/",
+  "packages/phone-protocol/src/workflows.ts",
+  "companion/src/routes.ts",
+  "server/testing/fake-claude-cli.ts",
+  "server/testing/room-handoff-agent.ts",
+  ".github/workflows/ci.yml",
+  "scripts/ci-heavy.mjs",
+];
+
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
 
 /** The repository files the native tests import, directly or through other files, relative to `root`. */
@@ -140,6 +153,9 @@ export const resetFor = (files) => files.some((file) => RESET_INPUTS.some((path)
 /** Whether a change to `files` can break the client part of the seira-wa job. */
 export const whatsappFor = (files) => files.some((file) => WHATSAPP_INPUTS.some((path) => matches(path, file)));
 
+/** Whether a change to `files` can change the phone workflow capture. */
+export const phoneFixturesFor = (files) => files.some((file) => PHONE_FIXTURE_INPUTS.some((path) => matches(path, file)));
+
 /** The events whose diff decides the scope: a pull request, and a merge queue entry that holds the same change. */
 export const DIFF_EVENTS = ["pull_request", "merge_group"];
 
@@ -163,6 +179,11 @@ export function whatsappToRun(eventName, files) {
   return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? whatsappFor(files) : true;
 }
 
+/** Whether a CI run captures the phone workflows: always, except for a diff event whose changed files cannot change the capture. */
+export function phoneFixturesToRun(eventName, files) {
+  return DIFF_EVENTS.includes(eventName) && Array.isArray(files) ? phoneFixturesFor(files) : true;
+}
+
 export const workersOutput = (workers) => JSON.stringify(workers.map(({ name, check, test }) => ({ name, check, test })));
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -184,9 +205,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   console.log(reason ? `CI scope: heavy jobs run, because ${reason}` : "CI scope: documentation and pictures only, so only checks run");
   const reset = resetToRun(EVENT_NAME, files);
   const whatsapp = whatsappToRun(EVENT_NAME, files);
+  const phoneFixtures = phoneFixturesToRun(EVENT_NAME, files);
   console.log(workers.length ? `CI scope: Workers that run: ${workers.map((worker) => worker.name).join(", ")}` : "CI scope: no Worker runs");
   console.log(native ? "CI scope: the native job runs" : "CI scope: the native job does not run");
   console.log(reset ? "CI scope: the reset smoke job runs" : "CI scope: the reset smoke job does not run");
   console.log(whatsapp ? "CI scope: the seira-wa job checks the WhatsApp client" : "CI scope: the seira-wa job leaves out the WhatsApp client");
-  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\nreset=${reset}\nwhatsapp=${whatsapp}\n`);
+  console.log(phoneFixtures ? "CI scope: the phone fixtures job runs" : "CI scope: the phone fixtures job does not run");
+  if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `heavy=${reason ? "true" : "false"}\nworkers=${workersOutput(workers)}\nnative=${native}\nreset=${reset}\nwhatsapp=${whatsapp}\nphone_fixtures=${phoneFixtures}\n`);
 }

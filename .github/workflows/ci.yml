@@ -12,7 +12,7 @@ name: CI
 
 on:
   pull_request:
-    # A draft pull request runs `checks` and `seira-wa` only. Marking it ready runs the rest.
+    # A draft pull request runs `checks`, `seira-wa`, and `phone-fixtures` when it is in scope. Marking it ready runs the rest.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
@@ -46,6 +46,8 @@ jobs:
       reset: ${{ steps.scope.outputs.reset }}
       # "false" only for a pull request that cannot break the WhatsApp client of seira-wa.
       whatsapp: ${{ steps.scope.outputs.whatsapp }}
+      # "true" when the change can alter the phone workflow capture: always, except for a pull request that leaves its files alone.
+      phone_fixtures: ${{ steps.scope.outputs.phone_fixtures }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -321,14 +323,42 @@ jobs:
       - name: Run the reset
         run: node scripts/reset-smoke/run.mjs "${{ runner.temp }}/electron"
 
+  phone-fixtures:
+    # Records what a paired phone gets from the workflow routes, from the real server and the fake engine, and keeps the
+    # JSON files as an artifact. The phone apps in seira-bot/seira-mobile test their decoders with those files.
+    # It runs on a draft too, so the files can be read before review. scripts/ci-heavy.mjs decides when it runs.
+    name: phone fixtures
+    needs: checks
+    if: ${{ needs.checks.outputs.phone_fixtures == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Capture the workflow fixtures
+        run: node scripts/capture-companion-fixtures.mjs --workflows-only --out "$RUNNER_TEMP/phone-fixtures"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phone-workflow-fixtures
+          path: ${{ runner.temp }}/phone-fixtures/
+          if-no-files-found: error
+          retention-days: 7
+
   gate:
     # The one check that the main branch ruleset requires. It runs even when a job before it fails, and it fails then:
     # a skipped required check counts as a pass, so the gate must not skip. A job may be skipped only when `checks`
     # says so: `build`, `vitest` and `server-image` on a draft or a documentation-only pull request, `workers` on a
-    # draft or when no Worker is in scope, `native` and `reset-smoke` on a draft or when their files are not in scope. Any other skip, a
-    # failure, or a cancel fails the gate.
+    # draft or when no Worker is in scope, `native` and `reset-smoke` on a draft or when their files are not in scope,
+    # `phone-fixtures` only when its files are not in scope. Any other skip, a failure, or a cancel fails the gate.
     name: CI
-    needs: [checks, build, vitest, workers, server-image, native, reset-smoke, seira-wa]
+    needs: [checks, build, vitest, workers, server-image, native, reset-smoke, seira-wa, phone-fixtures]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -341,12 +371,13 @@ jobs:
           WORKERS: ${{ needs.checks.outputs.workers }}
           NATIVE: ${{ needs.checks.outputs.native }}
           RESET: ${{ needs.checks.outputs.reset }}
+          PHONE_FIXTURES: ${{ needs.checks.outputs.phone_fixtures }}
         run: |
           node --input-type=module -e '
             const needs = JSON.parse(process.env.NEEDS);
             const draft = process.env.DRAFT === "true";
             const light = draft || process.env.HEAVY === "false";
-            const mayStop = { build: light, vitest: light, "server-image": light, workers: draft || process.env.WORKERS === "[]", native: draft || process.env.NATIVE === "false", "reset-smoke": draft || process.env.RESET === "false" };
+            const mayStop = { build: light, vitest: light, "server-image": light, workers: draft || process.env.WORKERS === "[]", native: draft || process.env.NATIVE === "false", "reset-smoke": draft || process.env.RESET === "false", "phone-fixtures": process.env.PHONE_FIXTURES === "false" };
             for (const [job, { result }] of Object.entries(needs)) console.log(`${result.padEnd(9)} ${job}`);
             const bad = Object.entries(needs).filter(([job, { result }]) => result !== "success" && !(result === "skipped" && mayStop[job] === true)).map(([job]) => job);
             if (bad.length) { console.error(`\n${bad.length} job(s) did not pass: ${bad.join(", ")}`); process.exit(1); }

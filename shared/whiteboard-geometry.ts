@@ -159,7 +159,9 @@ export function resolveEnd(
   const box = elementBounds(target, byId);
   const side = end.side ?? (toward ? sideToward(box, toward) : undefined);
   if (!side) return { x: box.x + box.w / 2, y: box.y + box.h / 2, box };
-  return { ...anchorPoint(box, side), box, side };
+  const point = anchorPoint(box, side);
+  if (target.type === "shape" && target.kind === "triangle" && (side === "left" || side === "right")) point.x += side === "left" ? box.w / 4 : -box.w / 4;
+  return { ...point, box, side };
 }
 
 /** Both ends of an arrow, resolved from element ids, so they follow the elements when these move. */

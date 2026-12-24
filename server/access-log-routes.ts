@@ -153,6 +153,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/briefing/cards/:id
 /api/browser-engine/install
 /api/browser-sites
+/api/browser-sites/copy
+/api/browser-sites/copy/ticket
 /api/browser-sites/import
 /api/browser-sites/import/profiles
 /api/browser-sites/import/sites

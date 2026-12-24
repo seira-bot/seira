@@ -364,4 +364,54 @@ describe("whiteboard pane", () => {
     expect(openPageFor(THREAD)).toBeUndefined();
     expect(fixture.listeners.size).toBe(0);
   });
+
+  it("changes the color and the text size of the selected note from the bar under it, and copies it", async () => {
+    await mount([sticky("a", 0, { text: "one two three four five six seven eight nine ten eleven twelve thirteen fourteen" })]);
+    expect(host.querySelector("[data-wb-style]")).toBeNull();
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    const bar = host.querySelector("[data-wb-style]")!;
+    const named = (name: string) => bar.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    expect(named(en["whiteboard.fill.yellow"]).getAttribute("aria-pressed")).toBe("true");
+    expect(named(en["whiteboard.fill.white"])).toBeNull();
+    await act(async () => named(en["whiteboard.fill.blue"]).click());
+    await settle();
+    expect(writes().at(-1)).toMatchObject([{ op: "update", id: "a", set: { color: "blue" } }]);
+    await act(async () => named(en["whiteboard.duplicate"]).click());
+    await settle();
+    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "sticky", x: 20, y: 20, color: "blue" } }]);
+    expect(host.querySelectorAll("[data-wb-selected]")).toHaveLength(1);
+    expect(host.querySelector("[data-wb-selected]")!.getAttribute("data-wb-selected")).not.toBe("a");
+  });
+
+  it("shows no style bar to a person who can only look", async () => {
+    await mount([sticky("a", 0)], { canWrite: false });
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    expect(host.querySelector("[data-wb-selected]")).not.toBeNull();
+    expect(host.querySelector("[data-wb-style]")).toBeNull();
+  });
+
+  it("draws the shape the person picked, and Enter on a button of the tools does not touch the board", async () => {
+    await mount([sticky("a", 600)]);
+    await act(async () => tool("shape").click());
+    await key(tool("shape"), "Enter");
+    expect(writes()).toEqual([]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-wb-shape="diamond"]')!.click());
+    expect(document.activeElement).toBe(canvas());
+    await key(canvas(), "Enter");
+    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "shape", kind: "diamond" } }]);
+  });
+
+  it("keeps the keys on the board after Escape ends typing, and never starts a text drag of the browser", async () => {
+    await mount([sticky("a", 0)]);
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    await key(canvas(), "Enter");
+    await key(host.querySelector("[data-wb-editor]")!, "Escape");
+    expect(document.activeElement).toBe(canvas());
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    element("a").firstElementChild!.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+  });
 });

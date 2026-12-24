@@ -1,12 +1,16 @@
-/** The chat card a bot's change to a document shows. */
+/** The chat card a bot's change to a document shows. `undone` is set after a person picks Undo. */
 export interface DocumentCardData {
   documentId: string;
   title: string;
   /** The document's change this card shows. */
   seq: number;
+  /** Names every write the card counts, for Undo. Absent on a new document's card and on cards made before Undo. */
+  writeId?: string;
   added: number;
   changed: number;
   removed: number;
+  /** How many blocks came back, and how many stay because they changed since. A title counts as one. */
+  undone?: { restored: number; skipped: number };
 }
 
 export interface DocumentMessageFields {

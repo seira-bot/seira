@@ -4,6 +4,7 @@
 //
 //   node scripts/capture-companion-fixtures.mjs
 //   node scripts/capture-companion-fixtures.mjs --overview-only
+//   node scripts/capture-companion-fixtures.mjs --workflows-only
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -15,13 +16,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // `--out <dir>`: the fixtures directory to write.
 const outFlag = process.argv.indexOf("--out");
 if (outFlag === -1 || !process.argv[outFlag + 1]) {
-  console.error("Usage: node scripts/capture-companion-fixtures.mjs --out <fixtures dir> [--overview-only | --context-only]");
+  console.error("Usage: node scripts/capture-companion-fixtures.mjs --out <fixtures dir> [--overview-only | --context-only | --workflows-only]");
   process.exit(2);
 }
 const OUT = resolve(process.argv[outFlag + 1]);
 const overviewOnly = process.argv.includes("--overview-only");
 const contextOnly = process.argv.includes("--context-only");
-if (overviewOnly && contextOnly) throw new Error("choose only one fixture group");
+// The scripted replies of this group replace every fake engine reply, so no other group runs with it.
+const workflowsOnly = process.argv.includes("--workflows-only");
+if ([overviewOnly, contextOnly, workflowsOnly].filter(Boolean).length > 1) throw new Error("choose only one fixture group");
 
 const base = 19100 + Math.floor(Math.random() * 3000);
 const HARNESS_PORT = base;
@@ -67,6 +70,7 @@ const fixturePaths = (value) => {
 const write = (name, value) => {
   if (overviewOnly && name !== "bot-overview") return;
   if (contextOnly && !["context", "start-fresh", "start-fresh-stale"].includes(name)) return;
+  if (workflowsOnly && !name.startsWith("workflow")) return;
   writeFileSync(join(OUT, `${name}.json`), `${JSON.stringify(fixturePaths(value), null, 2)}\n`);
   console.log(`  ${name}.json`);
 };
@@ -159,6 +163,9 @@ async function main() {
   const toolRoutes = join(home, "tool-routes.json");
   writeFileSync(toolRoutes, JSON.stringify({ [CARD_MARKER]: [{ name: "suggest_tasks", server: "agents", input: CARD_INPUT }] }));
 
+  const replyPlan = join(home, "reply-plan.json");
+  if (workflowsOnly) writeFileSync(replyPlan, "{}");
+
   console.log(`harness on ${HARNESS_PORT}, companion on ${COMPANION_PORT}`);
   const harness = start("harness", [join(ROOT, "server", "index.ts")], {
     HOME: home,
@@ -174,6 +181,7 @@ async function main() {
       messageBreakdown: { toolCallTokens: 50, toolResultTokens: 100, attachmentTokens: 0, assistantMessageTokens: 250, userMessageTokens: 100 },
     }),
     FAKE_CLAUDE_TOOL_ROUTES: toolRoutes,
+    ...(workflowsOnly ? { FAKE_CLAUDE_ROOM_PLAN: replyPlan } : {}),
     SEIRA_WEBHOOK_PORT: String(base + 1),
   });
   await waitFor(`${HARNESS}/api/health`, "harness", harness);
@@ -212,6 +220,7 @@ async function main() {
   write("pair-response", { ...paired.body, token: "seira_REDACTED" });
 
   if (contextOnly) return captureContext();
+  if (workflowsOnly) return captureWorkflows(replyPlan);
 
   // Left unfiled: DecodingTests pins bots-full's first bot as section-less.
   const created = await json(`${SIDECAR}/api/bots`, asDevice({ method: "POST" }));
@@ -381,6 +390,7 @@ async function main() {
   if (!overviewOnly) await captureContext();
 
   console.log("\nnot captured: options-card.json — needs a real approval from a real turn");
+  console.log("not captured: workflow*.json — run again with --workflows-only");
 }
 
 // Ids and times differ per run: each distinct value maps to a stable stand-in in first-seen order.
@@ -461,6 +471,105 @@ async function captureContext() {
   write("context", { ...ids, breakdown: current.breakdown });
   write("start-fresh-stale", { status: stale.status, errorKey: stale.body.errorKey });
   write("start-fresh", pin({ ok: fresh.body.ok, threadId: fresh.body.threadId }));
+}
+
+/** Replaces the ids in `names`, then every other UUID and time, with stand-ins. Times keep their order. */
+const pinWorkflows = (value, names) => {
+  let text = JSON.stringify(value);
+  for (const [id, name] of names) text = text.replaceAll(id, name);
+  const others = new Map();
+  text = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, (id) => {
+    if (!others.has(id)) others.set(id, `fixture-id-${others.size + 1}`);
+    return others.get(id);
+  });
+  const pinned = JSON.parse(text);
+  const isTime = (entry) => Number.isInteger(entry) && entry > 1_500_000_000_000;
+  const times = new Set();
+  JSON.stringify(pinned, (_key, entry) => (isTime(entry) && times.add(entry), entry));
+  const order = [...times].sort((a, b) => a - b);
+  return JSON.parse(JSON.stringify(pinned, (_key, entry) => (isTime(entry) ? 1_700_000_000_000 + order.indexOf(entry) * 1000 : entry)));
+};
+
+async function captureWorkflows(replyPlan) {
+  const send = (origin, path, body, init = {}) => json(`${origin}${path}`, {
+    ...init,
+    method: "POST",
+    headers: { ...init.headers, "content-type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  const expectStatus = (what, response, status) => {
+    if (response.status !== status) throw new Error(`${what}: expected ${status}, got ${response.status} ${JSON.stringify(response.body)}`);
+    return response.body;
+  };
+  const read = async (path) => expectStatus(path, await json(`${SIDECAR}${path}`, asDevice()), 200);
+
+  const empty = await read("/api/workflows");
+  if (empty.workflows?.length !== 0) throw new Error(`expected no workflow yet: ${JSON.stringify(empty)}`);
+
+  // A phone cannot create a workflow, so the setup goes to the harness.
+  const scout = expectStatus("create Scout", await send(HARNESS, "/api/bots", { name: "Scout" }), 201).bot;
+  const writer = expectStatus("create Writer", await send(HARNESS, "/api/bots", { name: "Writer" }), 201).bot;
+  const { workflow } = expectStatus("create the workflow", await send(HARNESS, "/api/workflows", {
+    name: "Findings",
+    steps: [
+      { id: "collect", kind: "bot", botId: scout.id, instruction: "Collect the findings.", position: { x: 0, y: 0 } },
+      { id: "write", kind: "bot", botId: writer.id, instruction: "Write them up.", position: { x: 280, y: 0 } },
+    ],
+    connections: [{ id: "collect-write", from: "collect", to: "write" }],
+  }), 201);
+  const { routine } = expectStatus("create the routine", await send(HARNESS, "/api/routines", {
+    name: "Findings run", botId: scout.id, workflowId: workflow.id, prompt: "unused",
+    schedule: { type: "daily", time: "09:00" }, enabled: false,
+  }), 201);
+  const list = await read("/api/workflows");
+  const one = await read(`/api/workflows/${workflow.id}`);
+
+  const findings = { reply: "Three findings: the export is slow, one link is broken, and the title has a typo." };
+  const ended = (runId, status) => waitUntil(`run ${runId} to end`, async () => {
+    const body = await read(`/api/workflow-runs/${runId}`);
+    if (body.run.status === "active") return false;
+    if (body.run.status !== status) throw new Error(`expected a ${status} run: ${JSON.stringify(body.run)}`);
+    return body;
+  });
+
+  writeFileSync(replyPlan, JSON.stringify({ [scout.id]: findings, [writer.id]: { failWith: "The document service did not answer." } }));
+  const started = expectStatus("start the run", await send(SIDECAR, `/api/routines/${routine.id}/run`, {}, asDevice()), 201).run;
+  const failed = await ended(started.id, "failed");
+  const step = (body, id) => body.run.stepRuns.find((entry) => entry.stepId === id)?.status;
+  if (step(failed, "collect") !== "done" || step(failed, "write") !== "failed") {
+    throw new Error(`expected only the second step to fail: ${JSON.stringify(failed.run.stepRuns)}`);
+  }
+
+  const again = (id) => send(SIDECAR, `/api/workflow-runs/${started.id}/steps/${id}/run-again`, {}, asDevice());
+  const refused = await again("collect");
+  expectStatus("run a finished step again", refused, 409);
+  writeFileSync(replyPlan, JSON.stringify({ [scout.id]: findings, [writer.id]: { reply: "The write-up is ready." } }));
+  const accepted = await again("write");
+  const rerun = expectStatus("run the failed step again", accepted, 201).run;
+  const completed = await ended(rerun.id, "completed");
+  const history = await read(`/api/workflows/${workflow.id}/runs`);
+  if (history.runs?.length !== 2) throw new Error(`expected two runs: ${JSON.stringify(history)}`);
+
+  const names = new Map([
+    [scout.id, "fixture-bot-scout"], [writer.id, "fixture-bot-writer"], [workflow.id, "fixture-workflow"],
+    [routine.id, "fixture-routine"], [started.id, "fixture-run-failed"], [rerun.id, "fixture-run-again"],
+  ]);
+  for (const [run, label] of [[failed.run, "failed"], [completed.run, "again"]]) {
+    for (const [botId, threadId] of Object.entries(run.threads)) {
+      if (!names.has(threadId)) names.set(threadId, `fixture-thread-${label}-${botId === scout.id ? "scout" : "writer"}`);
+    }
+  }
+  // Pinned together, so an id or a time is the same in every file.
+  const files = pinWorkflows({
+    "workflows-empty": empty,
+    workflows: list,
+    workflow: one,
+    "workflow-run-failed": failed,
+    "workflow-run-again": { refused, accepted },
+    "workflow-run-completed": completed,
+    "workflow-runs": history,
+  }, names);
+  for (const [name, body] of Object.entries(files)) write(name, body);
 }
 
 async function captureTaskSuggestions() {
