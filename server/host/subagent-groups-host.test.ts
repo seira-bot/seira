@@ -56,9 +56,9 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}, start = true) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null, onReplaced: () => {} },
-    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), mayStop: (auth) => auth.kind === "session", language: () => "en", log: () => {},
+    engines: async () => [], standing: () => EVERYTHING, known: () => true, keysOf: () => "several", proposer: () => ADA, mayPropose: () => true, folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), mayStop: (auth) => auth.kind === "session", language: () => "en", log: () => {},
     workspaces: createGroupWorkspaces({ storeDir: FILES, workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
-    spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: (notification) => notification, announce: (notification) => { announced.push(notification); } },
+    spending: { start: () => ({ ok: true, count: () => {} }), reached: () => false }, notice: { route: (notification) => notification, announce: (notification) => { announced.push(notification); } },
     run: (run) => new Promise((end) => { live.set(run.task.id, { run, end }); }), ...over,
   });
   open.push({ runtime, host, off: () => off() });
@@ -435,7 +435,7 @@ describe("a proposal", () => {
     await wait();
     expect(host.stopGroup(group.id, asked(BO))).toEqual({ ok: false, reason: "not_yours" });
     expect(host.may(host.get(group.id) as SubagentGroup, asked(BO))).toEqual({ approve: false, stop: false, changes: false });
-    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true, changes: false });
+    expect(host.may(host.get(group.id) as SubagentGroup, asked(ADA))).toEqual({ approve: false, stop: true, message: true, changes: false });
     expect(live.get("a")!.run.signal.aborted).toBe(false);
     expect(host.stopGroup(group.id, asked(ADA), "b")).toEqual({ ok: true });
     expect(live.get("a")!.run.signal.aborted).toBe(false);

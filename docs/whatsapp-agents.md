@@ -23,6 +23,12 @@ open it. What a bot already read or wrote in its own conversation stays there, a
 so do backups that you made. When you turn it off, Seira saves only the messages
 that come from then on.
 
+In Advanced, **Load older messages** at the top of a chat asks your phone for up
+to 50 messages from before the oldest one that Seira has. Your phone must be on
+and have internet. If it does not answer, choose **Try again**. Older messages do
+not make a bot answer and do not count as unread. If the phone sends one, the chat is
+not a new chat any more for a bot that takes new chats only.
+
 After you write in a chat from your phone, bots stay quiet there for 30 minutes. A
 banner in the chat says until when. **Let bots answer now** ends the quiet time, and a bot
 gets the last message that nobody answered yet. **Hand to…** gives the chat to

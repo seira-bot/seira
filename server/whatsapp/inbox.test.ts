@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { isSetApart, WA_NUMBER_MOVES_MS } from "./chat-address.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_QUIET_MS } from "./delivery-state.ts";
 import { createWhatsAppInbox } from "./inbox.ts";
@@ -212,6 +213,64 @@ describe("what is unread", () => {
     say(ANN);
     say(ANN_LID, { sender: ANN_LID, sender_alt: ANN });
     expect(list().chats).toMatchObject([{ phoneEnd: "0001", unread: 2 }]);
+  });
+});
+
+describe("the message from which the phone is asked for older ones", () => {
+  it("is the oldest one that has its own time and that the phone knows", () => {
+    const { store, number, say, open } = setup();
+    const oldest = () => store.inbox.oldest("n1", ANN)?.id;
+    expect(oldest()).toBeUndefined();
+    say(ANN, { id: "CALL", at: NOW - 90, kind: "call", text: undefined });
+    expect(oldest()).toBeUndefined();
+    expect(open()).not.toHaveProperty("older");
+    say(ANN, { id: "GONE", at: NOW - 80, change: "delete" });
+    expect(oldest()).toBe("GONE");
+    say(ANN, { id: "EDITED", at: NOW - 70, change: "edit" });
+    say(ANN, { id: "A1", at: NOW - 60 });
+    say(ANN, { id: "A2", at: NOW - 50 });
+    expect(oldest()).toBe("A1");
+    say(ANN, { id: "OLD", at: NOW - 100, change: "delete" }, "history");
+    expect(store.inbox.oldest("n1", ANN)).toMatchObject({ id: "OLD", at: NOW - 100, fromMe: false });
+    expect(open().older).toBe(true);
+    number.privateChats = [ANN];
+    expect(oldest()).toBeUndefined();
+    expect(open()).not.toHaveProperty("older");
+  });
+
+  it("does not count a live message as one that the phone sent for it", () => {
+    const { store, say } = setup();
+    say(ANN, { id: "A1", at: NOW });
+    expect(store.inbox.lastFromHistory("n1", ANN)).toBe(0);
+    store.store("n1", { chat: ANN, id: "O1", sender: ANN, from_me: false, at: NOW - 90, kind: "call" }, "history");
+    const last = store.inbox.lastFromHistory("n1", ANN);
+    expect(last).toBeGreaterThan(0);
+    say(ANN, { id: "A2", at: NOW });
+    expect(store.inbox.lastFromHistory("n1", ANN)).toBe(last);
+  });
+
+  it("is not one that is past its time, and not one of a chat whose person nobody knows", () => {
+    const { store, say, clock } = setup();
+    say(ANN, { id: "A1", at: NOW - 60, expires_at: NOW + 10 });
+    say(ANN, { id: "A2", at: NOW - 50 });
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("A1");
+    clock.now += 20;
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("A2");
+    clock.now += WA_NUMBER_MOVES_MS + 1;
+    say(CLEO_LID, { id: "C1", at: clock.now, sender: CLEO_LID, sender_alt: ANN });
+    const apart = store.inbox.chats("n1").map(({ chat }) => chat).filter(isSetApart);
+    expect(apart).toHaveLength(1);
+    expect(store.inbox.messages("n1", apart[0]!, 50)).not.toEqual([]);
+    expect(store.inbox.oldest("n1", apart[0]!)).toBeUndefined();
+    expect(store.inbox.oldest("n1", ANN)?.id).toBe("C1");
+  });
+
+  it("is there for a group and not for a channel", () => {
+    const { store, say } = setup();
+    say(GROUP, { sender: ANN });
+    say(NEWS);
+    expect(store.inbox.oldest("n1", GROUP)).toBeDefined();
+    expect(store.inbox.oldest("n1", NEWS)).toBeUndefined();
   });
 });
 
