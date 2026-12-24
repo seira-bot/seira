@@ -96,6 +96,7 @@ export function GuidedTour() {
   useEffect(() => {
     if (!state.tourOpen) return;
     closed.current = false;
+    entered.current = null;
     setDismissed(false);
     setFailed(false);
   }, [state.tourOpen]);
@@ -231,7 +232,7 @@ export function GuidedTour() {
   return (
     <Spotlight
       key={phone ? step.id : "tour"}
-      anchor={anchor}
+      anchor={failed && phone ? null : anchor}
       placement={step.placement}
       character={CHARACTER[step.id]}
       progress={closing ? undefined : t("onboarding.tour.progress", { current, total })}

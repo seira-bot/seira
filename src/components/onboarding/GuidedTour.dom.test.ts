@@ -6,10 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_ONBOARDING, WELCOME_VERSION } from "@/lib/onboarding";
 
 const fixture = vi.hoisted(() => ({
-  state: {} as Record<string, unknown>, dispatch: vi.fn(), panes: [] as string[], advanced: true, panel: false, phone: true,
+  state: {} as Record<string, unknown>, dispatch: vi.fn(), panes: [] as string[], advanced: true, panel: false, phone: true, offline: false,
 }));
 vi.mock("@/state/store", () => ({
-  api: async (_path: string, init: { body: string }) => JSON.parse(init.body),
+  api: async (_path: string, init: { body: string }) => {
+    if (fixture.offline) throw new Error("offline");
+    return JSON.parse(init.body);
+  },
   useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }),
 }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, readAdvancedMode: () => fixture.advanced }));
@@ -60,7 +63,7 @@ async function start(hintsSeen: string[]) {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(fixture, { advanced: true, panel: false, phone: true, panes: [] });
+  Object.assign(fixture, { advanced: true, panel: false, phone: true, offline: false, panes: [] });
   fixture.dispatch.mockReset();
 });
 
@@ -84,6 +87,20 @@ describe("a tour step whose control is not on the screen", () => {
     await wait(800);
     await wait(50);
     expect(seen()).toEqual(["tour.composer", "tour.model"]);
+    expect(card()?.textContent).toContain("Step 3 of 11");
+  });
+
+  it("says that a step could not be saved, and goes on with Next", async () => {
+    place("composer");
+    place("computer");
+    fixture.offline = true;
+    await start(["tour.composer"]);
+    await wait(800);
+    await wait(50);
+    expect(card()?.querySelector("[role=alert]")?.textContent).toContain("Couldn't save your progress");
+    fixture.offline = false;
+    await act(async () => { card()!.querySelector("button")!.click(); });
+    await wait(50);
     expect(card()?.textContent).toContain("Step 3 of 11");
   });
 
@@ -127,11 +144,35 @@ describe("the panes of a phone", () => {
     expect(fixture.panes).toEqual(["list", "chat"]);
   });
 
+  it("shows the chat again when the tour starts over at the step it was closed on", async () => {
+    place("composer");
+    await start([]);
+    await act(async () => { [...card()!.querySelectorAll("button")].at(-1)!.click(); });
+    const config = fixture.state.config as { onboarding: object };
+    fixture.state = { ...fixture.state, tourOpen: false };
+    await draw();
+    fixture.panes = [];
+    fixture.state = { ...fixture.state, tourOpen: true, config: { onboarding: { ...config.onboarding, hintsSeen: [] } } };
+    await draw();
+    await wait(50);
+    expect(card()?.textContent).toContain("Step 1 of 11");
+    expect(fixture.panes).toEqual(["chat"]);
+  });
+
+  it("asks for the pane again when its control is still missing", async () => {
+    place("inbox", -378);
+    place("tools");
+    await start(["tour.composer", "tour.model", "tour.computer", "tour.computer-browser"]);
+    await wait(400);
+    expect(fixture.panes).toEqual(["list", "list"]);
+  });
+
   it("leaves the panes alone in a wide window", async () => {
     fixture.phone = false;
     place("inbox");
     await start(["tour.composer", "tour.model", "tour.computer", "tour.computer-browser"]);
     expect(card()?.textContent).toContain("Step 5 of 11");
+    await act(async () => { [...card()!.querySelectorAll("button")].at(-1)!.click(); });
     expect(fixture.panes).toEqual([]);
   });
 });
