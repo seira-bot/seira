@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.237 and its helper tasks and Board goals", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.237");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["helperTasks", "manyThreads", "boardGoals", "trackThread", "documentTyping", "inboxNumber", "roomGroups", "helperFollow", "handoffWaits", "waitingCardClear", "inboxUnread", "importReasons"]);
+  it("starts with 0.1.238 and its pages beside the chat", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.238");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["pageBesideChat", "pageChanges", "composerStop", "plusMenu", "sheetTools", "whiteboardTools", "formatSelected", "threadReply", "typeOffline", "askedAbove", "boardWaits", "tourPhone"]);
+  });
+  it("keeps the helper tasks and Board goals for 0.1.237", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.237")!.items.map(item => item.id)).toEqual(["helperTasks", "manyThreads", "boardGoals", "trackThread", "documentTyping", "inboxNumber", "roomGroups", "helperFollow", "handoffWaits", "waitingCardClear", "inboxUnread", "importReasons"]);
   });
   it("keeps the sheets and documents for 0.1.236", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.236")!.items.map(item => item.id)).toEqual(["sheets", "documentsEverywhere", "pdfPreview", "backupCompressed", "workNoticed", "pairPlainHttp", "teamFilesCap"]);
