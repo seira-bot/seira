@@ -91,7 +91,8 @@ export type OwnGroupFrames = Map<string, { payload: Record<string, unknown>; fra
 export interface PersonRoomsDeps {
   /** Each person's own read line in each room, on a Team Cloud; null anywhere else, where a room reads the same for all. */
   reads: RoomReads | null;
-  store(): { activePath(threadId: string): readonly PathMessage[]; messagesFor(threadId: string): readonly PathMessage[]; botByThread(threadId: string): { id: string } | null | undefined };
+  store(): { activePath(threadId: string): readonly PathMessage[]; messagesFor(threadId: string): readonly PathMessage[]; botByThread(threadId: string): { id: string } | null | undefined; groupByThread(threadId: string): Pick<GroupRecord, "id" | "threadId"> | undefined;
+    taskByThread(botId: string, threadId: string): { lastReadMessageId?: string } | null | undefined };
   /** A bot's conversation more than one person reads (the team's, not someone's private chat). */
   shared(threadId: string): boolean;
   /** A bot as its `bot` frame carries it. */
@@ -139,6 +140,15 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     reads,
     groupForPerson,
     taskForPerson,
+    /** The line this person read a conversation up to. A room and a shared conversation keep one for each person, and the
+     * conversation's one mark there may be someone else's; a private chat has that one mark. */
+    readUpTo(person: string, threadId: string): string | undefined {
+      const group = deps.store().groupByThread(threadId);
+      if (group) return reads?.readUpTo(group.id, person, threadId) ?? (group.threadId === threadId ? reads?.readUpTo(group.id, person) : undefined);
+      if (deps.shared(threadId)) return reads?.readUpTo(threadReadKey(threadId), person);
+      const bot = deps.store().botByThread(threadId);
+      return bot ? deps.store().taskByThread(bot.id, threadId)?.lastReadMessageId : undefined;
+    },
     /** A deleted room's or conversation's read lines go with it. */
     forgetDeleted(change: { type: string; groupId?: string; threadId?: string }): void {
       if (change.type === "group.deleted" && change.groupId) reads?.forgetRoom(change.groupId);

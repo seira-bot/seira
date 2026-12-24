@@ -38,6 +38,10 @@ export interface InboxTask {
  * asked), "info" for news until they answer it or mark it done, "done" once it is settled or marked done. */
 export type InboxTab = "needs-you" | "info" | "done";
 
+/** What else the person has not read in the conversation a line is about: "nothing"; "more" of the same work, which the line
+ * stands for; or another "reply", such as one after they wrote there, which the line does not stand for. */
+export type InboxBeside = "nothing" | "more" | "reply";
+
 /** One line of a person's inbox as their inbox lists it, newest first. `kind` names its source; a new source adds a kind
  * of its own with what its row needs. */
 export interface InboxRow {
@@ -67,6 +71,8 @@ export interface InboxRow {
   connector?: ConnectorCardData;
   /** The news asks the person to decide something, as judged by a model; the person can clear it. */
   decision?: true;
+  /** For news that names its conversation; absent from an older server. */
+  beside?: InboxBeside;
 }
 
 /** A written summary of news rows, as one card at the top of the inbox. */
@@ -88,6 +94,9 @@ export interface InboxView {
   threadId: string | null;
   rows: InboxRow[];
   anchor: string | null;
+  /** The conversation at `threadId` holds a reply of its bot, apart from the lines, that the person has not read; absent
+   * without such a conversation or from an older server. */
+  unreadReply?: boolean;
   /** The summary of the news, for the owner of a place; absent when there is none. */
   summary?: InboxSummary;
   /** The bot that writes summaries: `botId` null means off; absent means this server writes no summary. */

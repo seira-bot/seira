@@ -51,12 +51,30 @@ pnpm exec vitest run src/components/inbox/InboxReading.dom.test.ts src/component
   lines, so an event older than those can show again. An ask shows as read once
   the server's Needs you list is read and has no question in that conversation; until then it stays unread.
 - `src/components/inbox/InboxEveryEvent.dom.test.ts`: off shows the Inbox as before, on adds one row per event, the
-  Needs you number stays, the bot filter covers lines and events, and opening an event reads it. A thread that
-  waits, or whose events are all read, keeps its row under Active threads. **Mark all as read** shows while the
+  Needs you number stays, the bot filter covers lines and events, and opening an event reads it. One
+  reply has one row: an unread event stands for its thread. **Mark all as read** shows while the
   server has any unread event, an answered ask included.
 
 ```sh
 pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts
+```
+
+## Unread replies
+
+A thread with an unread reply is one row under **For your info**. The panel builds it from the threads the app already has.
+A line that is not done stands for its thread, unless the server says that another reply waits there (`beside` on the line,
+`unreadReply` for the inbox's own conversation). When the server does not say, both rows show: a second row is better than a
+lost reply.
+
+- `src/components/inbox/inbox-threads.test.ts`: which threads get a row. A thread under **Needs you**, an archived one and
+  one whose reply is already a line or an event get none.
+- `src/components/inbox/InboxUnreadThreads.dom.test.ts`: the row appears and leaves, the Needs you number stays, one row with
+  **Show every event** on. **Mark all as read** reads the threads that the Inbox shows, and no others.
+- `server/host/inbox-beside.test.ts`: what else is unread next to a line. The tests of the two inboxes,
+  `server/host/place-inbox.test.ts` and `server/host/person-inbox.test.ts`, check it on real lines: a new reply after an answer has its own row.
+
+```sh
+pnpm exec vitest run src/components/inbox/inbox-threads.test.ts src/components/inbox/InboxUnreadThreads.dom.test.ts server/host/inbox-beside.test.ts server/host/place-inbox.test.ts server/host/person-inbox.test.ts
 ```
 
 ## The rail, in a real build

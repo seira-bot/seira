@@ -753,7 +753,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "inbox",
     name: "Inbox",
     place: "Your inbox under People in the sidebar",
-    does: "News from bots and messages for teammates. Its number is what needs the person; the window bar, tab title and app icon (Windows: a dot) show it. Inbox options picks who sums it up and can Show every event: the last 500, with a bot filter.",
+    does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
     releaseNotes: ["inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
@@ -859,6 +859,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
     does: "Lists the linked numbers with their live status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename… and Remove number, with Undo for 10 seconds. A signed out number has Link again.",
     releaseNotes: ["whatsappKeepsAssignments"],
+  },
+  {
+    id: "whatsapp-activity",
+    name: "WhatsApp activity",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
+    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat handed to another bot, each with its time. It shows no words and no names of chats.",
   },
   {
     id: "whatsapp-chats",

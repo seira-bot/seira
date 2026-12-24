@@ -17,6 +17,8 @@ export interface WhatsAppNumbersControls {
   /** The number removed in the last seconds, which Undo brings back. */
   removed: { id: string; name: string } | null;
   problem: WhatsAppNumbersProblem | null;
+  /** The name of a bot, or a plain word for one that is not there any more. */
+  botName: (id: string) => string;
   rename: (id: string, typed: string) => void;
   remove: (id: string) => void;
   undoRemove: () => void;
@@ -124,6 +126,8 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
     return numberViews(named, bots, "WhatsApp", t("apps.whatsapp.numbers.holderGone"));
   }, [records, hidden, typedNames, bots]);
 
+  const botName = useCallback((id: string) => bots.find((bot) => bot.id === id)?.name ?? t("apps.whatsapp.numbers.holderGone"), [bots]);
+
   const rename = useCallback((id: string, typed: string) => {
     const before = numbers?.find((number) => number.id === id)?.name;
     if (before === undefined) return;
@@ -145,5 +149,5 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   }, [numbers]);
 
   const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
-  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, rename, remove, undoRemove: undo };
+  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo };
 }
