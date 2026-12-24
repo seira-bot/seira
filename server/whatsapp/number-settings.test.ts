@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WHATSAPP_MAX_RULES, type WhatsAppHolderChange } from "../../shared/whatsapp-number-settings.ts";
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { roleIn } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { createWhatsAppInbox } from "./inbox.ts";
@@ -153,6 +154,53 @@ describe("the holders", () => {
   });
 });
 
+describe("a phone number that went to another person", () => {
+  /** Ann had the number first, and Ben has it now. */
+  function moved(over: Partial<WaNumber>) {
+    const all = setup(over);
+    all.say(ANN_LID, { sender_alt: ANN });
+    vi.setSystemTime(NOW + 60 * DAY);
+    all.say(BEN_LID, { sender_alt: ANN });
+    expect(all.chats.chatsOf("n1", ANN).toSorted()).toEqual([ANN_LID, BEN_LID]);
+    const role = (chat: string) => roleIn(all.number(), "b1", { kind: "direct", addresses: all.chats.inbox.addressesOf("n1", chat), isNew: false }, all.departments);
+    return { ...all, role };
+  }
+  const ann = chatId("n1", ANN_LID), ben = chatId("n1", BEN_LID);
+
+  it.each([["with the other address of the first person", [ANN, ANN_LID]], ["alone", [ANN]]])("gives a holder only the ticked person when it was saved %s", (_name, before) => {
+    const { settings, number, role } = moved({ holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: before }] });
+    const save = (chats: string[]) => settings.holder("n1", add({ action: "change", scope: "chosen", chats }));
+    expect(save([ben, ann])).toBe("saved");
+    expect(number().holders[0]!.chats).toEqual(before);
+    expect([role(ANN_LID), role(BEN_LID)]).toEqual(["answers", "answers"]);
+    expect(save([ben])).toBe("saved");
+    expect(number().holders[0]!.chats).toEqual([BEN_LID]);
+    expect([role(ANN_LID), role(BEN_LID)]).toEqual([undefined, "answers"]);
+  });
+
+  it("gives a rule only the ticked person", () => {
+    const { settings, number } = moved({ holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], rules: [{ holder: "b1", from: [ANN] }] });
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b1", chats: [ann] })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b1", from: [ANN_LID] }]);
+  });
+
+  it("does not guess whose chat an old id of the phone number is", () => {
+    const { settings, number } = moved({ holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: [ANN] }] });
+    expect(settings.holder("n1", add({ action: "change", scope: "chosen", chats: [chatId("n1", ANN)] }))).toBe("no_chat");
+    expect(number().holders[0]!.chats).toEqual([ANN]);
+  });
+
+  it("saves no address that also reaches a chat that is not ticked", () => {
+    const { settings, number, chats, say } = setup({ holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: [BEN_LID, ANN_LID] }] });
+    say(ANN);
+    vi.spyOn(chats, "chatsOf").mockImplementation((_id, address) => (address === ANN ? [ANN, BEN_LID] : [address]));
+    const save = (ids: string[]) => settings.holder("n1", add({ action: "change", scope: "chosen", chats: ids }));
+    expect(save([chatId("n1", ANN)])).toBe("no_chat");
+    expect(save([chatId("n1", ANN), ben])).toBe("saved");
+    expect(number().holders[0]!.chats).toEqual([BEN_LID, ANN]);
+  });
+});
+
 describe("who answers first", () => {
   const holder = (id: string, role: WaHolder["role"] = "answers"): WaHolder => ({ id, kind: "bot", role, scope: "all" });
   const holders = [holder("b1"), holder("b2"), holder("b3", "read")];
@@ -254,14 +302,11 @@ describe("who answers first", () => {
     expect(settings.rule("n1", { action: "add", holder: "b1", chats: [id] })).toBe("no_chat");
   });
 
-  it("keeps the person of a rule when their phone number went to somebody else", () => {
+  it("keeps every stored address of a chat that stays ticked", () => {
     const { settings, number, say, idOf } = setup({ holders, rules: [{ holder: "b1", from: [ANN, ANN_LID] }] });
     say(ANN_LID, { sender_alt: ANN });
-    vi.setSystemTime(NOW + 60 * DAY);
-    say(BEN_LID, { sender_alt: ANN });
     say(BEN);
-    const chats = [chatId("n1", BEN_LID), chatId("n1", ANN_LID), idOf("0002")];
-    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats })).toBe("saved");
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats: [idOf("0001"), idOf("0002")] })).toBe("saved");
     expect(number().rules).toEqual([{ holder: "b2", from: [ANN, ANN_LID, BEN] }]);
   });
 

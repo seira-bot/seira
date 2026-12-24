@@ -114,22 +114,33 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
   const timer = setInterval(finish, RETRY_MS);
   timer.unref?.();
 
-  /** The addresses of the chats that the person chose, or undefined when one of them is not there. */
+  /**
+   * The addresses for the chats that the person ticked, or undefined when one of them is not there. Together they reach
+   * no other chat: a phone number that moved to another person belongs to the chats of both.
+   */
   function chosen(number: WaNumber, ids: readonly string[], before: readonly string[]): string[] | undefined {
-    // What was there stays as it was written: a chat without a message is not in the list, and a phone number can be
-    // the one of another person by now. The person can also have the id from before the chat got its other address.
-    const had = new Map<string, Set<string>>();
-    for (const address of before) {
-      for (const id of [chatId(number.id, chats.chatOf(number.id, address)), chatId(number.id, address)]) had.set(id, (had.get(id) ?? new Set()).add(address));
+    if (ids.length === 0) return [];
+    const reachedBy = (address: string): string[] => chats.chatsOf(number.id, address);
+    const listed = inbox.chatsOf(number.id, ids);
+    const held = before.map((address) => ({ address, reached: reachedBy(address) }));
+    // A chat without a message is not in the list, but the holder or the rule can have it already.
+    const known = new Map([...held.flatMap(({ reached }) => reached.map((chat) => [chatId(number.id, chat), chat] as const)), ...listed]);
+    // The person can have the id from before the chat got its other address.
+    for (const { address, reached } of held) {
+      const id = chatId(number.id, address);
+      if (reached.length === 1 && !known.has(id)) known.set(id, reached[0]!);
     }
-    const listed = inbox.chatsOf(number.id, ids.filter((id) => !had.has(id)));
-    const addresses = new Set<string>();
-    for (const id of ids) {
-      const found = had.get(id) ?? (listed.has(id) ? [listed.get(id)!] : []);
-      for (const address of found) addresses.add(address);
-      if (!had.has(id) && !listed.has(id)) return undefined;
+    if (!ids.every((id) => known.has(id))) return undefined;
+    const ticked = new Set(ids.map((id) => known.get(id)!));
+    const kept = held.filter(({ reached }) => reached.every((chat) => ticked.has(chat)));
+    const addresses = new Set(kept.map(({ address }) => address)), covered = new Set(kept.flatMap(({ reached }) => reached));
+    for (const chat of ticked) {
+      if (covered.has(chat)) continue;
+      if (reachedBy(chat).every((other) => ticked.has(other))) addresses.add(chat);
+      // The person sees this chat and would think that it is saved. One that is not in the list can go.
+      else if (listed.has(chatId(number.id, chat))) return undefined;
     }
-    return [...addresses];
+    return addresses.size === 0 ? undefined : [...addresses];
   }
 
   function membersNow(department: string, before: readonly string[]): string[] {

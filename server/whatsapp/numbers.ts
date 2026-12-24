@@ -22,7 +22,7 @@ export interface WhatsAppNumbers {
 
 export interface WhatsAppNumbersDeps {
   numbers: Pick<NumbersConfigStore, "read">;
-  chats: Pick<ChatStore, "chatOf">;
+  chats: Pick<ChatStore, "chatsOf">;
   driver: Pick<WhatsAppDriver, "status">;
   removals: Pick<NumberRemovals, "pending" | "remove">;
   phones: Pick<OwnPhones, "phone">;
@@ -40,15 +40,18 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
 
   type ChatIds = (addresses: readonly string[]) => string[];
 
-  /** The ids of the chats of a number. Each address is looked up once, because rules and holders often name the same chats. */
+  /**
+   * The ids of every chat that the addresses reach: a phone number that moved to another person reaches the chats of both.
+   * Each address is looked up once, because rules and holders often name the same chats.
+   */
   function chatIdsOf(id: string): ChatIds {
-    const known = new Map<string, string>();
-    const idOf = (address: string): string => {
-      const found = known.get(address) ?? chatId(id, chats.chatOf(id, address));
+    const known = new Map<string, string[]>();
+    const idsOf = (address: string): string[] => {
+      const found = known.get(address) ?? chats.chatsOf(id, address).map((chat) => chatId(id, chat));
       known.set(address, found);
       return found;
     };
-    return (addresses) => [...new Set(addresses.map(idOf))];
+    return (addresses) => [...new Set(addresses.flatMap(idsOf))];
   }
 
   const has = (numberId: string): boolean => kept().some(({ id }) => id === numberId);
@@ -65,6 +68,10 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
   function toRecord(number: WaNumber): WhatsAppNumberRecord {
     const { id, name, holders, groups, privateChats, dailyLimit } = number;
     const phone = phones.phone(id), chatIds = chatIdsOf(id);
+    const chosenOf = (chosen: readonly string[]) => {
+      const ids = chatIds(chosen);
+      return { chosenCount: ids.length, chosen: ids };
+    };
     return {
       id,
       ...(name === undefined ? {} : { name }),
@@ -72,7 +79,7 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
       // The driver does not know a number only while it is signed out because another phone took it.
       status: driver.status(id) ?? { state: "signed_out" },
       holders: holders.map(({ id: holder, kind, role, scope, chats: chosen = [], pick, members }) => ({
-        id: holder, kind, role, scope, ...(scope === "chosen" ? { chosenCount: chosen.length, chosen: chatIds(chosen) } : {}), ...(pick === undefined ? {} : { pick }), ...(members === undefined ? {} : { members }),
+        id: holder, kind, role, scope, ...(scope === "chosen" ? chosenOf(chosen) : {}), ...(pick === undefined ? {} : { pick }), ...(members === undefined ? {} : { members }),
       })),
       rules: rulesOf(number, chatIds),
       groups,

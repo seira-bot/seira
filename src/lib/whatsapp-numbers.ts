@@ -10,7 +10,7 @@ export const WHATSAPP_NUMBERS_POLL_MS = 2_000;
 const TIMEOUT_MS = 15_000;
 
 /** Why there is no list, or what the person asked for and did not get. */
-export type WhatsAppNumbersProblem = { kind: "list" } | { kind: "rename" | "remove"; name: string };
+export type WhatsAppNumbersProblem = { kind: "list"; afterSave?: true } | { kind: "rename" | "remove"; name: string };
 
 /** Why a bot or a department could not be saved. */
 export type WhatsAppHolderProblem = "no_holder" | "taken" | "gone" | "no_chat" | "failed";
@@ -110,28 +110,36 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   const { held, hidden, failed } = useSyncExternalStore(subscribe, currentRemovals, currentRemovals);
   /** Only the newest read may change the list. */
   const newest = useRef(0);
-  const reading = useRef<Promise<void>>(Promise.resolve());
+  const reading = useRef<Promise<boolean>>(Promise.resolve(false));
 
-  const load = useCallback(async (background: boolean, quiet: boolean): Promise<void> => {
+  const load = useCallback(async (background: boolean, quiet: boolean): Promise<boolean> => {
     const mine = (newest.current += 1);
     try {
       const answer = await api<{ numbers: WhatsAppNumberRecord[] }>(NUMBERS, { background, timeoutMs: TIMEOUT_MS });
       if (mine !== newest.current) return reading.current;
       setRecords(answer.numbers);
       setProblem((current) => (current?.kind === "list" ? null : current));
+      return true;
     } catch (error) {
       if (mine !== newest.current) return reading.current;
       if (quiet) {
         if (refused(error)) setRecords(null);
-        return;
+        return false;
       }
       // The list on the screen stays. A person who has none learns why.
       setProblem((current) => current ?? { kind: "list" });
+      return false;
     }
   }, []);
 
-  /** Ends when the list has this answer or a newer one, so a caller never goes on with an older list. */
-  const read = useCallback((background: boolean, quiet = false): Promise<void> => (reading.current = load(background, quiet)), [load]);
+  /** Ends with the newest read. True when the list on the screen has its answer. */
+  const read = useCallback((background: boolean, quiet = false): Promise<boolean> => (reading.current = load(background, quiet)), [load]);
+
+  /** Shows what the server has after a change. When it is saved and cannot be shown, the page says so until a read works. */
+  const readAfter = useCallback(async (saved: boolean): Promise<void> => {
+    if ((await read(true)) || !saved || (await read(true))) return;
+    setProblem((current) => (current === null || current.kind === "list" ? { kind: "list", afterSave: true } : current));
+  }, [read]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -194,9 +202,9 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
     } catch {
       saved = false;
     }
-    await read(true);
+    await readAfter(saved);
     return saved;
-  }, [read]);
+  }, [readAfter]);
 
   const setHolder = useCallback(async (id: string, what: WhatsAppHolderChange): Promise<WhatsAppHolderProblem | null> => {
     let problem: WhatsAppHolderProblem | null = null;
@@ -207,9 +215,9 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       // Another window removed it first.
       if (what.action !== "remove" || code !== "gone") problem = HOLDER_PROBLEMS.has(code) ? (code as WhatsAppHolderProblem) : "failed";
     }
-    await read(true);
+    await readAfter(problem === null);
     return problem;
-  }, [read]);
+  }, [readAfter]);
 
   const setRule = useCallback(async (id: string, what: WhatsAppRuleChange): Promise<WhatsAppRuleProblem | null> => {
     let problem: WhatsAppRuleProblem | null = null;
@@ -220,12 +228,12 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       // Another window removed it first.
       if (what.action !== "remove" || code !== "gone") problem = RULE_PROBLEMS.has(code) ? (code as WhatsAppRuleProblem) : "failed";
     }
-    await read(true);
+    await readAfter(problem === null);
     return problem;
-  }, [read]);
+  }, [readAfter]);
 
   const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
-  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder, setRule };
+  return { numbers, removed: held, problem: shown?.kind === "list" && !shown.afterSave && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder, setRule };
 }
 
 /** What the server knows about the connection of a number, read again when the status changes. Null until then. */

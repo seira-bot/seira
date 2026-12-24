@@ -22,7 +22,7 @@ function setup(records: WaNumber[], over: Partial<WhatsAppNumbersDeps> = {}) {
   const statuses = new Map<string, WhatsAppNumberStatus>(), pending: string[] = [], logged: string[] = [];
   const remove = vi.fn((id: string) => void pending.push(id));
   const numbers = createWhatsAppNumbers({
-    numbers: config, chats: { chatOf: (_id, chat) => chat }, driver: { status: (id) => statuses.get(id) }, removals: { pending: () => pending, remove },
+    numbers: config, chats: { chatsOf: (_id, chat) => [chat] }, driver: { status: (id) => statuses.get(id) }, removals: { pending: () => pending, remove },
     phones: { phone: (id) => (id === "n1" ? "+15550100505" : undefined) }, runningTurns: () => new Map([["b1", 0], ["b2", 0]]), departments: () => new Map([["Care", new Set(["b2"])]]), log: (line) => void logged.push(line), ...over,
   });
   return { numbers, config, statuses, pending, remove, logged };
@@ -68,16 +68,27 @@ it("gives the rules in their order without a chat address, and marks those that 
 
 it("names a chat by the address that it has now, and looks each address up once", () => {
   const phone = "1555010001@s.whatsapp.net", lid = "900000000000001@lid", other = "1555010002@s.whatsapp.net";
-  const chatOf = vi.fn((_id: string, chat: string) => (chat === phone ? lid : chat));
+  const chatsOf = vi.fn((_id: string, chat: string) => [chat === phone ? lid : chat]);
   const { numbers } = setup([
     number("n1", { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: [phone, lid, other] }], rules: [{ holder: "b1", from: [phone, lid] }, { holder: "b1", from: [other, phone] }] }),
-  ], { chats: { chatOf } });
+  ], { chats: { chatsOf } });
   const [record] = numbers.list();
+  expect(record!.holders[0]!.chosenCount).toBe(2);
   expect(record!.holders[0]!.chosen).toEqual([chatId("n1", lid), chatId("n1", other)]);
   expect(record!.rules.map(({ chats }) => chats)).toEqual([[chatId("n1", lid)], [chatId("n1", other), chatId("n1", lid)]]);
-  expect(chatOf).toHaveBeenCalledTimes(3);
+  expect(chatsOf).toHaveBeenCalledTimes(3);
   expect(numbers.has("n1")).toBe(true);
-  expect(chatOf).toHaveBeenCalledTimes(3);
+  expect(chatsOf).toHaveBeenCalledTimes(3);
+});
+
+it("shows both chats of a phone number that went to another person", () => {
+  const phone = "1555010001@s.whatsapp.net", ann = "900000000000001@lid", ben = "900000000000002@lid";
+  const { numbers } = setup([
+    number("n1", { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: [phone] }], rules: [{ holder: "b1", from: [phone] }] }),
+  ], { chats: { chatsOf: () => [ben, ann] } });
+  const [record] = numbers.list(), both = [chatId("n1", ben), chatId("n1", ann)];
+  expect(record!.holders[0]).toMatchObject({ chosenCount: 2, chosen: both });
+  expect(record!.rules[0]!.chats).toEqual(both);
 });
 
 it("gives the same rule of two numbers two ids", () => {
