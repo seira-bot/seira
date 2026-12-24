@@ -18,7 +18,7 @@ let controls: WhatsAppNumbersControls;
 let requests: { method: string; path: string; body: any }[];
 let records: WhatsAppNumberRecord[];
 /** What the server says next to each kind of request. Without one, it does what was asked. */
-let answers: Partial<Record<"GET" | "PATCH" | "DELETE", () => Promise<Answer>>>;
+let answers: Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", () => Promise<Answer>>>;
 /** Removals of one window stay until it closes, so each test has its own ids. */
 let round = 0;
 let a = "", b = "", c = "";
@@ -48,14 +48,14 @@ beforeEach(async () => {
     { id: c, status: { state: "signed_out" }, holders: [{ id: "gone", kind: "bot", role: "read", scope: "all" }], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
   ];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
-    const method = (init.method ?? "GET") as "GET" | "PATCH" | "DELETE";
+    const method = (init.method ?? "GET") as "GET" | "POST" | "PATCH" | "DELETE";
     const body = typeof init.body === "string" ? JSON.parse(init.body) as { name: string } : undefined;
     requests.push({ method, path, body });
     const id = path.split("/").at(-1);
     let answer = await answers[method]?.();
     if (!answer) {
       if (method === "DELETE") records = records.filter((record) => record.id !== id);
-      if (method === "PATCH") records = records.map((record) => (record.id === id ? { ...record, name: body!.name } : record));
+      if (method === "PATCH") records = records.map((record) => (record.id === id ? { ...record, ...body } : record));
       answer = ok(method === "GET" ? { numbers: records } : undefined);
     }
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
@@ -278,5 +278,41 @@ describe("remove (AC-27)", () => {
     await pass(UNDO_MS);
     expect(ids()).toEqual([b, c]);
     expect(controls.problem).toBeNull();
+  });
+});
+
+describe("who handles a number", () => {
+  it("saves a setting and shows what the server has", async () => {
+    await render(true);
+    let saved: boolean | undefined;
+    await act(async () => { saved = await controls.change(a, { groups: "never" }); });
+    expect(saved).toBe(true);
+    expect(sent("PATCH")).toEqual([{ method: "PATCH", path: `${NUMBERS}/${a}`, body: { groups: "never" } }]);
+    expect(controls.numbers![0]!.groups).toBe("never");
+    answers.PATCH = async () => ({ status: 500, body: {} });
+    await act(async () => { saved = await controls.change(a, { groups: "always" }); });
+    expect(saved).toBe(false);
+    expect(controls.numbers![0]!.groups).toBe("never");
+  });
+
+  it("sends a holder and says why it was not saved", async () => {
+    await render(true);
+    const add = { action: "add", kind: "bot", id: "b1", role: "read", scope: "all" } as const, remove = { action: "remove", kind: "bot", id: "b1" } as const;
+    const save = async (what: typeof add | typeof remove) => {
+      let problem: unknown;
+      await act(async () => { problem = await controls.setHolder(b, what); });
+      return problem;
+    };
+    expect(await save(add)).toBeNull();
+    expect(sent("POST")).toEqual([{ method: "POST", path: `${NUMBERS}/${b}/holders`, body: add }]);
+    for (const code of ["no_holder", "taken", "gone", "no_chat"]) {
+      answers.POST = async () => ({ status: 409, body: { error: "No.", code } });
+      expect(await save(add)).toBe(code);
+    }
+    answers.POST = async () => ({ status: 409, body: { error: "No.", code: "not_running" } });
+    expect(await save(add)).toBe("failed");
+    // Another window removed it first, so what the person wants is so.
+    answers.POST = async () => ({ status: 409, body: { error: "No.", code: "gone" } });
+    expect(await save(remove)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -352,6 +352,28 @@ describe("one turn for a new message", () => {
     expect(turns[0]!.prompt).toContain("words of A1");
     expect(turns[0]!.prompt).not.toContain("words of P1");
     expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
+  });
+
+  it("uses a changed holder and Keep private at once, and leaves nothing of a private chat", async () => {
+    const other = "1555010002@s.whatsapp.net";
+    let held = true;
+    const { host, turns, answered, look, wa } = setup({ turnHeld: () => held, emit: [event("P1"), event("A1", { chat: other, sender: other })] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    const kept = host.inbox()!.list("n1", "all", 50)!.chats.find(({ phoneEnd }) => phoneEnd === "0001")!;
+    const settings = host.settings()!;
+    expect(settings.holder("n1", { action: "add", kind: "bot", id: "b2", role: "answers", scope: "all" })).toBe("saved");
+    expect(settings.holder("n1", { action: "change", kind: "bot", id: "b1", role: "read", scope: "all" })).toBe("saved");
+    expect(settings.keepPrivate("n1", kept.id, true)).toBe("saved");
+    expect(readdirSync(wa).filter((name) => name.startsWith("chats.db") && readFileSync(join(wa, name)).includes("words of P1"))).toEqual([]);
+    held = false;
+    await eventually(() => turns.length).toBe(1);
+    await settled();
+    expect(turns.map(({ bot }) => bot)).toEqual(["b2"]);
+    expect(turns[0]!.prompt).toContain("words of A1");
+    expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
+    await host.stop();
+    expect(host.settings()).toBeUndefined();
   });
 
   it("finds a mention of the number in a group only by the addresses that the program reports", async () => {

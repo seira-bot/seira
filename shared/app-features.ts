@@ -857,8 +857,20 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-numbers",
     name: "WhatsApp numbers",
     place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
-    does: "Lists the linked numbers with their live status. One number shows who handles it, In groups, Keep private and the daily limit. The ⋯ menu has Rename… and Remove number, with Undo for 10 seconds. A signed out number has Link again.",
+    does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit for new chats. The ⋯ menu has Rename… and Remove number, with Undo. A signed out number has Link again.",
     releaseNotes: ["whatsappKeepsAssignments"],
+  },
+  {
+    id: "whatsapp-holders",
+    name: "Who handles a WhatsApp number",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
+    does: "Adds, changes or removes a bot or a department: the role (Answers chats, Can send, Can read), which chats, and for a department Whoever is free or Take turns. In groups and the daily limit for new chats are here too.",
+  },
+  {
+    id: "whatsapp-keep-private",
+    name: "Keep a WhatsApp chat private",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
+    does: "Keep private deletes what Seira saved of the chat, and bots can't open it. What a bot already read or wrote in its own chats stays, and so do backups. Turn off Keep private saves only the messages that come from then on.",
   },
   {
     id: "whatsapp-bot-number",

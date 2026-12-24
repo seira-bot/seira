@@ -1,12 +1,14 @@
 // Links a WhatsApp number: POST links starts it, GET links/:id gives the current code and the status, DELETE links/:id
 // cancels it, and PUT numbers/:id/setup saves the name and who handles the number. GET numbers lists the numbers, PATCH
-// numbers/:id renames one, and DELETE numbers/:id removes it with its chats and signs its device out.
+// numbers/:id changes its name, when bots answer in groups or how many chats a bot may start, POST numbers/:id/holders adds,
+// changes or removes a bot or a department, and DELETE numbers/:id removes it with its chats and signs its device out.
 // Security invariants: a QR code and a pairing code give access to the person's WhatsApp account. Only the owner of this
 // server gets here, a code goes only to the person who started that link, every other request for it gets the same answer
 // as a link that does not exist, no answer may be cached, and no error text or Activity row holds a code or a phone number.
 import { z } from "zod";
 
 import { normalizeLinkPhone } from "../../shared/whatsapp-link.ts";
+import { WHATSAPP_MAX_CHOSEN, WHATSAPP_MAX_DAILY_LIMIT } from "../../shared/whatsapp-number-settings.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { WhatsAppHost } from "../whatsapp/host.ts";
@@ -34,7 +36,7 @@ export function ownerRefusal({ enabled, available, owner }: WhatsAppOwnerGate, a
 export interface WhatsAppLinkRouteDeps extends WhatsAppOwnerGate {
   /** Who sends the request. Two requests of one person have the same key. */
   person(auth: RequestAuth): string;
-  host: Pick<WhatsAppHost, "links" | "numbers">;
+  host: Pick<WhatsAppHost, "links" | "numbers" | "settings">;
   record(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
 
@@ -44,12 +46,18 @@ const NUMBERS = "/api/whatsapp/numbers";
 const NUMBER = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})$/u;
 const SETUP = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/setup$/u;
 
+const HOLDERS = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/holders$/u;
+
 const linkAgain = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).optional();
 const startBody = z.discriminatedUnion("method", [
   z.strictObject({ method: z.literal("qr"), number: linkAgain }),
   z.strictObject({ method: z.literal("code"), phone: z.string().max(40), number: linkAgain }),
 ]);
-const renameBody = z.strictObject({ name: z.string().trim().min(1).max(60) });
+const changeBody = z.strictObject({
+  name: z.string().trim().min(1).max(60).optional(),
+  groups: z.enum(["mentioned", "never", "always"]).optional(),
+  dailyLimit: z.number().int().min(0).max(WHATSAPP_MAX_DAILY_LIMIT).optional(),
+}).refine((change) => Object.values(change).some((value) => value !== undefined));
 
 const scope = z.enum(["all", "new", "chosen"]);
 const holderId = z.string().min(1).max(200);
@@ -60,6 +68,27 @@ const setupBody = z.strictObject({
     z.strictObject({ kind: z.literal("department"), id: holderId, scope, pick: z.enum(["free", "turns"]) }),
   ]).nullable(),
 });
+
+const holderSettings = {
+  action: z.enum(["add", "change"]),
+  id: holderId,
+  role: z.enum(["answers", "send", "read"]),
+  scope,
+  chats: z.array(z.string().regex(/^c_[0-9a-f]{20}$/u)).max(WHATSAPP_MAX_CHOSEN).optional(),
+};
+const holderBody = z.union([
+  z.strictObject({ action: z.literal("remove"), kind: z.enum(["bot", "department"]), id: holderId }),
+  z.strictObject({ ...holderSettings, kind: z.literal("bot") }),
+  z.strictObject({ ...holderSettings, kind: z.literal("department"), pick: z.enum(["free", "turns"]) }),
+]).refine((change) => change.action === "remove" || (change.scope === "chosen") === (change.chats !== undefined));
+
+const HOLDER_REFUSED = {
+  no_number: { status: 404, error: "No such number." },
+  no_holder: { status: 409, error: "This bot or department is not there any more." },
+  taken: { status: 409, error: "It handles this number already." },
+  gone: { status: 409, error: "It does not handle this number any more." },
+  no_chat: { status: 409, error: "One of these chats is not there any more. Choose the chats again." },
+} as const;
 
 const SETUP_REFUSED = {
   no_number: { status: 404, error: "No such number." },
@@ -72,7 +101,8 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
     const linkId = LINK.exec(path)?.[1];
     const numberId = SETUP.exec(path)?.[1];
     const oneNumber = NUMBER.exec(path)?.[1];
-    if (path !== LINKS && path !== NUMBERS && linkId === undefined && numberId === undefined && oneNumber === undefined) return PASS;
+    const holdersOf = HOLDERS.exec(path)?.[1];
+    if (path !== LINKS && path !== NUMBERS && holdersOf === undefined && linkId === undefined && numberId === undefined && oneNumber === undefined) return PASS;
     res.setHeader("cache-control", "no-store");
     const refuse = (status: number, error: string, code: string) => {
       req.resume();
@@ -115,14 +145,26 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
     // A page of another origin cannot send this type without asking first.
     const contentType = String(req.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
     if (contentType !== "application/json") return refuse(415, "content-type must be application/json", "bad_type");
-    const body: unknown = await readBody(req, 4_096);
-    const links = host.links(), numbers = host.numbers();
-    if (!links || !numbers) return notRunning();
+    const body: unknown = await readBody(req, holdersOf === undefined ? 4_096 : 65_536);
+    const links = host.links(), settings = host.settings();
+    if (!links || !settings) return notRunning();
+
+    if (holdersOf !== undefined) {
+      const change = holderBody.safeParse(body);
+      if (!change.success) return refuse(400, "This cannot be saved.", "bad_body");
+      const result = settings.holder(holdersOf, change.data);
+      if (result !== "saved") return refuse(HOLDER_REFUSED[result].status, HOLDER_REFUSED[result].error, result);
+      record(auth, { category: "engine", action: "whatsapp.holders", target: { kind: "app", name: "WhatsApp" } });
+      return void json(res, 200, { ok: true });
+    }
 
     if (oneNumber !== undefined) {
-      const renamed = renameBody.safeParse(body);
-      if (!renamed.success) return refuse(400, "This cannot be saved.", "bad_body");
-      return numbers.rename(oneNumber, renamed.data.name) === "saved" ? void json(res, 200, { ok: true }) : noNumber();
+      const change = changeBody.safeParse(body);
+      if (!change.success) return refuse(400, "This cannot be saved.", "bad_body");
+      if (settings.change(oneNumber, change.data) !== "saved") return noNumber();
+      // A new name changes nothing that a bot does.
+      if (change.data.groups !== undefined || change.data.dailyLimit !== undefined) record(auth, { category: "engine", action: "whatsapp.number", target: { kind: "app", name: "WhatsApp" } });
+      return void json(res, 200, { ok: true });
     }
 
     if (numberId !== undefined) {

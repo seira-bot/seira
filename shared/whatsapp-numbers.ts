@@ -21,6 +21,8 @@ export interface WhatsAppHolder {
   scope: WhatsAppChatScope;
   /** How many chats the holder was given, when `scope` is `chosen`. */
   chosenCount?: number;
+  /** The ids of these chats, as the chat list has them. */
+  chosen?: readonly string[];
   /** Set for a department only. */
   pick?: WhatsAppPick;
   /** Set for a department only: the ids of its bots that were given the number. A bot that joined later does not handle it. */
