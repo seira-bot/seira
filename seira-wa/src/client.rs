@@ -17,7 +17,7 @@ use whatsapp_rust::client::interceptor::{Interception, InterceptorHandle};
 use whatsapp_rust::features::ChatActivity;
 use whatsapp_rust::http::HttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
-use whatsapp_rust::send::RevokeType;
+use whatsapp_rust::send::{RevokeType, SendOptions, SendRequest};
 use whatsapp_rust::transport::TransportFactory;
 use whatsapp_rust::types::events::{
     ConnectFailureReason, Event, EventHandler, EventInterest, EventKind, LoggedOut,
@@ -327,7 +327,13 @@ impl Backend for ClientBackend {
         unless(cancel, async {
             let (client, _) = self.client(message.number.as_str()).await?;
             let content = outgoing::content(&client, message, &self.uploads).await?;
-            let sent = client.send_message(chat, content).await?;
+            let mut options = SendOptions::default();
+            if let Some(id) = &message.message {
+                let id = id.as_str().try_into().map_err(|_| BackendError::Invalid)?;
+                options = options.with_message_id(id);
+            }
+            let request = SendRequest::new(&chat, content).with_options(options);
+            let sent = client.send(request).await?;
             MessageId::try_from(sent.message_id.to_string()).map_err(|_| BackendError::Failed)
         })
         .await

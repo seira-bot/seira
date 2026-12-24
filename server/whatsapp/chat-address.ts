@@ -21,6 +21,10 @@ import type { DatabaseSync } from "node:sqlite";
 export const WA_NUMBER_MOVES_MS = 30 * 24 * 60 * 60_000;
 
 const PHONE_SERVER = "@s.whatsapp.net";
+const APART = ".apart.";
+
+/** A chat that was set apart. Nobody knows who its person is by now, so nothing can be sent there. */
+export const isSetApart = (chat: string): boolean => chat.includes(APART) && chat.endsWith(PHONE_SERVER);
 
 export type Person = { sender: string; sender_alt?: string | null };
 
@@ -94,6 +98,11 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
     `SELECT at / ${DAY_MS} AS day, MIN(at) AS first, MAX(at) AS last FROM wa_message
      WHERE number_id = ? AND chat_jid = ? AND from_me = 0 GROUP BY at / ${DAY_MS}`,
   );
+  // A chat that a bot began, and in which nobody answered. The words were for the person who had the number then.
+  const sentByBot = db.prepare(
+    `SELECT at / ${DAY_MS} AS day, MIN(at) AS first, MAX(at) AS last FROM wa_message
+     WHERE number_id = ? AND chat_jid = ? AND "by" IS NOT NULL GROUP BY at / ${DAY_MS}`,
+  );
   const untold = db.prepare(
     `SELECT DISTINCT m.number_id, m.chat_jid, m.sender, m.sender_alt, m.at FROM wa_chat c
      JOIN wa_message m ON m.number_id = c.number_id AND m.chat_jid = c.chat_jid
@@ -106,10 +115,11 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
   function daysOf(numberId: string, chat: string): Days {
     const days = written.all(numberId, chat) as Days;
     if (days.length > 0) return days;
-    // A bot takes a chat only after the other person wrote, and it still has the chat when the messages are gone.
+    // A bot has the chat since the other person wrote, or since the bot began the chat. It still has it when the messages are gone.
     // Prepared here, because the delivery state adds this column after the addresses open.
     const row = db.prepare("SELECT owner_at AS at FROM wa_chat WHERE number_id = ? AND chat_jid = ?").get(numberId, chat) as { at: number | null };
-    return row.at === null ? [] : [{ day: Math.floor(row.at / DAY_MS), first: row.at, last: row.at }];
+    if (row.at !== null) return [{ day: Math.floor(row.at / DAY_MS), first: row.at, last: row.at }];
+    return sentByBot.all(numberId, chat) as Days;
   }
 
   const chatOf = (numberId: string, chat: string, at = Number.MAX_SAFE_INTEGER): string =>
@@ -148,7 +158,7 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       const isNear = days.length === 0 || days.some(({ first, last }) => Math.max(first - at, at - last) <= WA_NUMBER_MOVES_MS);
       if (isNear && !mixed) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
       // An address that nobody has, so nothing goes from this chat to another person or back.
-      const apart = `${phone.slice(0, -PHONE_SERVER.length)}.apart.${at}${PHONE_SERVER}`;
+      const apart = `${phone.slice(0, -PHONE_SERVER.length)}${APART}${at}${PHONE_SERVER}`;
       if (mixed) see.run(numberId, phone, apart, 0, 0, null, null);
       else for (const { day, first, last } of days) see.run(numberId, phone, apart, 0, day, first, last);
       return { chat: lid, isNews: true, move: { from: phone, into: apart } };
@@ -196,6 +206,7 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
   const addText = db.prepare("INSERT INTO wa_message_fts (rowid, text) VALUES (?, ?)");
   const edit = db.prepare("UPDATE wa_message SET text = ?, edited = 1 WHERE seq = ?");
   const setEnd = db.prepare("UPDATE wa_message SET expires_at = ? WHERE seq = ?");
+  const setBy = db.prepare('UPDATE wa_message SET "by" = ? WHERE seq = ?');
   const setDue = db.prepare("UPDATE wa_message SET due = ? WHERE seq = ?");
   const addons = [["wa_reaction", "message_id", "sender"], ["wa_vote", "poll_id", "voter"]].map(([table, message, person]) => ({
     of: db.prepare(`SELECT ${person} AS sender, ${person}_alt AS sender_alt, at, rowid FROM ${table} WHERE number_id = ? AND chat_jid = ? AND ${message} = ?`),
@@ -213,14 +224,18 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
        is_new = MIN(COALESCE(wa_chat.is_new, 0), COALESCE(o.is_new, 0)),
        waiting = MAX(COALESCE(wa_chat.waiting, 0), COALESCE(o.waiting, 0)),
        quiet_until = NULLIF(MAX(COALESCE(wa_chat.quiet_until, 0), COALESCE(o.quiet_until, 0)), 0),
+       given_again = NULLIF(MAX(COALESCE(wa_chat.given_again, 0), COALESCE(o.given_again, 0)), 0),
        owner_bot = CASE WHEN COALESCE(o.owner_at, 0) > COALESCE(wa_chat.owner_at, 0) THEN o.owner_bot ELSE wa_chat.owner_bot END,
        owner_at = NULLIF(MAX(COALESCE(wa_chat.owner_at, 0), COALESCE(o.owner_at, 0)), 0)
      FROM (SELECT * FROM wa_chat WHERE number_id = ?1 AND chat_jid = ?2) AS o
      WHERE wa_chat.number_id = ?1 AND wa_chat.chat_jid = ?3`,
   );
   const removeChat = db.prepare("DELETE FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
-  const moveThreads = db.prepare("UPDATE OR IGNORE wa_thread SET chat_jid = ? WHERE number_id = ? AND chat_jid = ?");
-  const removeThreads = db.prepare("DELETE FROM wa_thread WHERE number_id = ? AND chat_jid = ?");
+  // The conversations of the bots, what they sent, and the places in the daily limit. Both chats can have the same row.
+  const alongside = ["wa_thread", "wa_sent", "wa_start"].map((table) => ({
+    move: db.prepare(`UPDATE OR IGNORE ${table} SET chat_jid = ? WHERE number_id = ? AND chat_jid = ?`),
+    clear: db.prepare(`DELETE FROM ${table} WHERE number_id = ? AND chat_jid = ?`),
+  }));
 
   // Also one that an edit gave a text: the message itself has more, such as its file.
   const isNotice = (row: Row): boolean => row.kind === "unsupported";
@@ -245,6 +260,9 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
       }
       const ends = copies.flatMap((copy) => (typeof copy.expires_at === "number" ? [copy.expires_at] : []));
       if (ends.length > 0) setEnd.run(Math.min(...ends), kept.seq as number);
+      // The copy without the bot would look like what the person typed, and nobody could unsend it.
+      const sent = copies.find((copy) => copy.by !== null);
+      if (sent !== undefined && sent !== kept) setBy.run(sent.by as string, kept.seq as number);
       for (const copy of copies) {
         if (copy === kept) continue;
         // A bot got this copy already. An edit or a notice that was stored alone never went to one.
@@ -274,8 +292,10 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
       joinChat.run(numberId, from, into);
       removeChat.run(numberId, from);
     }
-    moveThreads.run(into, numberId, from);
-    removeThreads.run(numberId, from);
+    for (const { move: moveRows, clear } of alongside) {
+      moveRows.run(into, numberId, from);
+      clear.run(numberId, from);
+    }
     return { media, erased };
   };
 }

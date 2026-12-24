@@ -23,6 +23,8 @@ import {
 
 export const WAIT_LIMITS = { perBot: 10, total: 50, perAssignment: 1 } as const;
 export const WAIT_TICK_MS = 5_000, URL_CHECK_MS = 60_000, URL_BACKOFF_MAX_MS = 15 * 60_000;
+/** Failed checks in a row, about an hour of them, after which a page counts as out of reach. */
+const FAILING_CHECKS = 7;
 /** A sleeping Cloud wakes this often while a wait is open, to check it; checks pause in between. */
 export const WAIT_WAKE_MS = 30 * 60_000;
 export const NO_PROCESS_LIST = "This computer can't list its programs, so a program wait can't work here. Wait for a file or a page instead.";
@@ -121,6 +123,9 @@ function firedDetail(condition: WaitCondition): string {
     case "bot_idle": return `${condition.botName} finished.`;
   }
 }
+
+/** Whether this wait may never end well: its page could not be read for a while. */
+export const waitFailing = (wait: Pick<WaitRecord, "errors">): boolean => wait.errors >= FAILING_CHECKS;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 

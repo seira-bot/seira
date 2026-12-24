@@ -1077,8 +1077,8 @@ call, or closed (an approval whose turn ended or was stopped, a question the per
 copy follows the card. A question its turn left open still waits for a late answer; once its conversation is deleted,
 the copy is closed. A line that wants an answer waits until the person answers it, from the inbox or with a line of
 their own in the conversation it came from. The inbox's task carries the asks that wait (`WireTask.openAsks`, sent again
-whenever one is asked or settled), which the app shows on the person's own row under People and adds to its unread
-count: the browser tab's title and the app's icon.
+whenever one is asked or settled), which the app shows on the person's own row under People.
+The browser tab's title and the app's icon show the Inbox number: everything that needs the person.
 
 **The inbox's list and its card.** `GET /api/inbox` lists the session's own person's inbox (`InboxView`,
 `shared/inbox.ts`), newest first, each line in one tab: **Needs you** while it waits on them (an ask, by the rule above;

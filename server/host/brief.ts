@@ -287,6 +287,7 @@ export function createBrief(deps: BriefDeps) {
         case "question": { const bot = deps.store.bot(item.botId)?.name; return row(bot ?? "", w.asked(bot ?? w.aBot), said(item.text), { text: words("brief.row.asked", { name: bot ?? words("brief.part.aBot") }) }); }
         case "message": return row(item.from, w.asked(item.from), said(item.text), { text: words("brief.row.asked", { name: item.from }) });
         case "failed-handoff": { const name = oneLine(said(item.text), 80) || (deps.store.bot(open?.botId ?? "")?.name ?? w.aBot), error = said(oneLine(item.error ?? "", 140)); return row(item.id, w.failed(name), error || w.didNotFinish, { text: words("brief.row.failed", { name }), ...(error ? {} : { note: words("brief.row.didNotFinish") }) }); }
+        case "stuck": { const name = oneLine(said(item.text), 80) || (deps.store.bot(item.botId)?.name ?? w.aBot); return row(item.id, w.stuck(name), w.noProgress, { text: words("brief.row.stuck", { name }), note: words("brief.row.noProgress") }); }
       }
     });
   }

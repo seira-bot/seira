@@ -125,6 +125,7 @@ pub fn message(arrived: &InboundMessage, account: &Account) -> Option<Arrived> {
     }
     let envelope = Envelope {
         chat,
+        chat_alt: recipient_alias(source),
         // A channel post can have only the number that the server gave it.
         id: match info.newsletter_server_id {
             Some(server_id) if info.id.is_empty() => server_id.to_string(),
@@ -279,6 +280,7 @@ pub(crate) fn unreadable(info: &MessageInfo) -> Option<Message> {
     let source = &info.source;
     Some(Message {
         chat: address(chat_of(source)?)?,
+        chat_alt: recipient_alias(source).and_then(address),
         id: message_id(&info.id)?,
         sender: address(&source.sender)?,
         sender_alt: source.sender_alt.as_ref().and_then(address),
@@ -322,6 +324,12 @@ pub fn connection<'a>(number: &'a str, event: &ClientEvent, now: Timestamp) -> O
 /// The status updates, or a list that sends one message to many chats. Neither is a chat.
 fn is_broadcast(chat: &ClientJid) -> bool {
     chat.is_status_broadcast() || chat.is_broadcast_list()
+}
+
+/// The other address of the person who gets a message of the account, when WhatsApp tells it.
+fn recipient_alias(source: &MessageSource) -> Option<&ClientJid> {
+    let other = source.recipient_alt.as_ref();
+    other.filter(|_| source.is_from_me && !source.is_group)
 }
 
 /// The chat in which a person sees a message.

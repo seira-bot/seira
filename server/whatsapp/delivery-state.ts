@@ -49,20 +49,30 @@ export interface DeliveryState {
   /** Call it before the line of a turn is written. After a stop, `due` tells which messages that line was for. */
   markShown(due: readonly Pick<DueMessage, "seq">[]): void;
   chat(numberId: string, chat: string): ChatDelivery;
-  /** Up to `limit` messages that end with the message `upTo`, oldest first. */
-  context(numberId: string, chat: string, upTo: number, limit: number): ContextLine[];
-  setOwner(numberId: string, chat: string, bot: string, at: number): void;
+  /** Up to `limit` messages that end with the message `upTo`, oldest first. `skip` leaves out the newest ones. */
+  context(numberId: string, chat: string, upTo: number, limit: number, skip?: number): ContextLine[];
+  setOwner(numberId: string, chat: string, bot: string | undefined, at: number): void;
   setWaiting(numberId: string, chat: string, waiting: boolean): void;
   /** Ends the quiet period. False when there is no such chat. */
   endQuiet(numberId: string, chat: string): boolean;
   /** The conversation in which `bot` works on this chat. */
   thread(numberId: string, chat: string, bot: string): string | undefined;
+  /** The chat of the conversation `thread` of `bot`. */
+  chatOfThread(bot: string, thread: string): { numberId: string; chat: string } | undefined;
+  /**
+   * Gives the last message of another person to a bot once more, for the bot that just got the chat. With `mentioning`
+   * it is the last one that mentions one of these addresses, because no other message starts a turn there. False when
+   * it was given again before, so two bots cannot pass one message back and forth.
+   */
+  giveAgain(numberId: string, chat: string, mentioning?: readonly string[]): boolean;
   setThread(numberId: string, chat: string, bot: string, thread: string): void;
   /** For each holder with Take turns, the bot that it picked last. */
   lastPicked(numberId: string): Map<string, string>;
   setLastPicked(numberId: string, holder: string, bot: string): void;
   /** Call it for each number that starts. The first call counts. */
   numberSeen(numberId: string): void;
+  /** The phone sent all its old chats, so a chat that is not stored is a new one. */
+  knowsOldChats(numberId: string): boolean;
   /** The phone sent all its old chats. */
   historyDone(numberId: string): void;
   /** The addresses of the number itself, or undefined before WhatsApp told them for the first time. */
@@ -81,7 +91,7 @@ export interface DeliveryWrites {
   messageAdded(numberId: string, message: WaMessage, seq: number): void;
 }
 
-const CHAT_COLUMNS = { is_new: "INTEGER", owner_bot: "TEXT", owner_at: "INTEGER", quiet_until: "INTEGER", waiting: "INTEGER" };
+const CHAT_COLUMNS = { is_new: "INTEGER", owner_bot: "TEXT", owner_at: "INTEGER", quiet_until: "INTEGER", waiting: "INTEGER", given_again: "INTEGER" };
 
 const TABLES = `
   CREATE INDEX IF NOT EXISTS wa_message_due ON wa_message (number_id, chat_jid, seq) WHERE due = 1;
@@ -155,13 +165,17 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const markShown = db.prepare("UPDATE wa_message SET shown = 1 WHERE seq = ?");
   const chatRow = db.prepare("SELECT kind, admins_only, is_new, owner_bot, owner_at, quiet_until, waiting FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
   const people = db.prepare("SELECT DISTINCT sender, sender_alt FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 0");
-  const contextRows = db.prepare(`SELECT seq, sender, from_me, at, kind, text, media_name, media_mime FROM wa_message WHERE ${live} AND seq <= ? ORDER BY at DESC, seq DESC LIMIT ?`);
+  const contextRows = db.prepare(`SELECT seq, sender, from_me, at, kind, text, media_name, media_mime FROM wa_message WHERE ${live} AND seq <= ? ORDER BY at DESC, seq DESC LIMIT ? OFFSET ?`);
   const setOwner = db.prepare("UPDATE wa_chat SET owner_bot = ?, owner_at = ? WHERE number_id = ? AND chat_jid = ?");
   const setWaiting = db.prepare("UPDATE wa_chat SET waiting = ? WHERE number_id = ? AND chat_jid = ?");
   const endQuiet = db.prepare("UPDATE wa_chat SET quiet_until = NULL WHERE number_id = ? AND chat_jid = ?");
   const startQuiet = db.prepare("UPDATE wa_chat SET quiet_until = MAX(COALESCE(quiet_until, 0), ?), waiting = 0 WHERE number_id = ? AND chat_jid = ?");
   const thread = db.prepare("SELECT thread_id FROM wa_thread WHERE number_id = ? AND chat_jid = ? AND bot = ?");
   const setThread = db.prepare("INSERT OR REPLACE INTO wa_thread (number_id, chat_jid, bot, thread_id) VALUES (?, ?, ?, ?)");
+  const threadChat = db.prepare("SELECT number_id, chat_jid FROM wa_thread WHERE bot = ? AND thread_id = ?");
+  const lastReceived = db.prepare(`SELECT MAX(seq) AS seq FROM wa_message WHERE ${live} AND from_me = 0 AND source = 'live' AND kind NOT IN ('system', 'call')
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(mentions) said JOIN json_each(?) own ON own.value = said.value))`);
+  const setGivenAgain = db.prepare("UPDATE wa_chat SET given_again = ? WHERE number_id = ? AND chat_jid = ? AND COALESCE(given_again, 0) < ?");
   const picks = db.prepare("SELECT holder, bot FROM wa_pick WHERE number_id = ?");
   const setPick = db.prepare("INSERT OR REPLACE INTO wa_pick (number_id, holder, bot) VALUES (?, ?, ?)");
   const number = db.prepare("SELECT first_seen, history_done FROM wa_number WHERE number_id = ?");
@@ -214,9 +228,9 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
         ...(typeof row?.quiet_until === "number" ? { quietUntil: row.quiet_until } : {}),
       };
     },
-    context(numberId, chat, upTo, limit) {
+    context(numberId, chat, upTo, limit, skip = 0) {
       if (keepPrivate(numberId, chat)) return [];
-      return (contextRows.all(numberId, chatOf(numberId, chat), now(), upTo, limit) as Row[]).reverse().map((row) => ({
+      return (contextRows.all(numberId, chatOf(numberId, chat), now(), upTo, limit, skip) as Row[]).reverse().map((row) => ({
         seq: Number(row.seq),
         sender: String(row.sender),
         fromMe: row.from_me === 1,
@@ -227,13 +241,25 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       }));
     },
     setOwner(numberId, chat, bot, at) {
-      setOwner.run(bot, at, numberId, chatOf(numberId, chat));
+      setOwner.run(bot ?? null, bot === undefined ? null : at, numberId, chatOf(numberId, chat));
     },
     setWaiting(numberId, chat, waiting) {
       setWaiting.run(waiting ? 1 : 0, numberId, chatOf(numberId, chat));
     },
     endQuiet: (numberId, chat) => Number(endQuiet.run(numberId, chatOf(numberId, chat)).changes) > 0,
     thread: (numberId, chat, bot) => (thread.get(numberId, chatOf(numberId, chat), bot) as { thread_id: string } | undefined)?.thread_id,
+    chatOfThread(bot, id) {
+      const rows = threadChat.all(bot, id) as { number_id: string; chat_jid: string }[];
+      return rows.length === 1 ? { numberId: rows[0]!.number_id, chat: rows[0]!.chat_jid } : undefined;
+    },
+    giveAgain(numberId, named, mentioning) {
+      const chat = chatOf(numberId, named);
+      const own = mentioning === undefined ? null : JSON.stringify(mentioning);
+      const { seq } = lastReceived.get(numberId, chat, now(), own, own) as { seq: number | null };
+      if (seq === null || Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
+      setDue.run(seq);
+      return true;
+    },
     setThread(numberId, chat, bot, id) {
       if (!removed(numberId)) setThread.run(numberId, chatOf(numberId, chat), bot, id);
     },
@@ -244,6 +270,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
     numberSeen(numberId) {
       if (!removed(numberId)) addNumber.run(numberId, now());
     },
+    knowsOldChats,
     historyDone(numberId) {
       if (removed(numberId)) return;
       addNumber.run(numberId, now());

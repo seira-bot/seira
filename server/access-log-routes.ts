@@ -412,6 +412,10 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/internal/voice-note
 /api/internal/waits
 /api/internal/waits/cancel
+/api/internal/whatsapp/handoff
+/api/internal/whatsapp/read
+/api/internal/whatsapp/reply
+/api/internal/whatsapp/send
 /api/internal/workflows
 /api/internal/x
 /api/limit-resets
@@ -672,6 +676,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/numbers
 /api/whatsapp/numbers/:id
 /api/whatsapp/numbers/:id/chats/:id/answer-now
+/api/whatsapp/numbers/:id/chats/:id/messages/:id/unsend
 /api/whatsapp/numbers/:id/import
 /api/whatsapp/numbers/:id/setup
 /api/window-prefs

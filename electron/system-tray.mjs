@@ -31,6 +31,7 @@ export function createSystemTray({ Tray, Menu, nativeImage, iconPath, getWindow,
     hide(win) { hidden = true; win.setSkipTaskbar(true); win.hide(); },
     isHidden() { return hidden; },
     windowShown(win) { hidden = false; win.setSkipTaskbar(false); },
+    setCount(count) { if (!tray.isDestroyed()) tray.setToolTip(count > 0 ? `(${count}) Seira` : "Seira"); },
     relabel() { if (!tray.isDestroyed()) label(); },
     destroy() { if (!tray.isDestroyed()) tray.destroy(); },
   };

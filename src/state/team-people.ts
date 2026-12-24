@@ -126,10 +126,10 @@ export function refreshNeedsYou(): void {
 
 type VersionedBot = { id: string; reportsTo?: string; activity?: string; tasks?: ReadonlyArray<{ activity?: string; unread?: boolean; openAsks?: number }> };
 /** Changes whenever something may have reached or left this person's Needs you: an owner, a bot's work, a conversation
- * read or not, an ask in their inbox answered or closed, a notification. */
-export function needsYouVersion(bots: readonly VersionedBot[], groups: ReadonlyArray<{ unread?: boolean }>, notifications: ReadonlyArray<{ read: boolean }>): string {
+ * read or not, an ask in their inbox answered or closed, a notification, an AI signed in or out. */
+export function needsYouVersion(bots: readonly VersionedBot[], groups: ReadonlyArray<{ unread?: boolean }>, notifications: ReadonlyArray<{ read: boolean }>, engines: ReadonlyArray<{ instanceId: string; snapshot?: { authenticated?: boolean } }> = []): string {
   const bot = (one: VersionedBot) => `${one.id}:${one.reportsTo ?? ""}:${one.activity ?? ""}:${(one.tasks ?? []).filter((task) => task.activity === "waiting-on-you").length}:${(one.tasks ?? []).filter((task) => task.unread).length}:${openAsksOf(one)}`;
-  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}`;
+  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}|${engines.map((engine) => `${engine.instanceId}:${engine.snapshot?.authenticated ?? ""}`).join("|")}`;
 }
 
 let peopleTimer: ReturnType<typeof setTimeout> | null = null;

@@ -4,10 +4,9 @@ import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
-import { closeInbox, openInbox, useInboxPanel, useInboxSupport, useInboxView } from "@/state/inbox";
-import { useNeedsYou } from "@/state/needs-you";
+import { closeInbox, openInbox, useInboxPanel, useInboxSupport } from "@/state/inbox";
 import { SIMPLE_NAV_ROW } from "./SidebarSimpleNav";
-import { waitingCount } from "./inbox/inbox-view";
+import { useNeedsYouCount } from "./inbox/needs-you-count";
 
 export function SidebarInboxRow({ icons, large, running, onOpened }: {
   icons: boolean;
@@ -16,11 +15,9 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
   onOpened?: () => void;
 }) {
   const support = useInboxSupport();
-  const view = useInboxView();
-  const needs = useNeedsYou();
+  const count = useNeedsYouCount();
   const { open } = useInboxPanel();
   if (support === "no") return null;
-  const count = waitingCount(needs, view);
   const shown = count > 9 ? "9+" : String(count);
   const label = count > 0 ? t("inbox.row.count", { count }) : t("inbox.panel.title");
   const toggle = () => {
@@ -45,7 +42,7 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
           <Inbox size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("inbox.panel.title")}</span>
           {running && <span aria-hidden="true" data-inbox-running="" className="size-[7px] shrink-0 rounded-full bg-success" />}
-          {count > 0 && <span aria-hidden="true" data-inbox-count="" className="size-[7px] shrink-0 rounded-full bg-accent" />}
+          {count > 0 && <span aria-hidden="true" data-inbox-count="" className="shrink-0 rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-panel">{shown}</span>}
         </button>
       </div>
     );

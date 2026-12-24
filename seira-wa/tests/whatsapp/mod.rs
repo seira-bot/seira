@@ -180,6 +180,28 @@ impl WhatsApp {
         self.deliver(stanza.build());
     }
 
+    /// Sends what the phone of the account wrote to the person `to`, whose phone number the envelope can name.
+    pub async fn write_own(
+        &self,
+        phone: &Person,
+        to: &str,
+        number: Option<&str>,
+        id: &str,
+        message: &wa::Message,
+    ) {
+        let mut sent = wa::message::DeviceSentMessage::default();
+        sent.destination_jid = Some(to.into());
+        sent.message = Some(message.clone()).into();
+        let mut wrapped = wa::Message::default();
+        wrapped.device_sent_message = Some(sent).into();
+        let mut stanza = self.stanza(phone, None, id, &wrapped).await;
+        stanza = stanza.attr("recipient", to);
+        if let Some(number) = number {
+            stanza = stanza.attr("peer_recipient_pn", number);
+        }
+        self.deliver(stanza.build());
+    }
+
     /// Sends a message now that the client cannot decrypt. It is the try `count` of its sender.
     pub async fn write_damaged(&self, from: &Person, id: &str, at: u64, count: u8) {
         let registration = self.state().registration.clone().unwrap();

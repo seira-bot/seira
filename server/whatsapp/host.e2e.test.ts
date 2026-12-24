@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import type { Message } from "../store.ts";
+import { chatId, type WhatsAppCaller } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_HISTORY_WAIT_MS, WA_QUIET_MS } from "./delivery-state.ts";
 import type { WhatsAppTurnOptions } from "./deliver.ts";
@@ -72,6 +74,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
   const logged: string[] = [];
   const clock = { now: NOW };
   const starts = { count: 0 };
+  const cut: string[] = [];
   const host: WhatsAppHost = createWhatsAppHost({
     dataDir,
     enabled: () => true,
@@ -86,19 +89,25 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
     startTurn: async (bot, prompt, options) => {
       turns.push({ bot, prompt, options });
       busy.add(options.threadId);
-      if (auto) end(options, true);
+      if (auto) void answer(turns.at(-1)!).then(() => end(options, true));
     },
     threadBusy: (_bot, thread) => busy.has(thread),
     canStart: () => true,
     canConfine: () => true,
+    cutByRestart: (thread) => void cut.push(thread),
     runningTurns: () => new Map([["b1", 0], ["b2", 0]]),
     departments: () => new Map(),
+    botName: (bot) => ({ b1: "Ann's bot", b2: "Second bot" })[bot],
+    sleep: async () => {},
     words: () => ({ title: "WhatsApp chat", newMessage: "New message in WhatsApp" }),
     now: () => clock.now,
     retryMs: 20,
     log: (line) => logged.push(line),
     ...over,
   });
+  const caller = ({ bot, options }: Turn): WhatsAppCaller => ({ bot, thread: options.threadId, turn: `${options.threadId} ${turns.length}`, fenced: true, person: false, active: () => busy.has(options.threadId) });
+  /** What the bot of the turn does with its tool. */
+  const answer = (turn: Turn, words = "An answer") => host.tool("whatsapp_reply", caller(turn), { text: words });
   function end(options: WhatsAppTurnOptions, ok: boolean): void {
     busy.delete(options.threadId);
     app.store.appendMessage(options.threadId, { role: "bot", kind: "text", text: "A suggested answer" });
@@ -117,7 +126,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
   const received = () => (existsSync(join(dataDir, "received.jsonl")) ? readFileSync(join(dataDir, "received.jsonl"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; event?: string; outcome?: string }) : []);
   const answered = (id: string) => eventually(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome));
   const push = (...events: unknown[]) => writeFileSync(join(dataDir, "unconfirmed.json"), JSON.stringify(events));
-  return { host, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
+  return { host, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
 }
 
 const settled = () => new Promise((done) => setTimeout(done, 80));
@@ -269,16 +278,18 @@ describe("one turn for a new message", () => {
   it.each([["and no later message came", false], ["until a later turn ends well", true]])("keeps the chat waiting for a message that no bot could take, %s", async (_name, later) => {
     let asked = 0;
     // Only the second message finds an AI that cannot be confined.
-    const { host, turns, end, look, answered } = setup({ emit: [event("A1"), event("A2")], auto: false, canConfine: () => (asked += 1) !== 2 });
+    const { host, turns, end, look, answered, answer } = setup({ emit: [event("A1"), event("A2")], auto: false, canConfine: () => (asked += 1) !== 2 });
     host.start();
     await answered("A2").toEqual(["stored"]);
     await settled();
     expect(turns).toHaveLength(1);
     // The end of the turn makes the host look again, so it finds this one then.
     if (later) look((chats) => chats.store("n1", { ...text("A3"), kind: "text" }, "live"));
+    expect(await answer(turns[0]!)).toMatchObject({ ok: true });
     end(turns[0]!.options, true);
     if (later) {
       await eventually(() => turns.length).toBe(2);
+      expect(await answer(turns[1]!)).toMatchObject({ ok: true });
       end(turns[1]!.options, true);
     }
     await settled();
@@ -355,6 +366,22 @@ it("stores nothing and starts no turn before WhatsApp told whose phone the numbe
   expect(host.numbers()!.list()[0]!.phone).toBeUndefined();
 });
 
+it("sends and unsends nothing before WhatsApp told whose phone the number has", async () => {
+  const s = setup({ args: ["--account=none"], auto: false });
+  s.look((chats) => {
+    chats.delivery.numberSeen("n1");
+    chats.outbox.prepare({ numberId: "n1", chat: ANN, id: "SENT", bot: "b1", text: "An earlier answer", self: SELF });
+    chats.store("n1", { ...text("A1"), kind: "text" }, "live");
+  });
+  s.host.start();
+  await eventually(() => s.turns.length).toBe(1);
+  await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
+  expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
+  expect(await s.host.unsend("n1", ANN, "SENT")).toBe("failed");
+  await settled();
+  expect(s.received().filter(({ type }) => ["send", "revoke", "typing"].includes(type))).toEqual([]);
+});
+
 describe("takeover", () => {
   it("keeps bots quiet for 30 minutes after the person wrote from their own phone (AC-14)", async () => {
     const mine = event("ME", { from_me: true, sender: SELF, at: NOW - 60_000 });
@@ -426,7 +453,7 @@ describe("a stop in the middle of a message (AC-29)", () => {
     await settled();
     expect(turns).toHaveLength(1);
     expect(starts.count).toBe(2);
-    expect(look((chats) => chats.messages("n1", ANN))).toHaveLength(1);
+    expect(look((chats) => chats.messages("n1", ANN).filter((message) => !message.fromMe))).toHaveLength(1);
   });
 
   it("leaves the chat to the person when the stop cut the turn", async () => {
@@ -454,11 +481,15 @@ describe("a stop in the middle of a message (AC-29)", () => {
     await settled();
     await answered.host.stop();
     expect(answered.turns).toHaveLength(0);
-    expect(answered.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
+    // Nobody can tell from the conversation if the answer went out.
+    expect(answered.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
     first.look((chats) => chats.store("n1", { ...text("A2"), kind: "text" }, "live"));
-    const second = setup({ dir: first.dataDir, app });
+    const second = setup({ dir: first.dataDir, app, auto: false, args: ["--connect-after=1500"] });
     second.host.start();
     await eventually(() => second.turns.length).toBe(1);
+    // The number connects a moment after the start, and what did not leave until then takes no place in the turn.
+    await eventually(async () => (await second.answer(second.turns[0]!)).ok).toBe(true);
+    second.end(second.turns[0]!.options, true);
     await settled();
     expect(second.turns).toHaveLength(1);
     expect(second.turns[0]!.prompt).toContain("words of A2");
@@ -476,6 +507,173 @@ describe("a stop in the middle of a message (AC-29)", () => {
     await eventually(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
     expect(second.turns).toHaveLength(0);
     expect(second.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+    expect(second.cut).toEqual(["t1"]);
+  });
+});
+
+describe("what a bot does with its tools", () => {
+  const quiet = (s: ReturnType<typeof setup>) => s.look((chats) => chats.delivery.chat("n1", ANN).quietUntil);
+
+  it.each(["before", "after"])("knows its own message when it comes back %s the result: one message and no quiet period", async (when) => {
+    const s = setup({ emit: [event("A1")], args: [`--echo=${when}`] });
+    s.host.start();
+    await s.answered("A1").toEqual(["stored"]);
+    await eventually(() => s.received().filter((row) => row.event === "echo-1").map((row) => row.outcome)).toEqual(["duplicate"]);
+    await settled();
+    expect(s.look((chats) => chats.messages("n1", ANN)).filter((message) => message.fromMe)).toMatchObject([{ text: "An answer", by: "b1" }]);
+    expect(quiet(s)).toBeUndefined();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
+  });
+
+  it("still counts what the person typed on the phone as a reason to be quiet", async () => {
+    const s = setup({ emit: [event("A1"), event("P1", { from_me: true, sender: SELF, at: NOW })], auto: false });
+    s.host.start();
+    await s.answered("P1").toEqual(["stored"]);
+    expect(quiet(s)).toBe(NOW + WA_QUIET_MS);
+  });
+
+  it("leaves the chat waiting when the turn ends well without an answer in it", async () => {
+    const s = setup({ emit: [event("A1")], auto: false });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    s.end(s.turns[0]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ waiting: true, owner: { bot: "b1" } });
+  });
+
+  it("leaves the chat waiting when the last answer did not go out", async () => {
+    const s = setup({ emit: [event("A1")], args: ["--send=rejected"], auto: false });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
+    s.end(s.turns[0]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+  });
+
+  it("gives a chat to another bot, which gets the message and keeps the chat (AC-20)", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "Second bot" })).toMatchObject({ ok: true });
+    await eventually(() => s.turns.length).toBe(2);
+    expect(s.turns[1]!.bot).toBe("b2");
+    expect(s.turns[1]!.prompt).toContain("words of A1");
+    // The first bot is still in its turn. It has no say in the chat any more, and its end takes nothing back.
+    expect(await s.answer(s.turns[0]!, "too late")).toMatchObject({ ok: false });
+    s.end(s.turns[0]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b2" }, waiting: true });
+    expect(await s.answer(s.turns[1]!)).toMatchObject({ ok: true });
+    s.end(s.turns[1]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b2" }, waiting: false });
+    expect(s.turns).toHaveLength(2);
+  });
+
+  it("does not let the end of an earlier turn count the answer of the next bot, whose own turn fails", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+    await eventually(() => s.turns.length).toBe(2);
+    s.end(s.turns[0]!.options, true);
+    await settled();
+    expect(await s.answer(s.turns[1]!)).toMatchObject({ ok: true });
+    s.end(s.turns[1]!.options, false);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+  });
+
+  it("keeps the bot that began when the person answers by another address, with no copy of its message", async () => {
+    const LID = "7001@lid";
+    const both = { holders: [{ id: "b2", kind: "bot" as const, role: "answers" as const, scope: "all" as const }, { id: "b1", kind: "bot" as const, role: "answers" as const, scope: "all" as const }] };
+    const s = setup({ number: both, auto: false });
+    s.host.start();
+    const asked = { bot: "b1", thread: "own", turn: "own 1", fenced: false, person: true, active: () => true };
+    await eventually(async () => (await s.host.tool("whatsapp_send", asked, { to: "+1555010001", text: "Hello" })).ok).toBe(true);
+    await s.host.stop();
+    s.push(event("A1", { chat: LID, sender: LID, sender_alt: ANN, at: NOW + 1 }));
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(s.turns[0]!.bot).toBe("b1");
+    expect(s.turns[0]!.prompt).toMatch(/Hello[\s\S]*words of A1/);
+  });
+
+  it("ends the wait with a later message of the person, after the chat went to another bot and back", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+    await eventually(() => s.turns.length).toBe(2);
+    s.end(s.turns[0]!.options, true);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[1]!), { to: "b1" })).toMatchObject({ ok: true });
+    s.end(s.turns[1]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b1" }, waiting: true });
+    const asked = { bot: "b1", thread: "own", turn: "own 1", fenced: false, person: true, active: () => true };
+    expect(await s.host.tool("whatsapp_send", asked, { to: chatId("n1", ANN), text: "x" })).toMatchObject({ ok: true });
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
+  });
+
+  it("gives the chat back to the earlier bot when a turn could not start", async () => {
+    const s = setup({ emit: [event("A1")], startTurn: async () => { throw Object.assign(new Error("paused"), { code: "bot_held" }); } });
+    s.host.start();
+    await eventually(() => s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).owner)).toBeUndefined();
+  });
+
+  it("unsends a message of a bot for everyone, and nothing else (AC-19)", async () => {
+    const s = setup({ emit: [event("A1")] });
+    s.host.start();
+    await eventually(() => s.look((chats) => chats.delivery.chat("n1", ANN).waiting === false && chats.messages("n1", ANN).length)).toBe(2);
+    const sent = s.look((chats) => chats.messages("n1", ANN)).find((message) => message.by === "b1")!;
+    expect(await s.host.unsend("n1", ANN, "A1")).toBe("no_message");
+    expect(await s.host.unsend("n1", "other@lid", sent.id)).toBe("no_message");
+    const at = s.clock.now;
+    s.clock.now = sent.at + WHATSAPP_UNSEND_WINDOW_MS;
+    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("too_late");
+    expect(s.received().filter((row) => row.type === "revoke")).toEqual([]);
+    s.clock.now = at;
+    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("unsent");
+    expect(s.received().filter((row) => row.type === "revoke")).toHaveLength(1);
+    expect(s.look((chats) => chats.messages("n1", ANN)).find((message) => message.id === sent.id)).toMatchObject({ deleted: true, text: null });
+    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("no_message");
+    expect(s.look((chats) => chats.outbox.activity("n1")).map(({ event: name, detail }) => [name, detail])).toEqual([["unsent", "b1"], ["sent", "b1"]]);
+  });
+
+  it("writes no words, names or phone numbers to a log or to the activity (AC-25)", async () => {
+    const s = setup({ emit: [event("A1")], args: ["--send=failed"], auto: false });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    const turn = s.turns[0]!;
+    const answers = [
+      await s.answer(turn, "reply-words"),
+      await s.host.tool("whatsapp_read", s.caller(turn), { action: "chats" }),
+      await s.host.tool("whatsapp_handoff", s.caller(turn), { to: "nobody-words" }),
+      await s.host.tool("whatsapp_send", { ...s.caller(turn), fenced: false, person: true }, { to: "+1555010777", text: "send-words" }),
+    ];
+    expect(answers.every((one) => !one.ok)).toBe(true);
+    const rows = s.look((chats) => { const db = new DatabaseSync(chats.file); try { return db.prepare("SELECT event, detail FROM wa_log").all(); } finally { db.close(); } });
+    expect(rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify([s.logged, rows, answers])).not.toMatch(/words|1555/u);
+  });
+
+  it("answers no tool when it does not run or may not run here any more", async () => {
+    let available = true;
+    const s = setup({ emit: [event("A1")], auto: false, available: () => available });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(s.host.handles("b1")).toBe(true);
+    expect(s.host.handles("b2")).toBe(false);
+    available = false;
+    expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
+    expect(s.host.handles("b1")).toBe(false);
+    expect(await s.host.unsend("n1", ANN, "A1")).toBe("not_running");
+    available = true;
+    await s.host.stop();
+    expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
+    expect(s.host.handles("b1")).toBe(false);
   });
 });
 

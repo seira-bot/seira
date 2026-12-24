@@ -19,6 +19,7 @@ const MAX_FILE_SIZE: u64 = 1_000_000_000;
 /// Who sent a message, where and when.
 pub(super) struct Envelope<'a> {
     pub chat: &'a ClientJid,
+    pub chat_alt: Option<&'a ClientJid>,
     pub id: String,
     pub sender: &'a ClientJid,
     pub sender_alt: Option<&'a ClientJid>,
@@ -137,6 +138,7 @@ impl Envelope<'_> {
     fn of(&self, id: &str) -> Option<Message> {
         Some(Message {
             chat: address(self.chat)?,
+            chat_alt: self.chat_alt.and_then(address),
             id: message_id(id)?,
             sender: address(self.sender)?,
             sender_alt: self.sender_alt.and_then(address),

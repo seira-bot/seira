@@ -28,7 +28,7 @@ function setup(args: string[], dataDir = mkdtempSync(join(tmpdir(), "seira-wa-li
     dataDir, enabled: () => true, available: () => true, turnHeld: () => false,
     installer: { state: () => ({ phase: "installed" }), verifiedExecutable: () => process.execPath, install: async () => {}, newerThanStarted: () => false, removeOldBuilds: async () => {} },
     supervise: (options) => createWhatsAppSupervisor({ ...options, args: [fake, `--account=${SELF}`, `--link-when=${phone}`, `--log=${log}`, `--session=${session}`, ...args] }),
-    store: {} as never, startTurn: async () => {}, threadBusy: () => false, canStart: () => true, canConfine: () => true,
+    store: {} as never, startTurn: async () => {}, threadBusy: () => false, canStart: () => true, botName: () => undefined, canConfine: () => true,
     runningTurns: () => new Map([["b1", 0]]), departments: () => new Map(), words: () => ({ title: "", newMessage: "" }),
     log: (line) => logged.push(line),
   });

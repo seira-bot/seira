@@ -4,18 +4,18 @@ import test from "node:test";
 import { createSystemTray } from "./system-tray.mjs";
 
 function world(glance) {
-  const menus = [];
+  const menus = [], tips = [];
   class Tray extends EventEmitter {
     isDestroyed() { return false; }
     destroy() {}
-    setToolTip() {}
+    setToolTip(tip) { tips.push(tip); }
     setContextMenu(menu) { menus.push(menu); }
   }
   const tray = createSystemTray({
     Tray, Menu: { buildFromTemplate: (template) => template }, nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
     iconPath: "icon.png", getWindow: () => null, onQuit: () => {}, glance, t: (key) => key,
   });
-  return { tray, menus };
+  return { tray, menus, tips };
 }
 const labels = (menu) => menu.map((row) => row.type === "separator" ? "-" : row.label);
 
@@ -32,4 +32,11 @@ test("while Glance is off the tray menu has Show Glance, and it turns Glance bac
 test("without Glance the tray menu is unchanged", () => {
   const w = world(null);
   assert.deepEqual(labels(w.menus.at(-1)), ["native.tray.open", "-", "native.tray.quit"]);
+});
+
+test("the tray says how many things need the person, and only its name when nothing does", () => {
+  const w = world(null);
+  w.tray.setCount(3);
+  w.tray.setCount(0);
+  assert.deepEqual(w.tips, ["Seira", "(3) Seira", "Seira"]);
 });

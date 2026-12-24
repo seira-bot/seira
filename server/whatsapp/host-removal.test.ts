@@ -35,7 +35,7 @@ function started() {
     dataDir, enabled: () => true, available: () => true, turnHeld: () => false,
     installer: { state: () => ({ phase: "installed" }), verifiedExecutable: () => process.execPath, install: async () => {}, newerThanStarted: () => false, removeOldBuilds: async () => {} },
     supervise: () => driver,
-    store: {} as never, startTurn: async () => {}, threadBusy: () => false, canStart: () => true, canConfine: () => true,
+    store: {} as never, startTurn: async () => {}, threadBusy: () => false, canStart: () => true, botName: () => undefined, canConfine: () => true,
     runningTurns: () => new Map(), departments: () => new Map(), words: () => ({ title: "", newMessage: "" }),
     log: () => {},
   });

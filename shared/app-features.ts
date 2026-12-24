@@ -753,7 +753,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "inbox",
     name: "Inbox",
     place: "Your inbox under People in the sidebar",
-    does: "What needs the person, then For your info: news, messages and threads with an unread reply. Its number counts only what needs them. Inbox options: who sums it up, Show every event (last 500, by bot), Active Threads in the sidebar.",
+    does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
     releaseNotes: ["inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
@@ -871,6 +871,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp chat actions",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
     does: "After the person writes from the phone, a banner says bots stay quiet for 30 minutes, with Let bots answer now and Hand to…. Unsend removes a bot message for everyone, after a question.",
+  },
+  {
+    id: "whatsapp-bot-tools",
+    name: "Bots in WhatsApp",
+    place: "Ask a bot that handles a WhatsApp number, in its own chat (only while the WhatsApp preview is on)",
+    does: "A bot answers in the WhatsApp chats it handles, and there it reaches only that chat. When you ask in its own chat, it can also list, read and search its chats, send one message and hand a chat to another bot. New chats have a daily limit.",
+    tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
   },
 ];
 

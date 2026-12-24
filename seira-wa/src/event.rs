@@ -132,6 +132,9 @@ pub enum Source {
 #[derive(Serialize)]
 pub struct Message {
     pub chat: Jid,
+    /// The other address of the person who gets a message of the account in a direct chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_alt: Option<Jid>,
     pub id: MessageId,
     /// The author. For a delete this is the author of the deleted message, who is not always the person
     /// that deleted it.

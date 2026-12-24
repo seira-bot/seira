@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_DONE_MAX, type BoardCard } from "../shared/board.ts";
+import { BOARD_DONE_MAX, BOARD_STUCK_MS, type BoardCard } from "../shared/board.ts";
 import { boardView, type BoardSources, type BoardViewer, withStatusLines } from "./board.ts";
 
 const NOW = 1_800_000_000_000;
@@ -62,6 +62,14 @@ describe("goal cards", () => {
     const rows = [root("r"), part("old", "r", { startedAt: NOW - 40 * MIN }), part("new", "r", { status: "waiting", startedAt: NOW - 30 * MIN }), part("q", "r", { status: "queued" })];
     expect(goal(view(rows).cards, "r")).toMatchObject({ state: "waiting-teammate", updatedAt: NOW - 30 * MIN });
     expect(goal(view(rows, { threads: [chat("t-r", { activity: "working", updatedAt: NOW - MIN })] }).cards, "r")).toMatchObject({ state: "running", updatedAt: NOW - MIN });
+  });
+
+  it("goes to Needs you with a conversation that made no progress for a day, and back to Done when it moves", () => {
+    const old = NOW - BOARD_STUCK_MS - 60 * MIN;
+    const at = (updatedAt: number) => view([root("r", { createdAt: old }), part("a", "r", { status: "completed", createdAt: old, startedAt: old })], { threads: [chat("t-r", { createdAt: old, updatedAt })] }).cards;
+    expect(goal(at(old), "r")).toMatchObject({ column: "needs-you", state: "waiting-on-you", children: { done: 1, total: 1 } });
+    expect(at(old).find((card) => card.id === "thread:t-r")).toMatchObject({ column: "needs-you", stuck: true, parentCardId: "goal:r" });
+    expect(goal(at(NOW - MIN), "r")?.column).toBe("done");
   });
 
   it("leaves out the name of a lead that the viewer may not see, in a conversation that they may (security)", () => {

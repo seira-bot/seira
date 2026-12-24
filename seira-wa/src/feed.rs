@@ -459,6 +459,9 @@ impl Feed {
         if message.sender_alt.is_none() {
             message.sender_alt = other_address(client, &message.sender).await;
         }
+        if message.from_me && message.chat_alt.is_none() {
+            message.chat_alt = other_person(client, &message.chat).await;
+        }
         let eid = &next_eid();
         let event = Event::Msg {
             number: &self.number,
@@ -529,6 +532,13 @@ impl Feed {
         while let Some(batch) = batches.next().await? {
             let mut batch = batch?;
             for message in &mut batch.messages {
+                if message.from_me {
+                    if !others.contains_key(&message.chat) {
+                        let other = other_person(client, &message.chat).await;
+                        others.insert(message.chat.clone(), other);
+                    }
+                    message.chat_alt = others[&message.chat].clone();
+                }
                 if message.sender_alt.is_some() {
                     continue;
                 }
@@ -633,6 +643,15 @@ impl HistorySyncDurabilityHook for Hooks {
 async fn other_address(client: &Client, person: &Jid) -> Option<Jid> {
     let other = alias(client, &person.as_str().parse().ok()?).await?;
     Jid::try_from(other.to_string()).ok()
+}
+
+/// Like [`other_address`], for a chat. A group or a channel has none.
+async fn other_person(client: &Client, chat: &Jid) -> Option<Jid> {
+    let server = chat.as_str().rsplit('@').next();
+    if !matches!(server, Some("lid" | "s.whatsapp.net")) {
+        return None;
+    }
+    other_address(client, chat).await
 }
 
 async fn alias(client: &Client, person: &ClientJid) -> Option<ClientJid> {

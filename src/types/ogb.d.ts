@@ -481,7 +481,7 @@ const __APP_VERSION__: string;
        * bridge is absent in the browser. "cloud" is the
        * seira://cloud link (Settings → Seira Cloud, opened by the link). */
       onOpenAppSettings?(cb: (section?: "organization" | "cloud" | "cloud-settings" | "cloud-add" | "cloud-add-howto" | import("../state/store").SettingsPageId) => void): () => void;
-      /** Updates the native Dock/taskbar unread indicator. */
+      /** Shows how many things need the person on the native Dock, taskbar and tray icon. */
       setUnreadCount?(count: number): void;
       /** Opens a live desktop as a sandboxed window owned by Seira. */
       desktopViewer?: {

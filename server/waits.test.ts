@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWaitRoutes, WAIT_MESSAGES } from "./routes/waits.ts";
 import type { FileStamp, PageResult, ProcessEntry } from "./wait-probes.ts";
 import { CLOUD_IDLE_AWAKE_MS, createCloudPower } from "./cloud-power.ts";
-import { describeCondition, WAIT_WAKE_MS, WaitManager, waitList, type NewWaitCondition, type WaitManagerOptions, type WaitNotice, type WaitRecord } from "./waits.ts";
+import { describeCondition, WAIT_WAKE_MS, waitFailing, WaitManager, waitList, type NewWaitCondition, type WaitManagerOptions, type WaitNotice, type WaitRecord } from "./waits.ts";
 
 const T0 = 1_800_000_000_000;
 const dirs: string[] = [];
@@ -253,6 +253,21 @@ describe("WaitManager", () => {
     h.page = { ok: false, refused: false, error: "The page took too long to answer." };
     expect(await h.create({ kind: "url_contains", url: "http://x.test/", text: "ok" })).toMatchObject({ state: "created", note: expect.stringContaining("took too long") });
     expect(h.manager.list("bot-1")).toHaveLength(1);
+  });
+
+  it("calls a page wait failing only after about an hour without one good read", async () => {
+    const h = harness();
+    h.page = { ok: false, refused: false, error: "The page took too long to answer." };
+    await h.create({ kind: "url_contains", url: "http://x.test/", text: "ok" });
+    const failing = () => waitFailing(h.manager.all()[0]!);
+    const until = async (minutes: number) => { for (let minute = 0; minute < minutes; minute++) { h.advance(60_000); await h.manager.tick(); } };
+    await until(30);
+    expect(failing()).toBe(false);
+    await until(60);
+    expect(failing()).toBe(true);
+    h.page = { ok: true, text: "building" };
+    await until(15);
+    expect(failing()).toBe(false);
   });
 
   it("shows the card only for a wait with a follow-up, and stores its message id", async () => {

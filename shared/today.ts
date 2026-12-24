@@ -44,6 +44,9 @@ export type NeedsYouItem =
   | { kind: "failed-handoff"; id: string; at: number; botId: string; threadId: string; text: string; error?: string }
   /** A routine run that failed; `id` is its Board card's id and `text` the routine's name. It goes as the hand-off's does. */
   | { kind: "failed-run"; id: string; at: number; botId: string; routineId: string; threadId?: string; text: string; error?: string }
+  /** Tracked work with no progress for BOARD_STUCK_MS; `id` is its Board card's id, `at` when it last moved and `text` its
+   * title. It goes once the conversation moves again, or its card moves to Done. */
+  | { kind: "stuck"; id: string; at: number; botId: string; threadId: string; text: string }
   /** On a Team Cloud: a teammate tagged this person, or a bot passed them a message. `from` names who, and `fromEmail`
    * is that teammate's address when a person (not a bot) sent it; `messageId` is the line to open. It goes once they
    * open that conversation or write in it. Off a team: news that asks for a decision, with `decision` set. */

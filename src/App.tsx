@@ -92,7 +92,7 @@ import { t } from "@/lib/i18n";
 import { handleAppShortcut } from "@/lib/app-shortcuts";
 import { shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
-import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
+import { NeedsYouBadge } from "@/components/inbox/needs-you-count";
 import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
 import { isSettingsPage } from "@/components/settings/settings-index";
 import { useBotListDrawer } from "@/hooks/use-bot-list-drawer";
@@ -122,7 +122,7 @@ import { openThread } from "@/state/thread-navigation";
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
   useTeamChats(state.config);
-  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
+  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications, state.instances);
   useTeamPeopleLoader(state.config, needsYou);
   useInboxLoader(`${inboxVersion(state.bots) ?? ""}|${needsYou}`);
   useEffect(() => { refreshPublishedApps(); }, []);
@@ -134,9 +134,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
-  const unreadCount =
-    state.bots.filter((bot) => !bot.hidden).reduce((sum, bot) => sum + botUnreadCount(bot), 0) +
-    state.groups.filter((group) => group.unread).length;
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
@@ -278,10 +275,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [sideLists.bots, sideLists.groups, state.bots, state.groups, state.selectedId, state.activeView, state.shortcutsOpen, showThreads, dispatch]);
 
   useReadShownChatOnFocus();
-  useEffect(() => {
-    if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);
-    else showBrowserUnread(unreadCount);
-  }, [unreadCount]);
 
   useEffect(() => {
     if (!state.connected) return;
@@ -390,6 +383,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   return (
     <div data-look="app" data-panel-phone={narrowPanel ? "" : undefined} style={aboveKeyboard} className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+      <NeedsYouBadge changed={needsYou} />
       <WindowFrameBar />
       <BotLimitPopup />
       <PowerHost />

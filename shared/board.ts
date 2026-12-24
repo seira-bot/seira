@@ -56,6 +56,11 @@ export interface BoardCard {
   result?: string;
   /** A tracked conversation in Working whose bot does nothing now. Its state is still `running`, for an older app. */
   idle?: true;
+  /** A tracked conversation that made no progress for BOARD_STUCK_MS; `updatedAt` is when it last did. It is in Needs you,
+   * and its state is `waiting-on-you`, for an older app. */
+  stuck?: true;
+  /** A conversation that is on the Board only because it waits on the person: nobody tracks it as work. */
+  untracked?: true;
   /** The goal card that this card is a part of. The app shows it there, not as a card of its own. */
   parentCardId?: string;
   /** On a goal card: how many of its hand-offs are done, of those that the viewer may see. */
@@ -119,6 +124,8 @@ export const BOARD_CLOSE_REASON_CHARS = 200;
 export const BOARD_DONE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** A tracked conversation with nothing open moves to Done after this long without a message. */
 export const BOARD_IDLE_DONE_MS = 3 * 24 * 60 * 60_000;
+/** A tracked conversation in Working is stuck after this long without progress. */
+export const BOARD_STUCK_MS = 24 * 60 * 60_000;
 /** The Done column keeps at most this many cards, newest first. */
 export const BOARD_DONE_MAX = 100;
 /** Coming up looks this far ahead. */

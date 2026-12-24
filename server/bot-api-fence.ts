@@ -7,6 +7,8 @@
 // - of Seira's own routes it may reach only the engine's hooks and the paging of its own long results;
 // - its system prompt keeps the bot's standing instructions, its saved memory and the rules for reading who sent a line,
 //   and nothing about the person or their work;
+// - the conversation of a WhatsApp chat (server/whatsapp/) is fenced in the same way, and has three tools more: read this one
+//   chat, answer in it and give it to another bot. Each call finds the chat by the conversation, never by an argument.
 // - what it says never reaches the person's other conversations, and its problems are no report to a Chief, whose turn has
 //   tools and would read its words.
 export const BOT_API_TOOLS: ReadonlySet<string> = new Set(["hooks"]);
@@ -22,6 +24,14 @@ export const BOT_API_REFUSAL = "This call came in through the Bot API, so it can
 /** What a person hears on typing into an API thread whose engine can't be confined: the thread is why, not their Cloud. */
 export const BOT_API_ENGINE_REFUSAL = "This thread came in through the Bot API, and this bot's AI can't work in it. Start a new conversation.";
 
-export function botApiRouteRefused(method: string, path: string): boolean {
-  return !ROUTES.has(`${method.toUpperCase()} ${path}`);
+/** The tools of a WhatsApp conversation. No route that sends to another chat is here. */
+const WHATSAPP_ROUTES: ReadonlySet<string> = new Set([
+  "POST /api/internal/whatsapp/handoff",
+  "POST /api/internal/whatsapp/read",
+  "POST /api/internal/whatsapp/reply",
+]);
+
+export function botApiRouteRefused(method: string, path: string, whatsapp = false): boolean {
+  const call = `${method.toUpperCase()} ${path}`;
+  return !ROUTES.has(call) && !(whatsapp && WHATSAPP_ROUTES.has(call));
 }

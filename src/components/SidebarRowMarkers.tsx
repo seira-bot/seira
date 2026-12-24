@@ -36,6 +36,16 @@ export function AvatarCornerDot({ activity, large }: { activity: Exclude<RowActi
     className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", tone, large ? "size-3" : "size-2.5")} />;
 }
 
+/** Unread, where a row or a menu item has its icon. `decorative`: the words beside it already say so. */
+export function UnreadDot({ size, decorative = false }: { size: number; decorative?: boolean }) {
+  return (
+    <span data-unread-dot="" {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": t("task.unread") })}
+      style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center">
+      <span className="size-2 rounded-full bg-accent" />
+    </span>
+  );
+}
+
 /** Unread, or waiting for the person (which wins): one dot at the row's top right, in the spot its ⋯ takes on hover
  * or focus. A touch screen always shows the ⋯, so there the dot sits just before it, at the end of the name line. */
 export function RowDot({ waiting = false }: { waiting?: boolean }) {

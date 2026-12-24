@@ -95,6 +95,12 @@ describe("the team's people in the sidebar", () => {
     expect(needsYouVersion(tasks(2), [], [])).toBe(needsYouVersion(tasks(2), [], []));
   });
 
+  it("refreshes Needs you as soon as an AI is signed in again", () => {
+    const at = (authenticated: boolean) => needsYouVersion([], [], [], [{ instanceId: "claude", snapshot: { authenticated } }]);
+    expect(at(true)).not.toBe(at(false));
+    expect(at(true)).toBe(at(true));
+  });
+
   it("finds the person's inbox with their own Chief, else their own Seira", () => {
     const seira = bot({ id: "mm", name: "Seira", defaultBot: { person: BEN.email } });
     const chief = bot({ id: "mc", name: "Ben's Chief", chiefOfStaff: true, reportsTo: BEN.email });

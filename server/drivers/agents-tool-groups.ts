@@ -33,6 +33,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
   "extract", "message_person", "report_bug", "retry_thread", "board_close", "todo_add", "todo_list", "todo_assign", "todo_update", "session_search", "trigger_info", "trigger", "delete_trigger", "workflow",
   "wait_until", "list_waits", "cancel_wait", "propose_profile", "propose_model", "propose_team_memory", "skills_list",
+  "whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff",
   "skill_manage", "mcp_server", "app_settings", "list_unread_notifications", "mark_notifications_read",
 ]);
 

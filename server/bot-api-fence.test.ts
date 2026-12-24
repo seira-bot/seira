@@ -29,6 +29,17 @@ describe("what a Bot API turn may reach", () => {
     expect(botApiRouteRefused("POST", "/api/internal/threads")).toBe(true);
   });
 
+  it("opens three tools more for the conversation of a WhatsApp chat, and not the one that sends elsewhere", () => {
+    const tool = (name: string) => `/api/internal/whatsapp/${name}`;
+    for (const name of ["reply", "read", "handoff"]) {
+      expect(botApiRouteRefused("POST", tool(name), true), name).toBe(false);
+      expect(botApiRouteRefused("GET", tool(name), true), name).toBe(true);
+      expect(botApiRouteRefused("POST", tool(name)), name).toBe(true);
+    }
+    expect(botApiRouteRefused("POST", tool("send"), true)).toBe(true);
+    expect(botApiRouteRefused("POST", "/api/internal/session-search", true)).toBe(true);
+  });
+
   it("mounts only the engine's hooks and keeps only the bot's memory, where the message came from and how to read that", () => {
     expect([...BOT_API_TOOLS]).toEqual(["hooks"]);
     expect([...BOT_API_PARTS].sort()).toEqual(["memory", "provenance", "webhook"]);

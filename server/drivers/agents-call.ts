@@ -24,7 +24,7 @@ import { callThreadPostTool, THREAD_POST_TOOL } from "./agents-thread-post-tool.
 import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts";
 import { callBurstTool } from "./agents-burst-tool.ts"; import { callProposeHelpersTool } from "./agents-subagent-group-tool.ts"; import { callBoardCloseTool } from "./agents-board-tool.ts"; import { callTodoTool } from "./agents-todo-tool.ts"; import { deletionRequest } from "./agents-deletion-request.ts";
 import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
-import { callImageTool, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
+import { callImageTool, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts"; import { callWhatsAppTool, WHATSAPP_TOOL_NAMES } from "./agents-whatsapp-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
 import { callSeiraTool, SEIRA_TOOL_NAMES } from "./agents-seira-tools.ts";
@@ -246,7 +246,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (CARD_TOOL_NAMES.has(name)) return callCardTool(name, args, context);
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
-  if (IMAGE_TOOL_NAMES.has(name)) return callImageTool(name, args, context);
+  if (IMAGE_TOOL_NAMES.has(name)) return callImageTool(name, args, context); if (WHATSAPP_TOOL_NAMES.has(name)) return callWhatsAppTool(name, args, context);
   if (HOSTING_TOOL_NAMES.has(name)) return callHostingTool(name, args, context);
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (SEIRA_TOOL_NAMES.has(name)) return callSeiraTool(name, args, context);

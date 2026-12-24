@@ -37,6 +37,8 @@ use whatsapp_rust::waproto::whatsapp::message::protocol_message::Type;
 use whatsapp_rust::{ClientOptions, NodeBuilder};
 
 const ANN: &str = "10000000002@s.whatsapp.net";
+/// The phone of the linked account.
+const OWN: &str = "10000000000@s.whatsapp.net";
 const NEWS: &str = "120363000000000002@newsletter";
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Long enough for something that must not happen.
@@ -347,9 +349,10 @@ async fn no_file_and_no_log_has_the_text_of_a_message() {
     assert!(!rig.holds(received));
     helper.answer(&first, "failed");
     let answer = helper
-        .run(json!({ "type": "send", "chat": ANN, "text": sent }))
+        .run(json!({ "type": "send", "chat": ANN, "text": sent, "message": "3EB0AB12" }))
         .await;
     assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["message"], "3EB0AB12");
     assert_eq!(rig.rows("sent_messages"), 1);
     assert!(!rig.holds(sent));
     helper.shutdown().await;
@@ -388,6 +391,52 @@ async fn a_message_has_the_other_address_that_an_earlier_one_told() {
         assert_eq!(message["message"]["sender"], ANN);
         assert_eq!(message["message"]["sender_alt"], lid);
         helper.answer(&message, "stored");
+    }
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_of_the_phone_names_both_addresses_of_who_gets_it() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    let phone = rig.server.person(OWN).await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    // The envelope tells it, or an earlier message did.
+    let (ben, ben_lid, lid) = (
+        "10000000003@s.whatsapp.net",
+        "20000000003@lid",
+        "20000000002@lid",
+    );
+    rig.server
+        .write_from(&ann, Some(lid), "A1", &words("hi"))
+        .await;
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"].get("chat_alt"), None);
+    helper.answer(&message, "stored");
+    for (id, to, told, other) in [
+        ("P1", ben_lid, Some(ben), ben),
+        ("P2", lid, None, ANN),
+        ("P3", ANN, None, lid),
+    ] {
+        rig.server
+            .write_own(&phone, to, told, id, &words("yes"))
+            .await;
+        let message = helper.event("msg").await;
+        assert_eq!(message["message"]["id"], id);
+        assert_eq!(message["message"]["from_me"], true);
+        assert_eq!(message["message"]["chat"], to);
+        assert_eq!(message["message"]["chat_alt"], other);
+        helper.answer(&message, "stored");
+    }
+    // Also in the old chats that the phone sends.
+    for (id, from_me, other) in [("OLD1", true, json!(lid)), ("OLD2", false, Value::Null)] {
+        let old = history("any", id, from_me);
+        rig.server.write(&phone, &format!("H{id}"), &old).await;
+        let old = helper.event("history").await;
+        assert_eq!(old["messages"][0]["id"], id);
+        assert_eq!(old["messages"][0]["chat_alt"], other);
+        helper.answer(&old, "stored");
     }
     helper.shutdown().await;
 }
@@ -773,11 +822,15 @@ async fn typing_is_shown_and_cleared() {
     helper.shutdown().await;
 }
 
-/// The phone answers a request with one old message.
+/// The phone answers a request with one old message of Ann.
 fn old_messages(request: &str, id: &str) -> wa::Message {
+    history(request, id, false)
+}
+
+fn history(request: &str, id: &str, from_me: bool) -> wa::Message {
     let mut key = wa::MessageKey::default();
     key.id = Some(id.into());
-    key.from_me = Some(false);
+    key.from_me = Some(from_me);
     key.remote_jid = Some(ANN.into());
     let mut old = wa::WebMessageInfo::default();
     old.key = key.into();

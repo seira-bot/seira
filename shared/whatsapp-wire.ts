@@ -91,9 +91,11 @@ const media = z.strictObject({
  *
  * `sender` is that author, also when an admin of a group deletes the message. `sender_alt` is the other address of the
  * same person, when the child knows it: a person has a phone-number address and a LID, and WhatsApp uses either one.
+ * `chat_alt` is on messages of the number itself in a direct chat: the other address of the person who gets the message.
  */
 const message = z.strictObject({
   chat: jid,
+  chat_alt: person.optional(),
   id: messageId,
   sender: person,
   sender_alt: person.optional(),
@@ -139,7 +141,9 @@ const linkCode = z.strictObject({
 
 /**
  * Send one message. At least one of `text` and `media` is required. `media.path` is a file that the
- * server owns. `quoted_sender` is the author of the message `quoted`, and the two go together. The
+ * server owns. `quoted_sender` is the author of the message `quoted`, and the two go together.
+ * `message` is the id that the new message gets; without it the child chooses one. WhatsApp can send the
+ * message back before the `result`, so a server that must know its own message chooses the id. The
  * child answers with one `result`; `result.message` is the new message id.
  */
 const send = z
@@ -148,6 +152,7 @@ const send = z
     id: opaqueId,
     number: opaqueId,
     chat: jid,
+    message: messageId.optional(),
     text: text.min(1).optional(),
     quoted: messageId.optional(),
     quoted_sender: jid.optional(),

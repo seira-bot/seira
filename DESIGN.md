@@ -47,7 +47,10 @@ where they belong instead of adding new places.
   pinned message) is fine: it opens a menu and is gone when there is nothing
   to show.
 - **No count badges and no "needs you" summaries** above the sidebar list or
-  in the header. A status mark on the row it belongs to is fine.
+  in the header. A status mark on the row it belongs to is fine. The Inbox
+  shows one number, what needs the person: on its sidebar row, on its button in
+  the desktop window's top bar, in the browser tab's title and on the app's icon.
+- **Unread is a blue dot**, never a bell, with the word Unread for a screen reader.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
   Settings. Don't add a second home for the same setting.
 - **No new settings.** No new global settings, toggles or hidden flags. Make

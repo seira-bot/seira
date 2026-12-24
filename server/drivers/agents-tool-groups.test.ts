@@ -24,6 +24,7 @@ const EVERY_TOOL = new Set([
   ...names(FULLEST),
   ...names({ ...FULLEST, SEIRA_TEAM_PEOPLE: "0", SEIRA_CLOUD_HOME: "1" }),
   ...names({ ...FULLEST, SEIRA_BOT_ID: WATCHER_OPTIONS_CARD_BOT_ID }),
+  ...names({ ...FULLEST, SEIRA_WHATSAPP: "holder" }), ...names({ SEIRA_WHATSAPP: "chat" }),
 ]);
 const buckets: Array<[string, ReadonlySet<string>]> = [
   ...TOOL_GROUPS.map((group): [string, ReadonlySet<string>] => [group, TOOL_GROUP_MEMBERS[group].tools]),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS, BOARD_STATUS_CHARS, BOARD_TITLE_CHARS } from "../shared/board.ts";
+import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS, BOARD_STATUS_CHARS, BOARD_STUCK_MS, BOARD_TITLE_CHARS } from "../shared/board.ts";
 import type { BoardClosure } from "./board-closed.ts";
 import { boardView, botMayClose, type BoardSources, type BoardViewer, latestProgress, waitingCards, withStatusLines } from "./board.ts";
 import type { Message } from "./store.ts";
@@ -109,21 +109,24 @@ describe("conversation cards", () => {
     expect(waitingCards(view)).toHaveLength(2);
   });
 
-  it("keeps a turn without a signal and one that waits for the computer in Working, however old", () => {
+  it("keeps a turn without a signal and one that waits for the computer in Working for a day, and never in Done", () => {
     for (const activity of ["working", "no-signal", "parked.computer"]) {
-      const [card] = board({ threads: threads(thread({ threadId: "w", activity, updatedAt: NOW - 5 * BOARD_IDLE_DONE_MS })) });
-      expect(card, activity).toMatchObject({ column: "working", state: "running" });
-      expect(card, activity).not.toHaveProperty("idle");
+      const at = (updatedAt: number) => board({ threads: threads(thread({ threadId: "w", activity, updatedAt })) })[0];
+      expect(at(NOW - BOARD_STUCK_MS + 1), activity).toMatchObject({ column: "working", state: "running" });
+      expect(at(NOW - BOARD_STUCK_MS + 1), activity).not.toHaveProperty("idle");
+      expect(at(NOW - 5 * BOARD_IDLE_DONE_MS), activity).toMatchObject({ column: "needs-you", stuck: true });
     }
   });
 
   it("marks a conversation with nothing going on as idle, and moves it to Done after three days", () => {
     const at = (updatedAt: number, over: Partial<Thread> = {}) => board({ threads: threads(thread({ threadId: "i", updatedAt, ...over })) })[0];
-    expect(at(NOW - BOARD_IDLE_DONE_MS + 1)).toMatchObject({ column: "working", idle: true });
+    expect(at(NOW - BOARD_STUCK_MS + 1)).toMatchObject({ column: "working", idle: true });
+    expect(at(NOW - BOARD_IDLE_DONE_MS + 1)).toMatchObject({ column: "needs-you", stuck: true });
     const done = at(NOW - BOARD_IDLE_DONE_MS);
     expect(done).toMatchObject({ column: "done", state: "completed", updatedAt: NOW });
     expect(done).not.toHaveProperty("idle");
-    expect(at(NOW - BOARD_IDLE_DONE_MS, { waitingForTeammates: true })).toMatchObject({ column: "working", state: "waiting-teammate" });
+    expect(done).not.toHaveProperty("stuck");
+    expect(at(NOW - BOARD_IDLE_DONE_MS, { waitingForTeammates: true })).toMatchObject({ column: "needs-you", stuck: true });
     expect(at(NOW - BOARD_IDLE_DONE_MS, { activity: "waiting-on-you" })).toMatchObject({ column: "needs-you" });
   });
 
@@ -160,9 +163,130 @@ describe("conversation cards", () => {
 
   it("keeps a conversation in Working while its bot waits for a page, a file or a program", () => {
     const row = thread({ threadId: "i", updatedAt: NOW - 5 * 24 * HOUR });
-    const at = (waits: string[]) => boardView({ handoffs: () => [], runs: () => [], threads: threads(row), openWaits: () => waits.map((threadId) => ({ threadId })) }, everyone, NOW).cards[0];
+    const at = (waits: string[]) => boardView({ handoffs: () => [], runs: () => [], threads: threads(row), openWaits: () => waits.map((threadId) => ({ threadId, errors: 0 })) }, everyone, NOW).cards[0];
     expect(at(["i"])).toMatchObject({ column: "working", idle: true });
     expect(at(["other"])).toMatchObject({ column: "done", state: "completed" });
+  });
+
+  it("says that tracked work is stuck after 24 hours without progress, and stops with the next message", () => {
+    const view = (updatedAt: number, over: Partial<Thread> = {}) => boardView({ handoffs: () => [], runs: () => [], threads: threads(thread({ threadId: "i", updatedAt, ...over })) }, everyone, NOW);
+    const [card] = view(NOW - BOARD_STUCK_MS).cards;
+    expect(card).toMatchObject({ id: "thread:i", column: "needs-you", state: "waiting-on-you", stuck: true, updatedAt: NOW - BOARD_STUCK_MS });
+    expect(card).not.toHaveProperty("idle");
+    expect(waitingCards(view(NOW - BOARD_STUCK_MS))).toHaveLength(1);
+    expect(waitingCards(view(NOW - BOARD_STUCK_MS + 1))).toEqual([]);
+    expect(waitingCards(view(NOW - 1))).toEqual([]);
+    expect(view(NOW - BOARD_STUCK_MS, { tracked: undefined }).cards).toEqual([]);
+    expect(view(NOW - BOARD_STUCK_MS, { closedBy: { at: NOW - HOUR } }).cards[0]).toMatchObject({ column: "done", state: "closed" });
+    expect(view(NOW - BOARD_STUCK_MS, { activity: "waiting-on-you" }).cards[0]).not.toHaveProperty("stuck");
+  });
+
+  it("keeps a stuck conversation dismissed until it moves again and stops once more", () => {
+    const at = (updatedAt: number, over: Partial<Thread> = {}) => boardView({
+      handoffs: () => [], runs: () => [], threads: threads(thread({ threadId: "i", updatedAt, ...over })),
+      closed: () => ({ at: NOW - 30 * HOUR, by: { kind: "person", name: "Ada" } }),
+    }, everyone, NOW).cards[0];
+    for (const activity of ["idle", "working"]) {
+      expect(at(NOW - 40 * HOUR, { activity })).toMatchObject({ column: "done", state: "closed" });
+      expect(at(NOW - 40 * HOUR, { activity })).not.toHaveProperty("stuck");
+      expect(at(NOW - 2 * HOUR, { activity })).toMatchObject({ column: "working" });
+      expect(at(NOW - 26 * HOUR, { activity })).toMatchObject({ column: "needs-you", stuck: true });
+    }
+  });
+
+  it("does not call a conversation stuck while its wait is healthy, and does when the checks keep failing", () => {
+    const at = (days: number, ...waits: Array<{ threadId: string; errors: number }>) => boardView({
+      handoffs: () => [], runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: NOW - days * 24 * HOUR })), openWaits: () => waits,
+    }, everyone, NOW).cards[0];
+    expect(at(2, { threadId: "i", errors: 6 })).toMatchObject({ column: "working", idle: true });
+    expect(at(2, { threadId: "other", errors: 0 })).toMatchObject({ stuck: true });
+    expect(at(2, { threadId: "i", errors: 7 })).toMatchObject({ stuck: true });
+    expect(at(5, { threadId: "i", errors: 7 }), "an open wait keeps it out of Done").toMatchObject({ stuck: true });
+    for (const failing of [[7, 0], [0, 7]]) expect(at(2, ...failing.map((errors) => ({ threadId: "i", errors })))).toMatchObject({ column: "working" });
+  });
+
+  it("counts a teammate's progress as progress, at any depth, and leaves a teammate's question to its own card", () => {
+    const old = NOW - 3 * 24 * HOUR;
+    const at = (leaf: Partial<Handoff>, over: Partial<Thread> = {}) => boardView({
+      runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true, ...over })),
+      handoffs: () => [
+        handoff({ id: "root", parentId: undefined, threadId: "i", status: "source", createdAt: old, lastProgressAt: old }),
+        handoff({ id: "mid", parentId: "root", status: "waiting", createdAt: old, lastProgressAt: old }),
+        handoff({ id: "leaf", parentId: "mid", createdAt: old, lastProgressAt: old, ...leaf }),
+        handoff({ id: "elsewhere", parentId: "another", createdAt: old, lastProgressAt: NOW }),
+      ],
+    }, everyone, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at({ lastProgressAt: NOW - HOUR })).toMatchObject({ column: "working", state: "waiting-teammate" });
+    expect(at({ lastProgressAt: NOW - 25 * HOUR })).toMatchObject({ column: "needs-you", stuck: true, updatedAt: NOW - 25 * HOUR });
+    expect(at({ status: "waiting", question: "Which list?" })).toMatchObject({ column: "working" });
+    expect(at({ status: "waiting", question: "Ok?", decide: {} })).toMatchObject({ stuck: true });
+  });
+
+  it("finds a teammate's open work under turns that ended before the Board's window", () => {
+    const old = NOW - 8 * 24 * HOUR;
+    const gone = new Map([
+      handoff({ id: "root", parentId: undefined, threadId: "i", status: "completed", createdAt: old }),
+      handoff({ id: "mid", parentId: "root", status: "completed", createdAt: old }),
+    ].map((row) => [row.id, row]));
+    const at = (leaf: Partial<Handoff>) => boardView({
+      runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true })),
+      handoffs: () => [handoff({ id: "leaf", parentId: "mid", createdAt: old, lastProgressAt: old, ...leaf })], handoff: (id) => gone.get(id),
+    }, everyone, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at({ lastProgressAt: NOW - HOUR })).toMatchObject({ column: "working" });
+    expect(at({ status: "waiting", question: "Which list?" })).toMatchObject({ column: "working" });
+    expect(at({})).toMatchObject({ stuck: true });
+  });
+
+  it("gives a stuck conversation no time of work that the viewer may not see (security)", () => {
+    const old = NOW - 40 * HOUR;
+    const at = (viewer: BoardViewer) => boardView({
+      runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true })),
+      handoffs: () => [
+        handoff({ id: "root", parentId: undefined, threadId: "i", status: "source", createdAt: old }),
+        handoff({ id: "leaf", parentId: "root", createdAt: old, lastProgressAt: NOW - 25 * HOUR }),
+      ],
+    }, viewer, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at(everyone)).toMatchObject({ stuck: true, updatedAt: NOW - 25 * HOUR });
+    expect(at({ ...everyone, thread: (id) => id === "i" })).toMatchObject({ stuck: true, updatedAt: old });
+  });
+
+  it("is not stuck while a teammate waits for a page or has a card open for the person, and is once that work ended", () => {
+    const old = NOW - 3 * 24 * HOUR;
+    const at = (over: { errors?: number; activity?: string; status?: Handoff["status"] }) => boardView({
+      runs: () => [], openWaits: () => (over.errors === undefined ? [] : [{ threadId: "t-leaf", errors: over.errors }]),
+      threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true }), thread({ threadId: "t-leaf", tracked: undefined, updatedAt: old, activity: over.activity })),
+      handoffs: () => [
+        handoff({ id: "root", parentId: undefined, threadId: "i", status: "source", createdAt: old }),
+        handoff({ id: "leaf", parentId: "root", createdAt: old, status: over.status ?? "running" }),
+      ],
+    }, everyone, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at({})).toMatchObject({ stuck: true });
+    expect(at({ errors: 0 })).toMatchObject({ column: "working" });
+    expect(at({ errors: 0, status: "completed" })).toMatchObject({ column: "working" });
+    expect(at({ errors: 7 })).toMatchObject({ stuck: true });
+    expect(at({ activity: "waiting-on-you" })).toMatchObject({ column: "working" });
+    expect(at({ activity: "waiting-on-you", status: "completed" })).toMatchObject({ stuck: true });
+  });
+
+  it("lets an idle conversation rest in Done three days after its own last message, whenever a teammate finished", () => {
+    const [card] = boardView({ runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: NOW - 4 * 24 * HOUR })), handoffs: () => [
+      handoff({ id: "root", parentId: undefined, threadId: "i", status: "source" }),
+      handoff({ id: "leaf", parentId: "root", status: "completed", mode: "notify", lastProgressAt: NOW - 2 * 24 * HOUR }),
+    ] }, everyone, NOW).cards;
+    expect(card).toMatchObject({ id: "thread:i", column: "done", state: "completed" });
+  });
+
+  it("leaves a snoozed conversation quiet", () => {
+    const at = (snoozedUntil?: number) => board({ threads: threads(thread({ threadId: "i", updatedAt: NOW - 30 * HOUR, snoozedUntil })) })[0];
+    expect(at(NOW + HOUR)).toMatchObject({ column: "working" });
+    expect(at(0)).toMatchObject({ column: "working" });
+    expect(at()).toMatchObject({ stuck: true });
+  });
+
+  it("says which conversation waits on the person without being tracked", () => {
+    const at = (tracked: true | undefined) => board({ threads: threads(thread({ threadId: "y", activity: "waiting-on-you", tracked })) })[0];
+    expect(at(undefined)).toMatchObject({ column: "needs-you", untracked: true });
+    expect(at(true)).not.toHaveProperty("untracked");
   });
 
   it("asks for the newest words only for the conversations it shows", () => {

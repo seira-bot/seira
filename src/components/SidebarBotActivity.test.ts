@@ -1,11 +1,12 @@
-import { BellDot, CircleAlert, Clock3, Loader2 } from "lucide-react";
+import { CircleAlert, Clock3, Loader2 } from "lucide-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Bot, Group, GroupTask, Task } from "@/state/store";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { t } from "@/lib/i18n";
-import { attentionHasRunningWork, attentionJumpActions, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, SidebarBotActivity, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
+import { UnreadDot } from "./SidebarRowMarkers";
+import { attentionHasRunningWork, AttentionThreadRows, PinnedThreadRows, attentionJumpActions, attentionOwnerName, attentionRowStatus, attentionTriggerLabel, attentionUnpinAction, crossBotAttentionThreads, crossBotPinnedThreads, SidebarBotActivity, sidebarBotActivityTasks, sidebarGroupActivityTasks, threadsWaitingOnPerson, threadsWhenTreeHidden } from "./SidebarBotActivity";
 
 const task = (threadId: string, title: string, extra: Partial<Task>): Task =>
   ({ threadId, title, createdAt: 0, ...extra }) as Task;
@@ -281,11 +282,27 @@ describe("attentionRowStatus", () => {
     expect(status.Icon).toBe(Clock3);
   });
 
-  it("flags an unread task active with the BellDot icon", () => {
+  it("flags an unread task active with the blue dot", () => {
     const status = attentionRowStatus({ threadId: "t", title: "T", createdAt: 0, queued: false, unread: true });
     expect(status.active).toBe(true);
     expect(status.label).toBe(t("task.unread"));
-    expect(status.Icon).toBe(BellDot);
+    expect(status.Icon).toBe(UnreadDot);
+  });
+
+  it("draws an unread row with a labelled dot and no bell, in every list", () => {
+    const task = { threadId: "a0", title: "Report", createdAt: 0, queued: false, unread: true };
+    const entry = { kind: "bot" as const, botId: "a", botName: "Alpha", task };
+    const lists = [
+      createElement(AttentionThreadRows, { entries: [entry], onJump: () => {} }),
+      createElement(PinnedThreadRows, { entries: [entry], now: 0, onJump: () => {}, onUnpin: () => {} }),
+      createElement(SidebarBotActivity, { bot: bot("a", "Alpha", "main", [task]), rowThreadId: "main", density: "comfortable", pendingQueued: {}, dispatch: () => {} }),
+    ];
+    for (const list of lists) {
+      const html = renderToStaticMarkup(list);
+      expect(html).toMatch(/<span data-unread-dot="" role="img" aria-label="Unread"[^>]*><span class="[^"]*bg-accent/);
+      expect(html, "the row's own name says it too").toMatch(/<button[^>]*aria-label="[^"]*Unread"/);
+      expect(html).not.toContain("lucide-bell");
+    }
   });
 
   it("marks a plain idle task inactive", () => {

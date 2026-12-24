@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import type { BoardCard, BoardView } from "../../../shared/board";
+import { BOARD_STUCK_MS, type BoardCard, type BoardView } from "../../../shared/board";
 import type { InboxView } from "../../../shared/inbox";
 import type { NeedsYouItem } from "../../../shared/today";
 import type { BoardSources } from "../../../server/board";
+import type { BoardClosure } from "../../../server/board-closed";
 import { SEES_EVERYTHING, VisibleSet } from "../../../server/bot-visibility";
 import { DATA_DIR } from "../../../server/config";
 import { createPlaceInbox } from "../../../server/host/place-inbox";
@@ -38,6 +39,7 @@ function place() {
   const work = store.createTask(atlas.id, "Launch post", false)!;
   const asked = store.appendMessage(atlas.threadId, { role: "bot", kind: "options", at: NOW - 1_000,
     card: { title: "Which list?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q1" } });
+  const quietSince: Record<string, number> = {};
   const activity: Record<string, string> = { [atlas.threadId]: "waiting-on-you" };
   const handoffs = [
     { id: "h0", rootId: "h0", botId: atlas.id, threadId: atlas.threadId, text: "Launch", createdAt: NOW - 9_000, status: "source", result: "", mode: "work" },
@@ -52,11 +54,12 @@ function place() {
     guestOf: () => null, guestName: () => undefined, handedBy: () => null, send: () => undefined,
   });
   inbox.message(atlas.id, atlas.threadId, "The report is ready.");
+  const closed = new Map<string, BoardClosure>();
   const board: BoardRouteDeps = {
-    visibleFor: () => visible, closures: { get: () => undefined, close: () => undefined } as unknown as BoardRouteDeps["closures"], closerName: () => "R", todoActions: {} as BoardRouteDeps["todoActions"],
+    visibleFor: () => visible, closures: { get: (id: string) => closed.get(id), close: () => undefined } as unknown as BoardRouteDeps["closures"], closerName: () => "R", todoActions: {} as BoardRouteDeps["todoActions"],
     sources: () => ({
       handoffs: () => handoffs, runs: () => runs as unknown as ReturnType<BoardSources["runs"]>, todos: () => ({ todos: [todo as never], picker: null }),
-      threads: store.bots.flatMap((bot) => store.tasks(bot.id).map((task) => ({ botId: bot.id, task: { threadId: task.threadId, title: task.title, createdAt: task.createdAt, activity: activity[task.threadId], ...(task.routineRunId ? { routineRunId: task.routineRunId } : {}) } }))),
+      threads: store.bots.flatMap((bot) => store.tasks(bot.id).map((task) => ({ botId: bot.id, task: { threadId: task.threadId, title: task.title, createdAt: task.createdAt, activity: activity[task.threadId], ...(quietSince[task.threadId] ? { tracked: true as const, updatedAt: quietSince[task.threadId] } : {}), ...(task.routineRunId ? { routineRunId: task.routineRunId } : {}) } }))),
     }),
   };
   const today: TodayRouteDeps = {
@@ -98,9 +101,15 @@ function place() {
     runs.push({ id: "r2", routineId: "flow", routineName: "Flow", botId: atlas.id, status: "waiting", attention: "Send it?", manual: false, scheduledFor: NOW - 8_000, waitingSince: NOW - 500, threadId: own.threadId, stepThreads: { [step.threadId]: {} } });
     return { threadId, botId: asker === "run" ? atlas.id : cleo.id };
   };
+  /** A tracked conversation whose newest message is from then. */
+  const tracked = (since: number) => {
+    const { threadId } = store.createTask(atlas.id, "Price list", false)!;
+    quietSince[threadId] = since;
+    return { threadId, moves: () => { quietSince[threadId] = NOW; } };
+  };
   /** The Board as an app that knows goal cards reads it. */
   const goals = async () => (await get<BoardView>("/api/board?goals=1")).cards;
-  return { atlas, refresh, answer, waitingRun, goals };
+  return { atlas, refresh, answer, waitingRun, goals, tracked, closeCard: (id: string) => closed.set(id, { at: NOW, by: { kind: "person", name: "R" } }) };
 }
 
 const column = (cards: BoardCard[], id: BoardCard["column"]) => cardsIn(cards, id).map((card) => card.id);
@@ -125,6 +134,20 @@ it.each(["run", "step"] as const)("counts one question of a waiting run once, an
   const after = await refresh();
   expect(after).toMatchObject({ inbox: 4, board: 4, dot: 4 });
   expect(after.cards.find((card) => card.id === "routine:r2")).toMatchObject({ column: "needs-you", ...asked });
+});
+
+it.each(["moves", "dismissed"] as const)("counts stuck work once everywhere until it %s", async (how) => {
+  const { refresh, tracked, closeCard } = place();
+  const work = tracked(NOW - BOARD_STUCK_MS);
+  const before = await refresh();
+  expect(before).toMatchObject({ inbox: 4, board: 4, dot: 4 });
+  expect(before.items.filter((item) => item.kind === "stuck")).toMatchObject([{ threadId: work.threadId }]);
+  expect(column(before.cards, "needs-you")).toHaveLength(4);
+  if (how === "moves") work.moves();
+  else closeCard(`thread:${work.threadId}`);
+  const after = await refresh();
+  expect(after).toMatchObject({ inbox: 3, board: 3, dot: 3 });
+  expect(column(after.cards, how === "moves" ? "working" : "done")).toContain(`thread:${work.threadId}`);
 });
 
 it("keeps the number the same when the hand-offs of a goal share one card, and counts the questions of its parts", async () => {

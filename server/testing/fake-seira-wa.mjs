@@ -7,17 +7,20 @@
 //   --numbers=a,b           numbers that it reports as connected after `hello`
 //   --no-hello              never sends `hello`
 //   --emit=<json array>     frames to send right after `hello`
+//   --connect-after=<ms>    reports them as connected only after this time
 //   --account=a,b           the addresses of the number itself, sent before `connected`. Without it they are made up, and
 //                           `none` sends none
 //   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
+//   --send=<error>          answers `send` with this error, or never with `silent`
+//   --echo=before|after     sends each sent message back as a message of the number, before or after its result
+//   --echo-chat=<address>   names the chat of an echo by this address
 //   --link-codes=<json>     the codes of one link, one after another: [["code", <seconds that it lives>], ...]
 //   --link-when=<path>      the phone links the number when this file exists. Without a file, the link ends with an error
 //                           after its last code ran out. The addresses in the file, if any, are those of this phone
 //   --session=<path>        keeps the addresses of each linked number in this file. A number of the list that is in it is
 //                           reported as connected, and every other one as logged out
-//   --send=silent           never answers `send`
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,7 +54,9 @@ if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
   // Like `seira-wa`, which tells whose phone it is before anything else of a number.
   if (options.get("account") !== "none") send({ type: "account", number, addresses: String(options.get("account") ?? `${number}@lid`).split(",") });
-  send({ type: "status", number, state: "connected" });
+  const connected = () => send({ type: "status", number, state: "connected" });
+  if (options.has("connect-after")) setTimeout(connected, Number(options.get("connect-after")));
+  else connected();
 }
 // Like WhatsApp, `--unconfirmed` keeps each event until the server answers `stored`, also after a restart.
 const unconfirmedPath = options.get("unconfirmed");
@@ -131,8 +136,19 @@ lines.on("line", (line) => {
       return;
     case "send":
       if (options.get("send") === "silent") return;
+      if (options.has("send")) return fail(options.get("send"));
       sent += 1;
-      return done({ message: `FAKE${sent}` });
+      {
+        const message = command.message ?? `FAKE${sent}`;
+        const echo = () => send({
+          type: "msg", number, eid: `echo-${sent}`, source: "live",
+          message: { chat: options.get("echo-chat") ?? command.chat, id: message, sender: "1555010009@s.whatsapp.net", from_me: true, at: Date.now(), kind: "text", text: command.text ?? "" },
+        });
+        if (options.get("echo") === "before") echo();
+        done({ message });
+        if (options.get("echo") === "after") echo();
+        return;
+      }
     case "download": {
       const error = options.get("download");
       if (error === "silent") return;
