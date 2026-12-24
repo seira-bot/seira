@@ -134,6 +134,7 @@ it("is gone with its chat", async () => {
   const { id } = await proposed();
   const chat = `/api/bots/${bot.id}/tasks`, made = await ask("POST", chat, { title: "Next" });
   expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
-  expect((await ask("DELETE", `${chat}/${bot.activeTaskId}`)).status).toBeLessThan(300);
+  // The card shows before the bot's turn ends, and a conversation that runs can't be deleted.
+  await poll(async () => (await ask("DELETE", `${chat}/${bot.activeTaskId}`)).status).toBeLessThan(300);
   expect((await ask("GET", `/api/subagent-groups/${id}`)).status).toBe(404);
 }, hostTimeout(60_000));
