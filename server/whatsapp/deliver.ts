@@ -210,6 +210,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       // A bot that gave the chat to another one has no more to say about it.
       if (mine !== undefined && delivery.chat(numberId, mine).owner?.bot === bot) {
         delivery.setOwner(numberId, mine, bot, now());
+        // The chat went away and came back while the turn ran, so what it answered is still due.
+        if (turn.ok) delivery.settle(due);
         if (ok && turn.ok && !turn.left) delivery.setWaiting(numberId, mine, false);
       }
       run();

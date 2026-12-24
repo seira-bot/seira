@@ -62,8 +62,8 @@ export interface DeliveryState {
   /**
    * Gives the last message of another person to a bot once more, for the bot that just got the chat. With `mentioning`
    * it is the last one that mentions one of these addresses, because no other message starts a turn there. False when
-   * it was given again before, so two bots cannot pass one message back and forth. `unanswered` also asks that nobody
-   * wrote for the number after that message.
+   * it was given again before, so two bots cannot pass one message back and forth. `unanswered` is for a
+   * message that no bot got: it only asks that nobody wrote for the number after it, and it does not count as again.
    */
   giveAgain(numberId: string, chat: string, mentioning?: readonly string[], unanswered?: boolean): boolean;
   setThread(numberId: string, chat: string, bot: string, thread: string): void;
@@ -258,8 +258,8 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       const chat = chatOf(numberId, named);
       const own = mentioning === undefined ? null : JSON.stringify(mentioning);
       const { seq } = lastReceived.get(numberId, chat, now(), own, own) as { seq: number | null };
-      if (seq !== null && unanswered && seq < ((lastOwn.get(numberId, chat) as { seq: number | null }).seq ?? 0)) return false;
-      if (seq === null || Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
+      if (seq === null) return false;
+      if (unanswered ? seq < ((lastOwn.get(numberId, chat) as { seq: number | null }).seq ?? 0) : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
       setDue.run(seq);
       return true;
     },

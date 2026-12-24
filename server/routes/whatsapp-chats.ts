@@ -34,7 +34,7 @@ const UNSEND: Record<UnsendResult, [number, object]> = {
   no_message: [404, { error: "No such message of a bot.", code: "no_message" }],
   too_late: [409, { error: "WhatsApp no longer allows this message to be unsent.", code: "too_late" }],
   failed: [502, { error: "WhatsApp didn't unsend the message.", code: "failed" }],
-  unsure: [504, { error: "WhatsApp gave no answer. The message can be gone.", code: "unsure" }],
+  unsure: [504, { error: "It is not known if the message is gone.", code: "unsure" }],
   not_running: [409, { error: "WhatsApp is not running.", code: "not_running" }],
 };
 

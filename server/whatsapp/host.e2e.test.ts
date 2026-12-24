@@ -475,7 +475,7 @@ describe("takeover", () => {
 });
 
 it("gives a bot the message that came in the quiet period, when the person lets bots answer now", async () => {
-  const s = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW }), event("A1", { at: NOW + 1 })] });
+  const s = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW }), event("A1", { at: NOW + 1 })], auto: false, number: { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })) } });
   s.host.start();
   await s.answered("A1").toEqual(["stored"]);
   await settled();
@@ -483,6 +483,10 @@ it("gives a bot the message that came in the quiet period, when the person lets 
   expect(s.host.person()!.endQuiet("n1", ID)).toBe("ended");
   await eventually(() => s.turns.length).toBe(1);
   expect(s.turns[0]!.prompt).toContain("words of A1");
+  // That bot can still give the chat and the message to another one.
+  expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+  await eventually(() => s.turns.length).toBe(2);
+  expect(s.turns[1]).toMatchObject({ bot: "b2", prompt: expect.stringContaining("words of A1") });
 });
 
 describe("the person gives a chat to another bot", () => {

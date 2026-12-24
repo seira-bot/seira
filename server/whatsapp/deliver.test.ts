@@ -135,6 +135,23 @@ it("starts the turn of a chat that came back to its bot before the other one cou
   expect(s.cut).toEqual([]);
 });
 
+it("starts no second turn when the first one answered after the chat came back to its bot", async () => {
+  let go = () => {};
+  const s = setup(() => new Promise((done) => { go = done; }));
+  s.number.holders.push({ id: "b2", kind: "bot", role: "answers", scope: "all" });
+  s.can.start = (bot) => bot !== "b2";
+  await s.receive(ANN, "A1");
+  s.chats.delivery.setOwner("n1", ANN, "b2", NOW);
+  go();
+  await s.settled();
+  s.chats.delivery.setOwner("n1", ANN, "b1", NOW);
+  s.delivery.answered("n1", ANN, true);
+  await s.end(0);
+  expect(s.turns).toHaveLength(1);
+  expect(s.chats.delivery.due("n1", ANN)).toEqual([]);
+  expect(s.waiting(ANN)).toBe(false);
+});
+
 it("knows when the running turn of a chat answered, until a later message is left to the person", async () => {
   const s = setup();
   await s.receive(ANN, "A1");

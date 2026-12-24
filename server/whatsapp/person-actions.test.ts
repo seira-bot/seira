@@ -193,6 +193,10 @@ describe("a message that came in the quiet period", () => {
     passed(s);
     expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
     expect([due(s.chats), s.state.runs]).toEqual([[], 1]);
+    // The bot that got it can still give it to another one, once.
+    s.chats.delivery.setWaiting("n1", ANN, true);
+    expect(s.person.handTo("n1", id(ANN), { kind: "bot", id: "b1" })).toBe("handed");
+    expect(due(s.chats)).toEqual(["A1"]);
   });
 
   it("goes to no bot when the person answered it, or when the quiet period is over", () => {
@@ -266,7 +270,7 @@ describe("unsending", () => {
     expect(await person.unsend("n1", id(ANN), seq)).toBe("too_late");
     expect(requests).toEqual([]);
     state.now = NOW;
-    for (const [error, uncertain, result] of [["rejected", false, "failed"], ["not_connected", false, "not_running"], ["unavailable", false, "not_running"], ["timeout", true, "unsure"], ["child_exited", true, "unsure"]] as const) {
+    for (const [error, uncertain, result] of [["rejected", false, "failed"], ["not_connected", false, "not_running"], ["unavailable", false, "not_running"], ["failed", false, "unsure"], ["timeout", true, "unsure"], ["child_exited", true, "unsure"]] as const) {
       state.reply = { ok: false, error, uncertain };
       expect(await person.unsend("n1", id(ANN), seq)).toBe(result);
     }

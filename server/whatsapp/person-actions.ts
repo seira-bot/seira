@@ -26,7 +26,7 @@ import { pickFromHolder, WA_OWNER_ACTIVE_MS } from "./router.ts";
 
 /** `cannot`: neither the bot nor a bot of the department can answer this chat. */
 export type HandToResult = "handed" | "no_chat" | "cannot";
-/** `unsure`: WhatsApp gave no answer, so the message can be gone or not. */
+/** `unsure`: the message can be gone or not. */
 export type UnsendResult = "unsent" | "no_message" | "too_late" | "failed" | "unsure" | "not_running";
 
 /** The request did not get to WhatsApp, because the program or the connection of the number is not there. */
@@ -112,7 +112,8 @@ export function createWhatsAppPersonActions(deps: WhatsAppPersonActionsDeps): Wh
       // Security: the phone number in this address can belong to somebody else by now.
       if (isSetApart(chat)) return "failed";
       const result = await deps.request({ type: "revoke", number: numberId, chat, message: messageId });
-      if (!result.ok) return result.uncertain ? "unsure" : NOT_THERE.has(result.error) ? "not_running" : "failed";
+      // The engine also says `failed` when the connection broke in the middle.
+      if (!result.ok) return result.uncertain || result.error === "failed" ? "unsure" : NOT_THERE.has(result.error) ? "not_running" : "failed";
       if (!deps.open()) return "not_running";
       // A second request for the same message can have ended first.
       if (!chats.outbox.sent(numberId, chat, messageId)) return "unsent";
