@@ -30,6 +30,7 @@ let check: AnnoyanceCheckState = {};
 let quote: AnnoyanceQuote | null = null;
 let started: AnnoyanceCheckState = {};
 let startFails: Error | null = null;
+let quoteWait: Promise<void> | null = null;
 let cause: { text: string; at: number } | null = null;
 const posts: Array<{ path: string; body: unknown }> = [];
 const dispatch = vi.fn();
@@ -39,7 +40,7 @@ function reply(path: string, init?: { method?: string; body?: string }): unknown
   calls.push(path);
   if (init?.method === "POST") posts.push({ path, body: JSON.parse(init.body ?? "null") });
   if (path === "/api/usage/review") return review;
-  if (path === "/api/usage/annoyance/quote") return { quote };
+  if (path === "/api/usage/annoyance/quote") return quoteWait ? quoteWait.then(() => ({ quote })) : { quote };
   if (path === "/api/usage/annoyance/check") { if (init?.method === "POST") { check = started; if (startFails) throw startFails; } if (init?.method === "DELETE") check = { run: { ...check.run!, running: false, ended: "stopped" } }; return check; }
   if (path.startsWith("/api/usage/annoyance")) {
     if (!annoyance) throw new Error("Only the owner can see this");
@@ -136,7 +137,7 @@ beforeEach(() => {
   review = { on: false, writer: null };
   cause = null;
   annoyance = null;
-  check = {}; quote = null; started = {}; startFails = null;
+  check = {}; quote = null; started = {}; startFails = null; quoteWait = null;
   storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
@@ -215,7 +216,10 @@ describe("Spending in Settings", () => {
       expect(block().textContent).toContain("nothing was sent");
       await click("Check…");
       startFails = new Error("connection lost");
+      annoyance = { ...annoyance!, judged: 9 };
+      const before = calls.length;
       await click("Send and check", dialog()!);
+      expect(calls.slice(before).some((path) => path.startsWith("/api/usage/annoyance?")), "the check can have run: the numbers are read again").toBe(true);
       expect(block().textContent).toContain("couldn't confirm that the check started");
       expect(block().textContent).not.toContain("nothing was sent");
       await click("Check…");
@@ -223,6 +227,24 @@ describe("Spending in Settings", () => {
       await click("Send and check", dialog()!);
       expect(block().textContent).toContain("Checking: 3 of 40");
       expect(block().textContent).not.toContain("couldn't confirm");
+    });
+
+    it("never offers a quote of another period than the one on the page", async () => {
+      quote = { id: "q1", messages: 40, left: 0, provider: "jev", costUsd: 0.01 };
+      await open();
+      const period = [...host.querySelectorAll("select")].find((one) => one.selectedOptions[0]?.textContent === "This month")!;
+      const pick = async (value: string) => { await act(async () => { period.value = value; period.dispatchEvent(new Event("change", { bubbles: true })); }); };
+      const [first, other] = [period.value, [...period.options].find((one) => one.value !== period.value)!.value];
+      await click("Check…");
+      expect(dialog()).not.toBeNull();
+      await pick(other);
+      expect(dialog(), "a shown quote goes away").toBeNull();
+      let answer = () => {};
+      quoteWait = new Promise((resolve) => { answer = resolve; });
+      await click("Check…");
+      await pick(first);
+      await act(async () => { answer(); await quoteWait; });
+      expect(dialog(), "a late quote is not shown").toBeNull();
     });
 
     it("says when the price is not known, and names the person's own endpoint", async () => {

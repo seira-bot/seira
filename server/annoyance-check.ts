@@ -112,8 +112,9 @@ export function createAnnoyanceCheck(deps: AnnoyanceCheckDeps) {
     }
     const unchanged = (item: Item) => {
       let state: { message: string } | null = null;
+      const chats = new Map([...new Set(item.of.map(({ threadId }) => threadId))].map((threadId) => [threadId, sentIn(threadId)]));
       const of = item.of.filter(({ threadId, send }) => {
-        const now = annoyanceState(ownTypedWords(sentIn(threadId).get(send) ?? ""));
+        const now = annoyanceState(ownTypedWords(chats.get(threadId)!.get(send) ?? ""));
         if (!now || hash(now.message) !== item.hash) return false;
         state = now;
         return true;

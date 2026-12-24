@@ -117,6 +117,21 @@ describe("the check of annoyed messages with the decision model", () => {
     expect(check.state().run).toEqual({ running: false, total: 3, done: 3, failed: 2 });
   });
 
+  it("reads a chat once for the same words, and judges only the messages that still say them", async () => {
+    for (const minute of [2, 3, 4]) await type(minute, "ugh, wrong");
+    let reads = 0;
+    const check = make({ messages: () => { reads += 1; return messages; } });
+    const quote = (await quoted(check))!;
+    messages = messages.map((message) => (message.sendId === "s3" ? { ...message, text: "fine" } as Message : message));
+    reads = 0;
+    check.start(quote.id);
+    await check.settled();
+    expect(reads).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(check.state().run).toEqual({ running: false, total: 3, done: 3, failed: 1 });
+    expect(await view()).toMatchObject({ messages: 3, judged: 2 });
+  });
+
   it("sends nothing when verdicts can't be kept", async () => {
     await type(2, "ugh");
     const check = make();

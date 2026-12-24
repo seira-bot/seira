@@ -58,7 +58,7 @@ export function AnnoyanceCheckRow({ range, view, onChecked }: { range: { from: s
     setNote("");
     try { await work(); } catch (error) {
       const now = await load();
-      if (alive.current && !now?.run?.running) setNote(trouble(error));
+      if (alive.current && !now?.run?.running) { setNote(trouble(error)); checked.current(); }
     } finally { if (alive.current) setBusy(false); }
   };
   const ask = () => press(async () => {
