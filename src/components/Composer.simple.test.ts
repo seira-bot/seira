@@ -71,7 +71,6 @@ let container: HTMLDivElement;
 const render = (props: Parameters<typeof Composer>[0]) => flushSync(() => root.render(createElement(Composer, props)));
 const plus = () => container.querySelector<HTMLElement>("[data-composer-plus]")?.closest("button") ?? null;
 const menu = () => document.body.querySelector<HTMLElement>("[data-composer-menu]");
-const popover = () => document.body.querySelector<HTMLElement>('[data-sidebar-popover-menu="anchored"]');
 const item = (key: string) => document.body.querySelector<HTMLButtonElement>(`[data-menu-key="${key}"]`);
 const click = (element: Element | null) => {
   if (!element) throw new Error("nothing to click");
@@ -354,20 +353,14 @@ describe("the Simple composer in a bot chat", () => {
     expect(document.activeElement).toBe(plus());
   });
 
-  it("shows the approval level as a chip only while this conversation overrides the bot, in the panel's words", () => {
+  it("shows the place and the access level in one chip, and changes the level for this chat", () => {
     render({ bot: { ...bot, approvalMode: "full" } });
-    expect(container.querySelector("[data-approval-chip]")).toBeNull();
-    const task = { threadId: bot.threadId, title: "New thread", createdAt: 1 };
-    render({ bot: { ...bot, tasks: [{ ...task, approvalMode: "full" }] } });
-    const chip = container.querySelector("[data-approval-chip]")!;
-    expect(chip.getAttribute("data-approval-chip")).toBe("full");
-    expect(chip.textContent).toBe("Full access");
-    click(chip.closest("button"));
-    const level = popover()!;
-    expect(level.textContent).toContain("Ask for approval");
-    expect(level.textContent).toContain("Command allowlist");
-    expect(level.querySelector('[data-menu-key="approval:full"] .lucide-check')).not.toBeNull();
-    click(level.querySelector('[data-menu-key="approval:ask"]'));
+    const chip = container.querySelector("[data-composer-setup]")!;
+    expect(chip.textContent).toBe("AutoFull access");
+    click(chip);
+    expect(container.querySelector('[data-setup-option="access:full"]')!.getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector("[data-setup-allowlist]")!.textContent).toBe("Command allowlist");
+    click(container.querySelector('[data-setup-option="access:ask"]'));
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "updateTask", botId: "atlas", threadId: "atlas-thread", patch: { approvalMode: "ask" } });
   });
 
@@ -439,13 +432,13 @@ describe("the Advanced composer", () => {
     expect(item("goal")).toBeNull();
   });
 
-  it("keeps the approval chip and the call button beside the +, on Simple's card", () => {
+  it("keeps the setup chip and the call button beside the +, on Simple's card", () => {
     fixture.advanced = true;
     render({ bot });
     expect(plus()).not.toBeNull();
     expect(container.querySelector('[data-tour="composer"]')!.className.split(" ")).toEqual(expect.arrayContaining(["rounded-[22px]", "bg-composer", "ring-1"]));
     expect(container.querySelector('button[aria-label="Attach a file"], button[aria-label="Formatting"]')).toBeNull();
-    expect(container.querySelector('[aria-haspopup="menu"][aria-label$="for Claude"]')).not.toBeNull();
+    expect(container.querySelector("[data-composer-setup]")).not.toBeNull();
     expect(fixture.call).toMatchObject({ placement: "composer" });
     expect(container.querySelector("[data-composer-backdrop]")!.className.split(" ")).toContain("-bottom-4");
   });

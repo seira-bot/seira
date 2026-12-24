@@ -26,7 +26,7 @@ export interface RoutineModelChecks {
 export const ROUTINE_MODEL_PERMISSIONS = "That model runs on another engine, which can't keep this bot's permission level. Choose a model on the bot's own engine, or change the bot's permissions first.";
 
 /** A run's thread keeps its bot's permission level, so its model may change engines only where a bot's own model change could
- * without dropping to Ask: a Custom grant never leaves its engine, and Auto-accept edits stops at an engine without it. */
+ * without dropping to Ask: a Custom grant never leaves its engine, and Edit files freely stops at an engine without it. */
 function keepsPermissions(checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">, botId: string, selection: ModelSelection): boolean {
   const bot = checks.bot(botId);
   return !bot || !checks.engineSwitchNeedsAsk(approvalModeFor(bot), bot.modelSelection, selection);

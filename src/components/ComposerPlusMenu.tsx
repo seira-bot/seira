@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ListChecks, Paperclip, Plus } from "lucide-react";
+import { Check, ChevronRight, ListChecks, Paperclip, Plus } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -33,7 +33,7 @@ function approvalMenu(choice: ApprovalChoice, simple: boolean) {
     ?? all.find((option) => option.mode === mode)
     ?? all[0];
   const name = (option: typeof shown) => simple ? simpleApprovalName(option.mode, choice.driverKind) : option.label;
-  const current = simple ? { ...shown, label: name(shown), chip: name(shown) } : shown;
+  const current = simple ? { ...shown, label: name(shown) } : shown;
   const localOnly = approvalModeSelectionRequiresLocalDesktop(mode, trusted);
   return {
     current,
@@ -60,21 +60,6 @@ function approvalMenu(choice: ApprovalChoice, simple: boolean) {
         onSelect: choice.onManageCommandAllowlist,
       } satisfies SidebarMenuItem] : []),
     ],
-  };
-}
-
-function approvalItem(name: string, choice: ApprovalChoice, simple: boolean): SidebarMenuItem {
-  const { current, note, items } = approvalMenu(choice, simple);
-  const CurrentIcon = current.Icon;
-  return {
-    key: "approval",
-    separatorBefore: true,
-    label: t("botSettings.simple.beforeActs", { name }),
-    subtitle: current.label,
-    note,
-    icon: <CurrentIcon size={16} />,
-    onSelect: () => {},
-    submenu: items,
   };
 }
 
@@ -114,7 +99,7 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
           )}
         >
           <CurrentIcon size={14} aria-hidden="true" />
-          {current.chip}
+          {current.label}
         </span>
       )}
     />
@@ -125,10 +110,10 @@ const PLUS_ORDER: readonly ComposerMode[] = ["document", "sheet", "whiteboard", 
 
 /**
  * The composer's round +: attach files, something to make with the bot, and how to work on the message. A choice sets the
- * mode of the next message, which the box then shows as a chip. A phone's + is a sheet that also holds the thread's
- * approval level and where the bot works. With attaching the only choice, the + opens the file picker.
+ * mode of the next message, which the box then shows as a chip. A phone's + is a sheet that also opens
+ * how the bot works in this chat. With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, modes = [], mode, onMode, name = "", approval, extraItems = [], circle = false }: {
+export function ComposerPlusMenu({ onAttach, modes = [], mode, onMode, name = "", setup, circle = false }: {
   onAttach: () => void;
   /** The modes this conversation has, in any order. */
   modes?: readonly ComposerMode[];
@@ -138,13 +123,11 @@ export function ComposerPlusMenu({ onAttach, modes = [], mode, onMode, name = ""
   onMode?: (mode: ComposerMode) => void;
   /** Who the message goes to: the bot or the group chat. */
   name?: string;
-  /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
-  extraItems?: SidebarMenuItem[];
+  /** How the bot works in this chat, which a phone opens from here: its bar has no room for the chip. */
+  setup?: Pick<SidebarMenuItem, "label" | "note" | "icon" | "onSelect">;
   /** The phone dock: a round button of its own beside the field, not a small chip inside it. */
   circle?: boolean;
-  approval?: { name: string; choice: ApprovalChoice };
 }) {
-  const simple = !useAdvancedMode();
   const shown = PLUS_ORDER.filter((one) => modes.includes(one));
   const heading = (one: ComposerMode) => {
     const group = shown.filter((other) => isMakeKind(other) === isMakeKind(one));
@@ -168,8 +151,7 @@ export function ComposerPlusMenu({ onAttach, modes = [], mode, onMode, name = ""
         onSelect: () => onMode?.(one),
       };
     }),
-    ...extraItems.map((item, index) => index === 0 ? { ...item, separatorBefore: true } : item),
-    ...(approval ? [{ ...approvalItem(approval.name, approval.choice, simple), separatorBefore: extraItems.length === 0 }] : []),
+    ...(setup ? [{ key: "setup", ...setup, separatorBefore: true, trailing: <ChevronRight size={16} className="shrink-0 text-ink-tertiary rtl:-scale-x-100" aria-hidden="true" /> }] : []),
   ];
   const trigger = (open: boolean) => circle ? (
     <span

@@ -21,9 +21,9 @@ The API fixture launches the shared isolated server and fake engine. It uses
 `POST /api/bots/:id/compact` with `{ "threadId": "owned-thread-id" }`; this uses
 normal turn admission, returns 202, and completes through that thread's ordinary
 busy/idle state. The route accepts no agent-written summary or file path.
-From 80% of a known window, the bot's 1:1 header shows the figure with a
-**Compact now** button that calls this route (hidden again once a compaction
-record is newer than the last reply).
+From 80% of a known window, the message box shows a **Chat N% full** chip whose
+**Summarize** button calls this route (hidden again once a compaction record is
+newer than the last reply). Below that, the setup panel right of + has it.
 
 ## Warm summaries: summarizing while the conversation is idle
 
@@ -147,8 +147,8 @@ warm provider process a driver keeps between one bot's consecutive turns in
 a room (Claude's idle reuse).
 Each settled room turn records that bot's last measured prompt for the room's
 thread (in memory, like the warm process itself) and the room wire carries it
-as `memberContext`. From 80% the roster avatar gets a mark and a line under
-the header offers **Compact now**: `POST /api/groups/:id/members/:botId/compact`
+as `memberContext`. From 80% the roster avatar gets a mark and the
+message box a **Chat N% full** chip that offers **Compact context**: `POST /api/groups/:id/members/:botId/compact`
 (202; 409 before a reading, 404 for a non-member). It runs nothing; the bot's
 next turn in that room starts with the existing `sessionReset`, so a fresh
 provider session gets the same bounded transcript every turn gets. Before a
@@ -296,7 +296,7 @@ and they are for the meter only: the ACP driver marks its reading
 `contextReading: "meter"`, so the fold before a 1:1 turn is still timed from
 the transcript estimate and the model's window, and a room keeps no reading
 for an ACP member (no mark, no automatic fresh session, 409 from the room's
-Compact now). The 1:1 header's warning and its button follow the shown figure.
+Compact now). The message box's chip and its button follow the shown figure.
 
 ```sh
 pnpm exec vitest run server/acp-context-reports.e2e.test.ts server/context-budget.test.ts

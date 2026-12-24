@@ -108,13 +108,15 @@ describe("the phone composer", () => {
     fixture.advanced = true;
     render({ bot });
     expect(container.querySelector('button[aria-label="Attach a file"]')).toBeNull();
-    expect(container.querySelector('[aria-label^="Ask for approval for"]')).toBeNull();
-    expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
+    expect(container.querySelector('[aria-label^="Ask every time for"]')).toBeNull();
+    expect(container.querySelector("[data-composer-setup]")).toBeNull();
     expect(fixture.call).toMatchObject({ inverse: true });
     openPlus();
     const keys = [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
-    expect(keys).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn", "place", "approval"]);
-    expect(item("place")?.textContent).toContain("Works on");
+    expect(keys).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn", "setup"]);
+    expect(item("setup")?.textContent).toContain("How Atlas works in this chat");
+    click(item("setup"));
+    expect(document.body.querySelector('[data-setup-panel] [data-setup-option="access:ask"]')).not.toBeNull();
   });
 
   it("closes the sheet on the scrim's click, so the same tap presses nothing under it", () => {
@@ -132,7 +134,7 @@ describe("the phone composer", () => {
     fixture.advanced = true;
     render({ bot });
     expect(plus()).not.toBeNull();
-    expect(container.querySelector('[data-testid="place-chip"]')).not.toBeNull();
+    expect(container.querySelector("[data-composer-setup]")).not.toBeNull();
     expect(fixture.call?.inverse).toBe(false);
   });
 });

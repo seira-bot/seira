@@ -57,6 +57,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "composer.whiteboard": Presentation,
   "composer.document": FileText,
   "composer.sheet": Sheet,
+  "composer.setup": Monitor,
   "composer.format": CaseSensitive,
   "composer.commands": Slash,
   "composer.mention": AtSign,

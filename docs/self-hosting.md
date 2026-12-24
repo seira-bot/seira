@@ -2124,7 +2124,7 @@ picked for it. Nobody is asked.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level
-  can move to without asking (Auto-accept edits stays on an AI that has it).
+  can move to without asking (Edit files freely stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
   around the provider's limit, unless you turned that on (see "Rotate accounts"
   below); a pay-per-use API key on the same AI is fine.
@@ -2348,7 +2348,7 @@ With it on, on macOS or Linux, a command on the list that a grant was about
 to allow is denied instead. The bot is told why, the conversation shows
 `Blocked by the safety floor: …`, and the decision log gets an `auto-denied`
 row with source `safety-floor`. A card you answer yourself is not overridden:
-at "Ask for approval" the request still reaches you, and your Allow stands.
+at "Ask every time" the request still reaches you, and your Allow stands.
 
 A command the floor cannot read is not approved automatically either: one
 with a quote or heredoc that never closes, or longer than 32 KB. The request

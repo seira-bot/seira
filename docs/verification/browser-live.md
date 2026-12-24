@@ -218,7 +218,7 @@ node --experimental-strip-types scripts/verify-codex-surface-live.ts
 Open the printed preview, select Ziggy, and send ordinary requests without tool
 names: open the printed test page, fill the name, click Say hello and verify
 the greeting. Confirm the actual screenshot, not just the model's answer.
-Use the composer to select **Approve for me**, then ask it to change the name
+Use the composer to select **Ask when it matters**, then ask it to change the name
 and open/read the dialog. Routine tool actions should not produce repeated
 approval cards; provider review may still ask about other actions.
 

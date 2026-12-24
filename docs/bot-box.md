@@ -64,7 +64,7 @@ sandbox off, and the box is the sandbox:
 | Level | Codex settings in the box |
 |---|---|
 | Ask | `untrusted` approvals: Codex asks before a command or a file change, also for a command that only reads |
-| Approve for me | The same as Ask. Codex's automatic reviewer does not review these requests (codex-cli 0.179.0), so the person answers them, and the chat says so once |
+| Ask when it matters | The same as Ask. Codex's automatic reviewer does not review these requests (codex-cli 0.179.0), so the person answers them, and the chat says so once |
 | Full access | `never` approvals. The box alone limits files and network, also with **Only chosen folders** |
 | Custom | Your own settings, unchanged. With `workspace-write` or `read-only`, commands fail and a file change asks to run without the sandbox; pick another level |
 

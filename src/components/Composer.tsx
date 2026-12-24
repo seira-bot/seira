@@ -42,8 +42,7 @@ import { PointedChips } from "./app/PointedChips"; import { OpenPageChip } from 
 import { takePointedChips } from "@/lib/pointed-chips";
 import { takePage } from "@/lib/open-page";
 import { splitTranscriptCitations } from "@/lib/citations";
-import { PlaceChip } from "./PlaceChip";
-import { ApprovalModeSelector } from "./ApprovalModeSelector";
+import { ComposerSetup } from "./ComposerSetup";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { useOnCall } from "@/lib/call";
 import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
@@ -55,12 +54,13 @@ import {
   type Attachment,
 } from "@/lib/composer-attachments";
 import { botTakesImages, goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomTakesImages } from "@/lib/group-routing";
-import { composerPlaceholder, QUIET_CALL, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton, ComposerWhenToSend, type FollowUpMenu } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import { composerPlaceholder, QUIET_CALL, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton, ComposerWhenToSend, type FollowUpMenu } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import type { Place } from "@/lib/place";
 import { ConnectedInstallLine } from "./ConnectedInstallLine";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
-import { ApprovalChip, ComposerPlusMenu } from "./ComposerPlusMenu"; import { ComposerModeChip, useOpenBlank } from "./ComposerModeChip"; import { ComposerDictationBar } from "./ComposerDictationBar";
+import { ComposerPlusMenu } from "./ComposerPlusMenu"; import { ComposerModeChip, useOpenBlank } from "./ComposerModeChip"; import { ComposerDictationBar } from "./ComposerDictationBar";
 import { isMakeKind, MAKE_KINDS, MODE_COPY, modeRequestText, wireMode, type ComposerMode, type MakeKind } from "@/lib/composer-modes";
 import { PhonePlus } from "./PhonePlus";
 import { useThreadApproval } from "./thread-approval";
@@ -129,8 +129,6 @@ export function Composer({
   // On a phone the composer is a dock: a round + (attach and every other tool), then one pill with the field, the mic and the voice button.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT), oneRowPane = useContext(OneRowComposer);
   const singleRow = phoneLayout || oneRowPane;
-  // Simple mode on a wider screen: one pill holding a round +, the field, the mic and one round button in the bot's colour.
-  const simpleDock = !advanced && !singleRow;
   const card = !singleRow;
   const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
   const sendLabel = sendKeyLabel(sendKey);
@@ -528,25 +526,18 @@ export function Composer({
   const formatToolbar = !locked && <FormatToolbar selection={format} inputRef={inputRef} text={text} onEdit={formatEdit} disabled={blocking} dock={singleRow} />;
   const slotContent = slotState === "send" ? sendControl : callControl;
 
-  // Where a bot works and what it asks about say nothing on something it makes here, so the chip has the room.
-  const setup = !(mode && isMakeKind(mode));
+  // Where the bot works and when it asks first, for this chat. They say nothing about something the bot makes here, so a
+  // make mode's chip takes the room.
+  const setup = modeBot && profile && !remoteClient && {
+    bot: modeBot, task: composerTask, approval: approvalChoice, defaultApproval: approvalModeFor(profile),
+    onPin: (surface: Place | null) => dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } }),
+  };
   const leading = !locked && !singleRow && (
     <div className={cn("flex items-center gap-1", card ? "col-start-1 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
       <ComposerPlusMenu onAttach={files.browse} modes={modes} mode={mode} onMode={toggleMode} name={chatName} />
       {modeChip}
       {modelPicker}
-      {setup && advanced && approvalChoice && <ApprovalModeSelector {...approvalChoice} chip />}
-      {setup && simpleDock && approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
-      {setup && modeBot && !remoteClient && advanced && (
-        <PlaceChip
-          bot={modeBot}
-          task={composerTask}
-          live={Boolean(modeBot.busy)}
-          disabled={Boolean(modeBot.busy)}
-          chip
-          onPin={(surface) => dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } })}
-        />
-      )}
+      {setup && !(mode && isMakeKind(mode)) && <ComposerSetup {...setup} />}
     </div>
   );
 
@@ -636,16 +627,7 @@ export function Composer({
         {singleRow && modeChip && <div className="flex basis-full items-center gap-1">{modeChip}</div>}
         {singleRow && !locked && !recording && (
           <div className="flex shrink-0 items-center">
-            <PhonePlus
-              onAttach={files.browse} modes={modes} mode={mode} onMode={toggleMode} name={chatName}
-              approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}
-              place={modeBot && !remoteClient && advanced ? {
-                bot: modeBot,
-                task: composerTask,
-                disabled: Boolean(modeBot.busy),
-                onPin: (surface) => dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } }),
-              } : undefined}
-            />
+            <PhonePlus onAttach={files.browse} modes={modes} mode={mode} onMode={toggleMode} name={chatName} setup={setup || undefined} />
           </div>
         )}
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
@@ -744,7 +726,7 @@ export function Composer({
           {card && formatToolbar}{card && !recording && leading}
           <div data-composer-actions className={cn("flex min-w-0 items-center", card ? recording ? "col-span-2 gap-1.5" : "col-start-2 gap-1.5" : "gap-1")}>
             {card && dictationBar ? <>{dictationBar}{stopControl}</> : !(singleRow && recording) && <>
-            {!locked && !panelChat && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
+            {!locked && <ComposerContextMenu bot={bot} group={group} members={members} always={!setup && !panelChat} touch={singleRow} />}
             {micControl}
             {singleRow ? <>{callControl}{sendControl}</> : <>
               {slotState !== "voice" && callControl}

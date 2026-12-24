@@ -14,23 +14,23 @@ describe("approval mode selector", () => {
     expect(approvalModeOptions().map(({ mode, label, description }) => ({ mode, label, description }))).toEqual([
       {
         mode: "ask",
-        label: "Ask for approval",
-        description: "Requests approval for commands and file changes",
+        label: "Ask every time",
+        description: "Before commands and file changes",
       },
       {
         mode: "edits",
-        label: "Auto-accept edits",
-        description: "Approves file edits automatically; other actions can still require approval",
+        label: "Edit files freely",
+        description: "Asks before anything else",
       },
       {
         mode: "auto",
-        label: "Approve for me",
-        description: "Uses the provider's automatic review to approve routine actions and ask about others. Web search is allowed without asking.",
+        label: "Ask when it matters",
+        description: "Routine steps go ahead, others ask",
       },
       {
         mode: "full",
         label: "Full access",
-        description: "Full computer access (elevated risk)",
+        description: "Never asks. Highest risk",
       },
       {
         mode: "custom",
@@ -60,7 +60,7 @@ describe("approval mode selector", () => {
     expect(approvalModeOptionsFor(kind, false).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
 
-  it("offers Grok its native acceptEdits as Auto-accept edits", () => {
+  it("offers Grok its native acceptEdits as Edit files freely", () => {
     expect(approvalModeOptionsFor("grokAgent").map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
     expect(approvalModeOptionsFor("grokAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
   });
@@ -68,11 +68,10 @@ describe("approval mode selector", () => {
   it("offers Antigravity Auto as the explicit full-access grant, not native review", () => {
     const options = approvalModeOptionsFor("antigravityAgent");
     expect(options.map(({ mode, label }) => ({ mode, label }))).toEqual([
-      { mode: "ask", label: "Ask for approval" },
-      { mode: "edits", label: "Auto-accept edits" },
+      { mode: "ask", label: "Ask every time" },
+      { mode: "edits", label: "Edit files freely" },
       { mode: "full", label: "Auto (full access)" },
     ]);
-    expect(options[2].chip).toBe("Auto");
     expect(options[2].description).toContain("Automatically approve tool requests");
     expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "full"]);
   });
@@ -83,7 +82,7 @@ describe("approval mode selector", () => {
       providerName: "Antigravity", driverKind: "antigravityAgent", onSelect: () => {},
     }));
     for (const html of [render("ask"), render("auto"), render(undefined, true)]) {
-      expect(html).toContain('aria-label="Ask for approval for Antigravity"');
+      expect(html).toContain('aria-label="Ask every time for Antigravity"');
       expect(html).not.toContain('aria-label="Auto (full access)');
     }
     expect(render("full")).toContain('aria-label="Auto (full access) for Antigravity"');
@@ -91,8 +90,8 @@ describe("approval mode selector", () => {
   });
 
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {
-    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
-    expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("behaves like Ask");
+    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toBe("Routine steps go ahead, others ask");
+    expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("works like Ask every time");
     expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
 

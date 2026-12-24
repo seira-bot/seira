@@ -262,6 +262,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Attach files, make a document, sheet or whiteboard with the bot, or pick Work until done or Teach a task. A choice shows as a chip and holds for the next message; its x turns it off. Open a blank one skips the bot.",
   },
   {
+    id: "chat-setup",
+    name: "How a bot works in one chat",
+    place: "the button right of + in the message box, or the + menu on a phone",
+    does: "One panel sets where the bot works and when it asks first, for this chat only. Also shows how full the chat is, with Summarize and Start fresh, and Use its defaults. The place can't change while the bot works.",
+  },
+  {
     id: "todo-from-message",
     name: "Todo from a message",
     place: "the Message actions menu of a message, or /todo in the chat box",

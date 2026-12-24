@@ -39,11 +39,11 @@ const rules = () => evaluate(`fetch(${JSON.stringify(path)}).then(r => r.json())
 const before = await rules();
 assert.equal(before.rules.length, 0, "run this recipe against a fresh UI fixture");
 assert.equal(before.supported, true, "the fixture Claude provider supports structured approvals");
-const trigger = await evaluate("[...document.querySelectorAll('button[aria-haspopup=menu]')].map(e => e.getAttribute('aria-label')).find(name => name && /^(Ask for approval|Approve for me|Auto-accept edits|Full access) for /.test(name))");
+const trigger = await evaluate("document.querySelector('[data-composer-setup]')?.getAttribute('aria-label')");
 assert.equal(typeof trigger, "string");
 await click(trigger);
 const menu = await snapshot();
-assert.ok(menu.includes('menuitem "Command allowlist"'));
+assert.ok(menu.includes('button "Command allowlist"'));
 // Full access is unavailable in the ordinary browser preview. Its exact
 // placement and unchanged callback are covered by the selector unit test.
 await click("Command allowlist");

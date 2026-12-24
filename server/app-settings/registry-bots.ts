@@ -14,9 +14,9 @@ const botId = z.string().regex(/^[\w-]{1,120}$/);
 const forBot = <S extends z.ZodRawShape>(shape: S) => withoutKeys(z.object({ botId, ...shape }).strict());
 
 const APPROVAL: Record<Exclude<ApprovalMode, "custom">, { label: string; effect: (name: string) => string }> = {
-  ask: { label: "Ask for approval", effect: (name) => `Make ${name} ask you before each command or file change` },
-  edits: { label: "Auto-accept edits", effect: (name) => `Let ${name} edit files without asking; other actions still ask you` },
-  auto: { label: "Approve for me", effect: (name) => `Let ${name}'s engine approve routine actions and ask you about the rest` },
+  ask: { label: "Ask every time", effect: (name) => `Make ${name} ask you before each command or file change` },
+  edits: { label: "Edit files freely", effect: (name) => `Let ${name} edit files without asking; other actions still ask you` },
+  auto: { label: "Ask when it matters", effect: (name) => `Let ${name}'s engine approve routine actions and ask you about the rest` },
   full: { label: "Full access", effect: (name) => `Let ${name} act without asking` },
 };
 const approvalName = (mode: ApprovalMode) => (mode === "custom" ? "Custom" : APPROVAL[mode].label);
@@ -88,13 +88,13 @@ export function botEntries(deps: Pick<RegistryDeps, "bots" | "engines" | "patchB
       id: "bots.approvalModes", label: "Approval mode", help: "What one bot may do without asking you, on every one of its conversations.", where: "bot-settings",
       synonyms: ["permissions", "full access", "approve", "ask", "approval", "autonomy", "approve for me", "auto-accept edits"],
       value: forBot({ mode: threadMode }),
-      allowed: '{"botId","mode"} with mode ask (Ask for approval), edits (Auto-accept edits), auto (Approve for me) or full (Full access). Custom is chosen only in the desktop app',
+      allowed: '{"botId","mode"} with mode ask (Ask every time), edits (Edit files freely), auto (Ask when it matters) or full (Full access). Custom is chosen only in the desktop app',
       read: everyBot((one) => approvalName(approvalModeFor(one))),
       effect: (one, { mode }) => {
         if (Object.values(deps.threadModes(one.id)).includes("custom")) return { refusal: `${one.name} has a conversation on Custom approval, which is changed only in the desktop app, in ${one.name}'s Settings. Tell the user where.` };
         if (approvalModeFor(one) === "custom") return { refusal: `${one.name} is on Custom approval, which is changed only in the desktop app, in ${one.name}'s Settings. Tell the user where.` };
-        // The route takes Approve for me on this computer's own desktop only with the warning its Settings dialog shows.
-        if (mode === "auto" && one.computer === "local") return { refusal: `Approve for me while ${one.name} uses this computer's own desktop needs a warning only ${one.name}'s Settings shows. Tell the user to choose it there.` };
+        // The route takes Ask when it matters on this computer's own desktop only with the warning its Settings dialog shows.
+        if (mode === "auto" && one.computer === "local") return { refusal: `Ask when it matters while ${one.name} uses this computer's own desktop needs a warning only ${one.name}'s Settings shows. Tell the user to choose it there.` };
         return { change: `${APPROVAL[mode].effect(one.name)} (${APPROVAL[mode].label})` };
       },
       was: (one, { botId }) => ({ botId, mode: approvalModeFor(one) as ThreadMode, threads: Object.fromEntries(Object.entries(deps.threadModes(botId)).filter(([, mode]) => mode !== "custom")) as Record<string, ThreadMode> }),

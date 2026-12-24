@@ -425,8 +425,19 @@ on. Simple is the default for new installs.
   icon in a box of 400px or less) and has its own place left of the round slot while the
   bot works. The slot never moves, so Stop never lands where Send was. With text
   in the field, a pill left of Stop names when the message goes (Add now, Send
-  after, Start over); picking one never sends. Advanced still shows the approval
-  level, place and context as quiet 28px chips in the bar, where Simple uses the + menu.
+  after, Start over); picking one never sends. The chat header has no
+  second Stop. Both modes have the same five controls: +, the setup chip, the
+  microphone, voice or Send, and Stop while the bot works.
+- **One setup chip and one panel.** The chip right of + names the place and the
+  access level, and is only its icon in a message box of 440px or less. It opens one panel, 664px at
+  most: Where the bot works beside When it asks you first, one column in a narrow
+  chat, and a bottom sheet from the + menu on a phone. A choice applies at once, for
+  this chat only. While the bot works the places are locked and a line says why. The
+  foot has how full the chat is, the command allowlist and the way back to the bot's
+  defaults. A place or level never gets a control of its own in the bar.
+- **The chat says it is full only when it nearly is.** From 80% a warning chip shows
+  the percent and opens Summarize and Start fresh. Below that the setup panel has it,
+  and a group chat, which has no such panel, keeps a quiet ring.
 - **One + menu in both modes.** 348px, in groups with a heading: Attach files, Make with
   the bot (Document, Sheet, Whiteboard), How to work on this (Work until done, Teach a
   task). A choice becomes one chip in the bar for the next message, with an x to turn it

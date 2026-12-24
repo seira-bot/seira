@@ -1,17 +1,25 @@
-// The phone composer's round + (Composer.tsx): the + menu, with where the bot works when there is a choice.
-import type { ComponentProps } from "react";
+// The phone composer's round + (Composer.tsx): the + menu, with how the bot works in this chat as its last row.
+import { useState, type ComponentProps } from "react";
 
+import { t } from "@/lib/i18n";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
-import { usePlaceMenuItem } from "./PlaceChip";
+import { ComposerSetupSheet, useSetupWords, type ComposerSetupProps } from "./ComposerSetup";
+import { PlaceIcon } from "./PlaceIcon";
 
-type PhonePlusProps = Pick<ComponentProps<typeof ComposerPlusMenu>, "onAttach" | "modes" | "mode" | "onMode" | "name" | "approval">;
+type PhonePlusProps = Omit<ComponentProps<typeof ComposerPlusMenu>, "setup" | "circle">;
 
-function PhonePlusWithPlace({ place, ...rest }: PhonePlusProps & { place: Parameters<typeof usePlaceMenuItem>[0] }) {
-  const item = usePlaceMenuItem(place);
-  return <ComposerPlusMenu {...rest} extraItems={[item]} circle />;
+function PhonePlusWithSetup({ setup, ...rest }: PhonePlusProps & { setup: ComposerSetupProps }) {
+  const [open, setOpen] = useState(false);
+  const { place, words } = useSetupWords(setup);
+  const row = words ? { label: words, note: t("composer.setup.title", { name: setup.bot.name }), icon: <PlaceIcon place={place} size={16} aria-hidden="true" />, onSelect: () => setOpen(true) } : undefined;
+  return (
+    <>
+      <ComposerPlusMenu {...rest} setup={row} circle />
+      {open && <ComposerSetupSheet {...setup} onClose={() => setOpen(false)} />}
+    </>
+  );
 }
 
-/** The phone composer's round +: attach, the modes of a message, where the bot works and the approval level. */
-export function PhonePlus({ place, ...rest }: PhonePlusProps & { place?: Parameters<typeof usePlaceMenuItem>[0] }) {
-  return place ? <PhonePlusWithPlace place={place} {...rest} /> : <ComposerPlusMenu {...rest} circle />;
+export function PhonePlus({ setup, ...rest }: PhonePlusProps & { setup?: ComposerSetupProps }) {
+  return setup ? <PhonePlusWithSetup setup={setup} {...rest} /> : <ComposerPlusMenu {...rest} circle />;
 }

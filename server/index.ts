@@ -6301,7 +6301,7 @@ bus.subscribe((event: RuntimeEvent) => {
           kind: "activity",
           tool: {
             name: event.provider === "codex" ? serverLine(threadLanguage(event.threadId), "server.codexBoxAsks")
-              : `Approve for me: ${providerLabel(event.provider)}'s automatic reviewer is not available${model ? ` for ${model}` : ""}, so this bot asks before each action. Choose a model it supports, or Full access, to stop the prompts.`,
+              : `Ask when it matters: ${providerLabel(event.provider)}'s automatic reviewer is not available${model ? ` for ${model}` : ""}, so this bot asks before each action. Choose a model it supports, or Full access, to stop the prompts.`,
             ok: true,
           },
         });
@@ -12326,7 +12326,7 @@ const instanceRoutes = createInstanceRoutes({
     if (now === "custom") return "A conversation on Custom approval changes only in the desktop app, in the bot's Settings.";
     if (!supportsApprovalMode(task.modelSelection ?? bot.modelSelection, mode)) return "This conversation's AI does not support that approval level.";
     if (HOSTED_WORKSPACE && mode === "full" && now !== "full") return "On a shared company workspace Full access comes only from the operator.";
-    if (mode === "auto" && bot.computer === "local" && now !== "auto") return "Approve for me on this computer's own desktop needs a warning only the bot's Settings shows.";
+    if (mode === "auto" && bot.computer === "local" && now !== "auto") return "Ask when it matters on this computer's own desktop needs a warning only the bot's Settings shows.";
     return null;
   }, imageReady: (provider) => imageSlotConfigured(cfg, { provider, model: provider === "custom" ? cfg.imageGen?.customModel?.trim() ?? "" : IMAGE_DEFAULT_MODELS[provider] }) }), asker: (turn) => phones.settingsAsker(turn), ownerTyped: (turn) => phones.ownerTypedTurn(turn), joined: (turn) => phones.lineJoined(turn), resume: answerCardNode, guestDriven: cloudGuestDriven, automated: (turn) => { const request = directRequestOwners.get(turn.threadId); return Boolean(request?.automation) && (request!.generation === turn.generation || request!.generations.has(turn.generation)); }, requestCredential: (bot, threadId, body) => secretCards.requestCredential(bot, threadId, body), connectorThread, language: threadLanguage, pictures: createPictureFiles({ attachmentsDir: ATTACHMENTS_DIR, ownFolders: (turn) => messageFileRootsForThread(turn.botId, turn.threadId).filter((root) => root !== ATTACHMENTS_DIR), inConversation: (turn, name) => threadsReferencing(name).includes(turn.threadId), save: (bytes, mime) => saveImage(bytes, mime).path, remove: deleteAttachment }) }); ROUTES.push(instanceRoutes, windowPrefs.routes);
 ROUTES.push(createMcpServerRoutes({

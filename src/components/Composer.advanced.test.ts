@@ -100,23 +100,22 @@ const approvalMessage = (id: string) => ({
 });
 
 describe("the Advanced composer card", () => {
-  it("is the card with the field above a bar of quiet 28px chips", () => {
+  it("is the card with the field above the bar, and no context chip in a chat with room", () => {
     render({ bot });
     const pill = container.querySelector('[data-tour="composer"]')!.className.split(" ");
     expect(pill).toEqual(expect.arrayContaining(["rounded-[22px]", "bg-composer", "ring-1"]));
     expect(container.querySelector("[data-composer-row]")!.className).toContain("grid");
     expect(container.querySelector("[data-composer-plus]")).not.toBeNull();
     expect(container.querySelector("[data-composer-row] button[aria-pressed]")).toBeNull();
-    expect(container.querySelector("[data-composer-context] button")!.textContent).toMatch(/^Context/);
-    expect(container.querySelector("[data-composer-context] button")!.className.split(" ")).toContain("h-7");
+    expect(container.querySelector("[data-composer-context]")).toBeNull();
   });
 
-  it("keeps the approval level chip and its menu", () => {
+  it("shows the place and the access level in one chip, which opens their panel", () => {
     render({ bot });
-    const level = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"][aria-label$="for Claude"]')!;
-    expect(chipLabels().join(" ")).toMatch(/Ask|Full access|Auto/);
-    click(level);
-    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    expect(chipLabels()).toContain("AutoAsk every time");
+    click(container.querySelector("[data-composer-setup]"));
+    expect(container.querySelector('[data-setup-option="access:ask"]')!.getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector('[data-setup-option="place:follow"]')).not.toBeNull();
   });
 
   it("holds voice in the round slot when empty and Send with text, and Stop left of it while the bot works", () => {
