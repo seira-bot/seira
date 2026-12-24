@@ -77,5 +77,5 @@ export function useWhatsAppChatsFixture(): WhatsAppChatsControls & { actions: Wh
 
 /** Everything was read, and there is no more. */
 export const WHATSAPP_CHATS_AT_REST: Omit<WhatsAppChatsControls, "chats" | "messages"> = {
-  loading: false, failed: false, moreChats: false, opened: null, gone: false, moreMessages: false, look: () => {}, showMore: () => {},
+  loading: false, failed: false, moreChats: false, opened: null, gone: false, moreMessages: false, look: () => {}, showMore: () => {}, keepPrivate: async () => true,
 };

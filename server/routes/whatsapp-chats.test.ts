@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { UnsendResult } from "../whatsapp/host.ts";
+import type { KeepPrivateResult } from "../whatsapp/number-settings.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createWhatsAppChatRoutes } from "./whatsapp-chats.ts";
 
@@ -16,20 +17,23 @@ const PATH = `/api/whatsapp/numbers/n1/chats/${encodeURIComponent(CHAT)}/answer-
 const ID = "c_0123456789abcdef0123";
 const PAGE = { chat: { id: ID, kind: "direct" as const, at: 1, unread: 0, waiting: false, private: false }, messages: [], more: false, seen: 7 };
 const LIST = "/api/whatsapp/numbers/n1/chats";
-const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/3EB0AB/unsend")]] as const;
+const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", `${LIST}/${ID}/private`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/3EB0AB/unsend")]] as const;
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
 
-async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended" | "no_chat" | "not_running", unsent = "unsent" as UnsendResult, available = true, owner = true, running = true } = {}) {
+async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended" | "no_chat" | "not_running", unsent = "unsent" as UnsendResult, available = true, owner = true, running = true, kept = "saved" as KeepPrivateResult } = {}) {
   const endQuiet = vi.fn((_number: string, _chat: string) => result);
   const unsend = vi.fn(async (_number: string, _chat: string, _message: string) => unsent);
   const inbox = {
     list: vi.fn((number: string) => (number === "n1" ? { chats: [], more: false } : undefined)),
     read: vi.fn((_number: string, id: string) => (id === ID ? PAGE : undefined)),
     see: vi.fn((_number: string, id: string) => id === ID),
+    chatOf: () => undefined,
   };
-  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined) } })];
+  const settings = { change: vi.fn(), holder: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
+  const rows: unknown[] = [];
+  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!(await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody }))) json(res, 404, { passed: true });
@@ -40,7 +44,7 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { method, ...(method === "GET" ? {} : { headers: { "content-type": type }, body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as Record<string, unknown>, cache: response.headers.get("cache-control") };
   };
-  return { call, endQuiet, unsend, inbox };
+  return { call, endQuiet, unsend, inbox, settings, rows };
 }
 
 it("lets bots answer now in one chat", async () => {
@@ -154,4 +158,21 @@ describe("one chat", () => {
     const { call } = await setup({ running: false });
     for (const [method, path] of REQUESTS.slice(0, 3)) expect(await call(path, method, undefined, { seen: 1 })).toMatchObject({ status: 409, body: { code: "not_running" } });
   });
+});
+
+it("turns Keep private on and off, and writes an Activity row without the chat", async () => {
+  const { call, settings, rows } = await setup();
+  const path = `${LIST}/${ID}/private`;
+  for (const on of [true, false]) expect(await call(path, "POST", "application/json", { on })).toMatchObject({ status: 200, body: { ok: true }, cache: "no-store" });
+  expect(settings.keepPrivate.mock.calls).toEqual([["n1", ID, true], ["n1", ID, false]]);
+  expect(rows).toEqual(["whatsapp.private", "whatsapp.private_off"].map((action) => ({ category: "engine", action, target: { kind: "app", name: "WhatsApp" } })));
+  for (const body of [{}, { on: "yes" }, { on: true, chat: CHAT }]) expect((await call(path, "POST", "application/json", body)).status).toBe(400);
+  expect((await call(path, "GET")).status).toBe(405);
+  expect(settings.keepPrivate).toHaveBeenCalledTimes(2);
+  for (const [kept, status] of [["no_number", 404], ["no_chat", 404], ["failed", 500]] as const) {
+    const refused = await setup({ kept });
+    expect(await refused.call(path, "POST", "application/json", { on: true })).toMatchObject({ status, body: { code: kept } });
+    expect(refused.rows).toEqual([]);
+  }
+  expect(await (await setup({ running: false })).call(path, "POST", "application/json", { on: true })).toMatchObject({ status: 409, body: { code: "not_running" } });
 });

@@ -95,6 +95,16 @@ it.skipIf(process.platform === "win32")("links a number for the person who asked
   expect((await call("GET", "/api/whatsapp/numbers")).body).toMatchObject({ numbers: [{ id: number, name: "Corner shop", phone: PHONE, status: { state: "connected" } }] });
   expect((await call("PATCH", `/api/whatsapp/numbers/${number}`, { name: "Night desk" })).status).toBe(200);
   expect(numbers()).toMatchObject([{ id: number, name: "Night desk" }]);
+  const holders = `/api/whatsapp/numbers/${number}/holders`, holder = { kind: "bot", id: bot.id, role: "read", scope: "all" };
+  expect((await call("POST", holders, { action: "change", ...holder }, member)).status).toBe(403);
+  expect((await call("PATCH", `/api/whatsapp/numbers/${number}`, { groups: "never" }, member)).status).toBe(403);
+  expect((await call("POST", `/api/whatsapp/numbers/${number}/chats/c_${"0".repeat(20)}/private`, { on: true }, member)).status).toBe(403);
+  expect(await call("POST", holders, { action: "add", ...holder })).toMatchObject({ status: 409, body: { code: "taken" } });
+  // Two changes at the same time both stay.
+  const both = await Promise.all([call("POST", holders, { action: "change", ...holder }), call("PATCH", `/api/whatsapp/numbers/${number}`, { groups: "never", dailyLimit: 5 })]);
+  expect(both.map(({ status }) => status)).toEqual([200, 200]);
+  expect(numbers()).toMatchObject([{ name: "Night desk", groups: "never", dailyLimit: 5, holders: [{ id: bot.id, role: "read", scope: "all" }] }]);
+  expect(await call("POST", `/api/whatsapp/numbers/${number}/chats/c_${"0".repeat(20)}/private`, { on: true })).toMatchObject({ status: 404, body: { code: "no_chat" } });
 
   const everything = written() + events;
   expect(everything).toContain("whatsapp.link");

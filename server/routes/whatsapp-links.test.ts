@@ -6,6 +6,7 @@ import type { AdminActionRow } from "../admin-activity.ts";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import type { WhatsAppLinks } from "../whatsapp/links.ts";
+import type { WhatsAppNumberSettings } from "../whatsapp/number-settings.ts";
 import type { WhatsAppNumbers } from "../whatsapp/numbers.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createWhatsAppLinkRoutes } from "./whatsapp-links.ts";
@@ -21,9 +22,9 @@ const PHONE = "+15550100505";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
 
-type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks>; numbers?: Partial<WhatsAppNumbers> };
+type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks>; numbers?: Partial<WhatsAppNumbers>; settings?: Partial<WhatsAppNumberSettings> };
 
-async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {}, numbers: overNumbers = {} }: Options = {}) {
+async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {}, numbers: overNumbers = {}, settings: overSettings = {} }: Options = {}) {
   const links = {
     start: vi.fn((_person: string, _request: unknown, onLinked?: () => void) => {
       onLinked?.();
@@ -37,14 +38,14 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
   };
   const numbers = {
     list: vi.fn(() => []),
-    rename: vi.fn(() => "saved" as const),
     remove: vi.fn(() => "removed" as const),
     ...overNumbers,
   };
+  const settings = { change: vi.fn(() => "saved" as const), holder: vi.fn(() => "saved" as const), keepPrivate: vi.fn(() => "saved" as const), stop: vi.fn(), ...overSettings };
   const rows: Omit<AdminActionRow, "at" | "actor">[] = [];
   const routes = [createWhatsAppLinkRoutes({
     enabled: () => enabled, available: () => available, owner: () => owner, person: () => "ada",
-    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined), numbers: () => (running ? numbers : undefined) }, record: (_auth, row) => void rows.push(row),
+    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined), numbers: () => (running ? numbers : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row),
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -61,8 +62,8 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
     const text = await response.text();
     return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, text, cache: response.headers.get("cache-control") };
   };
-  const touched = () => [links.start, links.read, links.cancel, links.setUp, numbers.list, numbers.rename, numbers.remove].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
-  return { call, links, numbers, rows, touched };
+  const touched = () => [links.start, links.read, links.cancel, links.setUp, numbers.list, numbers.remove, settings.change, settings.holder].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
+  return { call, links, numbers, settings, rows, touched };
 }
 
 /** Every request of these routes, each one valid. */
@@ -73,6 +74,7 @@ const REQUESTS = [
   ["PUT", SETUP, { holder: null }],
   ["GET", NUMBERS, undefined],
   ["PATCH", `${NUMBERS}/n1`, { name: "Shop" }],
+  ["POST", `${NUMBERS}/n1/holders`, { action: "remove", kind: "bot", id: "b1" }],
   ["DELETE", `${NUMBERS}/n1`, {}],
 ] as const;
 
@@ -162,10 +164,10 @@ describe("the linked numbers", () => {
   const record = { id: "n1", phone: PHONE, status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const;
 
   it("gives the list, renames one number and removes one", async () => {
-    const { call, numbers, rows } = await setup({ numbers: { list: () => [record] } });
+    const { call, numbers, settings, rows } = await setup({ numbers: { list: () => [record] } });
     expect(await call("GET", NUMBERS)).toMatchObject({ status: 200, body: { numbers: [record] } });
     expect(await call("PATCH", `${NUMBERS}/n1`, { name: "  Corner shop " })).toMatchObject({ status: 200, body: { ok: true } });
-    expect(numbers.rename).toHaveBeenCalledWith("n1", "Corner shop");
+    expect(settings.change).toHaveBeenCalledWith("n1", { name: "Corner shop" });
     expect(rows).toEqual([]);
     expect(await call("DELETE", `${NUMBERS}/n1`)).toMatchObject({ status: 200, body: { ok: true } });
     expect(numbers.remove).toHaveBeenCalledWith("n1");
@@ -174,7 +176,7 @@ describe("the linked numbers", () => {
   });
 
   it("says why it changed nothing, and writes no Activity row", async () => {
-    const none = await setup({ numbers: { rename: () => "no_number", remove: () => "no_number" } });
+    const none = await setup({ numbers: { remove: () => "no_number" }, settings: { change: () => "no_number" } });
     expect(await none.call("PATCH", `${NUMBERS}/n1`, { name: "Shop" })).toMatchObject({ status: 404, body: { code: "no_number" } });
     expect(await none.call("DELETE", `${NUMBERS}/n1`)).toMatchObject({ status: 404, body: { code: "no_number" } });
     const broken = await setup({ numbers: { remove: () => "failed" } });
@@ -192,6 +194,46 @@ describe("the linked numbers", () => {
     for (const body of [{}, { name: " " }, { name: "x".repeat(61) }, { name: "Shop", holders: [] }]) expect((await call("PATCH", `${NUMBERS}/n1`, body)).status, JSON.stringify(body)).toBe(400);
     expect(await call("DELETE", `${NUMBERS}/a.b`)).toMatchObject({ body: { passed: true } });
     expect(touched()).toEqual([]);
+  });
+
+  it("changes when bots answer in groups and how many chats a bot may start", async () => {
+    const { call, settings, rows } = await setup();
+    expect((await call("PATCH", `${NUMBERS}/n1`, { groups: "never", dailyLimit: 0 })).status).toBe(200);
+    expect(rows).toEqual([{ category: "engine", action: "whatsapp.number", target: { kind: "app", name: "WhatsApp" } }]);
+    expect(vi.mocked(settings.change).mock.calls).toEqual([["n1", { groups: "never", dailyLimit: 0 }]]);
+    for (const body of [{ groups: "sometimes" }, { dailyLimit: -1 }, { dailyLimit: 101 }, { dailyLimit: 1.5 }, { dailyLimit: "5" }, { privateChats: [] }]) expect((await call("PATCH", `${NUMBERS}/n1`, body)).status, JSON.stringify(body)).toBe(400);
+    expect(settings.change).toHaveBeenCalledOnce();
+  });
+
+  it("adds, changes and removes a holder, and writes an Activity row without a name", async () => {
+    const { call, settings, rows } = await setup();
+    const changes = [
+      { action: "add", kind: "bot", id: "b1", role: "answers", scope: "chosen", chats: ["c_0123456789abcdef0123"] },
+      { action: "change", kind: "department", id: "../Sales", role: "read", scope: "all", pick: "turns" },
+      { action: "remove", kind: "department", id: "../Sales" },
+    ];
+    for (const change of changes) expect(await call("POST", `${NUMBERS}/n1/holders`, change)).toMatchObject({ status: 200, body: { ok: true }, cache: "no-store" });
+    expect(vi.mocked(settings.holder).mock.calls).toEqual(changes.map((change) => ["n1", change]));
+    expect(rows).toEqual(changes.map(() => ({ category: "engine", action: "whatsapp.holders", target: { kind: "app", name: "WhatsApp" } })));
+  });
+
+  it("refuses a holder that is not complete, and says why one could not be saved", async () => {
+    const { call, touched } = await setup();
+    const bot = { action: "add", kind: "bot", id: "b1", role: "answers", scope: "all" };
+    const wrong = [
+      {}, { ...bot, action: "remove" }, { ...bot, id: "" }, { ...bot, role: "owner" }, { ...bot, scope: "some" }, { ...bot, pick: "free" }, { ...bot, members: ["b2"] },
+      { ...bot, kind: "department" }, { ...bot, chats: [] }, { ...bot, scope: "chosen" }, { ...bot, scope: "chosen", chats: ["1555010001@s.whatsapp.net"] },
+      { ...bot, scope: "chosen", chats: Array(1_001).fill("c_0123456789abcdef0123") },
+    ];
+    for (const body of wrong) expect((await call("POST", `${NUMBERS}/n1/holders`, body)).status, JSON.stringify(body).slice(0, 120)).toBe(400);
+    expect((await call("PUT", `${NUMBERS}/n1/holders`, bot)).status).toBe(405);
+    expect((await call("POST", `${NUMBERS}/n1/holders`, bot, "text/plain")).status).toBe(415);
+    expect(touched()).toEqual([]);
+    for (const [result, status] of [["no_number", 404], ["no_holder", 409], ["taken", 409], ["gone", 409], ["no_chat", 409]] as const) {
+      const refused = await setup({ settings: { holder: () => result } });
+      expect(await refused.call("POST", `${NUMBERS}/n1/holders`, bot)).toMatchObject({ status, body: { code: result } });
+      expect(refused.rows).toEqual([]);
+    }
   });
 
   it("links a number again, or says why it cannot", async () => {

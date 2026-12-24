@@ -8,6 +8,7 @@ import {
 } from "../../shared/whatsapp-chats.ts";
 import { type Departments, isPrivate, roleIn } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
+import { isSetApart } from "./chat-address.ts";
 import type { ChatStore } from "./chat-store.ts";
 import type { InboxMessage, InboxRow } from "./inbox-rows.ts";
 import type { WaNumber } from "./numbers-config.ts";
@@ -42,6 +43,8 @@ export interface WhatsAppInbox {
   read(numberId: string, id: string, limit: number): WhatsAppMessagePage | undefined;
   /** The person saw the messages up to `seen` of a page. False when there is no such chat. */
   see(numberId: string, id: string, seen: number): boolean;
+  /** The address of a chat of the list. Undefined when there is no such chat. */
+  chatOf(numberId: string, id: string): string | undefined;
 }
 
 type Listed = InboxRow & { private: boolean };
@@ -55,7 +58,8 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
   const { inbox, delivery } = chats;
 
   function phoneEnd(numberId: string, addresses: readonly (string | null)[], chat?: string): string | undefined {
-    const phones = addresses.filter((address): address is string => address !== null && phoneOf(address) !== undefined);
+    // The address of a chat that was set apart names the old number of its person. The real address is in the list too.
+    const phones = addresses.filter((address): address is string => address !== null && phoneOf(address) !== undefined && !isSetApart(address));
     // A person can have had more than one phone number.
     const current = chat === undefined ? undefined : phones.find((address) => inbox.chatOf(numberId, address) === chat);
     const phone = current ?? phones[0];
@@ -177,6 +181,10 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       if (!row) return false;
       inbox.see(numberId, row.chat, seen);
       return true;
+    },
+    chatOf(numberId, id) {
+      const number = numberOf(numberId);
+      return number && find(number, id)?.chat;
     },
   };
 }

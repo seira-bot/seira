@@ -432,6 +432,7 @@ describe("in the bot's own conversation", () => {
     s.receive("7002@lid", "B1", { sender_alt: ANN });
     expect(await s.tools.call("whatsapp_reply", own, { text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("old chat") });
     const old = s.chats.outbox.chats("n1").find((chat) => chat !== "7002@lid")!;
+    expect(JSON.stringify(await s.tools.call("whatsapp_read", s.caller(), { action: "chats" }))).toMatch(/ending in 0001.*ending in 0001/u);
     expect(await s.tools.call("whatsapp_send", s.caller(), { to: chatId("n1", old), text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("old chat") });
     expect(s.sends()).toEqual([]);
     expect(s.chats.messages("n1", "7002@lid").map((message) => message.id)).toEqual(["B1"]);

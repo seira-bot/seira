@@ -50,9 +50,16 @@ beforeEach(() => {
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (refuse) return answer(refuse.status, refuse.body);
     const url = new URL(path, "http://localhost"), limit = Number(url.searchParams.get("limit")), filter = url.searchParams.get("filter");
-    const id = /chats\/([^/]+)\/(messages|seen)$/.exec(url.pathname)?.[1];
+    const id = /chats\/([^/]+)\/(messages|seen|private)$/.exec(url.pathname)?.[1];
     const found = chats.find((one) => one.id === id);
     if (id !== undefined && !found) return answer(404, { error: "No such chat.", code: "no_chat" });
+    if (found && url.pathname.endsWith("/private")) {
+      const { on } = JSON.parse(String(init.body)) as { on: boolean };
+      const { last: _last, bot: _bot, ...rest } = found;
+      chats = chats.map((one) => (one.id === id ? { ...rest, private: on } : one));
+      if (on) messages[id!] = [];
+      return answer(200, { ok: true });
+    }
     if (found && method === "POST") {
       chats = chats.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
       return answer(200, { ok: true });
@@ -312,5 +319,32 @@ describe("one message", () => {
     expect(view({ side: "out", bot: "b1" }).author).toBe("Kiri");
     expect(view({ side: "out", bot: "gone" }).author).toBe("Removed bot");
     expect(view({ side: "out", phoneEnd: undefined })).not.toHaveProperty("author");
+  });
+});
+
+describe("Keep private", () => {
+  it("takes the messages off the screen at once, and reads the chat again", async () => {
+    await render();
+    await click(row("c_1"));
+    expect(text()).toContain("words 1");
+    await click(button("Keep private"));
+    const before = reads().length;
+    await click([...host.querySelectorAll<HTMLElement>("[data-whatsapp-private-ask] button")][0]);
+    expect(requests.find(({ path }) => path.endsWith("/private"))).toEqual({ method: "POST", path: `${LIST}/c_1/private`, body: { on: true } });
+    expect(text()).not.toContain("words");
+    expect(text()).toContain("Seira does not save the messages of this chat.");
+    expect(reads().length).toBe(before + 1);
+    await click(button("Back to chats"));
+    expect(row("c_1")?.textContent).toContain("Keep private · Bots never open this chat");
+  });
+
+  it("keeps the messages when it could not turn on", async () => {
+    await render();
+    await click(row("c_1"));
+    await click(button("Keep private"));
+    refuse = { status: 500, body: { error: "No.", code: "failed" } };
+    await click([...host.querySelectorAll<HTMLElement>("[data-whatsapp-private-ask] button")][0]);
+    expect(text()).toContain("Couldn't change Keep private. Try again.");
+    expect(text()).toContain("words 1");
   });
 });

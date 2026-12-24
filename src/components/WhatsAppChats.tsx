@@ -401,17 +401,68 @@ function MessageList({ messages, group, now, more, onMore, onUnsend }: {
   );
 }
 
+/** Asks before Keep private changes: turning it on deletes what Seira saved of the chat. */
+function PrivateAsk({ on, onConfirm, onCancel }: { on: boolean; onConfirm: () => Promise<boolean>; onCancel: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return (
+    <section
+      data-escape-first=""
+      data-whatsapp-private-ask=""
+      aria-labelledby="whatsapp-private-ask"
+      className="flex flex-col gap-2 rounded-xl bg-raised px-3 py-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <p id="whatsapp-private-ask" className="text-[13px] leading-5 text-ink">{t(on ? "apps.whatsapp.chats.privateOnAsk" : "apps.whatsapp.chats.privateOffAsk")}</p>
+      {failed && <p role="alert" className="text-[13px] leading-5 text-danger">{t("apps.whatsapp.chats.privateFailed")}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setFailed(false);
+            const changed = await onConfirm();
+            if (!mounted.current) return;
+            setBusy(false);
+            setFailed(!changed);
+          }}
+          className="inline-flex h-8 items-center gap-2 rounded-full bg-ink px-3 text-[13px] font-medium leading-5 text-app transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
+        >
+          {busy && <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+          {t(on ? "apps.whatsapp.numbers.private" : "apps.whatsapp.chats.privateOff")}
+        </button>
+        <button type="button" autoFocus onClick={onCancel} className={cn(moreButton, "self-auto")}>{t("common.cancel")}</button>
+      </div>
+    </section>
+  );
+}
+
 /** `messages` is absent for a Keep private chat: Seira does not save its messages, so nothing asks for them. Null: they are on their way. */
-function ChatView({ chat, messages, more, onMore, handlers, actions, onBack }: {
+function ChatView({ chat, messages, more, onMore, handlers, actions, onKeepPrivate, onBack }: {
   chat: WhatsAppChatView;
   messages?: readonly WhatsAppMessageView[] | null;
   more: boolean;
   onMore: () => void;
   handlers: readonly WhatsAppChatHandler[];
   actions?: WhatsAppChatActions;
+  onKeepPrivate: (on: boolean) => Promise<boolean>;
   onBack: () => void;
 }) {
   const backRef = useRef<HTMLButtonElement>(null);
+  const privateRef = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     backRef.current?.focus();
@@ -440,7 +491,27 @@ function ChatView({ chat, messages, more, onMore, handlers, actions, onBack }: {
             <p className="truncate text-[12px] leading-4 text-ink-secondary">{t("apps.whatsapp.chats.handledBy", { names: chat.handledBy.name })}</p>
           )}
         </div>
+        <button ref={privateRef} type="button" aria-expanded={asking} onClick={() => setAsking((open) => !open)} className={cn(moreButton, "self-auto")}>
+          {t(chat.private ? "apps.whatsapp.chats.privateOff" : "apps.whatsapp.numbers.private")}
+        </button>
       </div>
+      {asking && (
+        <PrivateAsk
+          on={!chat.private}
+          onConfirm={async () => {
+            const changed = await onKeepPrivate(!chat.private);
+            if (changed) {
+              setAsking(false);
+              privateRef.current?.focus();
+            }
+            return changed;
+          }}
+          onCancel={() => {
+            setAsking(false);
+            privateRef.current?.focus();
+          }}
+        />
+      )}
       {quiet && (
         <QuietBanner
           key={chat.id}
@@ -510,6 +581,7 @@ export function WhatsAppChatsTab({ numberId, controls, handlers }: {
           onMore={showMore}
           handlers={handlers}
           actions={actions}
+          onKeepPrivate={(on) => controls.keepPrivate(chat.id, on)}
           onBack={() => {
             returnTo.current = chat.id;
             setOpenId(null);

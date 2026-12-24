@@ -13,6 +13,7 @@ import { createWhatsAppSender } from "./send.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
 import { openNumberRemovals } from "./number-removal.ts";
 import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
+import { openWhatsAppNumberSettings, type WhatsAppNumberSettings } from "./number-settings.ts";
 import { type NumbersConfigStore, openNumbersConfig } from "./numbers-config.ts";
 import { createOwnPhones } from "./own-phones.ts";
 import { attachChatStore } from "./store-events.ts";
@@ -67,6 +68,8 @@ export interface WhatsAppHost {
   activity(numberId: string): WhatsAppActivityLine[] | "no_number" | "not_running";
   /** The linked numbers. Undefined while WhatsApp does not run. */
   numbers(): WhatsAppNumbers | undefined;
+  /** Changes who handles a number, and its other settings. Undefined while WhatsApp does not run. */
+  settings(): WhatsAppNumberSettings | undefined;
   /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
   links(): WhatsAppLinks | undefined;
   /** The imports of older messages. Undefined while WhatsApp does not run. */
@@ -85,7 +88,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; inbox: WhatsAppInbox; request: WhatsAppDriver["request"]; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; settings: WhatsAppNumberSettings; inbox: WhatsAppInbox; request: WhatsAppDriver["request"]; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -156,6 +159,9 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         chats, departments: deps.departments, now: deps.now ?? Date.now,
         number: (id) => (removals.pending().includes(id) ? undefined : numbers.number(id)),
       });
+      // Before a number is registered, so nothing new comes while it deletes what is left of the chats in Keep private.
+      const settings = openWhatsAppNumberSettings({ numbers, removals, chats, inbox, runningTurns: deps.runningTurns, departments: deps.departments, log });
+      detach.push(() => settings.stop());
       const leaving = new Set(removals.pending());
       for (const { id } of numbers.read().numbers) {
         if (leaving.has(id)) continue;
@@ -164,7 +170,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), inbox, request, detach };
+      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, chats, driver, removals, phones, log }), settings, inbox, request, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -207,6 +213,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     },
     running: () => current !== undefined,
     numbers: () => current?.numbers,
+    settings: () => current?.settings,
     links: () => current?.links,
     imports: () => current?.chats.imports,
     inbox: () => (available() ? current?.inbox : undefined),

@@ -32,6 +32,7 @@ export function WhatsAppNumbersDialogs({ open, first, onOpen, linking, onLinking
 }) {
   const setupBots = useMemo(() => whatsappSetupBots(bots), [bots]);
   const departments = useMemo(() => whatsappSetupDepartments(bots, sections), [bots, sections]);
+  const people = useMemo(() => ({ bots: setupBots, departments }), [setupBots, departments]);
   const link = useWhatsAppLink(linking !== null, setupBots, departments, linking?.again?.id);
   const chats = useWhatsAppChats(bots, numbers.numbers);
   return (
@@ -39,6 +40,7 @@ export function WhatsAppNumbersDialogs({ open, first, onOpen, linking, onLinking
       <WhatsAppNumbersPage
         open={open}
         {...(first === undefined ? {} : { first })}
+        people={people}
         controls={{ ...numbers, ...chats }}
         notice={<WhatsAppImportCards imports={imports.imports} onClose={imports.close} />}
         suspended={linking !== null}

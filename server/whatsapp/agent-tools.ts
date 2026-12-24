@@ -172,7 +172,7 @@ export function createWhatsAppTools(deps: WhatsAppToolsDeps): WhatsAppTools {
   /** The label of a chat: the title of a group, or the end of a phone number. */
   function label(found: View): string {
     if (found.stored?.title) return Array.from(found.stored.title).slice(0, 80).join("");
-    const phone = found.facts.addresses.find((address) => address.endsWith("@s.whatsapp.net"));
+    const phone = found.facts.addresses.find((address) => address.endsWith("@s.whatsapp.net") && !isSetApart(address));
     if (found.facts.kind !== "direct") return "a group without a name";
     return phone ? `phone number ending in ${phone.split("@")[0]!.split(":")[0]!.slice(-4)}` : "a person whose phone number is not known";
   }
