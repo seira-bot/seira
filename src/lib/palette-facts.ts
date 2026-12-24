@@ -6,10 +6,11 @@ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { teamPeoplePage } from "@/lib/app-links";
 import type { SettingsContext } from "@/components/settings/settings-index";
 import type { PaletteChat, PaletteFacts } from "@/lib/palette-places";
+import { openTaskWorking } from "@/lib/group-routing";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useInboxSupport } from "@/state/inbox";
-import { useStore, type Bot } from "@/state/store";
+import { currentTaskBot, useStore, type Bot } from "@/state/store";
 import { listedSide, tasksOfSide } from "@/state/team-side";
 import { useTeamPeople } from "@/state/team-people";
 import { useWorkflowsUnavailable } from "@/state/workflows";
@@ -41,6 +42,7 @@ export function usePaletteFacts(): PaletteFacts {
       threads: threadsInSidebar ? 0 : (onTeam ? tasksOfSide(bot, listedSide(bot, bot.threadId)) : bot.tasks ?? []).filter((task) => !task.routineRunId).length,
     }
     : group ? { kind: "group", dm: group.dm === true } : null;
+  const working = Boolean(bot ? currentTaskBot(bot).busy : group && openTaskWorking(group));
   const members = group ? state.bots.filter((candidate) => group.memberIds.includes(candidate.id)) : [];
   const learn = skillAuthoringEnabled(state.config)
     && (group ? members.some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
@@ -68,6 +70,6 @@ export function usePaletteFacts(): PaletteFacts {
   const workflows = !workflowsUnavailable;
   return useMemo<PaletteFacts>(() => ({
     phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn,
-    threadsInSidebar, chat: stableChat, settings, placeName: place.name,
-  }), [phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn, threadsInSidebar, stableChat, settings, place.name]);
+    threadsInSidebar, chat: stableChat, working, settings, placeName: place.name,
+  }), [phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn, threadsInSidebar, stableChat, working, settings, place.name]);
 }

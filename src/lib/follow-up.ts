@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
-import { DEFAULT_FOLLOW_UP, type FollowUpDefault } from "../../shared/follow-up";
+import { DEFAULT_FOLLOW_UP, type FollowUp, type FollowUpDefault } from "../../shared/follow-up";
 import { isMacPlatform } from "./keyboard-shortcuts";
 import type { SendKey } from "./send-key";
 
@@ -69,4 +69,24 @@ export function setFollowUpDefault(choice: FollowUpDefault): void {
 
 export function useFollowUpDefault(): FollowUpDefault {
   return useSyncExternalStore(subscribe, readFollowUpDefault, () => DEFAULT_FOLLOW_UP);
+}
+
+const chosenFollowUps = new Map<string, { choice: FollowUp; turn: number }>();
+
+/** `turn` is when the work it was picked for began. */
+export function chooseFollowUp(threadId: string, choice: FollowUp | undefined, turn = 0): void {
+  const held = chosenFollowUps.get(threadId);
+  if (held?.choice === choice && (!held || held.turn === turn)) return;
+  if (choice) chosenFollowUps.set(threadId, { choice, turn });
+  else chosenFollowUps.delete(threadId);
+  for (const listener of listeners) listener();
+}
+
+/** The choice picked beside Send, for the work in progress in one conversation. It holds while another chat is open, and
+ * never passes to later work: Start over would stop a turn that the person never saw. `turn` is undefined while the bot rests. */
+export function useChosenFollowUp(threadId: string, turn: number | undefined): FollowUp | undefined {
+  const held = useSyncExternalStore(subscribe, () => chosenFollowUps.get(threadId), () => undefined);
+  const stale = held !== undefined && held.turn !== turn;
+  useEffect(() => { if (stale) chooseFollowUp(threadId, undefined); }, [threadId, stale]);
+  return stale ? undefined : held?.choice;
 }

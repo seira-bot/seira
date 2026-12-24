@@ -1,79 +1,83 @@
 import type { CSSProperties } from "react";
-import { ArrowUp, ChevronUp, Clock, CornerDownRight, RotateCcw } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, RotateCcw } from "lucide-react";
 
 import type { FollowUp } from "../../shared/follow-up";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { ui } from "@/lib/ui-anchor";
+import { BAR_PILL } from "./composer-simple";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 
 const FOLLOW_UP_ICON = { steer: CornerDownRight, queue: Clock, restart: RotateCcw } as const;
 
+/** When the message goes to a bot that works: what a press of Send does, and what Ctrl/⌘ with it does instead. */
 export interface FollowUpMenu {
-  /** What Enter does first, then the other one where the turn can be steered, then restart. */
   choices: FollowUp[];
+  current: FollowUp;
+  alternate?: FollowUp;
   name: string;
   sendKey: string;
   alternateKey: string;
 }
 
-/** The composer's round Send button. While a one-to-one bot works, a click does what Enter does and a Ctrl/⌘-click the
- * other one; the chevron beside it lists every way this message can meet the running turn. */
-export function ComposerSendButton({ compact, waits, label, title, look, disabled, onSend, menu, onChoose }: {
-  compact: boolean;
-  /** The message will wait for the running turn: a clock on a quiet button instead of the bot's colour. */
-  waits: boolean;
-  label: string;
-  title: string;
-  look: { className: string; style?: CSSProperties };
-  disabled: boolean;
-  onSend: (alternate: boolean) => void;
-  menu?: FollowUpMenu;
-  onChoose: (followUp: FollowUp) => void;
-}) {
-  const alternate = menu?.choices[1] !== "restart" ? menu?.choices[1] : undefined;
-  const button = (
-    <button
-      onClick={(event) => onSend(event.metaKey || event.ctrlKey)}
-      disabled={disabled}
-      aria-label={label}
-      title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}
-      style={waits ? undefined : look.style}
-      className={cn(
-        "flex shrink-0 items-center justify-center rounded-full disabled:cursor-default",
-        "size-8",
-        waits ? "bg-raised text-ink-secondary hover:bg-raised-hover" : look.className,
-      )}
-    >
-      {waits ? <Clock size={compact ? 14 : 15} /> : <ArrowUp size={compact ? 18 : 16} strokeWidth={1.75} absoluteStrokeWidth />}
-    </button>
-  );
-  if (!menu) return button;
-  const items = menu.choices.map((choice, index): SidebarMenuItem => {
+const whenLabel = (choice: FollowUp) => t(choice === "restart" ? "composer.when.restartShort" : `composer.when.${choice}`);
+
+/** Beside Send while a bot works. It names the choice in words, and picking one never sends the message. */
+export function ComposerWhenToSend({ menu, onChoose, touch = false }: { menu: FollowUpMenu; onChoose: (choice: FollowUp) => void; touch?: boolean }) {
+  const items = menu.choices.map((choice): SidebarMenuItem => {
     const Icon = FOLLOW_UP_ICON[choice];
+    const chosen = choice === menu.current;
+    const key = chosen ? menu.sendKey : choice === menu.alternate ? menu.alternateKey : undefined;
     return {
       key: choice,
-      label: t(`composer.followUp.${choice}`),
-      subtitle: choice === "steer" ? t("settings.followUp.steer") : t(`composer.followUp.${choice}Hint`, { name: menu.name }),
+      label: t(`composer.when.${choice}`),
+      note: t(`composer.when.${choice}Hint`, { name: menu.name }),
       icon: <Icon size={16} aria-hidden="true" />,
-      active: index === 0,
-      value: index === 0 ? menu.sendKey : choice === alternate ? menu.alternateKey : undefined,
-      disabled,
+      checked: chosen,
+      value: key,
+      trailing: <Check size={14} aria-hidden="true" className={cn("shrink-0 text-ink-secondary", !chosen && "invisible")} />,
       onSelect: () => onChoose(choice),
     };
   });
   return (
-    <div data-composer-follow-up className="flex shrink-0 items-center">
+    <div data-composer-when data-ui={ui("composer.when")} className="shrink-0">
       <SidebarPopoverMenu
         items={items}
-        ariaLabel={t("composer.followUp.menu")}
-        triggerTitle={t("composer.followUp.menu")}
-        triggerClassName={cn(
-          "flex shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink",
-          compact ? "h-8 w-5" : "h-8 w-6",
-        )}
-        renderTrigger={() => <ChevronUp size={14} aria-hidden="true" />}
+        align="end"
+        ariaLabel={t("composer.when.menu")}
+        triggerLabel={t("composer.when.trigger", { choice: whenLabel(menu.current) })}
+        triggerTitle={t("composer.when.menu")}
+        triggerClassName={cn(BAR_PILL, touch ? "h-11 ps-4 pe-3 text-[15px]" : "h-8 ps-3 pe-2 text-[13px]")}
+        renderTrigger={() => <>{whenLabel(menu.current)}<ChevronDown size={14} aria-hidden="true" className="text-ink-secondary" /></>}
       />
-      {button}
     </div>
+  );
+}
+
+/** The composer's round Send button. While a one-to-one bot works, a click does what Enter does and a Ctrl/⌘-click the
+ * other one. */
+export function ComposerSendButton({ sendKey, waits, look, disabled, onSend, menu }: {
+  sendKey: string;
+  /** A room at work keeps every message until it is done, so there is nothing to choose. */
+  waits: boolean;
+  look: { className: string; style?: CSSProperties };
+  disabled: boolean;
+  onSend: (alternate: boolean) => void;
+  menu?: FollowUpMenu;
+}) {
+  const does = menu ? t("composer.when.sendTitle", { choice: whenLabel(menu.current), key: menu.sendKey })
+    : waits ? t("composer.when.sendTitle", { choice: t("composer.when.queue"), key: sendKey }) : `${t("chat.send")} (${sendKey})`;
+  return (
+    <button
+      type="button"
+      onClick={(event) => onSend(event.metaKey || event.ctrlKey)}
+      disabled={disabled}
+      aria-label={t("composer.send.message")}
+      title={menu?.alternate ? t("composer.followUp.buttonTitle", { title: does, key: menu.alternateKey, alternate: whenLabel(menu.alternate) }) : does}
+      style={look.style}
+      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full disabled:cursor-default", look.className)}
+    >
+      <ArrowUp size={18} strokeWidth={1.75} absoluteStrokeWidth />
+    </button>
   );
 }

@@ -7,8 +7,8 @@ import { t } from "@/lib/i18n";
 
 const FLASH_CLASSES = ["ring-2", "ring-accent/70", "rounded-2xl", "transition-shadow"];
 
-async function loadThroughMessage(
-  owner: { threadId: string; messages: Message[]; hasMore?: boolean },
+export async function loadThroughMessage(
+  owner: { threadId: string; messages: ReadonlyArray<Pick<Message, "id">>; hasMore?: boolean },
   messageId: string,
   generation: number,
   dispatch: React.Dispatch<Action>,

@@ -232,13 +232,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "page-beside-chat",
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
-    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, and for documents and sheets Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
+    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
   },
   {
     id: "page-changes",
     name: "Keep or Undo on a page",
-    place: "a bar at the foot of the open document, sheet or whiteboard, after a bot changed it",
-    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name above the message box means the next message is about it; its X leaves it out.",
+    place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
+    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
   },
   {
     id: "waits",
@@ -281,6 +281,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The : list",
     place: "the chat box: a colon and two letters of an emoji name, such as :fi",
     does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
+  },
+  {
+    id: "while-a-bot-works",
+    name: "Add now, Send after and Start over with this",
+    place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
+    does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
   },
   {
     id: "format-toolbar",
@@ -381,7 +387,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "room-message-replies",
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
-    does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. It is the only reply action in a group chat.",
+    does: "Opens a pane with the message, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. The only reply action in a group chat. New replies notify the thread.",
     releaseNotes: ["roomThreadReply", "oneReplyAction"],
   },
   {

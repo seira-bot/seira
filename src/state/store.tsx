@@ -15,7 +15,7 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
-import { botOpensTo, openBot, openThread, visibleNotificationThread } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
+import { botOpensTo, openBot, openThread, visibleNotificationThread, visibleRoomThreadRoot } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
 import { offerTrashUndo } from "@/lib/trash"; import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
@@ -670,7 +670,7 @@ export type Action =
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
-  | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
+  | { type: "steerQueued"; botId: string; queueId: string; /** this message alone, not the whole queue */ only?: boolean; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
   | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
@@ -2277,7 +2277,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             .catch(showError);
           break;
         case "steerQueued":
-          void api(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) })
+          void api(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, { method: "POST", body: JSON.stringify({ threadId: action.threadId, only: action.only || undefined }) })
             .then((body) => {
               if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
                 for (const message of body.messages) {
@@ -3089,6 +3089,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             (target) => openThread(dispatch, target, stateRef.current, showThreadsRef.current),
             stateRef.current.bots.find((bot) => bot.id === frame.notification.botId)?.avatarUrl,
             visibleNotificationThread(stateRef.current, frame.notification.threadId),
+            visibleRoomThreadRoot(stateRef.current),
           );
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;

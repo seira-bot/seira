@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
+import { chooseFollowUp } from "@/lib/follow-up";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { setCallMode } from "@/lib/call-mode";
 import { userBubbleTone } from "@/lib/user-bubble-tone";
@@ -189,12 +190,11 @@ describe("the Simple composer in a bot chat", () => {
     expect(menu()).toBeNull();
   });
 
-  it("keeps the plain placeholder while the bot works and says what Send does in the bot's terms", () => {
+  it("asks for something to add while the bot works, and says on Send when the message goes", () => {
     restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "and this", attachments: [] });
     render({ bot: { ...bot, busy: true } });
-    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Atlas");
-    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Sends when Atlas is done"]')!;
-    expect(send.getAttribute("title")).toBe("Sends when Atlas is done");
+    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Add something for Atlas");
+    expect(sendButton()!.getAttribute("title")).toBe("Send after (Enter)");
   });
 
   it("rounds its corners in from 22 to 18 once the message takes a second line", () => {
@@ -235,36 +235,57 @@ describe("the Simple composer in a bot chat", () => {
     expectBotButton(sendButton(), "yellow");
   });
 
-  it("keeps Call beside Stop while the bot works, including while typing", () => {
+  it("keeps Stop in one place left of the round slot for as long as the bot works, whatever is in the field", () => {
+    const draft = `bot:${bot.id}:${bot.threadId}`;
     const busy = { ...bot, busy: true };
+    const stop = () => container.querySelector<HTMLButtonElement>("[data-composer-stop]");
+    const actions = () => [...container.querySelector("[data-composer-actions]")!.children];
+    render({ bot });
+    expect(stop()).toBeNull();
     render({ bot: busy });
-    const slot = container.querySelector<HTMLButtonElement>('[data-composer-stop="slot"]')!;
-    expect(slot.closest("[data-composer-slot]")!.getAttribute("data-composer-slot")).toBe("stop");
-    expect(slot.getAttribute("aria-label")).toBe("Stop this turn");
-    expectBotButton(slot, "purple");
+    expect(actions().at(-2)).toBe(stop());
+    expect(actions().at(-1)!.matches("[data-composer-slot]"), "the round slot stays last, where it was").toBe(true);
+    expect(stop()!.textContent).toBe("Stop");
+    expect(stop()!.getAttribute("aria-label")).toBe("Stop Atlas");
     expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
-    click(slot);
+    click(stop());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "interrupt", botId: "atlas", threadId: "atlas-thread" });
 
-    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "and also this", attachments: [] });
+    const same = stop();
     fixture.call = null;
-    render({ bot: busy });
-    expect(container.querySelector('[data-composer-stop="beside"]')).not.toBeNull();
-    expect(container.querySelector('[data-composer-stop="slot"]')).toBeNull();
-    expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
+    restoreComposerDraft(draft, { text: "and also this", attachments: [] });
+    render({ bot: { ...busy, color: "teal" } });
+    expect(actions().at(-2)).toBe(same);
+    expect(actions().at(-1)!.contains(sendButton())).toBe(true);
+    expect(sendButton()).not.toBeNull();
+    expect(fixture.call, "Send takes Talk's place").toBeNull();
   });
 
-  it("morphs its round slot: voice while the field is empty, Send with text, Stop while the bot works", () => {
+  it("keeps a picked Start over for the work it was picked for, and never passes it to later work", () => {
+    const draft = `bot:${bot.id}:${bot.threadId}`;
+    const during = (turnStartedAt: number) => ({ ...bot, busy: true, tasks: [{ threadId: bot.threadId, title: "New thread", createdAt: 1, busy: true, turnStartedAt }] }) as Bot;
+    const when = () => container.querySelector("[data-composer-when]")!.textContent;
+    restoreComposerDraft(draft, { text: "and also this", attachments: [] });
+    chooseFollowUp(bot.threadId, "restart", 10);
+    render({ bot: during(10) });
+    expect(when()).toBe("Start over");
+    flushSync(() => root.unmount());
+    root = createRoot(container);
+    render({ bot: during(20) });
+    expect(when()).toBe("Send after");
+  });
+
+  it("holds voice in its round slot while the field is empty and Send once there is text, also while the bot works", () => {
     const draft = `bot:${bot.id}:${bot.threadId}`;
     const state = () => container.querySelector("[data-composer-slot]")?.getAttribute("data-composer-slot");
-    render({ bot });
-    expect(state()).toBe("voice");
-    restoreComposerDraft(draft, { text: "hello", attachments: [] });
-    render({ bot: { ...bot, color: "teal" } });
-    expect(state()).toBe("send");
-    restoreComposerDraft(draft, { text: "", attachments: [] });
-    render({ bot: { ...bot, color: "teal", busy: true } });
-    expect(state()).toBe("stop");
+    for (const busy of [false, true]) {
+      restoreComposerDraft(draft, { text: "", attachments: [] });
+      render({ bot: { ...bot, busy } });
+      expect(state()).toBe("voice");
+      restoreComposerDraft(draft, { text: "hello", attachments: [] });
+      render({ bot: { ...bot, color: "teal", busy } });
+      expect(state()).toBe("send");
+    }
   });
 
   it("moves through the + menu rows with the arrow keys and closes on Escape, handing focus back to the +", () => {
@@ -460,8 +481,8 @@ it.each([false, true])("keeps Call for a shared viewer without Stop permission (
   fixture.admin = false;
   fixture.config = { team: true };
   const shared: Bot = { ...bot, tasks: [{ threadId: bot.threadId, title: "Shared", createdAt: 1, busy: !waiting, waitingForTeammates: waiting, askedBy: { id: "other-person", name: "Other person" } }] };
-  restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "Follow-up from another viewer", attachments: [] });
+  restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "", attachments: [] });
   render({ bot: shared });
-  expect(container.querySelector('[aria-label="Stop this turn"]')).toBeNull();
+  expect(container.querySelector("[data-composer-stop]")).toBeNull();
   expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
 });

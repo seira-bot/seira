@@ -8,6 +8,7 @@ export function fullFacts(over: Partial<PaletteFacts> = {}): PaletteFacts {
     phone: false, remoteClient: false, canAddBots: true, canChangeTeamSettings: true, inbox: true, sharedFiles: true,
     teamPeople: 3, teamInvite: true, workflows: true, learn: true, threadsInSidebar: false,
     chat: { kind: "bot", threads: 3, teamSide: false },
+    working: true,
     settings: fullContext({ organization: true, installations: true, skills: true }),
     placeName: "This computer",
     ...over,

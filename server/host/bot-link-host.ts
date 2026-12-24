@@ -32,6 +32,7 @@ export interface BotLinkHostDeps extends Omit<BotLinkStoreDeps, "store" | "files
   /** A room line in the language of its thread, and what follows a member's answer (its mentions take their turns). */
   roomLine: LinkedRoomsDeps["line"];
   roomFollow?: LinkedRoomsDeps["follow"];
+  roomAnswered?: LinkedRoomsDeps["answered"];
   /** The room's lines as a member reads them, and who stands behind a room thread's words when it is not the person. */
   roomWindow: LinkedRoomsDeps["window"];
   roomOpener?: LinkedRoomsDeps["opener"];
@@ -99,7 +100,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   /** What the app was last told of each room's far members. */
   const farTold = new Map<string, string>();
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: () => link.wanted(),
-    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}) });
+    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.roomAnswered ? { answered: deps.roomAnswered } : {}) });
   const link = createBotLink({
     ...shared, dataDir: deps.dataDir, coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); }, revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     notMine: (botId) => linked.instances().some((one) => one.link.claims(botId)),

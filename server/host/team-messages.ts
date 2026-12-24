@@ -332,6 +332,16 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     },
     pass,
     inbox,
+    /** Someone on the team now, as what goes out to them asks: their name, what they may see, and whether these words tag them. */
+    reader(key: string): (ReturnType<TeamMessagesDeps["sees"]> & { name: string; admin: boolean; taggedIn(texts: readonly string[]): boolean }) | null {
+      const one = team ? byKey(key) : undefined;
+      if (!one) return null;
+      const sees = deps.sees(one);
+      return {
+        bot: (botId) => sees.bot(botId), thread: (threadId) => sees.thread(threadId), name: one.name, admin: one.role !== "member",
+        taggedIn: (texts) => texts.some((text) => teammateMentions(text, mentionable(), botNames()).some((hit) => hit.key === key)),
+      };
+    },
     /** Each teammate here and the tags that reach them ("@Ada", "@Ada Lovelace"); empty off a team. A bot sharing a tag
      * is never reached by it: a tie is the person's (shared/person-mention.ts). */
     people(): Array<{ name: string; tags: readonly string[] }> {

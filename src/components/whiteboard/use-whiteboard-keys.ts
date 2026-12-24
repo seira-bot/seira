@@ -64,6 +64,11 @@ export function useWhiteboardKeys(deps: KeyDeps) {
     if (event.ctrlKey || event.metaKey) {
       const letter = key.toLowerCase();
       if (event.altKey || d.readOnly) return;
+      if (letter === "a" && !event.shiftKey) {
+        event.preventDefault();
+        d.select(d.order());
+        return;
+      }
       if ((letter === "z" && event.shiftKey) || (letter === "y" && !event.shiftKey)) {
         event.preventDefault();
         d.editor.redo();

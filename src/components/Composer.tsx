@@ -16,7 +16,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode"; import { usePanelLayout } from "@/lib/panel-layout";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { runComposerFormat, type ComposerFormatEdit } from "@/lib/composer-format"; import { FormatToolbar, FormatToolbarButton } from "./ComposerFormatToolbar";
-import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
+import { alternateSend, alternateSendLabel, chooseFollowUp, useChosenFollowUp, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
   draftRevision, draftWorkspace,
   appendDraftAttachments,
@@ -55,7 +55,7 @@ import {
   type Attachment,
 } from "@/lib/composer-attachments";
 import { botTakesImages, goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomTakesImages } from "@/lib/group-routing";
-import { composerPlaceholder, QUIET_CALL, sendLabels, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import { composerPlaceholder, QUIET_CALL, SIMPLE_CARD_ONE_LINE, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSlot, type SlotState } from "./ComposerSlot"; import { ComposerSendButton, ComposerWhenToSend, type FollowUpMenu } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { ConnectedInstallLine } from "./ConnectedInstallLine";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval"; import { PanelNeedsYou } from "./panel/PanelNeedsYou";
 import { CallButton } from "./CallView";
@@ -186,6 +186,7 @@ export function Composer({
     (sent: ComposerDraftSnapshot) => {
       if (recoverFailedComposerSend(sent) === "restored") {
         restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
+        if (sent.followUp === "restart") chooseFollowUp(sent.threadId, "restart", sent.turn);
       }
     },
     [onRestoreReply],
@@ -334,26 +335,30 @@ export function Composer({
     blocking,
   );
   const roomSteers = Boolean(group) && roomSteersQueued(canSteer, groupBusyBotId);
-  const [steering, setSteering] = useState(false);
+  const turn = bot?.turnStartedAt ?? 0;
+  const chosenFollowUp = useChosenFollowUp(threadId, busy && !group ? turn : undefined);
+  /** The waiting message on its way into the running turn, or "all" for the whole queue. */
+  const [steering, setSteering] = useState<string | null>(null);
   const interruptTurn = () => {
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
   const queueHeadId = queuedMessages[0]?.queueId;
-  const steerQueued = () => {
-    if (!queueHeadId) return;
-    setSteering(true);
-    const settle = () => setSteering(false);
+  const steerQueued = (only?: string) => {
+    const queueId = only ?? queueHeadId;
+    if (!queueId) return;
+    setSteering(only ?? "all");
+    const settle = () => setSteering(null);
     if (group) {
-      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId, onError: settle, onSettled: settle });
       else settle();
     } else if (bot && canSteer) {
-      dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId, only: only !== undefined, onError: settle, onSettled: settle });
     } else if (bot) {
       dispatch({ type: "interrupt", botId: bot.id, threadId, onError: settle });
     }
   };
-  useEffect(() => setSteering(false), [threadId, queueHeadId]);
+  useEffect(() => setSteering(null), [threadId, queueHeadId]);
   // Only a confirmed removal hands the words back, so a message that already drained into a turn is never resent.
   const editQueued = (queueId: string) => {
     const queued = queuedMessages.find((item) => item.queueId === queueId);
@@ -387,11 +392,11 @@ export function Composer({
   }, [pendingCount, busy, canSteer, group, roomSteers]);
   useEffect(() => {
     if (!busy || pendingCount === 0) {
-      setSteering(false);
+      setSteering(null);
       return;
     }
     if (!steering) return;
-    const timeout = window.setTimeout(() => setSteering(false), 20_000);
+    const timeout = window.setTimeout(() => setSteering(null), 20_000);
     return () => window.clearTimeout(timeout);
   }, [busy, pendingCount, steering]);
   const modeBot = group ? undefined : bot;
@@ -404,13 +409,15 @@ export function Composer({
   const calling = callTarget !== undefined && (onCall === callTarget || (isLiveCallRunning(media.phase) && media.botId === callTarget));
   const mayAct = useMayAct(), mayStop = !sharedChat || mayAct(profile?.tasks?.find((task) => task.threadId === threadId)?.askedBy);
   const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates)) && mayStop;
-  const stopInSlot = card && stoppable && !locked && !hasContent && !calling;
-  const callShown = !card || !hasContent || busy || Boolean(!group && bot?.waitingForTeammates) || calling;
+  const callShown = !hasContent || locked || calling;
   const slot = slotColors(bot?.color, Boolean(group));
-  // A one-to-one bot at work: Enter does the chosen follow-up and Ctrl/⌘ with it the other one. Rooms keep their own queue.
-  const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && !group && Boolean(bot), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
-  const steersNow = group ? canSteer : followUpFor(false) === "steer";
-  const sendNames = sendLabels({ simple: !advanced, busy, canSteer: steersNow, name: busyName, sendLabel });
+  // A one-to-one bot at work: Enter does the choice beside Send and Ctrl/⌘ with it the other one. Rooms keep their own queue.
+  const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && !group && Boolean(bot), alternate, preferred: followUpDefault, chosen: chosenFollowUp, canSteer }) ?? undefined;
+  const followUpNow = followUpFor(false), followUpOther = followUpFor(true);
+  const whenMenu: FollowUpMenu | undefined = followUpNow && {
+    choices: followUpChoices(canSteer), current: followUpNow, alternate: followUpOther === followUpNow ? undefined : followUpOther,
+    name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey),
+  };
   const retryFailedSend = (failed: FailedComposerSend) => {
     const failedMode = failed.channelMode ?? "chat";
     if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
@@ -467,7 +474,7 @@ export function Composer({
       reply: replyTo ?? null,
       replyToId: replyTo?.id,
       threadId,
-      channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
+      channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp, turn,
     };
     if (group) {
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
@@ -497,6 +504,7 @@ export function Composer({
     setAttachments([]); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
+    if (followUp === "restart") chooseFollowUp(threadId, undefined);
   };
 
   const toggleGoal = () => {
@@ -516,11 +524,13 @@ export function Composer({
   };
   const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
 
-  const stopControl = (card ? stoppable : busy && mayStop) && !locked && <ComposerStopButton onStop={interruptTurn} simple={card} inSlot={stopInSlot} look={slot.button} />;
-  const micControl = !state.config?.macAppStore && !locked && !busy && micReady && <ComposerMicButton recording={recording} onToggle={toggleMic} simple={card} />;
-  const slotState: SlotState = hasContent && !locked ? "send" : stopInSlot ? "stop" : "voice";
-  const callFill = singleRow ? undefined : slotState === "voice" ? slot.fill : QUIET_CALL.fill;
-  const callInk = slotState === "voice" ? slot.ink : QUIET_CALL.ink;
+  const stopControl = stoppable && !locked && <ComposerStopButton name={group ? group.name : busyName} onStop={interruptTurn} touch={singleRow} />;
+  // Dictation starts while a bot works too; once there are words, the choice of when to send takes its room.
+  const micControl = !state.config?.macAppStore && !locked && (recording || !(busy && hasContent)) && micReady && <ComposerMicButton recording={recording} onToggle={toggleMic} simple={card} />;
+  const slotState: SlotState = hasContent && !locked ? "send" : "voice";
+  const loudCall = slotState === "voice" && !stopControl;
+  const callFill = singleRow ? undefined : loudCall ? slot.fill : QUIET_CALL.fill;
+  const callInk = loudCall ? slot.ink : QUIET_CALL.ink;
   const callControl = !state.config?.macAppStore && callShown && (
     <>
       {bot && !group && <CallButton bot={bot} placement="composer" fill={callFill} ink={callInk} inverse={singleRow} />}
@@ -528,13 +538,15 @@ export function Composer({
     </>
   );
   const sendControl = hasContent && !locked && (
-    <ComposerSendButton compact={card} waits={busy && !steersNow} label={sendNames.label} title={sendNames.title} look={slot.button}
-      disabled={files.pending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
-      menu={followUpFor(false) && { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) }} />
+    <ComposerSendButton sendKey={sendLabel} waits={busy} look={slot.button} disabled={files.pending}
+      onSend={(alternate) => send(followUpFor(alternate))} menu={whenMenu} />
   );
+  const whenControl = hasContent && !locked && busy && (whenMenu
+    ? <ComposerWhenToSend menu={whenMenu} touch={singleRow} onChoose={(choice) => { chooseFollowUp(threadId, choice, turn); requestAnimationFrame(() => inputRef.current?.focus()); }} />
+    : <span className={cn("shrink-0 font-medium text-ink-secondary", singleRow ? "text-[15px]" : "text-[13px]")}>{t("composer.when.queue")}</span>);
   const formatEdit = (edit: ComposerFormatEdit) => { editText(edit.text); setCaret(edit.end); }, formatId = useId();
   const formatToolbar = !locked && <FormatToolbar id={formatId} inputRef={inputRef} text={text} onEdit={formatEdit} disabled={blocking} dock={singleRow} />;
-  const slotContent = slotState === "send" ? sendControl : slotState === "stop" ? stopControl : callControl;
+  const slotContent = slotState === "send" ? sendControl : callControl;
 
   const leading = !locked && !singleRow && (
     <div className={cn("flex items-center gap-1", card ? "col-start-1 -ms-2 min-w-0 flex-wrap" : "flex-wrap")}>
@@ -625,10 +637,12 @@ export function Composer({
           items={queuedMessages}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
-          onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
+          name={group ? group.name : busyName}
+          working={busy}
+          dock={singleRow}
+          onSteer={canSteerQueued && (!group || roomSteers) ? (queueId) => steerQueued(!group && canSteer ? queueId : undefined) : undefined}
           steerInterrupts={!group && !canSteer}
-          held={Boolean(group) && busy && !roomSteers}
-          steerMode={group ? "next" : "all"}
+          nextOnly={Boolean(group)}
           steering={steering}
           onCancel={(queueId) => {
             if (group) dispatch({ type: "cancelGroupQueued", groupId: group.id, threadId, queueId });
@@ -640,6 +654,9 @@ export function Composer({
           {/* Plain canvas behind the composer and the strip below it. Simple mode starts it at the composer's top edge
               and fades the transcript out above it; Advanced starts at its middle. */}
           <div aria-hidden data-composer-backdrop className={cn("pointer-events-none absolute -left-5 -right-5 bg-app", card ? "-bottom-4 top-0" : "-bottom-3 top-0")} />
+        {singleRow && (stopControl || whenControl) && (
+          <div data-composer-working className="relative z-[1] mb-2 flex items-center justify-between gap-2">{stopControl}<span className="flex-1" />{whenControl}</div>
+        )}
         <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1]", singleRow ? "flex flex-wrap items-end gap-2" : cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]"))}>
         {singleRow && !locked && (
           <div className="flex shrink-0 items-center">
@@ -738,7 +755,7 @@ export function Composer({
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
           placeholder={(!replyTo && !recording && !files.pending && ghost.placeholder) || composerPlaceholder({
             simple: !advanced, locked: setupLocked, approval: blocking, attaching: files.pending, listening: recording,
-            replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
+            replying: Boolean(replyTo), busy, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group ? null : setupRequestPlaceholder(bot, threadId),
           })}
@@ -750,13 +767,14 @@ export function Composer({
             )}
           />
           {card && formatToolbar}{card && leading}
-          <div data-composer-actions className={cn("flex items-center gap-1", card && "col-start-2")}>
-            {!stopInSlot && stopControl}
+          <div data-composer-actions className={cn("flex items-center", card ? "col-start-2 gap-1.5" : "gap-1")}>
             {!locked && !panelChat && <ComposerContextMenu bot={bot} group={group} members={members} chip={advanced && card} className={advanced && card ? undefined : cn("size-8", singleRow ? "text-ink-secondary hover:bg-raised hover:text-ink" : SIMPLE_CONTROL)} />}
             {micControl}
             {singleRow ? <>{callControl}{sendControl}</> : <>
               {slotState !== "voice" && callControl}
-              {slotContent && <ComposerSlot state={slotState}>{slotContent}</ComposerSlot>}
+              {whenControl}
+              {stopControl}
+              {slotContent ? <ComposerSlot state={slotState}>{slotContent}</ComposerSlot> : stopControl && <span aria-hidden="true" className="size-8 shrink-0" />}
             </>}
           </div>
         </div>

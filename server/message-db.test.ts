@@ -655,6 +655,23 @@ describe("notification_log", () => {
     expect(recentNotificationLog().map((row) => row.adminOnly)).toEqual(expect.arrayContaining([true, undefined]));
   });
 
+  it("keeps one unread entry for each person and room thread, and every read one", () => {
+    const reply = (id: string, at: number, extra: Partial<NotificationLogEntry> = {}) =>
+      insertNotificationLog(entry(id, at, { kind: "thread-reply", threadRootId: "root", forPerson: "p_ada", fromPerson: "Ben", ...extra }));
+    const ids = () => recentNotificationLog().map((row) => row.id);
+    reply("n1", 1000);
+    insertNotificationLog(entry("done", 1500));
+    reply("n2", 2000);
+    expect(ids()).toEqual(["n2", "done"]);
+    expect(recentNotificationLog()[0]).toMatchObject({ threadRootId: "root", fromPerson: "Ben", forPerson: "p_ada" });
+    reply("other-person", 3000, { forPerson: "p_cleo" });
+    reply("other-thread", 4000, { threadRootId: "root-2" });
+    markNotificationLogRead(["n2"], "p_ada");
+    reply("n3", 5000);
+    reply("n4", 6000);
+    expect(ids()).toEqual(["n4", "other-thread", "other-person", "n2", "done"]);
+  });
+
   it("forgets a thread's notifications when the thread is deleted", () => {
     insertNotificationLog(entry("n1", 1000));
     insertNotificationLog(entry("n2", 2000, { threadId: "thread-2" }));

@@ -32,9 +32,9 @@ export function threadsBesideEvents(threads: readonly AttentionThread[], view: I
   const alone = shown.filter((thread) => {
     if (view && lineCovers(view, thread.task.threadId)) return false;
     const own = events.filter((entry) => entry.threadId === thread.task.threadId);
-    if (own.some((entry) => !entry.read)) return false;
     const at = threadRecency(thread.task);
-    const same = nearest(own.filter((entry) => !ASKS.has(entry.kind) && Math.abs(entry.at - at) <= SAME_EVENT_MS), at);
+    if (own.some((entry) => !entry.read && (entry.kind !== "thread-reply" || Math.abs(entry.at - at) <= SAME_EVENT_MS))) return false;
+    const same = nearest(own.filter((entry) => entry.kind !== "thread-reply" && !ASKS.has(entry.kind) && Math.abs(entry.at - at) <= SAME_EVENT_MS), at);
     if (same) unread.add(same.id);
     return !same;
   });

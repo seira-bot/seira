@@ -151,7 +151,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       },
       {
         id: "send-follow-up",
-        description: "While a bot works: queue instead of steering, or the other way round",
+        description: "While a bot works: Send after instead of Add now, or the other way round",
         macKeys: ["⌘", "Return"],
         winKeys: ["Ctrl", "Enter"],
       },

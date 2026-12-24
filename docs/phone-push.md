@@ -35,15 +35,16 @@ Alerts when the phone app is closed.
    `notify` frame as today. For each registered phone, it checks:
    - is phone push switched on;
    - is this one of the kinds a closed app is woken for: an **approval**, a
-     **question**, a **sign-in** request, or a **finished reply** (`done`);
+     **question**, a **sign-in** request, a **finished reply** (`done`), or a
+     **reply in a group chat's thread** that this person is in (`thread-reply`);
    - did this phone ask for this kind (its own Settings switches);
    - does this phone hold a live event stream right now (then it gets the frame
      the normal way, and no push);
    - would this phone have been shown this frame at all (the same audience rule
      the event stream uses: bot visibility, rooms, admin-only frames, a Team
      Cloud's per-person frames);
-   - has it had a push for the same kind and conversation in the last
-     10 seconds, or 30 pushes in the last 10 minutes.
+   - has it had a push for the same kind and conversation (for a thread reply,
+     the same thread of the group chat) in the last 10 seconds, or 30 pushes in the last 10 minutes.
 5. **The server asks the push relay to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
    names, ids, the phone's tag for this computer, and a notification
@@ -96,7 +97,7 @@ carry it (`400 invalid_request`, not silently dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
-| kind | `approval` | `approval`, `question`, `sign-in`, `done` |
+| kind | `approval` | `approval`, `question`, `sign-in`, `done`, `thread-reply` |
 | title | `Scout needs approval` | the server's own notification line for that kind, from names only, in the conversation's language |
 | bot id, bot name | `bot_…`, `Scout` | |
 | thread id | `th_…` | which conversation to open |
@@ -110,6 +111,7 @@ What the lock screen reads, by kind:
 - question: "Scout has a question"
 - sign-in: "Scout needs you to sign in to a website" (the website is left out)
 - finished reply: "Scout finished"
+- thread reply: "Ada replied in a thread in Launch"
 
 On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category,
 interruption-level}, seira: {...}, body: {...}}`. On Android it is a data-only
@@ -157,6 +159,7 @@ the frames it missed, or the stream closes just as an alert is sent.
 installation that registered it, the device token, its platform and APNs
 environment, and when it last got a push. For each send: the kind, the title,
 the bot's and room's names and ids, the thread id and the phone's pairing tag.
+The title of a thread reply names the person who replied.
 It never sees message text, files, an account or a raw IP address. It logs at
 most one line per failure (message, status, platform and reason), never the
 token or the payload.
