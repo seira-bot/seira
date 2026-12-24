@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import { useCaptionChrome } from "../DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { onPageAsked } from "@/lib/page-asked";
 import { clampChatWidth, loadChatWidth, PAGE_CHAT_MIN, PageLayoutContext, pageFitsBeside, saveChatWidth, type PageLayout } from "@/lib/page-layout";
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { PagePaneContext } from "../app/PageTools";
@@ -10,14 +11,22 @@ import { DocumentPaneHost } from "../document/DocumentPaneHost";
 import { SheetPaneHost } from "../sheet/SheetPaneHost";
 import { WhiteboardPaneHost } from "../whiteboard/WhiteboardPaneHost";
 
+const ChatNoticesContext = createContext<ReactNode>(null);
+
+/** Where the chat shows its errors and notices, unless a page covers it: then PageSplit shows them above the page. */
+export function ChatNotices() {
+  return useContext(ChatNoticesContext);
+}
+
 /** The chat, and beside it the page the person has open. Where both don't fit, one of them shows at a time under two
  * tabs, and the message box stays under the page. `apps`: pages that bots show in the chat open here too.
- * `messageBox` is the height of the message box, which a page over the chat leaves free. */
-export function PageSplit({ threadId, canWrite, apps = false, messageBox, children }: {
+ * `messageBox` is the height of the message box, which a page over the chat leaves free. `notices` stay in sight. */
+export function PageSplit({ threadId, canWrite, apps = false, messageBox, notices, children }: {
   threadId: string | undefined;
   canWrite: boolean;
   apps?: boolean;
   messageBox: number;
+  notices?: ReactNode;
   children: ReactNode;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -40,6 +49,8 @@ export function PageSplit({ threadId, canWrite, apps = false, messageBox, childr
   }, [pane]);
   // A page that was just opened shows, also when the chat was in front.
   useLayoutEffect(() => { setShowChat(false); if (page === null) setFull(false); }, [page]);
+  useLayoutEffect(() => { setFull(false); }, [threadId]);
+  useEffect(() => onPageAsked((asked) => { if (asked === threadId) setShowChat(false); }), [threadId]);
   useLayoutEffect(() => {
     const node = row.current;
     if (!node) return;
@@ -55,6 +66,7 @@ export function PageSplit({ threadId, canWrite, apps = false, messageBox, childr
   const beside = open && pageFitsBeside(width);
   const over = open && !beside;
   const covered = over ? !showChat : beside && full;
+  const lifted = covered && notices;
   const chat = clampChatWidth(wanted, width);
   const resize = (next: number) => { const fit = clampChatWidth(next, width); setWanted(fit); return fit; };
   const layout = useMemo<PageLayout>(() => ({
@@ -79,9 +91,10 @@ export function PageSplit({ threadId, canWrite, apps = false, messageBox, childr
           </div>
         </div>
       )}
+      {lifted && <div className="pt-2 empty:hidden">{notices}</div>}
       <div ref={row} data-page-split={beside ? "beside" : over ? "over" : undefined} data-chat-covered={covered && over ? "" : undefined} className="relative flex min-h-0 flex-1">
         <div className={cn("relative flex min-w-0 flex-1 flex-col", beside && "flex-none", beside && full && "hidden")} style={beside ? { width: chat } : undefined}>
-          <PagePaneContext value={apps ? pane : null}>{children}</PagePaneContext>
+          <ChatNoticesContext value={lifted ? null : notices}><PagePaneContext value={apps ? pane : null}>{children}</PagePaneContext></ChatNoticesContext>
         </div>
         {beside && !full && <SplitHandle value={chat} max={clampChatWidth(Infinity, width)} onResize={resize} left={() => row.current?.getBoundingClientRect().left ?? 0} />}
         <div ref={setPane} data-page-pane-slot
@@ -99,23 +112,27 @@ const SIDE_PANELS = { settingsOpen: "toggleSettings", computerOpen: "toggleCompu
 type SidePanel = keyof typeof SIDE_PANELS;
 
 /** An opened page takes the place of the side panel when that lets the chat stay beside it. The panel comes back when
- * the page closes, unless the person opened one meanwhile. */
+ * the page closes, unless the person opened one meanwhile. Leaving the chat closes no page, so the panel stays away. */
 function useRoomForPage(open: boolean, row: RefObject<HTMLElement | null>) {
   const store = useOptionalStoreRef();
   const latest = useRef(store);
   latest.current = store;
+  const taken = useRef<SidePanel | null>(null);
   useEffect(() => {
     const now = latest.current;
+    if (!open) {
+      const panel = taken.current;
+      taken.current = null;
+      if (panel && now && !(Object.keys(SIDE_PANELS) as SidePanel[]).some((key) => now.state()[key])) now.dispatch({ type: SIDE_PANELS[panel], open: true });
+      return;
+    }
     const node = row.current;
-    if (!open || !now || !node || pageFitsBeside(node.clientWidth) || node.closest("aside")) return;
+    if (!now || !node || pageFitsBeside(node.clientWidth) || node.closest("aside")) return;
     const panel = (Object.keys(SIDE_PANELS) as SidePanel[]).find((key) => now.state()[key]);
     const beside = panel && window.innerWidth - node.getBoundingClientRect().left;
     if (!panel || !beside || !pageFitsBeside(beside)) return;
+    taken.current = panel;
     now.dispatch({ type: SIDE_PANELS[panel], open: false });
-    return () => {
-      const then = latest.current;
-      if (then && !(Object.keys(SIDE_PANELS) as SidePanel[]).some((key) => then.state()[key])) then.dispatch({ type: SIDE_PANELS[panel], open: true });
-    };
   }, [open, row]);
 }
 

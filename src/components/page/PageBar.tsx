@@ -44,7 +44,7 @@ export interface PageHistory { undo(): void; redo(): void; canUndo: boolean; can
 
 /** The one bar on top of every page beside the chat: its name, with the chat's other pages behind it, whether it is
  * saved, undo and redo, the page's own buttons (`children`), the whole window, and close. */
-export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename, onDeleted, saving, history, onClose, children }: {
+export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename, onDeleted, saving, failed = false, history, onClose, children }: {
   threadId: string;
   kind: PageKind;
   id: string;
@@ -58,6 +58,8 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
   onDeleted?: () => void;
   /** true while a change is on its way, false once all are saved; absent before the page is open. */
   saving?: boolean;
+  /** true while the page says that a change was not saved. */
+  failed?: boolean;
   history?: PageHistory;
   onClose: () => void;
   children?: ReactNode;
@@ -70,7 +72,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const changed = useWasSaving(saving);
+  const saved = useSaved(saving, failed);
   const { Icon } = KINDS[kind];
   const renaming = draft !== null;
   useEffect(() => { if (renaming) field.current?.select(); }, [renaming]);
@@ -123,7 +125,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
                     <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-secondary" />
                   </span>
                 )} />
-              <span role="status" aria-live="polite" className="shrink-0 text-[12px] text-ink-secondary">{saving ? t("page.saving") : changed ? t("page.saved") : ""}</span>
+              <span role="status" aria-live="polite" className="shrink-0 text-[12px] text-ink-secondary">{saving ? t("page.saving") : saved ? t("page.saved") : ""}</span>
             </div>
           )}
         <span className="flex-1" />
@@ -147,9 +149,14 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
   );
 }
 
-/** "Saved" shows only after something was saved, never on a page the person just opened. */
-function useWasSaving(saving: boolean | undefined): boolean {
-  const [was, setWas] = useState(false);
-  useEffect(() => { if (saving) setWas(true); }, [saving]);
-  return was;
+/** "Saved" shows only once the last change was saved, never on a page the person just opened. */
+function useSaved(saving: boolean | undefined, failed: boolean): boolean {
+  const [saved, setSaved] = useState(false);
+  const sent = useRef(false);
+  useEffect(() => {
+    if (saving) sent.current = true;
+    else if (failed) sent.current = false;
+    setSaved(!saving && sent.current);
+  }, [saving, failed]);
+  return saved;
 }

@@ -44,7 +44,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
     <div ref={body} role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
-        {...(sheet ? { saving: editor.saving, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
+        {...(sheet ? { saving: editor.saving, failed: editor.note !== null, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
         {sheet && (
           <InlineMenu label={t("sheet.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("sheet.download")}</span></span>}

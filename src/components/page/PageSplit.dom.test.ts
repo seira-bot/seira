@@ -32,7 +32,7 @@ vi.mock("../lazy-screens", () => ({
   SheetPaneScreen: ({ sheetId }: { sheetId: string }) => createElement("div", { "data-page-pane": sheetId }, "the sheet"),
   WhiteboardPaneScreen: () => null,
 }));
-const { PageSplit } = await import("./PageSplit");
+const { ChatNotices, PageSplit } = await import("./PageSplit");
 const { closeSheet } = await import("@/lib/sheet-open");
 
 let host: HTMLDivElement, root: Root, width = 1000;
@@ -111,6 +111,44 @@ describe("a page and its chat", () => {
     await act(async () => { closeDocument("t1", "d1"); });
     expect(split()).toBeNull();
     expect(dispatched.at(-1)).toEqual({ type: "toggleSettings", open: true });
+  });
+
+  it("leaves the side panel closed when the person leaves the chat with the page open", async () => {
+    width = 600;
+    state.settingsOpen = true;
+    vi.stubGlobal("innerWidth", 1280);
+    await show();
+    await act(async () => { root.render(null); });
+    expect(dispatched).toEqual([{ type: "toggleSettings", open: false }]);
+  });
+
+  it("comes to the front when the person opens it again from its card", async () => {
+    width = 600;
+    await show();
+    await click(en["page.tab.chat"]);
+    await act(async () => { openDocument("t1", "d1"); });
+    expect(slot().className).not.toContain("hidden");
+  });
+
+  it("shows the chat's errors above a page that covers it, and in the chat otherwise", async () => {
+    width = 600;
+    await act(async () => { root.render(createElement(PageSplit, { threadId: "t1", canWrite: true, messageBox: 90, notices: createElement("b", null, "no connection"),
+      children: createElement("p", { id: "chat" }, createElement(ChatNotices)) })); });
+    expect(host.querySelector("#chat")!.textContent).toBe("no connection");
+    await act(async () => { openDocument("t1", "d1"); });
+    expect(host.querySelector("#chat")!.textContent).toBe("");
+    expect(host.textContent).toContain("no connection");
+  });
+
+  it("says Saved after a save that worked, not after one that failed", async () => {
+    const at = (saving: boolean, failed: boolean) => act(async () => { root.render(createElement(PageBar, { threadId: "t1", kind: "document", id: "d1", title: "Brief", saving, failed, onClose: closed })); });
+    const says = () => host.querySelector("[role=status]")!.textContent;
+    await at(false, false); expect(says()).toBe("");
+    await at(true, false); expect(says()).toBe(en["page.saving"]);
+    await at(false, false); expect(says()).toBe(en["page.saved"]);
+    await at(true, false); await at(false, true); expect(says()).toBe("");
+    await at(false, false); expect(says()).toBe("");
+    await at(true, true); await at(false, false); expect(says()).toBe(en["page.saved"]);
   });
 
   it("switches to another page of the chat from the page's name", async () => {

@@ -4517,7 +4517,7 @@
   "onboarding.tour.format": "Clique em Aa para negrito, listas, código e links.",
   "onboarding.tour.format-phone": "Toque em + e em Formatação para negrito, listas, código e links.",
   "onboarding.tour.helpers": "Quando um bot divide o trabalho em tarefas de ajudantes, um cartão na conversa mostra o plano. Nada é executado até você aprovar ali. No mesmo cartão, você pode escrever para um ajudante em ação, dar continuidade a uma tarefa concluída e trazer os arquivos alterados para a sua pasta ou descartá-los.",
-  "onboarding.tour.make": "O menu + também cria um quadro branco, um documento ou uma planilha em que você e o bot trabalham ao lado do chat. Quando um bot mudar o que está aberto, escolha Manter ou Desfazer embaixo.",
+  "onboarding.tour.make": "O menu + também cria um quadro branco, um documento ou uma planilha em que você e o bot trabalham ao lado do chat. Quando um bot mudar o que está aberto, escolha Manter, ou Desfazer quando aparecer.",
   "onboarding.tour.estates-server": "Em um Seira que você mesmo hospeda, Configurações → Visão geral → Estates mostra para onde vão os novos Estates e se ele está conectado ao serviço Estates. A opção --estates serve seus Estates a partir desse próprio Seira.",
   "onboarding.tour.linked-work": "“De” ao lado de uma conversa mostra a outra Seira que enviou o trabalho. Admins veem cada tarefa passada em Configurações → Dados → Atividade.",
   "onboarding.card.custom": "Digitar sua própria resposta",

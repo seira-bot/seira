@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { keepPage, usePageKept } from "@/lib/page-kept";
+import { keepPage, usePageKept, type PageKept } from "@/lib/page-kept";
 import { api, ApiError } from "@/state/api";
 import type { Message } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -33,12 +33,16 @@ function cardOf(message: Message, kind: PageKind, id: string): AnyCard | null {
   return message.whiteboardCard?.boardId === id ? message.whiteboardCard : null;
 }
 
-export function changesSince(messages: readonly Message[], kind: PageKind, id: string, since: number): PageChange[] {
+const placesOf = (card: AnyCard) => (card.added ?? 0) + (card.changed ?? 0) + (card.removed ?? 0) + (card.cells ?? 0) + (card.shape ?? 0);
+
+/** A card that grew after `kept` counts only what is new, and has no way back: its undo would take the kept part too. */
+export function changesSince(messages: readonly Message[], kind: PageKind, id: string, since: number, kept?: PageKept["card"]): PageChange[] {
   return messages.flatMap((message) => {
     const card = cardOf(message, kind, id);
     if (!card || card.seq <= since || card.undone) return [];
-    const places = (card.added ?? 0) + (card.changed ?? 0) + (card.removed ?? 0) + (card.cells ?? 0) + (card.shape ?? 0);
-    return places ? [{ messageId: message.id, seq: card.seq, places, ...(message.from?.botId ? { botId: message.from.botId } : {}), ...(card.writeId ? { writeId: card.writeId } : {}) }] : [];
+    const joined = kept?.messageId === message.id;
+    const places = joined ? Math.max(1, placesOf(card) - kept.places) : placesOf(card);
+    return places ? [{ messageId: message.id, seq: card.seq, places, ...(message.from?.botId ? { botId: message.from.botId } : {}), ...(card.writeId && !joined ? { writeId: card.writeId } : {}) }] : [];
   });
 }
 
@@ -52,12 +56,16 @@ export function usePageChanges(threadId: string, kind: PageKind, id: string, seq
   const kept = usePageKept(id);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { if (seq !== undefined && kept === undefined) keepPage(id, seq); }, [id, seq, kept]);
-  const since = kept ?? seq ?? Number.MAX_SAFE_INTEGER;
-  const changes = useMemo(() => changesSince(messages, kind, id, since), [messages, kind, id, since]);
+  const newestCard = useMemo(() => {
+    const message = messages.findLast((one) => cardOf(one, kind, id));
+    return message && { messageId: message.id, places: placesOf(cardOf(message, kind, id)!) };
+  }, [messages, kind, id]);
+  useEffect(() => { if (seq !== undefined && kept === undefined) keepPage(id, seq, newestCard); }, [id, seq, kept, newestCard]);
+  const since = kept?.seq ?? seq ?? Number.MAX_SAFE_INTEGER;
+  const changes = useMemo(() => changesSince(messages, kind, id, since, kept?.card), [messages, kind, id, since, kept]);
   const last = changes.at(-1);
   const [stayed, setStayed] = useState(false);
-  const newest = messages.findLast((message) => cardOf(message, kind, id))?.id;
+  const newest = newestCard?.messageId;
   useEffect(() => { setFailed(false); setStayed(false); }, [id, newest]);
 
   const undo = async () => {
@@ -83,7 +91,7 @@ export function usePageChanges(threadId: string, kind: PageKind, id: string, seq
   return {
     since, changes, places: changes.reduce((sum, change) => sum + change.places, 0), busy, failed, stayed,
     ...(last?.botId ?? owner ? { botId: last?.botId ?? owner } : {}),
-    keep: () => { setStayed(false); if (last) keepPage(id, last.seq); },
+    keep: () => { setStayed(false); if (last) keepPage(id, last.seq, newestCard); },
     ...(changes.length && changes.every((change) => change.writeId) ? { undo: () => void undo() } : {}),
   };
 }

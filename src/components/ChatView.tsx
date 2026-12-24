@@ -107,7 +107,7 @@ import { webhookMessageView } from "@/lib/webhook-message";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
-import { PageSplit } from "./page/PageSplit";
+import { ChatNotices, PageSplit } from "./page/PageSplit";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -856,7 +856,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     <ThreadLinkContext value={threadLink}>
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
       <CallSurface botId={bot.id} />
-      <PageSplit threadId={bot.threadId} canWrite={canWrite !== false} apps messageBox={composerDock.box}>
+      <PageSplit threadId={bot.threadId} canWrite={canWrite !== false} apps messageBox={composerDock.box}
+        notices={<><ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} /><ChatNotice notice={state.notice} /></>}>
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the CallOverlay (z-30). */}
       <GlassBar edge="top" fade={!remoteClient} className="z-[25]">
@@ -989,8 +990,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
+      <ChatNotices />
 
       </GlassBar>
 

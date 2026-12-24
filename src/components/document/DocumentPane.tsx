@@ -44,7 +44,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     <div ref={body} role="region" aria-label={title} data-page-pane={documentId} data-document-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="document" id={documentId} title={title} maxTitle={DOCUMENT_LIMITS.title} onClose={onClose}
-        {...(doc ? { saving: editor.saving, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
+        {...(doc ? { saving: editor.saving, failed: editor.note !== null, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
         {doc && (
           <InlineMenu label={t("document.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("document.download")}</span></span>}

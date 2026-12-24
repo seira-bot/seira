@@ -61,6 +61,15 @@ describe("what a bot changed on the open page", () => {
     expect(bar()).toBeNull();
   });
 
+  it("counts only what is new when a change joins a card that was kept, and leaves its kept part alone", async () => {
+    await show(1, []);
+    await show(3, [card("m2", 3)]);
+    await click(en["page.change.keep"]);
+    await show(4, [card("m2", 4, { added: 2 })]);
+    expect(bar()!.textContent).toContain("changed 1 place");
+    expect(bar()!.textContent).not.toContain(en["page.undo"]);
+  });
+
   it("takes all of them back, newest first, and leaves out what is already undone", async () => {
     await show(1, []);
     await show(7, [card("m2", 3), card("m3", 5, { undone: { restored: 2, skipped: 0 } }), card("m4", 7)]);

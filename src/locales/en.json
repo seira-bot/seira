@@ -4702,7 +4702,7 @@
   "onboarding.tour.format": "Press Aa for bold, lists, code and links.",
   "onboarding.tour.format-phone": "Tap +, then Formatting, for bold, lists, code and links.",
   "onboarding.tour.helpers": "When a bot splits work into helper tasks, a card in the chat shows the plan. Nothing runs until you approve it there. On the same card you can write to a helper that works, follow up on one that is done, and bring changed files into your folder or discard them.",
-  "onboarding.tour.make": "The + menu also starts a whiteboard, a document or a sheet that you and the bot work on beside the chat. When a bot changes what is open, choose Keep or Undo under it.",
+  "onboarding.tour.make": "The + menu also starts a whiteboard, a document or a sheet that you and the bot work on beside the chat. When a bot changes what is open, choose Keep, or Undo where it is offered.",
   "onboarding.tour.groups": "In a group chat, @ groups in its settings lets you name some of its bots, such as Reviewers, and reach them with one @.",
   "onboarding.tour.estates-server": "On a Seira you host yourself, Settings → Overview → Estates shows where new Estates go and whether it is connected to the Estates service. The --estates option serves your Estates from that Seira itself.",
   "onboarding.tour.linked-work": "“From” beside a thread names the other Seira that sent its work. Admins see each hand-off in Settings → Data → Activity.",
