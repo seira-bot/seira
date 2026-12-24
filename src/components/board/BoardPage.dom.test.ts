@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BoardCard } from "../../../shared/board";
+import type { NeedsYouItem } from "../../../shared/today";
 
 const server = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; body?: Record<string, unknown> }>,
@@ -42,7 +43,7 @@ vi.mock("@/state/api", () => ({
 const inboxFixture = vi.hoisted(() => ({ view: () => null as unknown }));
 
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
-import { resetBoardForTest, setBoardFilter } from "@/state/board";
+import { loadBoard, resetBoardForTest, setBoardFilter } from "@/state/board";
 import { resetTodosForTest } from "@/state/todos";
 import { clearBoardCardRequest, requestBoardCard } from "@/lib/board-focus";
 import { closeInbox, setInboxView } from "@/state/inbox";
@@ -241,10 +242,96 @@ describe("the Board page", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "interruptGroup", groupId: "room", threadId: "room-main" });
   });
 
+  it("shows the bot's latest words on a thread card, at most two lines, above its state", async () => {
+    server.cards = [
+      card("thread:said", { statusLine: "Comparing 3 pricing pages" }),
+      card("thread:quiet"),
+      card("goal:g", { kind: "goal", statusLine: "Two of three are in" }),
+    ];
+    await mount(); await settle();
+    const words = $("[data-board-card='thread:said'] [data-board-status]")!;
+    expect(words.textContent).toBe("Comparing 3 pricing pages");
+    expect(words.className).toContain("line-clamp-2");
+    expect(words.nextElementSibling!.textContent).toBe("Working…");
+    expect(document.querySelectorAll("[data-board-status]")).toHaveLength(1);
+    await click($("[data-board-view=bybot]"));
+    expect($("[data-board-card='thread:said'] [data-board-status]")!.textContent).toBe("Comparing 3 pricing pages");
+  });
+
+  it("marks a thread that is not tracked with a dashed border while it waits for the person", async () => {
+    const waits = { column: "needs-you", state: "waiting-on-you" } as const;
+    server.cards = [
+      card("thread:loose", { ...waits, untracked: true }),
+      card("thread:tracked", waits),
+      card("thread:shut", { column: "done", state: "closed", untracked: true }),
+    ];
+    await mount(); await settle();
+    const [loose, tracked, shut] = ["loose", "tracked", "shut"].map((id) => $(`[data-board-card='thread:${id}']`)!);
+    expect(loose!.className).toContain("border-dashed");
+    expect(loose!.textContent).toContain("Not tracked · here until you answer");
+    expect(loose!.textContent).not.toContain("Waiting on you");
+    expect(tracked!.className).not.toContain("border-dashed");
+    expect(tracked!.textContent).toContain("Waiting on you");
+    expect(shut!.className).not.toContain("border-dashed");
+    expect(shut!.textContent).not.toContain("Not tracked");
+    await click($("[data-board-view=bybot]"));
+    expect($("[data-board-card='thread:loose']")!.parentElement!.className).toContain("border-dashed");
+    expect($("[data-board-card='thread:tracked']")!.parentElement!.className).not.toContain("border-dashed");
+  });
+
+  describe("when everything is done", () => {
+    const done = (id: string, patch: Partial<BoardCard> = {}) => card(`thread:${id}`, { column: "done", state: "completed", ...patch });
+    const note = () => $("[data-board-column=needs-you] [data-board-all-done]")?.textContent ?? null;
+    const show = async (cards: BoardCard[], needs: NeedsYouItem[] | null = []) => {
+      server.cards = cards;
+      setNeedsYou(needs);
+      await mount(); await settle();
+    };
+
+    it("says in Needs you that nothing needs the person, and how much finished today", async () => {
+      await show([done("a"), done("b"), done("c"), done("old", { updatedAt: Date.now() - 48 * 3_600_000 })]);
+      expect(note()).toBe("Nothing needs you. 3 things finished today.");
+      expect($("[data-board-card='thread:a']")).not.toBeNull();
+    });
+
+    it("counts one thing, and leaves the count out when nothing finished today", async () => {
+      await show([done("a")]);
+      expect(note()).toBe("Nothing needs you. 1 thing finished today.");
+      server.cards = [done("old", { updatedAt: Date.now() - 48 * 3_600_000 })];
+      await act(async () => { await loadBoard(); });
+      expect(note()).toBe("Nothing needs you.");
+    });
+
+    it("shows it on the first tab of a narrow window", async () => {
+      media(true);
+      await show([done("a")]);
+      expect(note()).toBe("Nothing needs you. 1 thing finished today.");
+    });
+
+    it("does not say so while work is open, a need has no card, or the needs are not known", async () => {
+      await show([done("a"), card("thread:w")]);
+      expect(note()).toBeNull();
+      server.cards = [done("a")];
+      await act(async () => { await loadBoard(); });
+      expect(note()).not.toBeNull();
+      await act(async () => { setNeedsYou([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["cleo"] }]); });
+      expect(note()).toBeNull();
+      await act(async () => { setNeedsYou(null); });
+      expect(note()).toBeNull();
+    });
+
+    it("does not say so for one bot while another bot's card needs the person", async () => {
+      await show([done("a"), card("thread:n", { botId: "cleo", column: "needs-you", state: "waiting-on-you" })]);
+      await act(async () => { setBoardFilter("scout"); });
+      expect($("[data-board-card='thread:a']")).not.toBeNull();
+      expect(note()).toBeNull();
+    });
+  });
+
   it("shows one line and a New todo button when nothing is on the Board", async () => {
     server.cards = [];
     await mount(); await settle();
-    expect($("[data-board-empty]")!.textContent).toContain("Work you hand to bots shows up here.");
+    expect($("[data-board-empty]")!.textContent).toContain("When a bot starts work for you, it shows up here. You don't need to set anything up.");
     expect($("[data-board-column]")).toBeNull();
     expect([...document.querySelectorAll("button")].filter((one) => one.textContent?.includes("New todo"))).toHaveLength(1);
   });

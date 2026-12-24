@@ -14,7 +14,7 @@ const GROUP_LABELS: Record<BoardTodoGroup, LocaleKey> = {
   scheduled: "board.group.scheduled",
 };
 
-export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, actionOf, top }: {
+export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, actionOf, top, note }: {
   id: string;
   label: LocaleKey;
   cards: readonly BoardCard[];
@@ -25,6 +25,8 @@ export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, ac
   actionOf: (card: BoardCard) => ReactNode;
   /** Sits above the cards: the new todo form in To do. */
   top?: ReactNode;
+  /** Stands in the place of the cards when the column has none. */
+  note?: ReactNode;
 }) {
   const botOf = (botId: string | undefined) => (botId ? bots.find((bot) => bot.id === botId) : undefined);
   const row = (card: BoardCard) => (
@@ -43,7 +45,7 @@ export function BoardColumn({ id, label, cards, bots, openId, onOpen, lineOf, ac
               <ul className="flex flex-col gap-2">{group.cards.map(row)}</ul>
             </section>
           ))
-          : <ul className="flex flex-col gap-2">{cards.map(row)}</ul>}
+          : cards.length === 0 && note ? note : <ul className="flex flex-col gap-2">{cards.map(row)}</ul>}
       </div>
     </section>
   );

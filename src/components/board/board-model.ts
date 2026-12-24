@@ -33,6 +33,22 @@ export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): Board
   return cards.filter((card) => card.column === column);
 }
 
+/** The cards that moved to Done since midnight here. */
+export function doneTodayIn(cards: readonly BoardCard[]): BoardCard[] {
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  return cards.filter((card) => card.column === "done" && card.updatedAt >= day.getTime());
+}
+
+/** A conversation that nobody tracks and that is here only until the person answers. */
+export const waitsUntracked = (card: BoardCard): boolean => card.untracked === true && card.column === "needs-you";
+
+/** Whether the shown work is all finished and nothing else needs the person, whichever bot the Board shows. Not known
+ * before the list of needs is read. */
+export const allDone = (shown: readonly BoardCard[], all: readonly BoardCard[], needs: readonly NeedsYouItem[] | null): boolean =>
+  needs !== null && shown.length > 0 && shown.every((card) => card.column === "done")
+  && !all.some((card) => card.column === "needs-you") && needsYouTotal(needs, null) === 0;
+
 /** The number on Needs you: the things that need the person, for one bot when the Board shows one. A card can stand for
  * several of them, and some have no card. */
 export const needsYouTotal = (items: readonly NeedsYouItem[], botId: string | null): number =>
