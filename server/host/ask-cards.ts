@@ -11,10 +11,10 @@ import type { OptionCardData } from "../../shared/wire.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { markRoomThreadUnread } from "../group-task-state.ts";
-import { keptOutField } from "../memory-chat-turn.ts";
+import { sendMarks } from "../send-marks.ts";
 import { buildNotification, type Notification } from "../notify.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { isStopCommand } from "../room-holds.ts";
+import { isStopCommand } from "../../shared/room-holds.ts";
 import { needsInputQuestion } from "../runtime-coordinator.ts";
 import { withDefault } from "../runtime/questions.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -301,7 +301,7 @@ export function createAskCards(deps: AskCardsDeps) {
     const answered = await deps.answerCard({ auth, threadId, requestId, behavior: "answer", message: typedAnswer(asked.card, text) });
     if (!answered.ok) return { status: answered.status, error: answered.error };
     const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId: asked.id,
-      ...(line.sendId ? { sendId: line.sendId } : {}), ...(line.sender ? { sender: line.sender } : {}), ...keptOutField(line) });
+      ...(line.sendId ? { sendId: line.sendId } : {}), ...(line.sender ? { sender: line.sender } : {}), ...sendMarks(line) });
     return { status: 202, message: posted };
   }
 

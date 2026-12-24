@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { addressesEveryone, applyHoldDirective, classifyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts";
+import { addressesEveryone, applyHoldDirective, classifyHoldDirective, holdChangeForLine, isStopCommand, stopWordPlacement } from "../shared/room-holds.ts";
 import { groupTagSkips } from "./room-group-skips.ts";
-import { isStopCommand, MAX_HELD_MESSAGES, rememberHeldMessage } from "./room-holds.ts";
+import { MAX_HELD_MESSAGES, rememberHeldMessage } from "./room-holds.ts";
 
 const members = ["scout", "pixel", "bee"];
 

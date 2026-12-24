@@ -1129,15 +1129,33 @@ the menu bar).
 
 **The saved copy.** When you open a server or a workspace again, the desktop app
 shows its saved copy at once, with a **Syncing…** chip, until the live data
-replaces it. You can read it, but not send or change anything. The copy holds
-the bot list and up to 50 messages of your last chat there, as text. It never
+replaces it. You can read it and type the next message, but not change anything
+else. The copy holds the bot list and up to 50 messages of your last chat there, as text. It never
 holds attachments, pictures, files or settings, and text that is clearly an API
 key or a password is masked. The app keeps the copies of at most five servers
 on this device, each for one server and one sign-in. **Sign out** and **Remove
 from list** delete the copy. When a server ends your session while the app is
 closed, the copy goes the next time you open that server. If you lost access to
 a bot or a room since your last visit, its name and your saved messages from it
-still show until the live list arrives. A browser keeps no copy.
+still show until the live list arrives. A browser keeps no copy, so there you
+type once Seira is connected.
+
+**You can type before Seira connects.** Text only: files, commands and settings
+wait for the live app. A message shows as **Sending…**, goes out in the order
+you typed it once the live data is there, and can be cancelled while it waits.
+If one fails, the rest wait until you choose **Retry** or **Cancel**.
+
+A message asks **Send now** or **Cancel** first when it waited more than 24
+hours, when it wakes more than five bots of a room, or when it can stop bots or
+let stopped ones answer again. When its chat is gone, it ends as **Not sent** and
+never goes to another chat. You can copy the text of a message that failed.
+
+A message that waited never answers a question, an approval or a sign-in card:
+you typed it before you could see that. Answer those in the live app.
+
+Waiting messages stay on this device as you typed them, nothing masked, with the
+copy they belong to. They never go to another server or sign-in, and they are
+deleted together with that copy.
 
 **Another workspace on this computer.** It starts a server of its own first. When
 you switch to it from a workspace on this computer, the window says **Starting

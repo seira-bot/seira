@@ -22,7 +22,8 @@ export interface SavedBotRow { kind: "bot"; id: string; name: string; color: Sei
 export interface SavedRoomRow { kind: "room"; id: string; name: string; status: SavedRowStatus; unread: number }
 export interface SavedSection { name: string | null; bots: SavedBotRow[]; rooms: SavedRoomRow[] }
 export interface SavedMessage { id: string; mine: boolean; name: string; color: SeiraColor | null; text: string; at: number }
-export interface SavedChat { ownerId: string; name: string; messages: SavedMessage[] }
+/** `threadId`: where a message to this chat goes; null when this person can't write there. */
+export interface SavedChat { ownerId: string; threadId: string | null; name: string; messages: SavedMessage[] }
 
 /** Everything a saved copy holds. No other field of a bot, a room or a message reaches the disk. */
 export interface SavedCopy extends SavedOwner {
@@ -114,7 +115,7 @@ export function readSavedCopy(value: unknown, owner: SavedOwner): SavedCopy | nu
       return id && said !== null && at !== null && speaker !== null && typeof entry.mine === "boolean" ? { id, mine: entry.mine, name: speaker, color: color(entry.color), text: said, at } : null;
     });
     if (!ownerId || name === null || !messages) return null;
-    chat = { ownerId, name, messages };
+    chat = { ownerId, threadId: text(kept?.threadId, NAME_MAX) || null, name, messages };
   }
   return { key: raw.key, format: SAVED_COPY_FORMAT, environmentId: owner.environmentId, person: owner.person, access: owner.access, openedAt, savedAt, sections, chat };
 }

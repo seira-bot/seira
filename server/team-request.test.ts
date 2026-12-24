@@ -51,6 +51,13 @@ describe("the team question", () => {
     expect(t.take(t.say("hi", { relayed: true } as Partial<Message>))).toBeNull();
   });
 
+  it("still waits for its answer after a line that was typed before it", () => {
+    const s = setup();
+    askForTeam(s.store, s.bot.id, s.threadId, "en");
+    expect(s.take(s.say("an older thought", { waited: true }), { person: false })).toBeNull();
+    expect(s.take(s.say("I run a bakery"))?.teamRequest).toBe(true);
+  });
+
   it("does not mark when the AI has no tools or the line is not the person's", () => {
     const s = setup();
     askForTeam(s.store, s.bot.id, s.threadId, "en");

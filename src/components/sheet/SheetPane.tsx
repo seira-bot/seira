@@ -1,5 +1,5 @@
 import { Download, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { SHEET_LIMITS } from "../../../shared/sheet";
 import { t } from "@/lib/i18n";
@@ -18,11 +18,25 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
   const sheet = view.status === "ready" ? view.sheet : null;
   const editor = useSheetEditor(sheet, replace);
 
+  // A sheet always has a cell in focus. It counts as picked once the person moves from where the tab opened.
+  const [picked, setPicked] = useState<{ tab: string; range: string } | null>(null);
+  const seen = useRef<{ tab: string; range: string } | null>(null);
+  const pick = ({ tab, range }: { tab: string; range: string }) => {
+    const [from, to] = range.split(":");
+    const next = { tab, range: to && to !== from ? range : from! };
+    const moved = seen.current?.tab === tab && seen.current.range !== next.range;
+    if (seen.current?.tab !== tab) setPicked(null);
+    seen.current = next;
+    if (moved) setPicked(next);
+  };
   useEffect(() => {
-    if (sheet) openPage(threadId, { sheet: { sheetId, seq: sheet.seq } });
-  }, [threadId, sheetId, sheet?.seq]);
+    if (sheet) openPage(threadId, { sheet: { sheetId, seq: sheet.seq, ...(picked ? { selected: picked } : {}) } });
+  }, [threadId, sheetId, sheet?.seq, picked]);
   const shownTitle = sheet?.title;
-  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "sheet", title: shownTitle }); }, [threadId, sheetId, shownTitle]);
+  const selection = picked ? t(picked.range.includes(":") ? "page.chip.cells" : "page.chip.cell", { range: picked.range }) : undefined;
+  useEffect(() => {
+    if (shownTitle !== undefined) describePage(threadId, { kind: "sheet", title: shownTitle, ...(selection ? { selection } : {}) });
+  }, [threadId, sheetId, shownTitle, selection]);
   useEffect(() => () => closePage(threadId, sheetId), [threadId, sheetId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.sheet?.sheetId !== sheetId) onClose();
@@ -68,8 +82,8 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
         </div>
       )}
       {view.status === "gone" && <div role="status" className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-ink-secondary">{t("sheet.gone")}</div>}
-      {sheet && <SheetBody sheet={sheet} editor={editor} canWrite={canWrite} />}
-      {sheet && <PageChangeBar changes={changes} body={body} canUndo={canWrite} />}
+      {sheet && <SheetBody sheet={sheet} editor={editor} canWrite={canWrite} since={changes.since} onSelection={pick} />}
+      {sheet && <PageChangeBar changes={changes} body={body} canUndo={canWrite} className="bottom-14" />}
     </div>
   );
 }
