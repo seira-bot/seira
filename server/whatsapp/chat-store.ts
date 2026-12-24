@@ -502,9 +502,9 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   }
 
   /** The address under which the store has the chat, after it learned what `person` tells about it. Runs in a transaction. */
-  function learnedChat(numberId: string, chat: string, person: Person, at: number, dropped: string[], { isOld = false, mixed = false } = {}): string {
+  function learnedChat(numberId: string, chat: string, person: Person, at: number, dropped: string[], mixed = false): string {
     const learned = addresses.learn(numberId, chat, person, at, mixed);
-    if (learned === undefined) return chatOf(numberId, chat, isOld ? at : undefined);
+    if (learned === undefined) return chatOf(numberId, chat, at);
     if (!learned.isNews) return learned.chat;
     if (learned.move !== undefined) {
       const { from, into } = learned.move;
@@ -556,7 +556,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     if (removedNumbers.has(numberId)) return discarded(numberId, "removed");
     if (isStatusUpdate(arrived.chat)) return discarded(numberId, "status");
     const dropped: string[] = [];
-    const chat = learnedChat(numberId, arrived.chat, arrived, arrived.at, dropped, { isOld: source === "history" });
+    const chat = learnedChat(numberId, arrived.chat, arrived, arrived.at, dropped);
     const message: WaMessage = { ...arrived, chat };
     const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
     if (known?.kind === "community") return discarded(numberId, "community");
@@ -653,7 +653,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
   inTransaction(() => {
     // The files are deleted when the media cache opens.
-    for (const { numberId, chat, person, at, mixed } of addresses.untold()) learnedChat(numberId, chat, person, at, [], { mixed });
+    for (const { numberId, chat, person, at, mixed } of addresses.untold()) learnedChat(numberId, chat, person, at, [], mixed);
   });
 
   return {

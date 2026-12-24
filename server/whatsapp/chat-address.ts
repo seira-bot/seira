@@ -8,10 +8,12 @@ import type { DatabaseSync } from "node:sqlite";
  * - The LID names the person, so the chat has the LID as its address as soon as WhatsApp gives it. A chat in which the
  *   other person never wrote can have the phone number until then.
  * - Security: a phone number can go to a new person, who must not get the chat of the old one. An event that names a LID
- *   belongs to the chat of that LID. One that names only the phone number belongs to the person who has the number: the last
- *   one that came with it, or for an old message the one who had it then.
- * - A chat under a phone number whose LID was never told goes to the first LID that comes with the number, unless the
- *   other person was silent for so long that the number can have a new owner. Then it stays apart.
+ *   belongs to the chat of that LID, and it is a sighting of that person with the number. An event that names only the phone
+ *   number belongs to the person whose sighting is the nearest to its time.
+ * - Only what was seen counts, and never the order in which the events came: the phone sends old messages after new ones.
+ * - Messages that came under a phone number before any LID go to the first LID that is seen with the number while they were
+ *   not old. When the nearest message of the other person is too far from that sighting, the number can have had another
+ *   owner. Then the chat stays apart, with sightings of its own, until a LID is seen near them.
  * - When two stored chats prove to be one, no message, edit, delete, reaction or vote of either is lost.
  */
 
@@ -30,8 +32,8 @@ export function isSamePerson(a: Person, b: Person): boolean {
 type Row = Record<string, unknown>;
 
 export interface ChatAddresses {
-  /** The address that the store uses for this chat. `oldAt` is the time of an old message, whose phone number can have moved since. */
-  chatOf(numberId: string, chat: string, oldAt?: number): string;
+  /** The address that the store uses for this chat, for an event at the time `at`. Without a time: now. */
+  chatOf(numberId: string, chat: string, at?: number): string;
   /** Every address that this chat has or had. */
   addressesOf(numberId: string, chat: string): string[];
   /** The stored addresses of every chat that has or had this address. */
@@ -46,46 +48,70 @@ export interface ChatAddresses {
   untold(): { numberId: string; chat: string; person: Person; at: number; mixed: boolean }[];
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+/**
+ * The row for sightings in which WhatsApp named the chat by the LID. The phone number in such an event can be an old one
+ * that the client remembers, so only the earliest one counts, and only when nothing better is as early.
+ */
+const BY_LID = -1;
+
 export function openChatAddresses(db: DatabaseSync): ChatAddresses {
-  // Who had a phone number, and since when. Somebody who gets a number back has a row for each time.
+  // Who was seen with a phone number: the first and the last time of each day, or no time for a chat of several people.
   db.exec(`CREATE TABLE IF NOT EXISTS wa_address (
     number_id TEXT NOT NULL,
     address TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
-    since INTEGER NOT NULL,
-    PRIMARY KEY (number_id, address, chat_jid, since)
+    day INTEGER NOT NULL,
+    first_at INTEGER,
+    last_at INTEGER,
+    PRIMARY KEY (number_id, address, chat_jid, day)
   )`);
-  const holders = db.prepare("SELECT chat_jid AS chat, since FROM wa_address WHERE number_id = ? AND address = ? ORDER BY since DESC, rowid DESC");
+  const distance = "MAX(first_at - ?3, ?3 - last_at, 0)";
+  const nearest = db.prepare(
+    `SELECT chat_jid AS chat FROM wa_address a WHERE number_id = ?1 AND address = ?2 AND first_at IS NOT NULL
+       AND (day <> ${BY_LID} OR NOT EXISTS (SELECT 1 FROM wa_address b WHERE b.number_id = a.number_id AND b.address = a.address
+         AND b.chat_jid = a.chat_jid AND b.day <> ${BY_LID} AND b.first_at <= a.first_at))
+     ORDER BY ${distance}, first_at, chat_jid LIMIT 1`,
+  );
+  const nearChatApart = db.prepare(
+    `SELECT chat_jid AS chat FROM wa_address WHERE number_id = ?1 AND address = ?2 AND first_at IS NOT NULL
+       AND chat_jid NOT LIKE '%@lid' AND ${distance} <= ${WA_NUMBER_MOVES_MS} LIMIT 1`,
+  );
+  const holders = db.prepare("SELECT DISTINCT chat_jid AS chat FROM wa_address WHERE number_id = ? AND address = ?");
   const addresses = db.prepare("SELECT DISTINCT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address");
-  const hold = db.prepare("INSERT OR IGNORE INTO wa_address (number_id, address, chat_jid, since) VALUES (?, ?, ?, ?)");
-  const holdLonger = db.prepare("UPDATE wa_address SET since = ? WHERE number_id = ? AND address = ? AND chat_jid = ? AND since = ?");
+  const see = db.prepare(
+    `INSERT INTO wa_address (number_id, address, chat_jid, day, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET first_at = MIN(first_at, excluded.first_at),
+       last_at = CASE day WHEN ${BY_LID} THEN MIN(last_at, excluded.last_at) ELSE MAX(last_at, excluded.last_at) END`,
+  );
+  const forget = db.prepare("DELETE FROM wa_address WHERE number_id = ? AND chat_jid = ?");
   const hasChat = db.prepare("SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
-  // How far the nearest sign of the other person is from a time. A bot takes a chat only after that person wrote, and it
-  // still has the chat when the messages are gone. The messages of the number itself do not count. The delivery state adds
-  // `owner_at` after this function, so this waits for the first use.
-  let silence: ReturnType<typeof prepareSilence> | undefined;
-  const prepareSilence = () => db.prepare(
-    `SELECT MIN(ABS(at - ?3)) AS ms FROM (
-       SELECT at FROM wa_message WHERE number_id = ?1 AND chat_jid = ?2 AND from_me = 0
-       UNION ALL SELECT owner_at FROM wa_chat WHERE number_id = ?1 AND chat_jid = ?2 AND owner_at IS NOT NULL
-     )`,
+  // When the other person wrote in a chat. The messages of the number itself do not count.
+  const written = db.prepare(
+    `SELECT at / ${DAY_MS} AS day, MIN(at) AS first, MAX(at) AS last FROM wa_message
+     WHERE number_id = ? AND chat_jid = ? AND from_me = 0 GROUP BY at / ${DAY_MS}`,
   );
   const untold = db.prepare(
-    `SELECT m.number_id, m.chat_jid, m.sender, m.sender_alt, MIN(m.at) AS at FROM wa_chat c
+    `SELECT DISTINCT m.number_id, m.chat_jid, m.sender, m.sender_alt, m.at FROM wa_chat c
      JOIN wa_message m ON m.number_id = c.number_id AND m.chat_jid = c.chat_jid
      WHERE m.sender_alt IS NOT NULL AND (m.sender = c.chat_jid OR m.sender_alt = c.chat_jid)
        AND NOT EXISTS (SELECT 1 FROM wa_address a WHERE a.number_id = c.number_id AND a.chat_jid = c.chat_jid)
-     GROUP BY m.number_id, m.chat_jid, m.sender, m.sender_alt ORDER BY at`,
+     ORDER BY m.at`,
   );
 
-  type Holder = { chat: string; since: number };
-  const holdersOf = (numberId: string, address: string): Holder[] =>
-    address.endsWith(PHONE_SERVER) ? (holders.all(numberId, address) as Holder[]) : [];
-
-  function chatOf(numberId: string, chat: string, oldAt = Number.POSITIVE_INFINITY): string {
-    const all = holdersOf(numberId, chat);
-    return (all.find(({ since }) => since <= oldAt) ?? all.at(-1))?.chat ?? chat;
+  type Days = { day: number; first: number; last: number }[];
+  function daysOf(numberId: string, chat: string): Days {
+    const days = written.all(numberId, chat) as Days;
+    if (days.length > 0) return days;
+    // A bot takes a chat only after the other person wrote, and it still has the chat when the messages are gone.
+    // Prepared here, because the delivery state adds this column after the addresses open.
+    const row = db.prepare("SELECT owner_at AS at FROM wa_chat WHERE number_id = ? AND chat_jid = ?").get(numberId, chat) as { at: number | null };
+    return row.at === null ? [] : [{ day: Math.floor(row.at / DAY_MS), first: row.at, last: row.at }];
   }
+
+  const chatOf = (numberId: string, chat: string, at = Number.MAX_SAFE_INTEGER): string =>
+    (nearest.get(numberId, chat, at) as { chat: string } | undefined)?.chat ?? chat;
+  const holdersOf = (numberId: string, address: string): string[] => (holders.all(numberId, address) as { chat: string }[]).map(({ chat }) => chat);
 
   function pairOf(chat: string, { sender, sender_alt }: Person): { phone: string; lid: string } | undefined {
     const both = [sender, sender_alt];
@@ -101,29 +127,26 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
       const chat = chatOf(numberId, named);
       return [chat, ...(addresses.all(numberId, chat) as { address: string }[]).map(({ address }) => address)];
     },
-    chatsOf: (numberId, address) => [...new Set([chatOf(numberId, address), ...holdersOf(numberId, address).map(({ chat }) => chat)])],
+    chatsOf: (numberId, address) => [...new Set([chatOf(numberId, address), ...holdersOf(numberId, address)])],
     learn(numberId, chat, person, at, mixed = false) {
       const pair = pairOf(chat, person);
       if (!pair) return undefined;
       const { phone, lid } = pair;
-      const [current, before] = holdersOf(numberId, phone);
-      if (current?.chat === lid) {
-        // An older message shows that the person had the number earlier.
-        if (before && at < current.since && at > before.since) holdLonger.run(at, numberId, phone, lid, current.since);
-        return { chat: lid, isNews: false };
+      const isNews = !holdersOf(numberId, phone).includes(lid);
+      see.run(numberId, phone, lid, chat === phone ? Math.floor(at / DAY_MS) : BY_LID, at, at);
+      if (hasChat.get(numberId, phone) === undefined) {
+        const near = nearChatApart.get(numberId, phone, at) as { chat: string } | undefined;
+        if (!near) return { chat: lid, isNews };
+        forget.run(numberId, near.chat);
+        return { chat: lid, isNews: true, move: { from: near.chat, into: lid } };
       }
-      const had = holdersOf(numberId, phone).some((holder) => holder.chat === lid);
-      // Somebody who lost the number has it again only when WhatsApp names the chat by it.
-      const isBack = had && current !== undefined && chat === phone && at > current.since;
-      if (had && !isBack) return { chat: lid, isNews: false };
-      hold.run(numberId, phone, lid, at);
-      if (current) return { chat: lid, isNews: true };
-      if (hasChat.get(numberId, phone) === undefined) return { chat: lid, isNews: true };
-      const { ms } = (silence ??= prepareSilence()).get(numberId, phone, at) as { ms: number | null };
-      if (!mixed && (ms ?? 0) <= WA_NUMBER_MOVES_MS) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
-      // An address that nobody has, so nothing goes from this chat to the new person or back.
-      const apart = `${phone.slice(0, -PHONE_SERVER.length)}.before.${at}${PHONE_SERVER}`;
-      hold.run(numberId, phone, apart, 0);
+      const days = daysOf(numberId, phone);
+      const isNear = days.length === 0 || days.some(({ first, last }) => Math.max(first - at, at - last) <= WA_NUMBER_MOVES_MS);
+      if (isNear && !mixed) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
+      // An address that nobody has, so nothing goes from this chat to another person or back.
+      const apart = `${phone.slice(0, -PHONE_SERVER.length)}.apart.${at}${PHONE_SERVER}`;
+      if (mixed) see.run(numberId, phone, apart, 0, null, null);
+      else for (const { day, first, last } of days) see.run(numberId, phone, apart, day, first, last);
       return { chat: lid, isNews: true, move: { from: phone, into: apart } };
     },
     untold() {
@@ -133,13 +156,16 @@ export function openChatAddresses(db: DatabaseSync): ChatAddresses {
         person: { sender: String(row.sender), sender_alt: String(row.sender_alt) },
         at: Number(row.at),
       }));
+      const people = new Map<string, Set<string | undefined>>();
+      for (const { numberId, chat, person } of told) {
+        const key = `${numberId} ${chat}`;
+        people.set(key, (people.get(key) ?? new Set()).add(pairOf(chat, person)?.lid));
+      }
       // The rows of a chat under a phone number say whose chat it is. They come first, so nobody else gets it.
       const isUnderPhone = ({ chat }: { chat: string }): boolean => chat.endsWith(PHONE_SERVER);
-      return [...told.filter(isUnderPhone), ...told.filter((one) => !isUnderPhone(one))].map((one) => {
-        const lid = pairOf(one.chat, one.person)?.lid;
-        const isOther = (other: typeof one) => other.numberId === one.numberId && other.chat === one.chat && pairOf(other.chat, other.person)?.lid !== lid;
-        return { ...one, mixed: isUnderPhone(one) && told.some(isOther) };
-      });
+      return [...told.filter(isUnderPhone), ...told.filter((one) => !isUnderPhone(one))].map((one) => ({
+        ...one, mixed: isUnderPhone(one) && people.get(`${one.numberId} ${one.chat}`)!.size > 1,
+      }));
     },
   };
 }
