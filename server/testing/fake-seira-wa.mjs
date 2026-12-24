@@ -7,7 +7,8 @@
 //   --numbers=a,b           numbers that it reports as connected after `hello`
 //   --no-hello              never sends `hello`
 //   --emit=<json array>     frames to send right after `hello`
-//   --account=a,b           the addresses of the number itself, sent before `connected`
+//   --account=a,b           the addresses of the number itself, sent before `connected`. Without it they are made up, and
+//                           `none` sends none
 //   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
@@ -48,7 +49,8 @@ let listed = [];
 
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
-  if (options.has("account")) send({ type: "account", number, addresses: String(options.get("account")).split(",") });
+  // Like `seira-wa`, which tells whose phone it is before anything else of a number.
+  if (options.get("account") !== "none") send({ type: "account", number, addresses: String(options.get("account") ?? `${number}@lid`).split(",") });
   send({ type: "status", number, state: "connected" });
 }
 // Like WhatsApp, `--unconfirmed` keeps each event until the server answers `stored`, also after a restart.

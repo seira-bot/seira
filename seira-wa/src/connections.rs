@@ -163,6 +163,7 @@ impl Connections {
             Arc::clone(&self.sessions),
             events,
         );
+        feed.introduce_stored(&device).await;
         let kept = Live::start(Arc::clone(&self.network), device, Arc::new(feed));
         state.live.insert(number.to_owned(), kept);
     }

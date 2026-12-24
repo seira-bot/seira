@@ -180,6 +180,7 @@ describe("what it knows of a chat", () => {
     delivery.setOwnAddresses("n1", [SELF]);
     delivery.setThread("n1", ANN, "b1", "t1");
     delivery.setLastPicked("n1", "sales", "b1");
+    delivery.historyDone("n1");
     chats.close();
     const raw = new DatabaseSync(join(dir, "chats.db"), { readOnly: true });
     for (const table of ["wa_thread", "wa_pick", "wa_number", "wa_chat"]) expect(raw.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);

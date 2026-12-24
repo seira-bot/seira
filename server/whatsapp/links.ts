@@ -56,7 +56,7 @@ export interface WhatsAppLinksDeps extends Pick<WhatsAppDeliveryDeps, "runningTu
   numbers: Pick<NumbersConfigStore, "read" | "write" | "number">;
   removals: Pick<NumberRemovals, "reserve" | "keep" | "remove" | "pending">;
   delivery: Pick<DeliveryState, "numberSeen">;
-  phones: Pick<OwnPhones, "phone">;
+  phones: Pick<OwnPhones, "phone" | "expect">;
   now?: () => number;
   log: (line: string) => void;
 }
@@ -127,7 +127,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     const { phase } = link.state;
     link.state = { phase: "ended", reason: "failed" };
     if (phase === "ended") return;
-    if (link.again) return phase === "open" ? signOut(link.number) : undefined;
+    if (link.again) return phase === "linked" ? undefined : signOut(link.number);
     if (phase === "linked") {
       const record = numbers.number(link.number);
       if (keepLinked || record === undefined || record.holders.length > 0) return;
@@ -165,6 +165,11 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       if (!link.phoneChecked) await pause(WA_PHONE_CHECK_MS);
       // The check ends the link when it was another phone.
       if (stopped || link.state.phase !== "checking") return;
+      if (!link.phoneChecked) {
+        // Nobody knows whose phone it is, so it is not linked.
+        end(link, "failed");
+        return signOut(link.number);
+      }
       link.state = { phase: "linked" };
       return onLinked?.();
     }
@@ -202,7 +207,10 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
         const open = [...links.values()].filter(({ number, state }) => number === again && state.phase === "open");
         if (open.some((link) => link !== old)) return "busy";
         // A link that ends now, or that was cancelled just now, leaves the number signed out.
-        if (open.length === 0 && !cancelling.has(again) && driver.status(again)?.state !== "signed_out") return "not_signed_out";
+        if (open.length === 0 && !cancelling.has(again) && driver.status(again)?.state !== "signed_out") {
+          // The driver does not know a number while another phone is signed out of it.
+          return driver.status(again) === undefined ? "busy" : "not_signed_out";
+        }
       }
       if (old) drop(person, old, true);
       if ([...links.values()].filter(({ state }) => state.phase === "open").length >= WA_MAX_OPEN_LINKS) return "busy";
@@ -216,7 +224,11 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
         }
       }
       links.set(person, link);
-      if (!link.again) {
+      if (link.again) {
+        // The link of another person that ended before is over. It must hear nothing about this one.
+        for (const [other, { number }] of links) if (other !== person && number === link.number) links.delete(other);
+        deps.phones.expect(link.number);
+      } else {
         try {
           // Before the link, because the phone sends its old chats as soon as it is linked.
           deps.delivery.numberSeen(link.number);
@@ -244,9 +256,10 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     checked(numberId, check) {
       for (const link of links.values()) {
         if (link.number !== numberId || link.state.phase === "ended") continue;
+        // The phone of an earlier link was checked. What another phone does later must not end it, because that removes the number.
+        if (link.phoneChecked) continue;
         if (check.result === "other_phone") end(link, "other_phone");
-        else if (link.phoneChecked) continue;
-        else if (check.result === "duplicate" && !link.again) end(link, "already_linked", numbers.number(check.of)?.name ?? deps.phones.phone(check.of));
+        else if (check.result === "duplicate") end(link, "already_linked", numbers.number(check.of)?.name ?? deps.phones.phone(check.of));
         else {
           link.phoneChecked = true;
           if (link.state.phase === "checking") for (const done of waits) done();

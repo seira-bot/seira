@@ -15,6 +15,8 @@ export type ChatStoreEventsOptions = {
    * older messages that a `history_request` asked for, and not for the chats that the phone sends after linking.
    */
   onHistoryProgress?: (numberId: string, progress: number, last: boolean, requested: boolean) => void;
+  /** False while nobody knows whose phone the number has: nothing of it is stored, and the engine keeps it unconfirmed. */
+  accepts?: (numberId: string) => boolean;
   /** Runs after each event that was stored for the first time. */
   onStored?: (event: WhatsAppDriverEvent) => void;
   /** Lets other work run between two batches of an import. Tests replace it. */
@@ -117,6 +119,10 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
   }
 
   const stop = driver.onEvent((event: WhatsAppDriverEvent) => {
+    if (options.accepts?.(event.number) === false) {
+      if ("ackToken" in event) answer(event.ackToken, "failed");
+      return;
+    }
     if (event.type === "group") {
       try {
         const { droppedMedia } = store.upsertGroup(event.number, {

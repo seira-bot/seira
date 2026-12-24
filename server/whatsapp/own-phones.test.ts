@@ -44,6 +44,7 @@ it("keeps the phone of a number, also for a time when WhatsApp does not tell it"
   expect(phones.check("n1", [PHONE, LID])).toEqual({ result: "own" });
   expect(phones.phone("n1")).toBe("+15550100505");
   expect(phones.check("n1", [])).toEqual({ result: "own" });
+  expect(phones.known("n1")).toBe(false);
   expect(chats.delivery.ownAddresses("n1")).toEqual([PHONE, LID]);
 });
 
@@ -56,12 +57,37 @@ it("knows the same phone by one of its two addresses, on any of its devices", ()
   expect(calls).toEqual([]);
 });
 
-it("finds another number with the same phone, but not one that is on its way out", () => {
-  const { phones, pending } = setup();
+it("signs a number out whose phone another number has, and does not keep the phone for it", async () => {
+  const { phones, pending, calls } = setup();
   phones.check("n1", [PHONE, LID]);
   expect(phones.check("n2", ["15550100505:3@s.whatsapp.net"])).toEqual({ result: "duplicate", of: "n1" });
+  expect([phones.phone("n2"), phones.known("n2")]).toEqual([undefined, false]);
+  await wait();
+  expect(calls).toEqual(["unregister n2", "logout n2", "register n2"]);
+  // The number that had the phone first keeps it.
+  expect(phones.check("n1", [PHONE, LID])).toEqual({ result: "own" });
   pending.push("n1");
   expect(phones.check("n2", [PHONE])).toEqual({ result: "own" });
+});
+
+it("leaves a number without a record to its link", async () => {
+  const { phones, calls } = setup();
+  phones.check("n1", [PHONE, LID]);
+  expect(phones.check("new", [PHONE])).toEqual({ result: "duplicate", of: "n1" });
+  await wait();
+  expect(calls).toEqual([]);
+});
+
+it("knows the phone only after a check, and not any more when the number is linked again", () => {
+  const { phones } = setup();
+  phones.check("n1", [PHONE, LID]);
+  expect([phones.known("n1"), phones.known("n2")]).toEqual([true, false]);
+  phones.expect("n1");
+  expect(phones.known("n1")).toBe(false);
+  phones.check("n1", OTHER);
+  expect(phones.known("n1")).toBe(false);
+  phones.check("n1", [LID]);
+  expect(phones.known("n1")).toBe(true);
 });
 
 it("drops another phone at once, signs it out until that worked, and lets the number be linked again", async () => {

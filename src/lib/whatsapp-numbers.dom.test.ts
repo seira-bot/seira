@@ -97,6 +97,18 @@ describe("the list", () => {
     expect(controls.numbers![0]!.status).toEqual({ state: "signed_out" });
   });
 
+  it("does not go back to an older answer that comes late", async () => {
+    let late = (_answer: Answer) => {};
+    answers.GET = () => new Promise((resolve) => { late = resolve; });
+    await render(true);
+    await render(false);
+    delete answers.GET;
+    await render(true);
+    expect(ids()).toEqual([a, b, c]);
+    await act(async () => late(ok({ numbers: [] })));
+    expect(ids()).toEqual([a, b, c]);
+  });
+
   it("says that it has no list yet, tries again, and keeps an old list without a warning", async () => {
     answers.GET = async () => { throw new TypeError("offline"); };
     await render(true);

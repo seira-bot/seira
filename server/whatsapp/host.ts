@@ -96,6 +96,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         delivery.run();
       }));
       detach.push(attachChatStore(driver, chats, {
+        accepts: phones.known,
         onStored: () => delivery.run(),
         onHistoryProgress: (numberId, _progress, last, requested) => {
           if (last && !requested) chats.delivery.historyDone(numberId);

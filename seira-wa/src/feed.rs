@@ -25,6 +25,7 @@ use whatsapp_rust::{
 use crate::ack::Unconfirmed;
 use crate::backend::Events;
 use crate::command::{Jid, OpaqueId};
+use crate::device::DeviceData;
 use crate::event::{Event, Message, Newsletter, PollVote, Source, State};
 use crate::kept::{self, Kept};
 use crate::live::now;
@@ -100,9 +101,25 @@ impl Feed {
 
     /// Tells the server the addresses of the number, so it finds a mention of the number in a group.
     pub fn introduce(&self, client: &Client) {
-        let Some(account) = self.account(client) else {
+        if let Some(account) = self.account(client) {
+            self.introduce_as(&account);
+        }
+    }
+
+    /// Does the same from the store, before a client runs. The server takes no event of a number before it knows whose
+    /// phone it is, and a client can have messages before it reports that it is connected.
+    pub async fn introduce_stored(&self, device: &DeviceData) {
+        let Some((phone, lid)) = device.addresses().await else {
             return;
         };
+        self.introduce_as(&Account {
+            phone,
+            lid,
+            refer: Arc::new(|_| None),
+        });
+    }
+
+    fn introduce_as(&self, account: &Account) {
         self.emit(&Event::Account {
             number: &self.number,
             addresses: &account.own_addresses(),

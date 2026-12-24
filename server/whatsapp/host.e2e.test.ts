@@ -332,7 +332,6 @@ describe("one turn for a new message", () => {
     await without.answered("G3").toEqual(["stored"]);
     await settled();
     expect(without.turns).toHaveLength(0);
-    expect(without.look((chats) => chats.delivery.dueChats())).toHaveLength(1);
     await without.host.stop();
 
     const withAddress = setup({ emit: [...group, said, called, after], args: [`--account=${SELF},self@lid`], auto: false });
@@ -342,6 +341,17 @@ describe("one turn for a new message", () => {
     expect(withAddress.turns[0]!.prompt).toMatch(/words of G1[\s\S]*words of G2/);
     expect(withAddress.turns[0]!.prompt).not.toContain("words of G3");
   });
+});
+
+it("stores nothing and starts no turn before WhatsApp told whose phone the number has, and leaves the messages with the program", async () => {
+  const group = { type: "group", number: "n1", chat: GROUP, kind: "group", admins_only: false };
+  const { host, turns, look, answered } = setup({ emit: [group, event("A1")], args: ["--account=none"] });
+  host.start();
+  await answered("A1").toEqual(["failed"]);
+  await settled();
+  expect(turns).toHaveLength(0);
+  expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
+  expect(host.numbers()!.list()[0]!.phone).toBeUndefined();
 });
 
 describe("takeover", () => {

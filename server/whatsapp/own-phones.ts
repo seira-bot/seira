@@ -16,8 +16,13 @@ const MAX_RETRY_MS = 60_000;
 export type OwnPhoneCheck = { result: "own" } | { result: "duplicate"; of: string } | { result: "other_phone" };
 
 export interface OwnPhones {
-  /** Call it first for each `account` event. After `other_phone` the number is on its way out of WhatsApp. */
+  /** Call it first for each `account` event. After `other_phone` or `duplicate`, a number that has a record is on its way out
+   * of WhatsApp. The link of a new number removes it. */
   check(numberId: string, addresses: readonly string[]): OwnPhoneCheck;
+  /** The number is linked again now, so nobody knows whose phone it has until the next `check`. */
+  expect(numberId: string): void;
+  /** WhatsApp told whose phone it is, and it is the right one. Take nothing of a number before that. */
+  known(numberId: string): boolean;
   /** The phone number as `+` and digits, when WhatsApp told it. */
   phone(numberId: string): string | undefined;
   stop(): void;
@@ -44,10 +49,12 @@ function overlap(one: readonly string[], other: readonly string[]): boolean {
  *
  * Security: a number keeps its bots, its private chats and its old chats when it is linked again, so another phone must
  * not take its place. Its events are dropped at once, and its device is signed out, also after a restart in between.
+ * No event of a number is taken before its phone was checked (`known`).
  */
 export function createOwnPhones({ delivery, driver, numbers, removals, log }: OwnPhonesDeps): OwnPhones {
   const waits = new Map<NodeJS.Timeout, () => void>();
   const leaving = new Set<string>();
+  const right = new Set<string>();
   let stopped = false;
 
   const pause = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -71,23 +78,40 @@ export function createOwnPhones({ delivery, driver, numbers, removals, log }: Ow
     driver.register(numberId);
   }
 
+  function leave(numberId: string): void {
+    if (leaving.has(numberId)) return;
+    leaving.add(numberId);
+    driver.unregister(numberId);
+    log("a number was linked with another phone, so it is signed out");
+    void signOut(numberId).catch(() => log("a number with another phone could not be signed out"));
+  }
+
   return {
     check(numberId, addresses) {
       const known = delivery.ownAddresses(numberId);
-      if (known !== undefined && known.length > 0 && addresses.length > 0 && !overlap(known, addresses)) {
-        if (!leaving.has(numberId)) {
-          leaving.add(numberId);
-          driver.unregister(numberId);
-          log("a number was linked with another phone, so it is signed out");
-          void signOut(numberId).catch(() => log("a number with another phone could not be signed out"));
+      right.delete(numberId);
+      if (known !== undefined && known.length > 0) {
+        if (addresses.length > 0 && !overlap(known, addresses)) {
+          leave(numberId);
+          return { result: "other_phone" };
         }
-        return { result: "other_phone" };
+      } else {
+        const gone = removals.pending();
+        const twin = numbers.read().numbers.find(({ id }) => id !== numberId && !gone.includes(id) && overlap(delivery.ownAddresses(id) ?? [], addresses));
+        if (twin) {
+          // Its address is not kept, so the number still has no phone.
+          if (numbers.number(numberId) !== undefined) leave(numberId);
+          return { result: "duplicate", of: twin.id };
+        }
       }
-      if (addresses.length > 0) delivery.setOwnAddresses(numberId, addresses);
-      const gone = removals.pending();
-      const twin = numbers.read().numbers.find(({ id }) => id !== numberId && !gone.includes(id) && overlap(delivery.ownAddresses(id) ?? [], addresses));
-      return twin ? { result: "duplicate", of: twin.id } : { result: "own" };
+      if (addresses.length > 0) {
+        delivery.setOwnAddresses(numberId, addresses);
+        right.add(numberId);
+      }
+      return { result: "own" };
     },
+    expect: (numberId) => void right.delete(numberId),
+    known: (numberId) => right.has(numberId),
     phone: (numberId) => whatsappPhoneOf(delivery.ownAddresses(numberId) ?? []),
     stop() {
       stopped = true;

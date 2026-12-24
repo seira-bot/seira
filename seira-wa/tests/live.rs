@@ -1052,6 +1052,13 @@ async fn a_new_link_connects_and_a_logout_ends_it() {
     helper.send(json!({ "type": "link_qr", "id": "r1", "number": "n1" }));
     let qr = helper.event("qr").await;
     rig.server.scan(qr["code"].as_str().unwrap());
+    // The server knows whose phone it is before it hears that the number is linked, and before anything arrives.
+    let first = helper
+        .wait(|event| {
+            ["account", "result", "msg", "history"].contains(&event["type"].as_str().unwrap())
+        })
+        .await;
+    assert_eq!(first["type"], "account", "{first}");
     let linked = helper.event("result").await;
     assert_eq!(linked["ok"], true, "{linked}");
     let ann = rig.server.person(ANN).await;
