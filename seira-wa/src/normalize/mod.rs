@@ -11,9 +11,15 @@ mod message;
 use std::sync::Arc;
 use std::time::Duration;
 
-use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, UndecryptableMessage};
-use whatsapp_rust::types::message::{EditAttribute, MessageInfo, MessageSource};
+use whatsapp_rust::protobuf::Message as _;
+use whatsapp_rust::types::events::{
+    DecryptFailMode, Event as ClientEvent, InboundMessage, UndecryptableMessage,
+};
+use whatsapp_rust::types::message::{
+    EditAttribute, MessageCategory, MessageInfo, MessageSource, PollType, StanzaMessageType,
+};
 use whatsapp_rust::wacore_binary::JidExt as _;
+use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{Jid as ClientJid, Timestamp};
 
 pub use addon::SealedVote;
@@ -197,6 +203,70 @@ pub fn unavailable_notice(notice: &UndecryptableMessage) -> Option<Message> {
         return None;
     }
     unreadable(&notice.info)
+}
+
+/// For how many seconds the client asks the phone for a message that WhatsApp withheld from this device.
+const PHONE_IS_ASKED: i64 = 14 * 24 * 60 * 60;
+
+/// What to expect of a message that the client could not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Expected {
+    /// Nobody sends it to this device, and the client confirms it.
+    Nothing,
+    /// The phone or its sender can still send it.
+    Message,
+}
+
+/// `None` when the message would not show in a chat: a status update, a stanza between the devices of the
+/// account, and a reaction, a vote or a change of another message.
+pub fn expected(notice: &UndecryptableMessage, now: Timestamp) -> Option<Expected> {
+    if unavailable_notice(notice).is_some() {
+        return Some(Expected::Nothing);
+    }
+    let info = &notice.info;
+    let is_addon = matches!(info.r#type, Some(StanzaMessageType::Reaction))
+        || info.meta().poll_type == Some(PollType::Vote)
+        || info.edit != EditAttribute::Empty;
+    if is_addon
+        || is_status(info)
+        || info.category == MessageCategory::Peer
+        || notice.decrypt_fail_mode == DecryptFailMode::Hide
+    {
+        return None;
+    }
+    unreadable(info)?;
+    let is_old = now.as_secs() - info.timestamp.as_secs() > PHONE_IS_ASKED;
+    Some(if notice.is_unavailable && is_old {
+        Expected::Nothing
+    } else {
+        Expected::Message
+    })
+}
+
+/// The ids of the messages that the phone was asked for and does not have in a readable form either.
+pub fn not_found(answer: &InboundMessage) -> Vec<String> {
+    let source = &answer.info.source;
+    // Everybody can send such an answer, and only the one of the phone counts.
+    if !source.is_from_me || source.sender.device != 0 {
+        return Vec::new();
+    }
+    let protocol = answer.message.protocol_message.as_option();
+    let results = protocol
+        .and_then(|protocol| {
+            protocol
+                .peer_data_operation_request_response_message
+                .as_option()
+        })
+        .map_or(&[][..], |answer| &answer.peer_data_operation_result);
+    let found = results.iter().filter_map(|result| {
+        let resend = result.placeholder_message_resend_response.as_option()?;
+        let bytes = resend.web_message_info_bytes.as_deref()?;
+        wa::WebMessageInfo::decode_from_slice(bytes).ok()
+    });
+    found
+        .filter(|found| !found.message.is_set())
+        .filter_map(|found| found.key.into_option()?.id)
+        .collect()
 }
 
 /// If a message is a status update, also one that a person posted to a group.

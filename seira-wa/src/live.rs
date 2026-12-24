@@ -262,7 +262,7 @@ impl Keeper {
     }
 }
 
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let seconds = now.map_or(0, |now| now.as_secs());
     Timestamp::from_secs(seconds as i64).unwrap_or_default()
