@@ -7660,6 +7660,8 @@
   "botAccess.recordSteps.myChrome": "This bot uses your own Chrome, so the screenshots show your Chrome.",
   "botSlack.body": "Give this agent its own Slack app, with its own name and picture, so your team can message it directly.",
   "botSlack.manage": "Manage in Admin",
+  "botWhatsAppNumber.hint": "WhatsApp number · {role}",
+  "botWhatsAppNumber.throughDepartment": "WhatsApp number · {role} · Through {department}",
   "botWhatsAppAgent.title": "WhatsApp Agents",
   "botWhatsAppAgent.notSetUp": "Not set up",
   "botWhatsAppAgent.checking": "Checking connection…",

@@ -35942,6 +35942,8 @@
       "apps.whatsapp.numbers.listFailed": "74161c13470f4d76a83eecc5e3f67020f70224f4210e383659839ee20faf2d05",
       "apps.whatsapp.numbers.renameFailed": "70116acec99123711c0a346f860ff132678293ca9743a06b4a391f9813ec1104",
       "apps.whatsapp.numbers.removeFailed": "76fea0a32992e712de3aafaabd97cecc1c8c9b89d44f2da3873dcd73c60f23e5",
+      "botWhatsAppNumber.hint": "aa7f3342c5e859a02f2b6e3da4f6bf3458c9071711ce8fc9dd5170e0cea93f97",
+      "botWhatsAppNumber.throughDepartment": "8c68703fd3055775a1c16f3a99e4fc8186c2fe29a167d739ab06eb5048928a1b",
       "apps.whatsapp.chats.filters": "18accb0b5d098adbbdc38cc1580e904c81ae42a71c7e475f2f9423b2659d44aa",
       "apps.whatsapp.chats.filter.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
       "apps.whatsapp.chats.filter.waiting": "9f760ab207394414e76655e20267a56573691f5c5df523dd663ae13420656378",

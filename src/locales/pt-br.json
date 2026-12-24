@@ -7276,6 +7276,8 @@
   "botAccess.recordSteps.myChrome": "Este bot usa o mesmo Chrome que você, por isso as capturas de tela mostram esse navegador.",
   "botSlack.body": "Dê a este agente um app do Slack só dele, com nome e foto próprios, para sua equipe mandar mensagens direto para ele.",
   "botSlack.manage": "Gerenciar no Admin",
+  "botWhatsAppNumber.hint": "Número do WhatsApp · {role}",
+  "botWhatsAppNumber.throughDepartment": "Número do WhatsApp · {role} · Pelo departamento {department}",
   "botWhatsAppAgent.title": "Agentes do WhatsApp",
   "botWhatsAppAgent.notSetUp": "Sem configuração",
   "botWhatsAppAgent.checking": "Verificando a conexão…",

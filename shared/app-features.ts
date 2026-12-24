@@ -861,6 +861,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
+    id: "whatsapp-bot-number",
+    name: "WhatsApp number of a bot",
+    place: "Bot settings → the row with the name of the number (shown only while the WhatsApp preview is on). In Advanced, open Bot settings → Access.",
+    does: "Each linked number that the bot handles has a row that says WhatsApp number and the bot's role: Answers chats, Can send or Can read. It also names the department that gives the number. The row opens the page of that number.",
+  },
+  {
     id: "whatsapp-chats",
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",

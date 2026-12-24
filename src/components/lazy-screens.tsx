@@ -95,6 +95,7 @@ export const TeamLibraryPanel = lazyScreen("TeamLibraryPanel", async () => (awai
 export const WhiteboardPaneScreen = lazyScreen("WhiteboardPane", async () => (await import("./whiteboard/WhiteboardPane")).WhiteboardPane);
 export const DocumentPaneScreen = lazyScreen("DocumentPane", async () => (await import("./document/DocumentPane")).DocumentPane);
 export const SheetPaneScreen = lazyScreen("SheetPane", async () => (await import("./sheet/SheetPane")).SheetPane);
+export const WhatsAppNumberWindow = lazyScreen("WhatsAppNumberWindow", async () => (await import("./WhatsAppNumbersDialogs")).WhatsAppNumberWindow);
 // Only a Team Cloud has it, so no page fetches it ahead.
 export const TeamFilesPage = lazyScreen("TeamFilesPage", async () => (await import("./team-files/TeamFilesPage")).TeamFilesPage);
 

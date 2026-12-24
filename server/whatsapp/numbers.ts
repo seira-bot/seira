@@ -38,8 +38,8 @@ export function createWhatsAppNumbers({ numbers, driver, removals, phones, log }
       ...(phone === undefined ? {} : { phone }),
       // The driver does not know a number only while it is signed out because another phone took it.
       status: driver.status(id) ?? { state: "signed_out" },
-      holders: holders.map(({ id: holder, kind, role, scope, chats, pick }) => ({
-        id: holder, kind, role, scope, ...(scope === "chosen" ? { chosenCount: chats?.length ?? 0 } : {}), ...(pick === undefined ? {} : { pick }),
+      holders: holders.map(({ id: holder, kind, role, scope, chats, pick, members }) => ({
+        id: holder, kind, role, scope, ...(scope === "chosen" ? { chosenCount: chats?.length ?? 0 } : {}), ...(pick === undefined ? {} : { pick }), ...(members === undefined ? {} : { members }),
       })),
       groups,
       privateCount: privateChats.length,
