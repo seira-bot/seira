@@ -24,6 +24,7 @@ import {
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
+import { engineFailureKind } from "../engine-errors.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
 import { userHome } from "../../env-path.ts";
@@ -788,7 +789,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
-    limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
+    limitFacts: (text, model, error) => ({ ...openCodeLimitFacts(text, model, priceCatalog), ...openCodeLimitReset(error) }),
     describeAccountError: describeOpenCodeAccountError,
     accountErrorText: (code, model) => code === "quota_or_region_restriction"
       ? { key: "chat.notice.usageLimit", params: { provider: refusingProvider(model).name, detail: "" } }
@@ -829,6 +830,13 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
  * `provider.quota` as -32003. A provider's HTTP 402 is `provider.quota` too, so its status and text decide first. */
 const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set(["provider.quota", "provider.free-limit", "provider.go-limit"]);
 
+/** OpenCode 2 passes on the wait that the provider's Retry-After header names. */
+export function openCodeLimitReset(error: unknown, now = Date.now()): { limitResetsAt?: number } {
+  const wait = (error as { data?: { retryAfterMs?: unknown } } | null | undefined)?.data?.retryAfterMs;
+  return typeof wait === "number" && wait > 0 && wait <= LONGEST_LIMIT_WAIT_MS ? { limitResetsAt: now + wait } : {};
+}
+const LONGEST_LIMIT_WAIT_MS = 35 * 24 * 60 * 60_000;
+
 /** A usage limit that only OpenCode's free models met: the paid Go and Zen models on the same login still work, so the
  * refusal holds that login's free models and leaves the account available. */
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
@@ -867,7 +875,7 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
   const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
   if (code === -32603 && data.errorName === "APIError") return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
   if (code === -32003 || (code === -32603 && LIMIT_ERROR_NAMES.has(data.errorName))) {
-    return data.status === 402 || OUT_OF_CREDIT.test(text) ? "insufficient_funds" : "quota_or_region_restriction";
+    return data.status === 402 || engineFailureKind(text) === "credits" ? "insufficient_funds" : "quota_or_region_restriction";
   }
   return undefined;
 }

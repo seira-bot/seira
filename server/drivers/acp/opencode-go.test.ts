@@ -19,6 +19,7 @@ import {
   isFreeOpenCodeModel,
   openCodeFreeFallback,
   openCodeLimitFacts,
+  openCodeLimitReset,
   openCodeOwnedDirectories,
   openCodePromptUnreachedModel,
   OpenCodeDriver,
@@ -448,12 +449,20 @@ describe("OpenCode catalog", () => {
     ["2.6.7 balance", limitError(-32003, "provider.quota", 402, "Insufficient balance"), "insufficient_funds"],
     ["2.6.7 balance named only by its status", limitError(-32003, "provider.quota", 402, "Add a card"), "insufficient_funds"],
     ["2.6.7 balance named only by its words", limitError(-32003, "provider.quota", 403, "Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 credit named only by its words", limitError(-32003, "provider.quota", 403, "Your credit balance is too low to use this API."), "insufficient_funds"],
+    ["2.6.7 quota that counts 402 requests", limitError(-32003, "provider.quota", 429, "Quota: at most 402 requests per day"), "quota_or_region_restriction"],
     ["free models", limitError(-32603, "provider.free-limit", 429, "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."), "quota_or_region_restriction"],
     ["Go", limitError(-32603, "provider.go-limit", 429, "Internal error: OpenCode Go usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going."), "quota_or_region_restriction"],
     ["another failure", limitError(-32603, "provider.internal", 500, "Internal error: Usage service is down"), undefined],
   ] as const)("classifies OpenCode 2's limit: %s", (_name, error, expected) => {
     expect(classifyOpenCodeError(error)).toBe(expected);
   });
+
+  it.each([[32_000, { limitResetsAt: 33_000 }], [0, {}], [-1, {}], [Number.NaN, {}], [1e15, {}], ["32000", {}], [undefined, {}]])(
+    "reads the wait %s that OpenCode names with a limit", (retryAfterMs, expected) => {
+      expect(openCodeLimitReset({ code: -32003, data: { retryAfterMs } }, 1000)).toEqual(expected);
+      expect(openCodeLimitReset(new Error("no data"))).toEqual({});
+    });
 
   it("classifies OpenCode 2's authentication refusal and leaves real internal errors alone", () => {
     expect(classifyOpenCodeError({ code: -32000, message: "Authentication required: provider authentication required", data: {} }))
@@ -1009,6 +1018,17 @@ describe("OpenCode turns without a sign-in gate", () => {
       limit, message: `${provider} says this account's usage limit has been reached. Wait for it to reset, or choose another model for this bot.`,
       text: { key: "chat.notice.usageLimit", params: { provider, detail: "" } },
     });
+  });
+
+  it("holds the account only for the wait that the provider named", async () => {
+    const f = await open("opencode-2-limit-wait", (scratch) => ({ FAKE_ACP_MODELS: "openrouter/openai/gpt-4o-mini", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32003, message: "Quota exceeded for requests per minute.", data: { service: "session", errorName: "provider.quota", status: 429, retryAfterMs: 32_000 } }));
+    const before = Date.now();
+    const { events } = await f.run("t-2-wait", "openrouter/openai/gpt-4o-mini");
+    const error = events.find((event) => event.type === "runtime.error") as { limit?: string; limitResetsAt?: number };
+    expect(error.limit).toBe("engine");
+    expect(error.limitResetsAt).toBeGreaterThanOrEqual(before + 32_000);
+    expect(error.limitResetsAt).toBeLessThanOrEqual(Date.now() + 32_000);
   });
 
   it("stops an engine with no open request, no CPU use and nothing logged after a few minutes, not the full silence guard", async () => {

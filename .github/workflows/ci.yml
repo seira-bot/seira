@@ -205,7 +205,8 @@ jobs:
 
   native:
     # The Windows memory helper (native/job-fence) and the macOS memory readers, each on its own system. The tests run
-    # with `node --test` and no dependencies, so the job is short: macOS runners are few. scripts/ci-heavy.mjs decides
+    # with `node --test` and no dependencies, so the job is short: macOS runners are few. The macOS run also
+    # downloads the pinned OpenCode builds for Mac and checks their signature. scripts/ci-heavy.mjs decides
     # when it runs.
     name: native (${{ matrix.runner }})
     needs: checks

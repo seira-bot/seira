@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import type { StandaloneAsset, StandaloneRelease } from "./contracts.ts";
 import {
+  illegalInstruction,
   installStandaloneEngine,
   isAppStandaloneCopy,
   plainInstallError,
@@ -482,6 +483,11 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
     expect(downloads()).toBe(3);
     expect(readFileSync(binPath(), "utf8")).toBe(script());
   });
+
+  it.each([[0xC000001D, null, true], [0xC0000005, null, false], [1, null, false], [undefined, "SIGILL", true], [undefined, "SIGKILL", false]] as const)(
+    "tells an instruction the processor lacks from another stop: code %s, signal %s", (code, signal, expected) => {
+      expect(illegalInstruction(code, signal)).toBe(expected);
+    });
 
   it.skipIf(process.platform === "win32")("says that the processor is too old when a new build needs an instruction it lacks", async () => {
     const old = "#!/bin/sh\nkill -ILL $$\n";
