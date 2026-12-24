@@ -544,7 +544,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "routing",
     name: "Routing and extraction",
     place: "Settings → AI → Routing and extraction (Advanced or Panel)",
-    does: "Small, fast models that pick which bot answers in an Auto room and read values out of emails. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
+    does: "Small, fast models that pick which bot answers in an Auto room, read values out of emails and notice chats that hold work. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
+    releaseNotes: ["workNoticed"],
   },
   {
     id: "profile",

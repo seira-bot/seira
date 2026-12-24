@@ -725,6 +725,8 @@
   "releaseNotes.items.pdfPreview.body": "Clique no nome de um PDF em um chat para lê-lo em uma janela sobre o chat: role pelas páginas e use o zoom. Um PDF abre com até 25 MB e 1.000 páginas. Um PDF com senha só pode ser salvo.",
   "releaseNotes.items.backupCompressed.title": "Os backups completos estão menores",
   "releaseNotes.items.backupCompressed.body": "Um backup completo agora é comprimido: textos e bancos de dados ocupam cerca de um quarto do espaço; imagens e vídeos ficam quase iguais. A versão 0.1.235 e as anteriores não abrem um backup novo, então atualize o outro Seira primeiro. Seus backups antigos ainda abrem.",
+  "releaseNotes.items.workNoticed.title": "O Seira percebe quais chats têm trabalho",
+  "releaseNotes.items.workNoticed.body": "Quando um bot passa trabalho a outro, você pede algo com prazo ou uma meta começa, o chat mostra “Isto agora é acompanhado como trabalho.” Nada mais muda ainda. Com uma chave sua em Configurações → IA → Roteamento e extração, esse modelo também lê alguns pedidos recentes seus para notar isso.",
   "releaseNotes.items.teamFilesCap.title": "Os arquivos da equipe respeitam o limite de espaço",
   "releaseNotes.items.teamFilesCap.body": "Em um Team Cloud, envios feitos ao mesmo tempo podiam, juntos, passar dos 5 GB dos Arquivos da equipe. Agora o Seira conta os envios ainda em andamento e recusa um que não caiba.",
   "releaseNotes.items.pairPlainHttp.title": "Pareamento mais seguro em servidores sem https",
