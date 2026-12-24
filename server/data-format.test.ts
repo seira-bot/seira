@@ -235,6 +235,13 @@ describe("a server starting on a data folder", () => {
       expect(stderr).toContain("cannot be read, so this version cannot tell whether it understands the data");
       expect(readFileSync(join(data, DATA_FORMAT_FILE), "utf8")).toBe(text);
       expect(readdirSync(data)).toEqual([DATA_FORMAT_FILE]);
+
+      const marker = join(data, DATA_FORMAT_FILE);
+      expect(stderr).toContain(`delete ${DATA_FORMAT_FILE} and start Seira again`);
+      rmSync(marker);
+      const again = await start(dir, () => existsSync(join(data, "environment-id")) && existsSync(marker));
+      expect(again.stderr).not.toContain("startup failed");
+      expect(JSON.parse(readFileSync(marker, "utf8"))).toMatchObject({ format: DATA_FORMAT.writes, writtenBy: VERSION });
     }
   }, 120_000);
 

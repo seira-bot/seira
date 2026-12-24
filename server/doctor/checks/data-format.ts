@@ -1,6 +1,6 @@
-// A data folder a newer version left in a format this one cannot read. Never fixed: the only safe way is the version
-// that wrote it, or the copy from before that update.
-import { DATA_FORMAT, DataFormatError, readDataFormat } from "../../data-format.ts";
+// A data folder a newer version left in a format this one cannot read. Never fixed: only the owner
+// knows which versions ran on the folder.
+import { DATA_FORMAT, DataFormatError, readDataFormat, UNREADABLE_ADVICE } from "../../data-format.ts";
 import type { DoctorCheck } from "../types.ts";
 
 export function dataFormatCheck(format: { reads: number; writes: number } = DATA_FORMAT): DoctorCheck {
@@ -15,7 +15,7 @@ export function dataFormatCheck(format: { reads: number; writes: number } = DATA
       } catch (error) {
         if (!(error instanceof DataFormatError)) throw error;
         return { status: "problem", blocking: true, summary: "data-format.json cannot be read, so this version cannot tell whether it understands the data.",
-          instruction: "Restore data-format.json from a backup, or the whole data folder from the copy taken before the last update (./update.sh --rollback)." };
+          instruction: UNREADABLE_ADVICE };
       }
       if (!marker) return { status: "ok", summary: "No marker: the data is in format 1." };
       if (marker.format > format.reads) {

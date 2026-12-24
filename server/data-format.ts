@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
-import { writeFileDurably } from "./atomic.ts";
+import { retryWhileLocked, writeFileDurably } from "./atomic.ts";
 import { withLogCode } from "./log-code.ts";
 
 /**
@@ -50,7 +50,7 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
   if (!existsSync(file)) return null;
   try {
     // A byte-order mark is what some editors put in front of JSON; the format behind it is still readable.
-    const marker = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
+    const marker = JSON.parse(retryWhileLocked(() => readFileSync(file, "utf8")).replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
     const held = marker?.format === HELD_FORMAT;
     // A hold that lost the real number stays a hold, in a format nothing reads.
     const format = held && !Number.isInteger(marker.dataFormat) ? HELD_FORMAT : held ? marker.dataFormat : marker?.format;
@@ -76,8 +76,11 @@ export function readDataFormat(dataDir: string, writes: number = DATA_FORMAT.wri
     console.warn(withLogCode(DATA_FORMAT_CODE, `[data-format] ${file} cannot be read; taking the data as format 1, the only format any version has written.`));
     return null;
   }
-  throw new DataFormatError(`Seira startup failed: ${file} cannot be read, so this version cannot tell whether it understands the data in ${dataDir}. Nothing was changed. Restore that file from a backup, or the whole folder from the copy taken before the last update.`);
+  throw new DataFormatError(`Seira startup failed: ${file} cannot be read, so this version cannot tell whether it understands the data in ${dataDir}. Nothing was changed. ${UNREADABLE_ADVICE}`);
 }
+
+/** What gets a server with a damaged marker going again. A backup does not hold the marker, and a folder without one starts. */
+export const UNREADABLE_ADVICE = `If no newer Seira has run on this data, delete ${DATA_FORMAT_FILE} and start Seira again. If one has, or you are not sure, install the newest Seira first, then do the same.`;
 
 /** Throws, having changed nothing, when a newer version left the data in a format `reads` does not cover. */
 export function checkDataFormat(dataDir: string, version: string, reads: number = DATA_FORMAT.reads, writes: number = DATA_FORMAT.writes): void {
