@@ -70,9 +70,25 @@ restarts, and logs how many tools each server left out.
 Zen's free models have an allowance of their own, apart from any Go
 subscription on the same login. A free model that reaches it ("Free usage
 limit reached…") holds that login's free models, never the account: new turns
-can still run on its paid models, Go's included. A limit on the account's own
-allowance (a Go limit, or a monthly one) holds the whole account until its
-window resets, as with the other engines.
+can still run on its paid models, Go's included. A Go limit holds the Go models,
+and Zen's models on the same login still work. A limit on the account's own
+allowance (a monthly one, or a provider's quota) holds the whole account until
+its window resets, as with the other engines.
+
+OpenCode 2 names each refusal, and Seira goes by that name:
+
+| Name from OpenCode | What was refused | What Seira does |
+|---|---|---|
+| `provider.free-limit`, `provider.go-active` | Zen's free allowance | Holds that login's free models |
+| `provider.go-limit` | Go's rolling, weekly or monthly allowance | Holds the Go models |
+| `provider.model-budget-limit` | A spend limit for this model, set in OpenCode Console | Holds this model |
+| `provider.budget-limit` | The workspace's spend limit, set in OpenCode Console | Holds Zen's paid models |
+| `provider.quota` | The provider's quota, or its credit | Holds the account; for credit, asks to add some |
+| `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit` | A ChatGPT sign-in's allowance | Holds the account |
+| `provider.go-access` | Go ended, is paused, waits for its renewal, or was never bought | Asks for an active Go subscription |
+
+"Holds" means that new turns go to a backup AI until the limit resets. When
+OpenCode names no reset, the hold ends after an hour or when a turn works again.
 
 The limit card and the plan panel read Go's rolling, weekly and monthly
 windows from `opencode.ai/zen/go/v1/usage` with the key saved under Settings → AI → Other

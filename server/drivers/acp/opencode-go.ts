@@ -755,7 +755,8 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
-    limitFacts: (text, model, error) => ({ ...openCodeLimitFacts(text, model, priceCatalog), ...openCodeLimitReset(error) }),
+    limitFacts: (text, model, error) => ({ ...openCodeLimitFacts(text, model, priceCatalog, errorNameOf(error)), ...openCodeLimitReset(error) }),
+    namesLimit: (error) => LIMIT_ERROR_NAMES.has(errorNameOf(error)),
     describeAccountError: describeOpenCodeAccountError,
     accountErrorText: (code, model) => code === "quota_or_region_restriction"
       ? { key: "chat.notice.usageLimit", params: { provider: refusingProvider(model).name, detail: "" } }
@@ -792,9 +793,17 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
   [/invalid api key|api key (?:is )?(?:invalid|missing|revoked|expired)|incorrect api key|unauthori[sz]ed|\b401\b|authentication (?:failed|required)|(?:^|internal error: )user not found\b/iu, "invalid_credentials"],
 ];
 
-/** OpenCode 2's names for a limit that waiting or paying lifts. 2.5.1 sends all three as -32603; 2.6.7 sends
- * `provider.quota` as -32003. A provider's HTTP 402 is `provider.quota` too, so its status and text decide first. */
-const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set(["provider.quota", "provider.free-limit", "provider.go-limit"]);
+/** OpenCode 2's names for a limit that waiting or paying lifts. 2.5.1 sends them all as -32603; 2.6.7 sends
+ * `provider.quota` as -32003. A provider's HTTP 402 is `provider.quota` too, so its status and text decide first.
+ * `go-active` is the free allowance on a login that has Go; the `budget` names are spend limits set in OpenCode Console;
+ * the `chatgpt` names are a ChatGPT sign-in's own limits. */
+const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set([
+  "provider.quota", "provider.free-limit", "provider.go-active", "provider.go-limit", "provider.budget-limit",
+  "provider.model-budget-limit", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit",
+]);
+
+const errorNameOf = (error: unknown): unknown =>
+  (error as { data?: { errorName?: unknown } } | null | undefined)?.data?.errorName;
 
 /** OpenCode 2 passes on the wait that the provider's Retry-After header names. */
 export function openCodeLimitReset(error: unknown, now = Date.now()): { limitResetsAt?: number } {
@@ -803,14 +812,25 @@ export function openCodeLimitReset(error: unknown, now = Date.now()): { limitRes
 }
 const LONGEST_LIMIT_WAIT_MS = 35 * 24 * 60 * 60_000;
 
+const ZEN_MODEL_PREFIX = "opencode/";
+
 /** A usage limit that only OpenCode's free models met: the paid Go and Zen models on the same login still work, so the
  * refusal holds that login's free models and leaves the account available. */
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
 
-/** OpenCode reports a shared free allowance, a Go or Z.ai plan limit, or an account limit. */
-export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
+/** OpenCode reports a shared free allowance, a Go or Z.ai plan limit, a spend limit, or an account limit. OpenCode 2
+ * names which one in `errorName`. */
+export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog, errorName?: unknown): { limit: "engine" | "model"; limitModels?: string[] } {
+  if (errorName === "provider.model-budget-limit") return { limit: "model" };
+  // The workspace's spend limit pauses Zen's paid models; its free models and Go still answer.
+  if (errorName === "provider.budget-limit" && model?.startsWith(ZEN_MODEL_PREFIX)) {
+    const paid = (catalog?.options ?? []).map((option) => option.id)
+      .filter((id) => id.startsWith(ZEN_MODEL_PREFIX) && !isFreeOpenCodeModel(id, catalog));
+    return { limit: "model", limitModels: [...new Set([model, ...paid])] };
+  }
+  const freeAllowance = errorName === "provider.free-limit" || errorName === "provider.go-active" || FREE_MODEL_LIMIT.test(text);
   const codingPlan = zaiPlanModel(model);
-  if (codingPlan || !FREE_MODEL_LIMIT.test(text)) {
+  if (codingPlan || !freeAllowance) {
     const prefix = codingPlan ? ZAI_CODING_PLAN_PREFIX : OPENCODE_GO_MODEL_PREFIX;
     const current = codingPlan ?? model;
     if (!current?.startsWith(prefix)) return { limit: "engine" };
@@ -840,6 +860,8 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
     : {};
   const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
   if (code === -32603 && data.errorName === "APIError") return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  // OpenCode Go ended, is paused, waits for its renewal, or was never bought.
+  if (code === -32603 && data.errorName === "provider.go-access") return "inactive_subscription";
   if (code === -32003 || (code === -32603 && LIMIT_ERROR_NAMES.has(data.errorName))) {
     return data.status === 402 || engineFailureKind(text) === "credits" ? "insufficient_funds" : "quota_or_region_restriction";
   }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { signedOutStop } from "../../host/limit-takeover.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { runtimeNoticeTool } from "../../chat-notices.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
@@ -441,6 +442,10 @@ describe("OpenCode catalog", () => {
     new Error(`${message} (session/prompt, service: session, ${errorName})`),
     { code, data: { service: "session", errorName, status } },
   );
+  const MODEL_BUDGET = "You've reached the spend limit for this model. Switch models to keep going.";
+  const BUDGET = "Workspace usage limit reached. Model use is paused until the limit resets.";
+  const GO_ACTIVE = "OpenCode Go is active. Switch to an OpenCode Go model to keep going.";
+  const CHATGPT = "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.";
   const QUOTA = "You exceeded your current quota, please check your plan and billing details.";
   it.each([
     ["2.5.1 quota", limitError(-32603, "provider.quota", 429, `Internal error: ${QUOTA}`), "quota_or_region_restriction"],
@@ -453,9 +458,38 @@ describe("OpenCode catalog", () => {
     ["2.6.7 quota that counts 402 requests", limitError(-32003, "provider.quota", 429, "Quota: at most 402 requests per day"), "quota_or_region_restriction"],
     ["free models", limitError(-32603, "provider.free-limit", 429, "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."), "quota_or_region_restriction"],
     ["Go", limitError(-32603, "provider.go-limit", 429, "Internal error: OpenCode Go usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going."), "quota_or_region_restriction"],
+    ["one model's spend limit", limitError(-32603, "provider.model-budget-limit", 429, `Internal error: ${MODEL_BUDGET}`), "quota_or_region_restriction"],
+    ["the workspace's spend limit", limitError(-32603, "provider.budget-limit", 429, `Internal error: ${BUDGET}`), "quota_or_region_restriction"],
+    ["free models on a login with Go", limitError(-32603, "provider.go-active", 429, `Internal error: ${GO_ACTIVE}`), "quota_or_region_restriction"],
+    ["a ChatGPT sign-in", limitError(-32603, "provider.chatgpt-limit", 429, `Internal error: ${CHATGPT}`), "quota_or_region_restriction"],
+    ["a ChatGPT workspace member", limitError(-32603, "provider.chatgpt-workspace-limit", 429, "Internal error: You've reached the usage limit your ChatGPT workspace admin set for you. Ask them to raise it in the OpenAI Admin Console."), "quota_or_region_restriction"],
+    // The text of this one is the provider's own, so only the name can say what it is.
+    ["Go that ended", limitError(-32603, "provider.go-access", 403, "Internal error: OpenCode Go is paused."), "inactive_subscription"],
     ["another failure", limitError(-32603, "provider.internal", 500, "Internal error: Usage service is down"), undefined],
   ] as const)("classifies OpenCode 2's limit: %s", (_name, error, expected) => {
     expect(classifyOpenCodeError(error)).toBe(expected);
+  });
+
+  it("holds as much as the limit that OpenCode 2 names: a model, the free models, Zen's paid models, Go, or the account", () => {
+    const free = { cost: { input: 0, output: 0 } }, paid = { cost: { input: 1, output: 2 } };
+    const catalog = parseOpenCodeModelsOutput(Object.entries({
+      "opencode/big-pickle": free, "opencode/other-free": free, "opencode/kimi-k3": paid, "opencode/glm-5.3": paid,
+      "opencode-go/glm-5.3": paid, "openai/gpt-5.5": paid,
+    }).map(([id, record]) => `${id}\n${JSON.stringify(record)}`).join("\n"))!;
+    const held = (errorName: string, text: string, model: string) => {
+      const { limit, limitModels } = openCodeLimitFacts(text, model, catalog, errorName);
+      return limitModels ? limitModels.sort() : limit;
+    };
+    expect(held("provider.model-budget-limit", MODEL_BUDGET, "opencode/kimi-k3")).toBe("model");
+    expect(held("provider.model-budget-limit", MODEL_BUDGET, "opencode-go/glm-5.3")).toBe("model");
+    expect(held("provider.budget-limit", BUDGET, "opencode/kimi-k3")).toEqual(["opencode/glm-5.3", "opencode/kimi-k3"]);
+    expect(held("provider.budget-limit", BUDGET, "openai/gpt-5.5")).toBe("engine");
+    expect(held("provider.go-active", GO_ACTIVE, "opencode/big-pickle")).toEqual(["opencode/big-pickle", "opencode/other-free"]);
+    expect(held("provider.free-limit", "Free allowance used", "opencode/big-pickle")).toEqual(["opencode/big-pickle", "opencode/other-free"]);
+    expect(held("provider.go-limit", "OpenCode Go weekly usage limit reached.", "opencode-go/glm-5.3")).toEqual(["opencode-go/glm-5.3"]);
+    expect(held("provider.chatgpt-limit", CHATGPT, "openai/gpt-5.5")).toBe("engine");
+    // Without a catalog the refused model alone is known.
+    expect(openCodeLimitFacts(BUDGET, "opencode/kimi-k3", undefined, "provider.budget-limit")).toEqual({ limit: "model", limitModels: ["opencode/kimi-k3"] });
   });
 
   it.each([[32_000, { limitResetsAt: 33_000 }], [0, {}], [-1, {}], [Number.NaN, {}], [1e15, {}], ["32000", {}], [undefined, {}]])(
@@ -1009,8 +1043,11 @@ describe("OpenCode turns without a sign-in gate", () => {
   it.each([
     ["a quota", "openrouter/openai/gpt-4o-mini", { code: -32003, message: "You exceeded your current quota, please check your plan and billing details.", data: { service: "session", errorName: "provider.quota", status: 429 } }, "engine", "OpenRouter"],
     ["the free allowance", "opencode/big-pickle", { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", data: { service: "session", errorName: "provider.free-limit", status: 429 } }, "model", "OpenCode Zen"],
+    // Nothing in these two texts says usage limit; the name alone does.
+    ["one model's budget", "opencode/kimi-k3", { code: -32603, message: "Internal error: You've reached the spend limit for this model. Switch models to keep going.", data: { service: "session", errorName: "provider.model-budget-limit", status: 429 } }, "model", "OpenCode Zen"],
+    ["the free allowance with Go", "opencode/big-pickle", { code: -32603, message: "Internal error: OpenCode Go is active. Switch to an OpenCode Go model to keep going.", data: { service: "session", errorName: "provider.go-active", status: 429 } }, "model", "OpenCode Zen"],
   ] as const)("says in plain words that OpenCode 2 used up %s, so another AI can carry on", async (name, model, failure, limit, provider) => {
-    const f = await open(`opencode-2-limit-${limit}`, (scratch) => ({ FAKE_ACP_MODELS: model, FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    const f = await open(`opencode-2-limit-${failure.data.errorName}`, (scratch) => ({ FAKE_ACP_MODELS: model, FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
     writeFileSync(join(f.scratch, "failure.json"), JSON.stringify(failure));
     const { done, events } = await f.run(`t-2-${limit}`, model);
     expect(done, name).toMatchObject({ ok: false });
@@ -1018,6 +1055,16 @@ describe("OpenCode turns without a sign-in gate", () => {
       limit, message: `${provider} says this account's usage limit has been reached. Wait for it to reset, or choose another model for this bot.`,
       text: { key: "chat.notice.usageLimit", params: { provider, detail: "" } },
     });
+  });
+
+  it("asks for an active Go subscription when Go ended, and does not call that a limit or a sign-out", async () => {
+    const f = await open("opencode-2-go-access", (scratch) => ({ FAKE_ACP_MODELS: "opencode-go/minimax-m3", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32603, message: "Internal error: OpenCode Go is paused.", data: { service: "session", errorName: "provider.go-access", status: 403 } }));
+    const { done, events } = await f.run("t-2-go-access", "opencode-go/minimax-m3");
+    const error = events.find((event) => event.type === "runtime.error") as { message: string; limit?: string; setup?: boolean };
+    expect(error).toMatchObject({ setup: true, message: "This model needs an active OpenCode Go subscription. Subscribe at opencode.ai, or choose a Zen model for this bot." });
+    expect(error.limit).toBeUndefined();
+    expect(signedOutStop((done as { stopReason?: string }).stopReason, error.message)).toBe(false);
   });
 
   it("holds the account only for the wait that the provider named", async () => {
