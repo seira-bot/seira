@@ -52,7 +52,7 @@ const said = async (threadId: string) => ((await call("GET", `/api/threads/${thr
 it("counts the task for its chat, shows nothing of its thread, and starts no other once the cap is reached", async () => {
   const at = await newBot("Ada");
   await call("PUT", "/api/subagent-groups/models", { models: [] });
-  expect(await runs(at), "no model is allowed yet").toBe("refused");
+  expect(await runs(at), "no model is allowed yet").toBe("model_not_allowed");
   expect(await call("PUT", "/api/subagent-groups/models", { models: [MODEL] })).toEqual({ models: [MODEL] });
   const first = await newBot("Bound");
   expect(await runs(first, { provider: BINDING }), "the plan names another account than the server's").toBe("refused");
