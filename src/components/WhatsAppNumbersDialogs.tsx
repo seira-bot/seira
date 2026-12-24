@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import { useWhatsAppChatsFixture } from "@/lib/whatsapp-chats-fixture";
+import { useWhatsAppChats } from "@/lib/whatsapp-chats";
 import { useWhatsAppImports, type WhatsAppImportsControls } from "@/lib/whatsapp-imports";
 import { useWhatsAppLink, whatsappSetupBots, whatsappSetupDepartments } from "@/lib/whatsapp-link";
 import type { WhatsAppNumbersControls } from "@/lib/whatsapp-numbers";
@@ -33,7 +33,7 @@ export function WhatsAppNumbersDialogs({ open, first, onOpen, linking, onLinking
   const setupBots = useMemo(() => whatsappSetupBots(bots), [bots]);
   const departments = useMemo(() => whatsappSetupDepartments(bots, sections), [bots, sections]);
   const link = useWhatsAppLink(linking !== null, setupBots, departments, linking?.again?.id);
-  const chats = useWhatsAppChatsFixture();
+  const chats = useWhatsAppChats(bots, numbers.numbers);
   return (
     <>
       <WhatsAppNumbersPage

@@ -7,6 +7,7 @@ import type { WhatsAppDriver } from "./driver.ts";
 import { startExpiryPurge } from "./expiry.ts";
 import type { WhatsAppInstaller } from "./install.ts";
 import type { ImportProgress } from "./import-progress.ts";
+import { createWhatsAppInbox, type WhatsAppInbox } from "./inbox.ts";
 import { recordsOf } from "./access.ts";
 import { createWhatsAppSender } from "./send.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
@@ -67,6 +68,8 @@ export interface WhatsAppHost {
   links(): WhatsAppLinks | undefined;
   /** The imports of older messages. Undefined while WhatsApp does not run. */
   imports(): Pick<ImportProgress, "list" | "close"> | undefined;
+  /** The chats of the numbers, for the person. Undefined while WhatsApp does not run. */
+  inbox(): WhatsAppInbox | undefined;
 }
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
@@ -79,7 +82,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; request: WhatsAppDriver["request"]; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; inbox: WhatsAppInbox; request: WhatsAppDriver["request"]; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -146,6 +149,10 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         runningTurns: deps.runningTurns, departments: deps.departments, log,
       });
       detach.push(() => links.stop());
+      const inbox = createWhatsAppInbox({
+        chats, departments: deps.departments, now: deps.now ?? Date.now,
+        number: (id) => (removals.pending().includes(id) ? undefined : numbers.number(id)),
+      });
       const leaving = new Set(removals.pending());
       for (const { id } of numbers.read().numbers) {
         if (leaving.has(id)) continue;
@@ -154,7 +161,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), request, detach };
+      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), inbox, request, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -199,6 +206,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     numbers: () => current?.numbers,
     links: () => current?.links,
     imports: () => current?.chats.imports,
+    inbox: () => (available() ? current?.inbox : undefined),
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";

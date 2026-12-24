@@ -51,7 +51,7 @@ beforeEach(async () => {
   serve();
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     requests.push({ method: init.method ?? "GET", path });
-    const { status, body } = path === "/api/whatsapp/numbers" ? answer : { status: 200, body: { imports: [] } };
+    const { status, body } = path === "/api/whatsapp/numbers" ? answer : { status: 200, body: path.includes("/chats?") ? { chats: [], more: false } : { imports: [] } };
     return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   });
   await WhatsAppNumberWindow.preload();

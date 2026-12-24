@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, X } from "lucide-re
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats-fixture";
+import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats";
 import type { WhatsAppNumbersControls, WhatsAppNumbersProblem } from "@/lib/whatsapp-numbers";
 import { WhatsAppChatsTab } from "./WhatsAppChats";
 import {
@@ -252,10 +252,9 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
       <div id="whatsapp-tab-panel" role="tabpanel" aria-labelledby={`whatsapp-tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {tab === "chats" ? (
           <WhatsAppChatsTab
-            chats={controls.chats.filter((chat) => chat.numberId === number.id)}
-            messages={controls.messages}
+            numberId={number.id}
+            controls={controls}
             handlers={number.holders.filter((holder) => holder.role === "answers").map(({ id, name, kind }) => ({ id, name, kind }))}
-            actions={controls}
           />
         ) : (
           <>
