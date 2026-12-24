@@ -93,8 +93,8 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     // Work that waits is never taken for the answer to a question that its bot has open.
     await ask("ASK");
     // The turns that ran are in the message of a failure, so a slow machine's failure says where it stopped.
-    await expect.poll(async () => ({ card: await card("ASK-NUMBERS"), lead: keys(leads.ASK.id), numbers: keys(numbers.id) }), { timeout: 20_000 })
-      .toMatchObject({ card: { question: "Which list?" } });
+    await expect.poll(async () => ({ card: await card("ASK-NUMBERS"), numbers: keys(numbers.id) }), { timeout: 20_000 })
+      .toMatchObject({ card: { question: "Which list?" }, numbers: ["N1", "N2", "N3", "N0"] });
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("ASK-MORE");
     await ask("PAST", leads.ASK);
     await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("PAST");
