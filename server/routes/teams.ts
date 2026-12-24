@@ -59,6 +59,9 @@ const SUGGESTION_PICK = z.object({
   department: z.string().max(300).optional(),
 }).strict();
 
+/** The error code of a package that could not be read; any other error has none. */
+const formatCode = (error: unknown) => (error instanceof PackageFormatError ? { errorCode: packageFailureCode(error.code) } : {});
+
 export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
   const routinesFor = (auth: RequestAuth): Routine[] => {
     const all = deps.routines()!.listRoutines();
@@ -110,7 +113,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         return json(res, 200, await fetchLibraryTeam(m[1]));
       } catch (error) {
         const status = (error as { status?: number }).status === 404 ? 404 : 502;
-        return json(res, status, { error: error instanceof Error ? error.message : "The team could not be loaded" });
+        return json(res, status, { error: error instanceof Error ? error.message : "The team could not be loaded", ...formatCode(error) });
       }
     }
     if (method === "POST" && path === "/api/team-library/github") {
@@ -122,7 +125,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         return json(res, 200, await fetchGithubTeam(body.url));
       } catch (error) {
         const status = (error as { status?: number }).status === 404 ? 404 : 400;
-        return json(res, status, { error: error instanceof Error ? error.message : "The GitHub team could not be loaded" });
+        return json(res, status, { error: error instanceof Error ? error.message : "The GitHub team could not be loaded", ...formatCode(error) });
       }
     }
     if (method === "GET" && path === "/api/org-library") {
@@ -228,7 +231,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
         if (isBotPackage(body)) packageDocument = parsePackageDocument(body, { trust: "file" });
         else manifest = parseTeamManifest(body);
       } catch (error) {
-        return json(res, 400, { error: error instanceof Error ? error.message : "Invalid bot package", ...(error instanceof PackageFormatError ? { errorCode: packageFailureCode(error.code) } : {}) });
+        return json(res, 400, { error: error instanceof Error ? error.message : "Invalid bot package", ...formatCode(error) });
       }
       const deps = { ...packageImportDeps(await defaultSelection()), ...teamCreator(auth) };
       const options = {

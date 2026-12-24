@@ -339,7 +339,7 @@ export const ERROR_CODE_BY_FAILURE = {
   "package.unsupported_version": { code: "SEI-BOT-146", text: "This Seira does not read the package's format version. Update the app and try again, or ask for the package to be exported again." },
   "package.newer_version": { code: "SEI-BOT-147", text: "The package was made by a newer Seira. Update the app, then import it again." },
   "package.invalid": { code: "SEI-BOT-148", text: "A part of the package is missing or not allowed, and the message says which one. Export the package again, or correct that part." },
-  "package.too_large": { code: "SEI-BOT-149", text: "The package, or a file in it, is larger than an import may be, and the message gives the limit. Remove what the bot does not need and export it again." },
+  "package.too_large": { code: "SEI-BOT-149", text: "The package, or a file in it, is larger than an import may be. Remove what the bot does not need and export it again." },
   "package.no_bots": { code: "SEI-BOT-150", text: "The package has no bots or bot presets to add here." },
   "package.invalid_package": { code: "SEI-BOT-151", text: "The organization's package cannot be added: it does not match what the library lists, or this installation does not take organization packages. The message says which." },
   "package.too_many_bots": { code: "SEI-BOT-152", text: "The package has more bots than this workspace has room for. Delete bots you no longer need, or import fewer." },
@@ -356,7 +356,7 @@ export const ERROR_CODE_BY_FAILURE = {
   "import.unsafe-archive": { code: "SEI-FILE-112", text: "The export from another AI app has parts that are not safe to open, so Seira did not open it." },
   "import.secret-file": { code: "SEI-FILE-113", text: "The export from another AI app holds a password or key file, so Seira did not open it. Make the export again and leave that file out." },
   "import.bad-export": { code: "SEI-FILE-114", text: "The export file has a mistake in it, so Seira did not open it. Make the export again with the latest steps." },
-  "import.worker-failed": { code: "SEI-FILE-501", text: "Reading the export from another AI app stopped on a problem. Try again, or use another file." },
+  "import.worker-failed": { code: "SEI-FILE-501", text: "Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file." },
 } as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import"}.${string}`, { code: ErrorCode; text: string }>;
 
 export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;

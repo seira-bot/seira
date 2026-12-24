@@ -168,6 +168,6 @@ Report it: open an issue with the code and what you did.
 
 ### SEI-FILE-501
 
-You see: Reading the export from another AI app stopped on a problem. Try again, or use another file.
+You see: Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file.
 
 Failure: `import.worker-failed`

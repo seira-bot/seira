@@ -298,7 +298,7 @@ Failure: `package.invalid`
 
 ### SEI-BOT-149
 
-You see: The package, or a file in it, is larger than an import may be, and the message gives the limit. Remove what the bot does not need and export it again.
+You see: The package, or a file in it, is larger than an import may be. Remove what the bot does not need and export it again.
 
 Failure: `package.too_large`
 
