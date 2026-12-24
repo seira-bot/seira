@@ -13,7 +13,7 @@ import { addTodos } from "@/state/todos";
 import { announceTodosAdded } from "./todo-toast";
 
 export function todoSlashCommand(): ComposerSlashCommand {
-  return { kind: "command", id: "todo", label: "/todo", description: t("composer.command.todoDesc") };
+  return { kind: "command", id: "todo", label: "/todo", title: t("composer.command.todo"), description: t("composer.command.todoNote") };
 }
 
 /** `/todo <title> [@bot] [when]` in the composer: a preview row above the box, and Enter adds the todo instead of sending a message. */

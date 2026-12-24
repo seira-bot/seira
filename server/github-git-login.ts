@@ -38,7 +38,7 @@ export function githubGitLogin(origin: string, find: () => string[] = () => find
 }
 
 /** Security: the server signs in to GitHub for a bot's task folder only at a level where the bot runs commands without
- * asking you (Approve for me, Full access). Ask and Auto-accept edits ask before each command, and Custom is the person's
+ * asking you (Ask when it matters, Full access). Ask and Edit files freely ask before each command, and Custom is the person's
  * own rules, which the server cannot read, so all three get none. */
 export function levelMayUseGithubSignIn(level: ApprovalMode): boolean {
   return level === "auto" || level === "full";

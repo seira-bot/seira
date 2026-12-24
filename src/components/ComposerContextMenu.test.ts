@@ -26,7 +26,7 @@ let fetched: ReturnType<typeof vi.fn>;
 let breakdown: ContextBreakdown | null;
 
 const render = (props: Parameters<typeof ComposerContextMenu>[0]) => act(async () => {
-  root.render(createElement(BotEditorStore, { value: store, children: createElement(ComposerContextMenu, props) }));
+  root.render(createElement(BotEditorStore, { value: store, children: createElement(ComposerContextMenu, { always: true, ...props }) }));
 });
 const trigger = () => host.querySelector<HTMLButtonElement>("[data-composer-context] > button")!;
 const panel = () => host.querySelector<HTMLElement>("[data-context-panel]");
@@ -69,18 +69,26 @@ describe("the composer's context button", () => {
   it("names how full the chat is and opens a panel with the share used and both actions", async () => {
     breakdown = counted;
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }) });
-    expect(trigger().getAttribute("aria-label")).toBe("Context 68%");
+    expect(trigger().getAttribute("aria-label")).toBe("Chat 68% full");
     expect(trigger().getAttribute("aria-expanded")).toBe("false");
     expect(panel()).toBeNull();
     await press(trigger());
     expect(trigger().getAttribute("aria-expanded")).toBe("true");
-    expect(words()).toBe("Context68% usedCompact contextStart fresh");
+    expect(words()).toBe("This chat is 68% fullSummarize older messages to make room. You still see the whole chat, and Pepper keeps a short note of what was said.SummarizeStart fresh");
     expect(panel()!.querySelector("[data-context-meter]")!.getAttribute("data-context-meter")).toBe("68");
     expect([...panel()!.querySelectorAll("button")].map((button) => [button.textContent, button.disabled]))
-      .toEqual([["Compact context", false], ["Start fresh", false]]);
+      .toEqual([["Summarize", false], ["Start fresh", false]]);
     expect(requests()).toEqual([]);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(panel()).toBeNull();
+  });
+
+  it("stays out of the message box until the chat is nearly full, then warns with the percent", async () => {
+    await render({ bot: chat({ tokens: 158_000, window: 200_000 }), always: false });
+    expect(trigger()).toBeNull();
+    await render({ bot: chat({ tokens: 164_000, window: 200_000 }), always: false });
+    expect(trigger().textContent).toBe("Chat 82% full");
+    expect(trigger().className).toContain("text-warning");
   });
 
   it("compacts through the chat's own route and stays open; starting fresh closes it", async () => {
@@ -100,7 +108,7 @@ describe("the composer's context button", () => {
     expect([...panel()!.querySelectorAll("button")].map((button) => button.disabled)).toEqual([true, true]);
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { messages: [line("m1", "user"), line("m2", "bot"), line("m3", "bot", "compaction")] }) });
     expect(trigger().getAttribute("aria-label")).toBe("Context");
-    expect(words()).toContain("No reading yet");
+    expect(words()).toContain("Make room in this chat");
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-compact]")!.disabled).toBe(true);
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-fresh]")!.disabled).toBe(false);
   });
@@ -120,7 +128,8 @@ describe("the composer's context button", () => {
     await render({ bot: chat({ tokens: 170_000 }) });
     expect(trigger().getAttribute("aria-label")).toBe("Context");
     await press(trigger());
-    expect(words()).toBe("ContextNo reading yet. It shows after the bot's next reply.Compact contextStart fresh");
+    expect(words()).toMatch(/^Make room in this chat.*SummarizeStart fresh$/);
+    expect(words()).not.toMatch(/170k|No reading yet/);
     await press(trigger());
     await render({ group: { id: "g1", memberContext: { s: { tokens: 170_000 } } } as unknown as Group, members: [{ id: "s", name: "Scout" }] as Bot[] });
     await press(trigger());
@@ -135,7 +144,7 @@ describe("the composer's context button", () => {
     expect(requests()).toEqual([]);
     await press(trigger());
     expect(requests()).toEqual([["/api/bots/b1/context", { threadId: "t1" }]]);
-    expect(words()).toContain("68% used136k of 200k tokens");
+    expect(words()).toContain("This chat is 68% full136k of 200k tokens");
     expect([...panel()!.querySelectorAll("[data-context-breakdown] > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]))
       .toEqual([
         ["System prompt", "8k · 4%"], ["Memory files", "2k · 1%"], ["Tools", "16k · 8%"], ["Skills and subagents", "4k · 2%"],
@@ -156,13 +165,13 @@ describe("the composer's context button", () => {
     };
     const bot = chat({ tokens: 12, window: 200_000 }, { id: "b3" });
     await render({ bot });
-    expect(trigger().getAttribute("aria-label")).toBe("Context 0%");
+    expect(trigger().getAttribute("aria-label")).toBe("Chat 0% full");
     await press(trigger());
-    expect(words()).toContain("3% used");
+    expect(words()).toContain("is 3% full");
     expect(words()).toContain("6k of 200k tokens");
-    expect(words()).not.toContain("0% used");
+    expect(words()).not.toContain("is 0% full");
     expect(panel()!.querySelector("[data-context-meter]")!.getAttribute("data-context-meter")).toBe("3");
-    expect(trigger().getAttribute("aria-label")).toBe("Context 3%");
+    expect(trigger().getAttribute("aria-label")).toBe("Chat 3% full");
     expect([...panel()!.querySelectorAll("[data-context-breakdown] dd")].map((cell) => cell.textContent)).toEqual(["1.9k · 1%", "4.1k · 2.1%", "194k · 97%"]);
 
     await press(trigger());
@@ -175,7 +184,7 @@ describe("the composer's context button", () => {
     await press(trigger());
     await render({ bot: { ...bot, threadId: "t2", tasks: [{ threadId: "t2", usage: { input: 0, output: 0, costUsd: null, turns: 1, context: { tokens: 50_000, window: 200_000 } } }] } as unknown as Bot });
     await press(trigger());
-    expect(words()).toContain("25% used");
+    expect(words()).toContain("is 25% full");
     expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
   });
 
@@ -214,7 +223,7 @@ describe("the composer's context button", () => {
     breakdown = { tokens: 18_000, window: 200_000, categories: [{ id: "messages", kind: "used", tokens: 18_000 }, { id: "free_space", kind: "free", tokens: 182_000 }] };
     await render({ bot: { ...bot, messages: asked } as Bot });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(words()).toContain("9% used");
+    expect(words()).toContain("is 9% full");
     expect(words()).toContain("18k of 200k tokens");
     expect([...panel()!.querySelectorAll("[data-context-breakdown] dd")].map((cell) => cell.textContent)).toEqual(["18k · 9%", "182k · 91%"]);
   });
@@ -244,7 +253,7 @@ describe("the composer's context button", () => {
     advancedMode();
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { id: "b2" }) });
     await press(trigger());
-    expect(words()).toContain("68% used");
+    expect(words()).toContain("is 68% full");
     expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
     expect(words()).not.toContain("The provider compacts");
     await press(trigger());
@@ -261,7 +270,7 @@ describe("the composer's context button", () => {
     fetched.mockImplementation(async () => { throw new Error("offline"); });
     await press(trigger());
     expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
-    expect(words()).toContain("68% used");
+    expect(words()).toContain("is 68% full");
     expect(store.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
 
@@ -285,7 +294,7 @@ describe("the composer's context button", () => {
     await render({ bot: { ...bot, busy: true } as Bot });
     await press(trigger());
     expect(waiting).toHaveLength(3);
-    expect(words()).toContain("9% used");
+    expect(words()).toContain("is 9% full");
     expect(words()).toContain("18k of 200k tokens");
   });
 
@@ -293,7 +302,7 @@ describe("the composer's context button", () => {
     const members = [{ id: "s", name: "Scout" }, { id: "p", name: "Pixel" }, { id: "q", name: "Quill" }] as Bot[];
     const group = { id: "g1", memberContext: { s: { tokens: 170_000, window: 200_000 }, q: { tokens: 60_000, window: 200_000, compactRequested: true } } } as unknown as Group;
     await render({ group, members });
-    expect(trigger().getAttribute("aria-label")).toBe("Context 85%");
+    expect(trigger().getAttribute("aria-label")).toBe("Chat 85% full");
     await press(trigger());
     expect([...panel()!.querySelectorAll("[data-context-member]")].map((row) => row.getAttribute("data-context-member"))).toEqual(["s", "q"]);
     expect(words()).toContain("Scout85% used");
@@ -321,7 +330,7 @@ describe("the composer's context button", () => {
     await press(trigger());
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }) });
     await press(trigger());
-    expect([...panel()!.querySelector("[data-context-meter]")!.children].map((part) => part.textContent)).toEqual(["68% used136k of 200k tokens", ""]);
+    expect(words()).toContain("136k of 200k tokens");
   });
 });
 

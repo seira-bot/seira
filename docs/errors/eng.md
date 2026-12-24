@@ -134,7 +134,7 @@ Language key: `serverError.engine.signedOut`
 
 ### SEI-ENG-207
 
-You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.
+You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask every time or Ask when it matters for this bot, or run Seira as a normal user.
 
 Language key: `serverError.engine.rootFullAccess`
 

@@ -108,7 +108,7 @@ test agent and synthetic content for every step.
   that WhatsApp receives one prompt to open Seira and that the card appears
   in the same **WhatsApp** conversation. Answer the card in Seira. Confirm
   that the turn continues and its final reply arrives on the phone.
-- [ ] Set the **WhatsApp** test conversation to **Ask for approval** and use
+- [ ] Set the **WhatsApp** test conversation to **Ask every time** and use
   an engine that supports this level. Ask the bot to do a harmless action
   that requires approval in that mode. Confirm that WhatsApp receives one
   prompt to open Seira. Approve the action in the same **WhatsApp**

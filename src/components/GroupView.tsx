@@ -55,7 +55,7 @@ import { failedTurnCause } from "@/lib/failed-turn";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
 import { RoomComposer } from "./bot-access/RoomComposer";
 import { ChatErrorBanner, ChatNotice } from "./ChatErrorBanner";
-import { RoomContextWarnings } from "./ContextWarning"; import { RoomChiefAbsent } from "./RoomChiefAbsent";
+import { RoomChiefAbsent } from "./RoomChiefAbsent";
 import { ChatFindBar } from "./ChatFindBar";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts";
 import { ReplyQuote } from "./ReplyQuote";
@@ -653,7 +653,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
       {inForkPanel ? null : advancedHeader ? (
-        <AdvancedRoomHeader group={group} members={members} working={threadWorking} folderOpen={folderOpen} onToggleFolder={() => setFolderOpen((open) => !open)} />
+        <AdvancedRoomHeader group={group} members={members} folderOpen={folderOpen} onToggleFolder={() => setFolderOpen((open) => !open)} />
       ) : (
         <RoomHeader
           group={group}
@@ -671,7 +671,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
       <ChatNotices />
-      {!setupPending && <RoomContextWarnings group={group} members={members} />}{!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
+      {!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
 
       {!setupPending && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
         <div className="w-full px-5">

@@ -1114,7 +1114,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(await turnStart(false, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
     });
 
-    it("says that Codex's reviewer is inactive for Approve for me in the bot box, and only there", async () => {
+    it("says that Codex's reviewer is inactive for Ask when it matters in the bot box, and only there", async () => {
       for (const [boxed, approvalMode, notice] of [[true, "auto", "inactive"], [true, "ask", undefined], [false, "auto", undefined]] as const) {
         const inBox = vi.spyOn(procs, "runsInBotBox").mockReturnValue(boxed);
         await create({ mode: "approval" });

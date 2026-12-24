@@ -64,7 +64,7 @@ describe("the app tour", () => {
 
   it("names the format buttons on the message box step", () => {
     store.state = { ...store.state, tourOpen: true };
-    expect(JSON.stringify(render())).toContain("Press Aa for bold, lists, code and links.");
+    expect(JSON.stringify(render())).toContain("Select words in it for bold, lists, code and links.");
   });
 
   it("ends with a word on the other Seira only when a thread here holds work from one", () => {

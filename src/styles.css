@@ -116,6 +116,7 @@
 @theme {
   --animate-panel-in: panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-sheet-in: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-sheet-up: sheet-up 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-workspace-in: workspace-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-pop-in: pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-pop-out: pop-out 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -1821,6 +1822,14 @@ body {
 [data-settings-highlight] {
   animation: settings-highlight 1.2s ease-out;
 }
+@keyframes dictation-bar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.dictation-bar { animation: dictation-bar 900ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .dictation-bar { animation: none; } }
+:root[data-reduced-motion="true"] .dictation-bar { animation: none; }
+
 @keyframes settings-highlight {
   from { background-color: var(--color-menu-active); }
   to { background-color: transparent; }
@@ -2153,6 +2162,9 @@ body {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+}
 @keyframes sheet-in {
   from { transform: translateY(32px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
@@ -2450,6 +2462,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   .turn-now-card { animation: none; }
   .turn-now-chevron { transition: none; }
   .animate-caret, .animate-msg-in, .animate-pop-in, .animate-pop-out { animation: none; }
+  .animate-sheet-up { animation: none; }
   .animate-status-pulse { animation: none; opacity: 0.6; }
   .thinking-sheen { display: none; }
   .turn-phrase-in { animation: none; }

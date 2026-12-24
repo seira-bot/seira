@@ -59,7 +59,7 @@ describe("doctor as the administrator account", () => {
     try {
       const { out } = await sharedServer(1)(["doctor", "--json"]);
       const warnings: string[] = JSON.parse(out.at(-1)!).warnings;
-      expect(warnings.some((line) => line.includes("can't use Full access") && line.includes("Choose Ask for approval or Approve for me"))).toBe(warns);
+      expect(warnings.some((line) => line.includes("can't use Full access") && line.includes("Choose Ask every time or Ask when it matters"))).toBe(warns);
     } finally {
       spy.mockRestore();
     }

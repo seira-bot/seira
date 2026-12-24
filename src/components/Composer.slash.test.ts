@@ -64,11 +64,29 @@ describe("the / menu in the composer", () => {
     return input;
   }
   const options = () => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
-  const labels = () => options().map((option) => option.querySelector(".truncate")?.textContent);
+  const labels = () => options().map((option) => option.querySelector("[data-command-name]")?.textContent);
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/todo", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/burst", "/todo", "/setup", "/document", "/sheet", "/whiteboard", "/standup"]);
+  });
+
+  it("puts commands and skills under their own headings, each with a name, what it does and its command", () => {
+    fill("/");
+    const groups = [...document.body.querySelectorAll('[role="listbox"] [role="group"]')];
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Commands", "Skills"]);
+    expect(options()[0]!.textContent).toBe("Work until doneKeeps going until the goal is met/goal");
+    expect(options()[4]!.textContent).toBe("Set up AtlasAtlas asks you a few questions/setup");
+    expect(options().at(-1)!.textContent).toBe("StandupWrites the weekly standup note./standup");
+    expect(options().every((option) => option.querySelector("svg"))).toBe(true);
+  });
+
+  it("finds a command by its name, and one with a mode turns that on in place of its text", () => {
+    const input = fill("/teach");
+    expect(labels()).toEqual(["/learn"]);
+    flushSync(() => options()[0]!.click());
+    expect(input.value).toBe("");
+    expect(container.querySelector("[data-composer-mode]")?.getAttribute("data-composer-mode")).toBe("learn");
   });
 
   it("offers only skills after a space later in the message, and puts the pick in place", () => {

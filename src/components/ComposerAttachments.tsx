@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquareText, X } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { ClipboardPaste, File as FileIcon, LoaderCircle, MessageSquareText, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   attachmentImageUrl,
@@ -43,7 +43,10 @@ export function ComposerAttachments({
   onPendingChange,
   uploadImage,
   dropZone,
+  cards = true,
 }: {
+  /** false: the caller draws the `AttachmentCards` itself, inside its box. */
+  cards?: boolean;
   items: Attachment[];
   onAdd: (attachments: Attachment[]) => void;
   onRemove: (id: string) => void;
@@ -58,7 +61,6 @@ export function ComposerAttachments({
   dropZone?: RefObject<HTMLElement | null>;
 }) {
   const [dragging, setDragging] = useState<"here" | "elsewhere" | null>(null);
-  const [preview, setPreview] = useState<PreviewImage | null>(null);
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -154,131 +156,94 @@ export function ComposerAttachments({
         </div>
       )}
 
-      {items.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
-          {items.map((a) =>
-            a.kind === "citation" ? (
-              <CitationBadge
-                key={a.id}
-                citation={a}
-                onChange={onChangeCitation}
-                onRemove={() => onRemove(a.id)}
-                solid
-              />
-            ) : a.kind === "paste" ? (
-              <Chip
-                key={a.id}
-                label="PASTED"
-                title={a.text.slice(0, 4000)}
-                onRemove={() => onRemove(a.id)}
-              >
-                <div className="relative h-[76px] overflow-hidden">
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.45] text-ink-secondary">
-                    {a.text.slice(0, 400)}
-                  </pre>
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-b from-transparent to-raised" />
-                </div>
-                <div className="mt-1 text-[11px] text-ink-tertiary">{pasteSummaryText(a)}</div>
-                <button
-                  type="button"
-                  onClick={() => onDisplayInChatBox(a)}
-                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent/25 bg-accent/5 px-2 py-1.5 text-[11px] font-medium text-accent-text transition-colors hover:border-accent/50 hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/60"
-                  aria-label={t("composer.chip.displayLabel")}
-                  title={t("composer.chip.display")}
-                >
-                  <MessageSquareText size={12} aria-hidden="true" />
-                  <span>{t("composer.chip.display")}</span>
-                </button>
-              </Chip>
-            ) : a.kind === "image" ? (
-              <Chip key={a.id} label="IMAGE" title={a.name} onRemove={() => onRemove(a.id)}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const image = previewImage(a.path, a.name);
-                    const src = image?.src ?? a.previewUrl;
-                    if (src) setPreview(image ?? { src, name: a.name });
-                  }}
-                  disabled={!attachmentImageUrl(a.path) && !a.previewUrl}
-                  aria-busy={a.uploading || undefined}
-                  className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
-                  aria-label={t("attach.previewAria", { name: a.name })}
-                >
-                  <img
-                    src={attachmentImageUrl(a.path) ?? a.previewUrl}
-                    alt={a.name}
-                    loading="eager"
-                    fetchPriority="high"
-                    className="max-h-[76px] max-w-full object-contain"
-                  />
-                  {a.uploading && (
-                    <span className="absolute bottom-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/65 text-white shadow-sm">
-                      <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
-                    </span>
-                  )}
-                </button>
-                <div className="mt-1 truncate text-[11px] text-ink-tertiary">
-                  {a.uploading ? t("composer.chip.uploading") : sizeText(a.size)}
-                </div>
-              </Chip>
-            ) : (
-              <Chip key={a.id} label="FILE" title={a.path} onRemove={() => onRemove(a.id)}>
-                <div className="flex h-[76px] items-center gap-2">
-                  <FileIcon size={16} className="shrink-0 text-ink-secondary" />
-                  <div className="min-w-0">
-                    <div className="truncate text-[12px] text-ink">{a.name}</div>
-                    <div className="text-[11px] text-ink-tertiary">{sizeText(a.size)}</div>
-                  </div>
-                </div>
-              </Chip>
-            ),
-          )}
-        </div>
-      )}
-      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {cards && items.length > 0 && <div className="mb-2"><AttachmentCards items={items} onRemove={onRemove} onChangeCitation={onChangeCitation} onDisplayInChatBox={onDisplayInChatBox} /></div>}
     </>
   );
 }
 
-const CHIP_LABEL = { PASTED: "composer.chip.pasted", IMAGE: "composer.chip.image", FILE: "composer.chip.file" } as const;
+type CardProps = Pick<ComponentProps<typeof ComposerAttachments>, "items" | "onRemove" | "onChangeCitation" | "onDisplayInChatBox">;
 
-function Chip({
-  children,
-  label,
-  title,
-  onRemove,
-}: {
-  children: React.ReactNode;
-  label: "PASTED" | "FILE" | "IMAGE";
+/** What goes with the message, one 48px card each: name, kind and size, and a ×. */
+export function AttachmentCards({ items, onRemove, onChangeCitation, onDisplayInChatBox }: CardProps) {
+  const [preview, setPreview] = useState<PreviewImage | null>(null);
+  if (items.length === 0) return null;
+  return (
+    <div data-attachment-cards className="flex flex-wrap gap-2">
+      {items.map((a) => {
+        if (a.kind === "citation") return <CitationBadge key={a.id} citation={a} onChange={onChangeCitation} onRemove={() => onRemove(a.id)} solid />;
+        if (a.kind === "paste") {
+          return (
+            <Card key={a.id} kind="PASTED" name={t("composer.card.pasted")} detail={pasteSummaryText(a)} title={a.text.slice(0, 4000)} onRemove={() => onRemove(a.id)}
+              picture={<ClipboardPaste size={16} aria-hidden="true" />}
+              action={(
+                <button type="button" onClick={() => onDisplayInChatBox(a)} aria-label={t("composer.chip.displayLabel")} title={t("composer.chip.display")} className={CARD_BUTTON}>
+                  <MessageSquareText size={14} aria-hidden="true" />
+                </button>
+              )} />
+          );
+        }
+        if (a.kind === "file") {
+          return (
+            <Card key={a.id} kind="FILE" name={a.name} detail={fileDetail(a.name, sizeText(a.size))} title={a.path} onRemove={() => onRemove(a.id)}
+              picture={<FileIcon size={16} aria-hidden="true" />} />
+          );
+        }
+        const open = () => {
+          const image = previewImage(a.path, a.name);
+          const src = image?.src ?? a.previewUrl;
+          if (src) setPreview(image ?? { src, name: a.name });
+        };
+        return (
+          <Card key={a.id} kind="IMAGE" name={a.name} title={a.name} onRemove={() => onRemove(a.id)}
+            detail={a.uploading ? t("composer.chip.uploading") : t("composer.card.image", { size: sizeText(a.size) })}
+            picture={(
+              <button type="button" onClick={open} disabled={!attachmentImageUrl(a.path) && !a.previewUrl} aria-busy={a.uploading || undefined} aria-label={t("attach.previewAria", { name: a.name })}
+                className="relative flex size-8 items-center justify-center overflow-hidden rounded-md bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/60 disabled:cursor-default">
+                <img src={attachmentImageUrl(a.path) ?? a.previewUrl} alt={a.name} loading="eager" fetchPriority="high" className="size-full object-cover" />
+                {a.uploading && (
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                  </span>
+                )}
+              </button>
+            )} />
+        );
+      })}
+      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+    </div>
+  );
+}
+
+const CARD_BUTTON = "flex size-6 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink touch:size-9";
+
+/** "PDF, 214 KB"; the size alone for a name with no short ending. */
+function fileDetail(name: string, size: string): string {
+  const ending = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1];
+  return ending ? t("composer.card.file", { type: ending.toUpperCase(), size }) : size;
+}
+
+function Card({ kind, name, detail, title, picture, action, onRemove }: {
+  kind: "PASTED" | "FILE" | "IMAGE";
+  name: string;
+  detail: string;
   title: string;
+  picture: ReactNode;
+  action?: ReactNode;
   onRemove: () => void;
 }) {
-  const Icon = label === "PASTED" ? ClipboardPaste : label === "IMAGE" ? ImageIcon : FileIcon;
   return (
-    <div
-      title={title}
-      className={cn(
-        "group relative w-[172px] rounded-xl border border-hairline/40 bg-raised px-2.5 py-2",
-        "transition-colors hover:border-hairline",
-      )}
-    >
-      {children}
-      <div className="mt-1 flex items-center gap-1">
-        <Icon size={11} className="text-ink-tertiary" />
-        <span className="rounded border border-hairline/60 px-1 py-px text-[10px] font-medium tracking-wide text-ink-secondary">
-          {t(CHIP_LABEL[label])}
-        </span>
-      </div>
-      {/* Not `hidden`: that would take the only way to remove a chip out of the keyboard's reach. */}
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={t(label === "PASTED" ? "composer.chip.removePasted" : "composer.chip.removeFile")}
-        data-corner-remove=""
-        className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-hairline/60 bg-panel text-ink-secondary opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"
-      >
-        <X size={11} />
-      </button>
+    <div data-attachment-card={kind} title={title} className="flex h-12 min-w-0 max-w-[260px] items-center gap-2.5 rounded-xl bg-ink/[0.05] ps-3 pe-1.5">
+      <span className="flex shrink-0 items-center justify-center text-ink-secondary">{picture}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium leading-[18px] text-ink">{name}</span>
+        <span className="block truncate text-[12px] leading-4 text-ink-secondary">{detail}</span>
+      </span>
+      <span className="flex shrink-0 items-center">
+        {action}
+        <button type="button" onClick={onRemove} aria-label={t(kind === "PASTED" ? "composer.chip.removePasted" : "composer.chip.removeFile")} className={CARD_BUTTON}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      </span>
     </div>
   );
 }

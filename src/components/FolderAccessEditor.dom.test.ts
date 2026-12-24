@@ -137,7 +137,7 @@ describe("FolderAccessEditor", () => {
   });
 
   it("warns that a command can still open other files only when commands are not confined", async () => {
-    const note = "To check each command first, set approval to Ask for approval.";
+    const note = "To check each command first, set approval to Ask every time.";
     await render({ access: { limited: true, folders: [] }, enforcement: "ai" });
     expect(host.textContent).toContain(note);
     await render({ access: reports, enforcement: "ai" });
@@ -149,7 +149,7 @@ describe("FolderAccessEditor", () => {
   });
 
   it("says commands see only the chosen folders where the box holds limited bots", async () => {
-    const note = "To check each command first, set approval to Ask for approval.";
+    const note = "To check each command first, set approval to Ask every time.";
     const boxNote = "Commands also see only these folders, and cannot reach other apps on this computer.";
     await render({ access: { limited: true, folders: [] }, enforcement: "limited" });
     expect(host.textContent).toContain(boxNote);

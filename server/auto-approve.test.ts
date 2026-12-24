@@ -86,7 +86,7 @@ describe("autoVerdict", () => {
     }
   });
 
-  it("allows a web search under Approve for me, by the tool's bare name", () => {
+  it("allows a web search under Ask when it matters, by the tool's bare name", () => {
     for (const tool of ["WebSearch", "web_search", "mcp__claude__WebSearch", "search_web"]) {
       expect(autoVerdict("auto", tool), tool).toEqual({
         approve: `approved ${tool} (web search)`,
@@ -95,7 +95,7 @@ describe("autoVerdict", () => {
     }
   });
 
-  it("still cards a fetch, a bare search, and a command under Approve for me", () => {
+  it("still cards a fetch, a bare search, and a command under Ask when it matters", () => {
     for (const tool of ["WebFetch", "web_fetch", "fetch", "search", "Bash"]) {
       expect(autoVerdict("auto", tool), tool).toEqual({ approve: null, source: "native-approval" });
     }
@@ -194,7 +194,7 @@ describe("delegatedApprovalMode", () => {
       expect(delegatedApprovalMode({ ...base, recipientDriverKind })).toBe("full");
     }
   });
-  it("passes an Approve-for-me or Auto-accept-edits Chief's level on too", () => {
+  it("passes a Chief on Ask when it matters or Edit files freely: its level goes on too", () => {
     expect(delegatedApprovalMode({ ...base, senderMode: "auto" })).toBe("auto");
     expect(delegatedApprovalMode({ ...base, senderMode: "edits" })).toBe("edits");
     expect(delegatedApprovalMode({ ...base, senderMode: "custom", recipientDriverKind: "codex" })).toBe("auto");
@@ -222,7 +222,7 @@ describe("delegatedApprovalMode", () => {
   it("steps down to the next level the teammate's engine has", () => {
     expect(delegatedApprovalMode({ ...base, recipientDriverKind: "hermesAgent" })).toBe("full");
     expect(delegatedApprovalMode({ ...base, recipientDriverKind: undefined })).toBe("full");
-    // Codex has no Auto-accept edits (its Ask already writes the workspace).
+    // Codex has no Edit files freely (its Ask already writes the workspace).
     expect(delegatedApprovalMode({ ...base, senderMode: "edits", recipientDriverKind: "codex" })).toBeNull();
     expect(delegatedApprovalMode({ ...base, senderMode: "auto", recipientDriverKind: "codex" })).toBe("auto");
   });

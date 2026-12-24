@@ -6,7 +6,7 @@ while the bot is working (see below). Each level is one of the
 provider's own permission modes, passed through. A native tool request that
 reaches you is one the provider left for you. Seira only answers from an
 explicit grant: Full Access, a saved exact command or MCP read-shaped tool,
-the narrow built-in web-search allowance under Approve for me, or a bot reading
+the narrow built-in web-search allowance under Ask when it matters, or a bot reading
 its own files. In Full Access, Seira also applies its own configuration tools
 without another approval.
 
@@ -32,9 +32,9 @@ from the operator's dedicated policy.
 
 | Level | Behavior |
 | --- | --- |
-| **Ask for approval** | Requests approval for commands and file changes, the way the provider's supervised mode does. |
-| **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Grok, Antigravity). |
-| **Approve for me** | Uses the provider's automatic review on Codex, Claude, Cursor, and Grok to approve routine actions and ask about others. Codex in the bot box asks you instead. Providers without an equivalent fall back to asking. |
+| **Ask every time** | Requests approval for commands and file changes, the way the provider's supervised mode does. |
+| **Edit files freely** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Grok, Antigravity). |
+| **Ask when it matters** | Uses the provider's automatic review on Codex, Claude, Cursor, and Grok to approve routine actions and ask about others. Codex in the bot box asks you instead. Providers without an equivalent fall back to asking. |
 | **Full access** | Enables the provider's permissive mode for commands, edits, and selected-computer actions, including potentially destructive or sensitive work. Residual native permission prompts are answered for you. Seira profile changes, routine actions, team setup, bot deletion, and enabled skill authoring apply without a second approval. Peer-review prompts are skipped within the bot's authorized scope. Sends through connected apps (email, messages, posts, payments) follow the bot's Sending on your behalf setting: Ask every time requires consent, and Send without asking, or no setting at all, sends with no daily limit. Apps outside the bot's connected-app scope are still refused. Work handed on with `coordinate_bots` uses the receiving bot's setting, never the sender's — except from a Chief of Staff, whose level flows down (below). Actual questions and missing credentials still need your input. |
 | **Custom (`config.toml`)** | Codex only. Seira reads and reapplies the effective approval and sandbox settings from your Codex configuration. |
 
@@ -68,7 +68,7 @@ that reaches depends on who runs the tools:
   its mode when the turn started and keeps it to the end of the turn. A
   permission request it still sends is answered at the new level, so raising
   to Full access applies to the next request. Lowering from Full access, and
-  moving between Ask, Auto-accept edits and Approve for me, applies from the
+  moving between Ask, Edit files freely and Ask when it matters, applies from the
   next turn.
 - **Agents whose requests Seira answers** (OpenCode, Cline, Kimi, Hermes, custom
   ACP agents, Pi's computer-control confirms): every request reaches Seira, so
@@ -78,8 +78,8 @@ A request already on screen stays for you to answer, and an action already
 running finishes. A team change sets the level on working bots too.
 
 A department's sidebar menu has **Set for all bots in this department…**, for the owner
-or an admin. It sets one approval level (Ask, Auto-accept edits, Approve for
-me or Full access), or one model and effort, on every bot in that department. It
+or an admin. It sets one approval level (Ask, Edit files freely, Ask when it
+matters or Full access), or one model and effort, on every bot in that department. It
 lists what each bot will get before anything changes, then saves the bots one
 at a time with the same request and checks as each bot's own settings. A bot
 whose engine does not offer the level, model or effort, or that is working
@@ -167,15 +167,15 @@ team's owner spent their day. So **a Chief of Staff's level flows down**. Work
 it hands out with `coordinate_bots` — into the work thread the Chief's
 conversation has with a teammate, a fresh thread with `thread: "new"`, or a
 thread it opened earlier, named by its id —
-starts at the level of the Chief conversation it came from: Auto-accept edits,
-Approve for me, or Full access. The teammate's thread is switched to that
-level, keeps it, and opens with a line saying so ("Approve for me — delegated
-by Clive, a Chief of Staff on Approve for me"); you can still change it in
+starts at the level of the Chief conversation it came from: Edit files freely,
+Ask when it matters, or Full access. The teammate's thread is switched to that
+level, keeps it, and opens with a line saying so ("Ask when it matters — delegated
+by Clive, a Chief of Staff on Ask when it matters"); you can still change it in
 that thread. Work a Chief hands out inside a room runs at the Chief's level
 for that turn. It flows down every hop, not just the first: when Ada, working
 for Clive, hands part of it to Bea, Bea's work runs at Clive's level too
-("Approve for me — delegated by Ada, from Clive, a Chief of Staff on Approve
-for me"), in threads and rooms alike. Each hand-off looks up its chain to the
+("Ask when it matters — delegated by Ada, from Clive, a Chief of Staff on Ask
+when it matters"), in threads and rooms alike. Each hand-off looks up its chain to the
 nearest Chief conversation (`server/host/delegated-level.ts`). The level is
 computed once when the assignment is written and recorded on it
 (docs/runtime-contract.md §3); the turn runs with exactly that level.
@@ -183,7 +183,7 @@ computed once when the assignment is written and recorded on it
 It only ever raises: a teammate already on a higher level keeps it, a teammate
 on Custom keeps its own configuration, and a Chief handing work out from an
 Ask conversation passes nothing on. Every engine runs Full access, so only
-Auto-accept edits can be capped: a teammate on an engine without it (Codex,
+Edit files freely can be capped: a teammate on an engine without it (Codex,
 whose Ask already writes the workspace) stays on its own level. The teammate's
 own default and its other conversations do not change, and an ordinary bot's
 hand-off, with no Chief up its chain, still uses the recipient's setting. A consultation (`consult: true`)
@@ -250,8 +250,8 @@ The harness's own agents tools (coordinating teammates, threads, memory) never
 ask on Claude, Codex or API models: Seira authorizes each of those
 routes itself.
 
-Auto-accept edits and Ask card whatever the provider asks about. Approve for
-me cards whatever the provider's reviewer leaves for you, with the note "The
+Edit files freely and Ask card whatever the provider asks about. Ask when it
+matters cards whatever the provider's reviewer leaves for you, with the note "The
 provider requires your approval for this action." A sandbox widening is held
 in every level but Full.
 
@@ -263,7 +263,7 @@ Claude Code 2.1.266 that is the case for Claude Haiku 4.5 and Sonnet 4.5,
 and for any organization that set `disableAutoMode`. In that session the bot
 asks before each action unless you have explicitly remembered that exact MCP
 read tool. The Claude driver reads the mode the session actually runs in from
-the CLI's `init` frame; when Approve for me was requested and the session runs
+the CLI's `init` frame; when Ask when it matters was requested and the session runs
 Manual, the chat shows one notice per session naming the model. Choose a model
 the reviewer supports, remember the MCP reads you trust, or use Full access to
 stop the prompts.
@@ -275,14 +275,14 @@ engine runs Full access, so there is no reset to Ask and no confirmation. The
 bot's threads that follow its model keep their level too. **Custom** rules
 belong to Codex, so a Custom bot goes back to Ask before it changes engine.
 Switching to an engine that cannot run the bot's level (for example
-Auto-accept edits on Codex) still asks to choose Ask first.
+Edit files freely on Codex) still asks to choose Ask first.
 
 ### Antigravity: Ask, Edits, or Auto (full access)
 
-For Antigravity, the composer and bot settings offer **Ask for approval**,
-**Auto-accept edits**, and **Auto (full access)**. Only Auto runs: Seira cannot
+For Antigravity, the composer and bot settings offer **Ask every time**,
+**Edit files freely**, and **Auto (full access)**. Only Auto runs: Seira cannot
 confirm that Antigravity asks before it acts in the other two levels, so a turn
-on Ask or Auto-accept edits stops before the prompt and says to choose Full
+on Ask or Edit files freely stops before the prompt and says to choose Full
 access or another engine. Auto enables the most permissive mode the session
 offers (native `yolo`, or `auto` on newer releases) and automatically approves remaining
 tool-permission requests for commands, edits, and computer actions, without an
@@ -295,7 +295,7 @@ Compatibility policy for Antigravity:
 
 - A bot set to Full access, also through the older instance setting, keeps
   working as before.
-- A bot on Ask or Auto-accept edits, and a single turn set to either, stops
+- A bot on Ask or Edit files freely, and a single turn set to either, stops
   before the prompt. Seira never raises the level by itself.
 - A turn set to Full access on a bot that is on Ask runs only because the owner
   chose it for that thread.
@@ -326,7 +326,7 @@ its explicit Auto (full access) grant. It does not enable Auto on any other bot.
 ## Asking you questions
 
 Every engine can stop and ask, and no approval level ever answers a question
-for you: Ask, Auto-accept edits, Auto, and Full access all leave a question
+for you: Ask, Edit files freely, Auto, and Full access all leave a question
 card for a person. What differs per engine is only how the ask travels:
 
 | Engine family | How an ask travels | Multiple questions at once |
@@ -354,7 +354,7 @@ multi-question card renders its structured form on current apps instead.
 
 ## Provider mappings
 
-| Provider | Ask | Auto-accept edits | Auto | Full access |
+| Provider | Ask | Edit files freely | Auto | Full access |
 | --- | --- | --- | --- | --- |
 | Codex | `on-request` approvals, `workspace-write` sandbox, you review | not offered (Ask already writes in the workspace) | same sandbox, native `auto_review` reviewer | `never` approvals, `danger-full-access` sandbox. In the bot box, Ask and Auto use `untrusted` approvals, no sandbox of Codex's own and no automatic reviewer: you answer ([bot-box.md](bot-box.md#codex-in-the-box)) |
 | Claude | Native `default` | Native `acceptEdits` | Native `auto` | Native `bypassPermissions` |

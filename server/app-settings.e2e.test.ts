@@ -235,7 +235,7 @@ it("a bot's own name and a server setting change at once through the real routes
 
 it("a Full-access bot's own approval mode changes at once on every thread, and Undo puts it back on Full access", async () => {
   await start("APPROVAL", [step({ action: "set", id: "bots.approvalModes", value: JSON.stringify({ botId: bot.id, mode: "ask" }) })], 60_000);
-  expect(results(await finished("APPROVAL"))[0]).toMatchObject({ isError: false, text: expect.stringMatching(/^Done: Make Setter ask you before each command or file change \(Ask for approval\)\./) });
+  expect(results(await finished("APPROVAL"))[0]).toMatchObject({ isError: false, text: expect.stringMatching(/^Done: Make Setter ask you before each command or file change \(Ask every time\)\./) });
   const now = await botNow();
   expect(now.approvalMode).toBe("ask");
   expect(now.tasks.every((task: any) => (task.approvalMode ?? "ask") === "ask")).toBe(true);

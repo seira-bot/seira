@@ -5,8 +5,8 @@ import { expect, it } from "vitest";
 
 import en from "./en.json";
 
-// The composer's slash menu lists the built-in commands with a short description. A language that translates
-// some of those descriptions must translate all of them, or one command reads in English in an otherwise
+// The composer's slash menu lists the built-in commands, each with a name and a short description. A language that translates
+// some of those words must translate all of them, or one command reads in English in an otherwise
 // translated menu (reported for /burst in Chinese).
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 const packs = Object.fromEntries(
@@ -14,19 +14,19 @@ const packs = Object.fromEntries(
     .filter((name) => /^[a-z-]+\.json$/.test(name) && name !== "en.json" && name !== "source-hashes.json")
     .map((name) => [name.slice(0, -5), JSON.parse(readFileSync(`${DIR}${name}`, "utf8")) as Record<string, string>]),
 );
-const COMMAND_DESCRIPTIONS = Object.keys(en).filter((key) => /^composer\.command\.\w+Desc$/.test(key));
+const COMMAND_DESCRIPTIONS = Object.keys(en).filter((key) => /^composer\.(?:command\.\w+|mode\.\w+Note)$/.test(key));
 
-it("translates /burst's description wherever the other command descriptions are translated", () => {
-  expect(COMMAND_DESCRIPTIONS).toContain("composer.command.burstDesc");
+it("translates every command's name and description, or none of them", () => {
+  expect(COMMAND_DESCRIPTIONS).toContain("composer.command.burstNote");
   const missing = Object.entries(packs)
-    .filter(([, pack]) => Object.hasOwn(pack, "composer.command.goalDesc") && !Object.hasOwn(pack, "composer.command.burstDesc"))
-    .map(([code]) => code);
+    .filter(([, pack]) => COMMAND_DESCRIPTIONS.some((key) => Object.hasOwn(pack, key)))
+    .flatMap(([code, pack]) => COMMAND_DESCRIPTIONS.filter((key) => !Object.hasOwn(pack, key)).map((key) => `${code}: ${key}`));
   expect(missing).toEqual([]);
 });
 
 it("shows the whole /burst card in Chinese", () => {
   const burstKeys = Object.keys(en).filter(
-    (key) => /^(?:server\.)?burst\./.test(key) || key === "composer.command.burstDesc" || key === "activity.tool.team.burst",
+    (key) => /^(?:server\.)?burst\./.test(key) || key === "composer.command.burstNote" || key === "activity.tool.team.burst",
   );
   expect(burstKeys.length).toBeGreaterThan(30);
   for (const code of ["zh", "zh-tw"]) {

@@ -32,7 +32,7 @@ export function picksEmoji(event: Pick<globalThis.KeyboardEvent, "key" | "shiftK
 
 /** Where the character at `index` of a text box starts, in window coordinates, read from a hidden copy laid out like it,
  * in the same writing direction. */
-function caretPoint(input: HTMLTextAreaElement, index: number): { x: number; y: number } {
+export function caretPoint(input: HTMLTextAreaElement, index: number): { x: number; y: number } {
   const style = getComputedStyle(input);
   const copy = document.createElement("div");
   for (const property of [...TEXT_LAYOUT, "direction", "unicode-bidi"]) copy.style.setProperty(property, style.getPropertyValue(property));
