@@ -34,11 +34,11 @@ function world(over: Partial<GroupWordsDeps> = {}) {
     deliver: async () => {}, unreadable: async () => "told", clean: async () => {},
   } });
   const provider = { adapter: { capabilities: { queueing: true }, steer: async () => "steered" } } as unknown as ProviderInstance;
-  const state = { provider: provider as ProviderInstance | null, paused: false, held: false, person: (id: string): string | null => id, binding: BINDING as typeof BINDING | null,
+  const state = { provider: provider as ProviderInstance | null, paused: false, held: false, plans: true, person: (id: string): string | null => id, binding: BINDING as typeof BINDING | null,
     authority: { models: [{ instanceId: "claude" }], approvalMode: "full", mayWrite: true } as GroupAuthority | null, meanwhile: () => {} };
   const engine: SubagentEngine = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, snapshot: { state: "available", authenticated: true }, models: { default: "opus", options: [{ id: "opus", label: "Opus" }] }, capabilities: { effortLevels: ["high"] }, guestTurns: "confined", endsSession: true, namesAccount: true };
   const words = createGroupWords({
-    scheduler, registry: { get: () => state.provider }, held: () => state.held, paused: () => state.paused, allowed: () => state.authority,
+    scheduler, registry: { get: () => state.provider }, held: () => state.held, paused: () => state.paused, allowed: () => state.authority, mayPropose: () => state.plans,
     approver: (auth) => (auth.kind === "session" ? state.person(auth.session.id) : null),
     current: async () => { const authority = state.authority; await settled(); state.meanwhile(); return authority && { engines: [engine], bound: state.binding && { instance: provider, binding: state.binding }, authority }; },
     waits: (threadId) => store.groups.stoppableIds().some((id) => { const group = store.groups.get(id); return group && group !== "unreadable" && group.phase === "proposed" && group.chat.threadId === threadId; }),
@@ -148,6 +148,15 @@ it("makes no plan for what the person or the provider does not allow any more, a
   state.meanwhile = () => { scheduler.propose(CHAT, [task("other")]); state.meanwhile = () => {}; };
   expect(await again()).toEqual({ ok: false, reason: "plan_waits" });
   expect(proposals().map(({ tasks }) => tasks[0]!.plan.id)).toEqual(["other"]);
+});
+
+it("makes no plan where no helper tasks may be proposed, also when that changes while the providers answer", async () => {
+  const { words, state, done, proposals, read } = world(), id = await done(task("a")), again = () => words.followUp(id, { taskId: "a", text: "x" }, asked(ADA));
+  state.meanwhile = () => { state.plans = false; };
+  expect(await again()).toEqual({ ok: false, reason: "not_here" });
+  expect(words.may(read(id), asked(ADA))).toEqual({});
+  expect(await again()).toEqual({ ok: false, reason: "not_here" });
+  expect(proposals()).toEqual([]);
 });
 
 it("follows up only a completed task, and withdraws a plan that nobody can see", async () => {

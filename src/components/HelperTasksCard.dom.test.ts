@@ -327,3 +327,59 @@ it("keeps what was typed when the task ends meanwhile, and shows in the plan all
   expect(row("a").textContent).toContain("A follow-up. The helper also gets the instructions and the result of the earlier task.");
   for (const text of ["Do a.", "Earlier instructions:Read it.", "Page one.", "Earlier result:It says hi."]) expect(row("a").textContent).toContain(text);
 });
+
+it("stops a task while a message to it is on its way, and writes to another one meanwhile", async () => {
+  const both = running({}, { tasks: [task("a", { status: "running", takesMessages: true }), task("b", { status: "running", takesMessages: true })] });
+  const stopped = { ...both, tasks: [task("a", { status: "cancelled" }), both.tasks[1]!] };
+  const arrive: Array<() => void> = [];
+  let now = both;
+  f.answer = async (path, body) => {
+    if (path.endsWith("/message")) { const old = now; await new Promise<void>((next) => { arrive.push(next); }); return old; }
+    if (body) now = stopped;
+    return now;
+  };
+  await show(line("running", { tasks: { total: 2, queued: 0, running: 2, completed: 0 } }));
+  await click("Write to Task a");
+  await type("Only page one.");
+  await key("Enter");
+  await key("Enter");
+  expect(posts(), "one at a time for each task").toHaveLength(1);
+  expect(box().readOnly).toBe(true);
+  expect([button("Write to Task b")!.disabled, button("Stop Task a")!.disabled, button("Stop all")!.disabled]).toEqual([false, false, false]);
+  await click("Stop Task a");
+  expect(posts().at(-1)).toEqual({ path: `${AT}/stop`, body: { taskId: "a" } });
+  expect(row("a").textContent).toContain("Stopped");
+  await act(async () => { arrive[0]!(); });
+  expect(row("a").textContent, "the older answer comes last").toContain("Stopped");
+});
+
+it("keeps what was typed in view when the task ends without a result, with nothing left to send", async () => {
+  f.answer = async () => running();
+  await show(line("running"));
+  await click("Write to Task a");
+  await type("And the tests.");
+  f.answer = async () => plan({ phase: "done", tasks: [task("a", { status: "failed", outcome: "expired" }), task("b", { status: "completed" })], may: { approve: false, stop: false, followUp: true } });
+  await show(line("done"));
+  expect([box().value, box().readOnly, button("Send")!.disabled]).toEqual(["And the tests.", true, true]);
+  expect(row("a").querySelector('form [role="status"]')!.textContent).toBe("This task ended, so nothing more can be sent to it. You can still copy your text.");
+  await key("Enter");
+  expect(posts()).toEqual([]);
+  await click("Cancel");
+  await frame();
+  expect([host.querySelector("textarea"), button("Write to Task a")]).toEqual([null, undefined]);
+});
+
+it("can't tell whether a message arrived when a proxy answers for Seira, and says so of nothing else", async () => {
+  f.answer = async (_path, body) => { if (body) throw new ApiError("Bad gateway", 502); return running(); };
+  await show(line("running"));
+  await click("Write to Task a");
+  await type("Only page one.");
+  const alert = () => host.querySelector('[role="alert"]')!.textContent;
+  await key("Enter");
+  expect(alert()).toContain("Seira can't tell whether the helper got your message.");
+  await click("Stop Task a");
+  expect(alert()).not.toContain("can't tell");
+  f.answer = async (_path, body) => { if (body) throw refused("spend_cap"); return running(); };
+  await key("Enter");
+  expect(alert()).toBe("A spending limit is reached or couldn't be checked, so your message was not sent.");
+});

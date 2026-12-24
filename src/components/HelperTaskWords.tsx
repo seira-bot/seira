@@ -14,11 +14,12 @@ export type WordsSent = { ok: false } | { ok: true; planLine?: string };
 /** The same file access as the task had comes first, then less. */
 const LESS: Record<Access, readonly Access[]> = { write: ["write", "read", "none"], read: ["read", "none"], none: ["none"] };
 const ACCESS_LABEL: Record<Access, LocaleKey> = { write: "helperTasks.words.sameFiles", read: "helperTasks.access.read", none: "helperTasks.access.none" };
+const ended = (status: SubagentGroupTaskView["status"]) => status !== "queued" && status !== "running";
 const SMALL = "text-[12px] leading-4 text-ink-secondary";
 
 /** What the person can still say to one task: a message while it works, or a follow-up once it is done. What they typed stays
- * when the task ends meanwhile. */
-export function HelperTaskWords({ task, mode, busy, onSend, onShowPlan }: {
+ * when the task ends meanwhile, however it ends. */
+export function HelperTaskWords({ task, mode: now, busy, onSend, onShowPlan }: {
   task: SubagentGroupTaskView; mode: "message" | "followUp" | null; busy: boolean;
   onSend: (mode: "message" | "followUp", text: string, access: Access) => Promise<WordsSent>; onShowPlan: (line: string) => void;
 }) {
@@ -30,6 +31,10 @@ export function HelperTaskWords({ task, mode, busy, onSend, onShowPlan }: {
   const sendKey = useSendKey(), hintId = useId(), accessId = useId();
   // Before the next key, which a person who opened it with the keyboard may press at once.
   useEffect(() => { if (open) field.current?.focus(); }, [open]);
+  const last = useRef(now);
+  useEffect(() => { if (now) last.current = now; }, [now]);
+  // Nothing can be sent any more, but what was typed is still there to read and copy.
+  const kept = !now && open && text !== "", mode = now ?? (kept ? last.current : null);
   if (!mode && !sent) return null;
 
   /** The next frame, once what gets the focus is drawn. Somewhere else in the app keeps the focus. */
@@ -37,14 +42,18 @@ export function HelperTaskWords({ task, mode, busy, onSend, onShowPlan }: {
     const active = document.activeElement;
     if (!active || active === document.body || active.contains(root.current) || root.current?.contains(active)) target()?.focus();
   });
-  const close = () => { setOpen(false); focus(() => opener.current); };
+  const close = () => {
+    const card = root.current?.closest<HTMLElement>("[data-helper-tasks]") ?? null;
+    setOpen(false);
+    focus(() => opener.current ?? card);
+  };
   async function send(): Promise<void> {
-    if (!mode || busy || !text.trim()) return;
-    const answer = await onSend(mode, text, access);
+    if (!now || busy || !text.trim()) return;
+    const answer = await onSend(now, text, access);
     if (!answer.ok) { focus(() => field.current); return; }
     setText("");
     setOpen(false);
-    setSent({ mode, ...(answer.planLine ? { planLine: answer.planLine } : {}) });
+    setSent({ mode: now, ...(answer.planLine ? { planLine: answer.planLine } : {}) });
     focus(() => plan.current ?? opener.current);
   }
 
@@ -65,15 +74,15 @@ export function HelperTaskWords({ task, mode, busy, onSend, onShowPlan }: {
           onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); close(); } }}>
           <label className={cn("flex flex-col gap-1", SMALL)}>
             {t(mode === "message" ? "helperTasks.words.messageTo" : "helperTasks.words.followUpOn", { task: task.title })}
-            <textarea ref={field} dir="auto" rows={3} value={text} readOnly={busy} maxLength={SUBAGENT_WORDS_MAX[mode]} aria-describedby={hintId}
+            <textarea ref={field} dir="auto" rows={3} value={text} readOnly={busy || kept} maxLength={SUBAGENT_WORDS_MAX[mode]} aria-describedby={hintId}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => { if (sendsMessage(event.nativeEvent, sendKey)) { event.preventDefault(); void send(); } }}
               className="w-full resize-y rounded-lg border border-hairline/50 bg-panel px-2 py-1.5 text-[13px] leading-[18px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus" />
           </label>
-          <p id={hintId} className="text-[12px] leading-4 text-ink-tertiary">
-            {t(mode === "message" ? "helperTasks.words.messageHint" : task.access === "write" ? "helperTasks.words.followUpHintFiles" : "helperTasks.words.followUpHint")}
+          <p id={hintId} role={kept ? "status" : undefined} className="text-[12px] leading-4 text-ink-tertiary">
+            {t(kept ? (ended(task.status) ? "helperTasks.words.over" : "helperTasks.words.notNow") : mode === "message" ? "helperTasks.words.messageHint" : task.access === "write" ? "helperTasks.words.followUpHintFiles" : "helperTasks.words.followUpHint")}
           </p>
-          {mode === "followUp" && task.access !== "none" && (
+          {!kept && mode === "followUp" && task.access !== "none" && (
             <div className={cn("flex flex-wrap items-center gap-2", SMALL)}>
               <label htmlFor={accessId}>{t("helperTasks.words.access")}</label>
               <Select id={accessId} size="sm" value={access} disabled={busy} onChange={(event) => setAccess(event.target.value as Access)}>
@@ -82,7 +91,7 @@ export function HelperTaskWords({ task, mode, busy, onSend, onShowPlan }: {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={busy || !text.trim()} className="ui-button ui-button-sm ui-button-primary touch:min-h-10">{t(mode === "message" ? "helperTasks.words.send" : "helperTasks.words.plan")}</button>
+            <button type="submit" disabled={busy || kept || !text.trim()} className="ui-button ui-button-sm ui-button-primary touch:min-h-10">{t(mode === "message" ? "helperTasks.words.send" : "helperTasks.words.plan")}</button>
             <button type="button" disabled={busy} className="ui-button ui-button-sm touch:min-h-10" onClick={close}>{t("common.cancel")}</button>
           </div>
         </form>

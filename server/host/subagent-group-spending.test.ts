@@ -83,7 +83,7 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
   const instance = { driverKind: "claudeAgent", adapter: adapter() } as unknown as ProviderInstance;
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => store.onChange(listener), registry: { get: () => instance, onReplaced: () => {} },
-    engines: async () => [engine], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => personKey(ada.session),
+    engines: async () => [engine], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => personKey(ada.session), mayPropose: () => true,
     folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {}, limits: { group: 1 },
     approver: (auth) => (auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER), mayStop: () => true,
     workspaces: createGroupWorkspaces({ storeDir: join(DATA_DIR, "subagent-groups"), workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
@@ -178,6 +178,23 @@ it.each<[string, Partial<GroupSpendingDeps>, string]>([
   expect(started).toEqual([]);
   expect(said()[0]).toContain(text);
   expect(await rows()).toEqual([]);
+});
+
+it("asks each limit again for a message to a task that runs, and lets none pass when a limit cannot be read", () => {
+  const store = { bot: () => null, addTaskUsage: () => null } as unknown as GroupSpendingDeps["store"], chat = { botId: "b", threadId: "t" };
+  let cap: string | null = null, budget = false, broken = false;
+  const spending = createGroupSpending({
+    store, payer: () => ({ kind: "owner" }), driverKind: () => undefined, book: () => {}, log: () => {},
+    assertWithinBudget: () => { if (budget) throw Object.assign(new Error("over the budget"), { status: 402 }); },
+    capRefusal: () => { if (broken) throw new Error("EIO"); return cap; },
+  });
+  expect(spending.reached(chat)).toBe(false);
+  cap = "The daily usage cap is reached.";
+  expect(spending.reached(chat)).toBe(true);
+  cap = null; budget = true;
+  expect(spending.reached(chat)).toBe(true);
+  budget = false; broken = true;
+  expect(spending.reached(chat)).toBe(true);
 });
 
 /** What one turn of a task that this person approved is booked as. */

@@ -32,10 +32,12 @@ const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop | GroupMessage |
   not_taken: [409, "The AI provider did not take your message. Try again in a moment."],
   unsure: [409, "It is not known whether that task got your message. Look at its result before you send it again."],
   changed: [409, "Your message was not sent, because the task may no longer go on as you approved it."],
+  spend_cap: [409, "A spending limit is reached or could not be checked, so your message was not sent."],
   too_many: [409, "That task has as many messages as it can take."],
   not_done: [409, "Only a task that is done can be followed up."],
   more_access: [409, "A follow-up can't get more file access than you approved for the task."],
   plan_waits: [409, "Another plan waits for your approval in this chat. Decide on it first."],
+  not_here: [409, "New helper tasks can't be planned in this chat now."],
   not_possible: [409, "The model or the file access of that task can't be used now."],
 };
 const NOT_YOURS_TO_WRITE = "Only the person who approved these helper tasks can write to them.";

@@ -135,7 +135,7 @@ it("hands over the person's words without hidden characters, and nothing that co
 });
 
 it("says why a message or a follow-up is refused", async () => {
-  for (const reason of ["ended", "not_ready", "takes_none", "not_taken", "unsure", "changed", "too_many", "held"] as const)
+  for (const reason of ["ended", "not_ready", "takes_none", "not_taken", "unsure", "changed", "too_many", "held", "spend_cap"] as const)
     expect(await ask(card({ message: async () => ({ ok: false, reason }) }), "POST", `${at}/message`, { taskId: "a", text: "x" })).toMatchObject({ status: 409, body: { reason, error: expect.any(String) } });
   expect(await ask(card({ message: async () => ({ ok: false, reason: "not_yours" }) }), "POST", `${at}/message`, { taskId: "a", text: "x" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("can write to them") } });
   expect(await ask(card({ followUp: async () => ({ ok: false, reason: "not_possible", problem: "signed_out" }) }), "POST", `${at}/follow-up`, { taskId: "a", text: "x" })).toMatchObject({ status: 409, body: { reason: "not_possible", problem: "signed_out" } });

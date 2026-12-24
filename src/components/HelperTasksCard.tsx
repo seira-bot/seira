@@ -45,6 +45,8 @@ const REFUSED: Record<string, LocaleKey> = {
   not_done: "helperTasks.error.notDone",
   more_access: "helperTasks.error.moreAccess",
   plan_waits: "helperTasks.error.planWaits",
+  spend_cap: "helperTasks.error.spendCap",
+  not_here: "helperTasks.error.notHere",
 };
 const REASON: Record<string, LocaleKey> = {
   unknown_provider: "helperTasks.reason.unknown_provider",
@@ -72,8 +74,8 @@ function troubleOf(failure: unknown, action: Action): Trouble {
   const body = failure instanceof ApiError ? failure.body : undefined;
   if (failure instanceof ApiError && failure.status === 404) return { text: t("helperTasks.gone"), final: true };
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  // Without an answer nobody knows whether the task got the words.
-  if (action === "message" && !(failure instanceof ApiError)) return { text: t("helperTasks.error.unsure") };
+  // Without an answer of Seira itself nobody knows whether the task got the words: a proxy in between answers 502 or 504 too.
+  if (action === "message" && (!(failure instanceof ApiError) || (failure.status >= 500 && !Object.hasOwn(REFUSED, reason)))) return { text: t("helperTasks.error.unsure") };
   if (reason === "not_possible") {
     const why = typeof body?.problem === "string" && Object.hasOwn(REASON, body.problem) ? REASON[body.problem]! : null;
     return { text: why ? t("helperTasks.error.notPossibleWhy", { reason: t(why) }) : t("helperTasks.error.notPossible") };
@@ -108,7 +110,13 @@ function useGroup({ id, phase, tasks }: Line) {
     return () => { live = false; };
   }, [id, moved, attempt]);
   return { view, failed, load, retry: () => { setFailed(null); setAttempt((one) => one + 1); },
-    act: (action: Action, body: object) => ask(() => api<SubagentGroupView & Partial<SubagentGroupFollowUpAnswer>>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) })) };
+    act: async (action: Action, body: object) => {
+      const turn = asked.current + 1;
+      const answer = await ask(() => api<SubagentGroupView & Partial<SubagentGroupFollowUpAnswer>>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) }));
+      // The view that was asked for meanwhile can be older than what this one did.
+      if (asked.current > turn) void load().catch(() => {});
+      return answer;
+    } };
 }
 
 /** The helper tasks that a bot proposed: the plan to approve, then each task while it runs, then a way to the results. */
@@ -118,7 +126,9 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   const { view, failed, load, retry, act } = useGroup(line);
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
-  const inFlight = useRef(false);
+  /** The tasks that words are on their way to. Security invariant: a Stop never waits for them. */
+  const [writing, setWriting] = useState<ReadonlySet<string>>(new Set());
+  const inFlight = useRef(false), wordsInFlight = useRef(new Set<string>());
   const card = useRef<HTMLElement>(null);
   const titleId = useId();
 
@@ -135,11 +145,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   const onCopy = phase !== "withdrawn" && view?.tasks.some(({ access }) => access === "write");
 
   /** Null when it did not work, which the card then says. */
-  async function press(action: Action, body: object): Promise<Awaited<ReturnType<typeof act>> | null> {
-    // A second click can come before the buttons are drawn as disabled.
-    if (inFlight.current) return null;
-    inFlight.current = true;
-    setBusy(true);
+  async function attempt(action: Action, body: object): Promise<Awaited<ReturnType<typeof act>> | null> {
     setTrouble(null);
     try {
       return await act(action, body);
@@ -148,6 +154,15 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
       // What is shown is what a next approval covers.
       await load().catch(() => {});
       return null;
+    }
+  }
+  async function press(action: "approve" | "stop", body: object): Promise<void> {
+    // A second click can come before the buttons are drawn as disabled.
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await attempt(action, body);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -157,12 +172,21 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   }
 
   async function write(taskId: string, mode: "message" | "followUp", text: string, access: SubagentGroupTaskView["access"]): Promise<WordsSent> {
-    const answer = await press(mode === "message" ? "message" : "follow-up", { taskId, text, ...(mode === "message" ? {} : { access }) });
-    if (!answer) return { ok: false };
-    return { ok: true, ...(answer.followUp ? { planLine: answer.followUp.messageId } : {}) };
+    if (wordsInFlight.current.has(taskId)) return { ok: false };
+    wordsInFlight.current.add(taskId);
+    setWriting(new Set(wordsInFlight.current));
+    try {
+      const answer = await attempt(mode === "message" ? "message" : "follow-up", { taskId, text, ...(mode === "message" ? {} : { access }) });
+      if (!answer) return { ok: false };
+      return { ok: true, ...(answer.followUp ? { planLine: answer.followUp.messageId } : {}) };
+    } finally {
+      wordsInFlight.current.delete(taskId);
+      setWriting(new Set(wordsInFlight.current));
+    }
   }
   const wordsFor = ({ id, status, takesMessages }: SubagentGroupTaskView): TaskWords => ({
     mode: elsewhere ? null : status === "running" && view?.may.message && takesMessages ? "message" : status === "completed" && view?.may.followUp ? "followUp" : null,
+    busy: writing.has(id),
     onSend: (mode, text, access) => write(id, mode, text, access),
     onShowPlan: (messageId) => { if (threadId) dispatch({ type: "focusMessage", threadId, messageId }); },
   });
@@ -175,7 +199,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
       : t(phase === "running" ? "helperTasks.progress" : "helperTasks.over", { done, total });
 
   return (
-    <section ref={card} tabIndex={-1} aria-labelledby={titleId} aria-busy={busy} data-helper-tasks={phase}
+    <section ref={card} tabIndex={-1} aria-labelledby={titleId} aria-busy={busy || writing.size > 0} data-helper-tasks={phase}
       className="flex w-full max-w-[600px] flex-col gap-3 rounded-4xl border border-hairline/50 bg-panel p-4 text-[13px] leading-[18px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus">
       <div className="flex flex-col gap-1">
         <h3 id={titleId} className="text-[13px] font-semibold">{t("helperTasks.title")}</h3>
@@ -251,7 +275,7 @@ function whyText({ status, outcome, skippedFor, text }: SubagentGroupTaskView, t
   return text ?? null;
 }
 
-type TaskWords = Pick<Parameters<typeof HelperTaskWords>[0], "mode" | "onSend" | "onShowPlan">;
+type TaskWords = Pick<Parameters<typeof HelperTaskWords>[0], "mode" | "busy" | "onSend" | "onShowPlan">;
 
 function TaskRow({ task, all, proposed, instances, changed, busy, onStop, words, takesNone }: {
   task: SubagentGroupTaskView; all: readonly SubagentGroupTaskView[]; /** Nothing of it ran yet, so its row has no state. */ proposed: boolean;
@@ -297,7 +321,7 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop, words,
         </div>
         {task.messages && <HelperTaskMessages messages={task.messages} />}
         {takesNone && <p className="text-[12px] leading-4 text-ink-tertiary">{t("helperTasks.words.takesNone")}</p>}
-        <HelperTaskWords task={task} busy={busy} {...words} />
+        <HelperTaskWords task={task} {...words} />
       </div>
       {onStop && <button type="button" disabled={busy} aria-label={t("helperTasks.stopNamed", { task: task.title })} onClick={onStop} className="ui-button ui-button-sm shrink-0 touch:min-h-10">{t("helperTasks.stop")}</button>}
     </li>

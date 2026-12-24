@@ -16,8 +16,9 @@ export type GroupMessage = { ok: true } | NotNow | Refused<Exclude<TellAnswer, "
 
 /** The new group, and its line in the chat. */
 export type GroupFollowUp = { ok: true; groupId: string; messageId: string } | NotNow
-  /** "more_access": it asked for more than the approved task had. "plan_waits": the chat has another plan that waits. */
-  | Refused<"not_done" | "more_access" | "plan_waits">
+  /** "more_access": it asked for more than the approved task had. "plan_waits": the chat has another plan that waits.
+   * "not_here": no group may be proposed in this chat now. */
+  | Refused<"not_done" | "more_access" | "plan_waits" | "not_here">
   | { ok: false; reason: "provider_changed"; tasks: Array<{ taskId: string; reason: StartProblem["reason"] }> }
   | { ok: false; reason: "not_possible"; problem: StartProblem["reason"] };
 
@@ -31,13 +32,15 @@ export interface GroupWordsDeps {
   current(chat: SubagentGroup["chat"], person: string, task: PlannedTask): Promise<{ engines: readonly SubagentEngine[]; bound: BoundProvider | null; authority: GroupAuthority } | null>;
   /** What this person allows now, without asking a provider. */
   allowed(chat: SubagentGroup["chat"], person: string): GroupAuthority | null;
+  /** Whether a group may be proposed in this chat now, by the rules that a bot's proposal has. */
+  mayPropose(chat: SubagentGroup["chat"]): boolean;
   /** Whether a plan waits for an approval in this chat. */
   waits(threadId: string): boolean;
   /** Shows the group in its chat, and returns the id of its line. */
   show(group: SubagentGroup): string;
 }
 
-export function createGroupWords({ scheduler, registry, approver, held, paused, current, allowed, waits, show }: GroupWordsDeps) {
+export function createGroupWords({ scheduler, registry, approver, held, paused, current, allowed, mayPropose, waits, show }: GroupWordsDeps) {
   /** Security invariant: only the person whose approval started the group, and only while they could still approve one there. */
   const isTheirs = (auth: RequestAuth, group: SubagentGroup) => group.approvedBy !== undefined && approver(auth, group) === group.approvedBy;
 
@@ -58,7 +61,7 @@ export function createGroupWords({ scheduler, registry, approver, held, paused, 
     /** What the person who sent the request may do with the tasks of this group. */
     may(group: SubagentGroup, auth: RequestAuth): { message?: true; followUp?: true } {
       if (!isTheirs(auth, group) || held() || paused(group.chat.botId)) return {};
-      return { ...(group.phase === "running" ? { message: true } : {}), ...(group.tasks.some(({ status }) => status === "completed") ? { followUp: true } : {}) };
+      return { ...(group.phase === "running" ? { message: true } : {}), ...(group.tasks.some(({ status }) => status === "completed") && mayPropose(group.chat) ? { followUp: true } : {}) };
     },
     async message(id: string, taskId: string, text: string, auth: RequestAuth): Promise<GroupMessage> {
       const found = find(id, auth);
@@ -75,6 +78,7 @@ export function createGroupWords({ scheduler, registry, approver, held, paused, 
       const look = (): Exclude<GroupFollowUp, { ok: true }> | { group: SubagentGroup; person: string; done: GroupTask } => {
         const found = find(id, auth);
         if ("ok" in found) return found;
+        if (!mayPropose(found.group.chat)) return { ok: false, reason: "not_here" };
         const done = found.group.tasks.find(({ plan }) => plan.id === taskId);
         if (done?.status !== "completed") return { ok: false, reason: "not_done" };
         if (!accessWithin(access ?? done.plan.access, done.plan.access)) return { ok: false, reason: "more_access" };

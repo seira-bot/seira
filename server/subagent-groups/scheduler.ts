@@ -22,7 +22,7 @@ export type TaskReport = Pick<GroupTask, "status" | "outcome" | "skippedFor" | "
 
 /** "taken": the provider has it. "unsure": it may have it, so it must not be sent again by itself. "changed": the task may not
  * go on as approved. */
-export type HeardAnswer = "taken" | "unsure" | "not_taken" | "changed" | "ended" | "not_yours";
+export type HeardAnswer = "taken" | "unsure" | "not_taken" | "changed" | "ended" | "not_yours" | "spend_cap";
 /** Gives the person's words to a run. Security invariant: `may` is asked last, right before the provider gets them. */
 export type HearMessage = (text: string, may: () => boolean) => Promise<HeardAnswer>;
 export type TellAnswer = HeardAnswer | "not_ready" | "too_many" | "held";

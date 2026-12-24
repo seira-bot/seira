@@ -9,7 +9,7 @@ import type { Outcome, Status } from "../runtime/types.ts";
 import { GRANT_SCHEMA, groupGrants, type GroupGrants } from "./grants.ts";
 import type { PlannedTask } from "./plan.ts";
 import { bindingSchema, PROVIDER_SCHEMA, providerRecords, type ProviderRecords } from "./provider-binding.ts";
-import { groupProblems, MAX_GROUP_TASKS, taskSchema } from "./proposal.ts";
+import { groupProblems, isShownLines, MAX_GROUP_TASKS, taskSchema } from "./proposal.ts";
 
 /** `skipped`: a task it waited for did not complete, so it never started. */
 export type GroupTaskStatus = Extract<Status, "queued" | "running" | "completed" | "failed" | "cancelled"> | "skipped";
@@ -66,6 +66,9 @@ export interface SubagentGroup {
 
 export const planDigest = (tasks: readonly PlannedTask[], limits: PlanLimits): string => createHash("sha256").update(canonicalJson({ limits, tasks })).digest("hex");
 
+/** Security invariant: the person approves a follow-up with these texts, so all of each has to show. */
+const shownLines = z.string().refine(isShownLines);
+
 /** Strict: a field this version does not know may change what the task is allowed to do. */
 const planSchema = taskSchema.omit({ models: true }).extend({
   access: taskSchema.shape.access.unwrap(),
@@ -77,7 +80,7 @@ const planSchema = taskSchema.omit({ models: true }).extend({
   skipped: z.array(z.unknown()),
   follows: z.object({
     groupId: z.string().min(1), taskId: z.string().min(1),
-    earlier: z.array(z.object({ instructions: z.string(), messages: z.array(z.string()), result: z.string() }).strict()).min(1),
+    earlier: z.array(z.object({ instructions: shownLines, messages: z.array(shownLines), result: shownLines }).strict()).min(1),
   }).strict().optional(),
 }).strict();
 

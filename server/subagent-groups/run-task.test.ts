@@ -98,7 +98,7 @@ function runnerFor(adapter: ProviderAdapter | null, more: Partial<TaskRunnerOpti
   const one = adapter && providerOf(adapter);
   return createTaskRunner({
     registry: { get: (id) => id === "one" ? one : null }, bind: async () => bound(one),
-    current: async () => ({ engines, bound: bound(one), authority }), folder: () => folder, workspaces, spending: { start: () => ({ ok: true, count: () => {} }) }, log: () => {}, ...more,
+    current: async () => ({ engines, bound: bound(one), authority }), folder: () => folder, workspaces, spending: { start: () => ({ ok: true, count: () => {} }), reached: () => false }, log: () => {}, ...more,
   });
 }
 
@@ -348,7 +348,7 @@ describe("a run that does not work out", () => {
     const run = taskRun(task());
     const start = vi.fn(() => { order.push("limits"); return { ok: false as const, text: "Not started: too much." }; });
     const current = async () => { order.push("current"); return { engines: [engine()], bound: bound(providerOf(one.adapter)), authority: allowed }; };
-    expect(await runnerFor(one.adapter, { current, spending: { start } }).run(run)).toEqual({ ok: false, outcome: "refused", text: "Not started: too much." });
+    expect(await runnerFor(one.adapter, { current, spending: { start, reached: () => false } }).run(run)).toEqual({ ok: false, outcome: "refused", text: "Not started: too much." });
     expect(order).toEqual(["current", "limits"]);
     expect(start).toHaveBeenCalledWith(run);
     expect(one.turns).toEqual([]);
@@ -494,6 +494,18 @@ describe("a message of the person to a turn that runs", () => {
     expect(await hear("x", () => true)).toBe("not_taken");
     end();
     await result;
+  });
+
+  it("is not sent once a spending limit is reached, while the task goes on", async () => {
+    const chats: unknown[] = [];
+    let reached = true;
+    const { steered, hear, end, result } = await talking({}, { spending: { start: () => ({ ok: true, count: () => {} }), reached: (chat) => { chats.push(chat); return reached; } } });
+    expect(await hear("x", () => true)).toBe("spend_cap");
+    expect([steered, chats]).toEqual([[], [taskRun(task()).chat]]);
+    reached = false;
+    expect(await hear("x", () => true)).toBe("taken");
+    end();
+    expect(await result).toEqual({ ok: true, text: "Done." });
   });
 
   it("is not sent once the model, the account, the provider or the chat is not what the person approved", async () => {

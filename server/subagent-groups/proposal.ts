@@ -28,7 +28,7 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\
  * shown on. The joiner and the variation selector that emoji use are kept. */
 const isShownText = (text: string) => !UNSEEN.test(text.replace(/\u200d|\ufe0f/g, "")) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(text);
 /** As above, for a text of several lines: the person approves all of it, so all of it has to show. */
-const isShownLines = (text: string) => !UNSEEN.test(text.replace(/\r?\n|\t|\u200d|\ufe0f/g, ""));
+export const isShownLines = (text: string) => !UNSEEN.test(text.replace(/\r?\n|\t|\u200d|\ufe0f/g, ""));
 /** What a person wrote, without the characters that `isShownLines` refuses: pasted text often has some that they never saw. */
 export const plainLines = (text: string): string => [...text.replace(/\r\n?/g, "\n")].filter((one) => isShownLines(one)).join("").trim();
 const shownText = (max: number) => z.string().trim().max(max).refine(isShownText, "must be one line of plain text");

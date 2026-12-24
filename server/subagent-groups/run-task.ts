@@ -188,6 +188,7 @@ export function createTaskRunner({ registry, current, bind, folder, workspaces, 
       if (over || signal.aborted) return "ended";
       if (!again || startProblem(task, again.engines, again.authority) || providerProblem(task, again.bound?.binding) || again.bound?.instance !== instance || registry.get(task.selection.instanceId) !== instance) return "changed";
       if (!may()) return "not_yours";
+      if (spending.reached(chat)) return "spend_cap";
       const answer = await (adapter.steer?.(threadId, fromPerson(text)) ?? Promise.resolve("refused" as const)).catch(() => "indeterminate" as const);
       if (answer === "steered") return "taken";
       return answer === "indeterminate" ? "unsure" : over || signal.aborted ? "ended" : "not_taken";

@@ -41,6 +41,8 @@ export interface SubagentGroupsHostDeps {
   keysOf(): string;
   /** The key of the person whose models a proposal in this chat is checked with. */
   proposer(threadId: string): string;
+  /** Whether a group may be proposed in this chat now, for a person's follow-up. */
+  mayPropose(chat: SubagentGroup["chat"]): boolean;
   folder: TaskRunnerOptions["folder"];
   workspaces: GroupWorkspaces;
   spending: TaskSpending;
@@ -237,7 +239,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     }
   }
   const words = createGroupWords({
-    scheduler, registry: deps.registry, approver: deps.approver, held, paused: deps.paused, current, show: line.add,
+    scheduler, registry: deps.registry, approver: deps.approver, held, paused: deps.paused, current, mayPropose: deps.mayPropose, show: line.add,
     allowed(chat, person) { settlePeople(); return allowed(chat, person); },
     waits: (threadId) => proposalsIn(threadId).length > 0,
   });
