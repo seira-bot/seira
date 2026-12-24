@@ -376,6 +376,33 @@ describe("one turn for a new message", () => {
     expect(host.settings()).toBeUndefined();
   });
 
+  it("follows a changed order of the rules for the next message, and passes over a bot that may only read", async () => {
+    const both = { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })), rules: [{ holder: "b1", mentions: ["lamp"] }, { holder: "b2", mentions: ["words"] }] };
+    const chat = (end: string) => ({ chat: `155501000${end}@s.whatsapp.net`, sender: `155501000${end}@s.whatsapp.net`, text: "words about a lamp" });
+    const { host, turns, answered, push, busy } = setup({ number: both, emit: [event("P1", chat("1"))] });
+    const next = async (id: string, end: string) => {
+      await host.stop();
+      push(event(id, chat(end)));
+      host.start();
+      await answered(id).toEqual(["stored"]);
+      await eventually(() => busy.size).toBe(0);
+    };
+    host.start();
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1"]);
+    const [first, second] = host.numbers()!.list()[0]!.rules;
+    expect(host.settings()!.rule("n1", { action: "move", rule: second!.id, before: first!.id })).toBe("saved");
+    await next("P2", "2");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2"]);
+    expect(host.settings()!.holder("n1", { action: "change", kind: "bot", id: "b2", role: "read", scope: "all" })).toBe("saved");
+    expect(host.numbers()!.list()[0]!.rules.map(({ skipped }) => skipped)).toEqual([true, undefined]);
+    await next("P3", "3");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2", "b1"]);
+    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number) });
+    expect(host.connection("n9")).toBe("no_number");
+    await host.stop();
+    expect(host.connection("n1")).toBe("not_running");
+  });
+
   it("finds a mention of the number in a group only by the addresses that the program reports", async () => {
     const group = [{ type: "group", number: "n1", chat: GROUP, kind: "group", admins_only: false }];
     const said = event("G1", { chat: GROUP, sender: ANN }), called = event("G2", { chat: GROUP, sender: ANN, mentions: [SELF] }), after = event("G3", { chat: GROUP, sender: ANN });

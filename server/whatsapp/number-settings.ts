@@ -1,19 +1,23 @@
-import type { WhatsAppHolderChange, WhatsAppNumberChange } from "../../shared/whatsapp-number-settings.ts";
+import { WHATSAPP_MAX_RULES, type WhatsAppHolderChange, type WhatsAppNumberChange, type WhatsAppRuleChange, whatsappRuleNames } from "../../shared/whatsapp-number-settings.ts";
 import { type Departments, isPrivate } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
 import type { ChatStore } from "./chat-store.ts";
 import type { WhatsAppInbox } from "./inbox.ts";
 import { deleteMediaFiles } from "./media-files.ts";
 import type { NumberRemovals } from "./number-removal.ts";
-import type { NumbersConfigStore, WaHolder, WaNumber } from "./numbers-config.ts";
+import type { NumbersConfigStore, WaHolder, WaNumber, WaRule } from "./numbers-config.ts";
+import { answeringBots } from "./router.ts";
+import { isSameRule, ruleIds } from "./rules.ts";
 
 /**
- * Changes who handles a number, when bots answer in its groups, how many chats a bot may start, and which chats are in
+ * Changes who handles a number, who answers first, when bots answer in its groups, how many chats a bot may start, and which chats are in
  * Keep private.
  *
  * Rules that this file keeps:
  * - Each change reads the records and writes them back without a wait, so two changes at once both stay.
  * - A change of a holder that somebody removed adds nothing back.
+ * - A rule names a holder that can answer chats of the number. The router checks it again for each message.
+ * - A rule is found by what it says. One that somebody changed or removed is not there any more, so no change hits another rule.
  * - A chat goes to Keep private in the records first. From then on nothing of it is stored and no bot opens it. Then its
  *   messages and files are deleted. What fails is tried again, also after a restart.
  */
@@ -22,6 +26,7 @@ import type { NumbersConfigStore, WaHolder, WaNumber } from "./numbers-config.ts
 const RETRY_MS = 60_000;
 
 export type HolderResult = "saved" | "no_number" | "no_holder" | "taken" | "gone" | "no_chat";
+export type RuleResult = "saved" | "no_number" | "no_holder" | "taken" | "gone" | "no_chat" | "full";
 export type KeepPrivateResult = "saved" | "no_number" | "no_chat" | "failed";
 
 export interface WhatsAppNumberSettings {
@@ -31,6 +36,11 @@ export interface WhatsAppNumberSettings {
    * `gone`: it does not handle the number any more. `no_chat`: one of the chosen chats is not there.
    */
   holder(numberId: string, change: WhatsAppHolderChange): HolderResult;
+  /**
+   * `no_holder`: the bot or the department cannot answer chats of this number now. `taken`: the same rule is there already.
+   * `gone`: the rule, or the one to put it before, is not there any more. `full`: the number has the most rules.
+   */
+  rule(numberId: string, change: WhatsAppRuleChange): RuleResult;
   /** `failed`: nothing changed. */
   keepPrivate(numberId: string, chat: string, on: boolean): KeepPrivateResult;
   stop(): void;
@@ -156,6 +166,37 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
         holder = { ...base, kind: "department", pick: change.pick, members };
       }
       save({ ...number, holders: existing ? number.holders.map((one) => (one === existing ? holder : one)) : [...number.holders, holder] });
+      return "saved";
+    },
+    rule(numberId, change) {
+      const number = numberOf(numberId);
+      if (!number) return "no_number";
+      const { rules } = number, ids = ruleIds(number);
+      const at = change.action === "add" ? rules.length : ids.indexOf(change.rule);
+      if (at < 0) return "gone";
+      if (change.action === "remove") {
+        save({ ...number, rules: rules.toSpliced(at, 1) });
+        return "saved";
+      }
+      if (change.action === "move") {
+        const target = change.before === null ? rules.length : ids.indexOf(change.before);
+        if (target < 0) return "gone";
+        save({ ...number, rules: rules.toSpliced(at, 1).toSpliced(target > at ? target - 1 : target, 0, rules[at]!) });
+        return "saved";
+      }
+      if (change.action === "add" && rules.length >= WHATSAPP_MAX_RULES) return "full";
+      const holder = number.holders.find(({ id }) => id === change.holder);
+      if (!holder || answeringBots(holder, { number, runningTurns: runningTurns(), departments: departments() }).length === 0) return "no_holder";
+      let rule: WaRule;
+      if ("chats" in change) {
+        const from = chosen(number, change.chats, rules[at]?.from ?? []);
+        if (!from) return "no_chat";
+        rule = { holder: holder.id, from };
+      } else {
+        rule = { holder: holder.id, mentions: whatsappRuleNames(change.mentions) };
+      }
+      if (rules.some((other, index) => index !== at && isSameRule(other, rule))) return "taken";
+      save({ ...number, rules: rules.toSpliced(at, 1, rule) });
       return "saved";
     },
     keepPrivate(numberId, id, on) {

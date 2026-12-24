@@ -41,6 +41,7 @@ const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControl
   undoRemove: () => {},
   change: async () => true,
   setHolder: async () => null,
+  setRule: async () => null,
   ...over,
 });
 

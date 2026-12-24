@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
-import type { WhatsAppHolderChange, WhatsAppNumberChange } from "../../shared/whatsapp-number-settings";
+import type { WhatsAppConnectionDetails, WhatsAppHolderChange, WhatsAppNumberChange, WhatsAppRuleChange } from "../../shared/whatsapp-number-settings";
 import { numberViews, renamedNumber, WHATSAPP_REMOVE_UNDO_S, type WhatsAppNumberRecord, type WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 
 const NUMBERS = "/api/whatsapp/numbers";
@@ -15,6 +15,10 @@ export type WhatsAppNumbersProblem = { kind: "list" } | { kind: "rename" | "remo
 /** Why a bot or a department could not be saved. */
 export type WhatsAppHolderProblem = "no_holder" | "taken" | "gone" | "no_chat" | "failed";
 const HOLDER_PROBLEMS: ReadonlySet<unknown> = new Set(["no_holder", "taken", "gone", "no_chat"] satisfies WhatsAppHolderProblem[]);
+
+/** Why a rule of who answers first could not be saved. */
+export type WhatsAppRuleProblem = "no_holder" | "taken" | "gone" | "no_chat" | "full" | "failed";
+const RULE_PROBLEMS: ReadonlySet<unknown> = new Set(["no_holder", "taken", "gone", "no_chat", "full"] satisfies WhatsAppRuleProblem[]);
 
 export interface WhatsAppNumbersControls {
   /** Null until the list was read for the first time. */
@@ -31,6 +35,8 @@ export interface WhatsAppNumbersControls {
   change: (id: string, change: WhatsAppNumberChange) => Promise<boolean>;
   /** Adds, changes or removes a bot or a department. Null when it was saved. */
   setHolder: (id: string, change: WhatsAppHolderChange) => Promise<WhatsAppHolderProblem | null>;
+  /** Adds, changes, moves or removes a rule. Null when it was saved. */
+  setRule: (id: string, change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>;
 }
 
 interface Removals {
@@ -201,6 +207,34 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
     return problem;
   }, [read]);
 
+  const setRule = useCallback(async (id: string, what: WhatsAppRuleChange): Promise<WhatsAppRuleProblem | null> => {
+    let problem: WhatsAppRuleProblem | null = null;
+    try {
+      await api(`${NUMBERS}/${id}/rules`, { method: "POST", body: JSON.stringify(what), timeoutMs: TIMEOUT_MS });
+    } catch (error) {
+      const code: unknown = error instanceof ApiError ? error.body?.code : undefined;
+      // Another window removed it first.
+      if (what.action !== "remove" || code !== "gone") problem = RULE_PROBLEMS.has(code) ? (code as WhatsAppRuleProblem) : "failed";
+    }
+    await read(true);
+    return problem;
+  }, [read]);
+
   const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
-  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder };
+  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder, setRule };
+}
+
+/** What the server knows about the connection of a number, read again when the status changes. Null until then. */
+export function useWhatsAppConnection(numberId: string, state: string): WhatsAppConnectionDetails | null {
+  const [details, setDetails] = useState<WhatsAppConnectionDetails | null>(null);
+  useEffect(() => {
+    const stop = new AbortController();
+    api<WhatsAppConnectionDetails>(`${NUMBERS}/${numberId}/connection`, { signal: stop.signal, timeoutMs: TIMEOUT_MS }).then(
+      (answer) => { if (!stop.signal.aborted) setDetails(answer); },
+      // A detail that nobody knows is left out.
+      () => {},
+    );
+    return () => stop.abort();
+  }, [numberId, state]);
+  return details;
 }

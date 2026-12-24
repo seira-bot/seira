@@ -68,7 +68,7 @@ const TAB_LABEL = {
 function NumberDetail({ number, people, controls, onRename, onRemove, onLinkAgain, onBack }: {
   number: WhatsAppNumberView;
   people: WhatsAppPeople;
-  controls: WhatsAppChatsControls & Pick<WhatsAppNumbersControls, "botName" | "change" | "setHolder">;
+  controls: WhatsAppChatsControls & Pick<WhatsAppNumbersControls, "botName" | "change" | "setHolder" | "setRule">;
   onRename: (typed: string) => void;
   onRemove: () => void;
   onLinkAgain: () => void;

@@ -4,14 +4,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { WhatsAppHolderChange } from "../../shared/whatsapp-number-settings.ts";
+import { WHATSAPP_MAX_RULES, type WhatsAppHolderChange } from "../../shared/whatsapp-number-settings.ts";
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
 import { chatId } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { createWhatsAppInbox } from "./inbox.ts";
 import { deleteMediaFiles } from "./media-files.ts";
 import { openWhatsAppNumberSettings, type WhatsAppNumberSettingsDeps } from "./number-settings.ts";
-import { openNumbersConfig, type WaNumber } from "./numbers-config.ts";
+import { openNumbersConfig, type WaHolder, type WaNumber } from "./numbers-config.ts";
+import { ruleIds } from "./rules.ts";
 
 vi.mock("./media-files.ts", { spy: true });
 
@@ -149,6 +150,92 @@ describe("the holders", () => {
     const { settings, number } = setup({ holders: [{ id: "b2", kind: "bot", role: "answers", scope: "chosen", chats: [ANN_LID] }] });
     expect(settings.holder("n1", add({ action: "change", id: "b2", role: "read", scope: "chosen", chats: [chatId("n1", ANN_LID)] }))).toBe("saved");
     expect(number().holders).toEqual([{ id: "b2", kind: "bot", role: "read", scope: "chosen", chats: [ANN_LID] }]);
+  });
+});
+
+describe("who answers first", () => {
+  const holder = (id: string, role: WaHolder["role"] = "answers"): WaHolder => ({ id, kind: "bot", role, scope: "all" });
+  const holders = [holder("b1"), holder("b2"), holder("b3", "read")];
+  const rules = [{ holder: "b1", mentions: ["one"] }, { holder: "b2", mentions: ["two"] }, { holder: "b1", mentions: ["three"] }];
+  const names = ({ rules: now }: WaNumber) => now.map(({ mentions }) => mentions?.[0]);
+
+  it("adds a rule at the end, changes one in its place, and removes one", () => {
+    const { settings, number, say, idOf } = setup({ holders });
+    say(ANN);
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: [idOf("0001"), idOf("0001")] })).toBe("saved");
+    expect(settings.rule("n1", { action: "add", holder: "b2", mentions: [" @Shop  desk ", "shop desk", "@", "Ana"] })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b1", from: [ANN] }, { holder: "b2", mentions: ["Shop desk", "Ana"] }]);
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", mentions: ["first"] })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b2", mentions: ["first"] }, { holder: "b2", mentions: ["Shop desk", "Ana"] }]);
+    expect(settings.rule("n1", { action: "remove", rule: ruleIds(number())[0]! })).toBe("saved");
+    expect(names(number())).toEqual(["Shop desk"]);
+  });
+
+  it.each([
+    ["to the start", 2, 0, ["three", "one", "two"]],
+    ["one place up", 1, 0, ["two", "one", "three"]],
+    ["one place down", 0, 2, ["two", "one", "three"]],
+    ["to the end", 0, null, ["two", "three", "one"]],
+    ["to its own place", 1, 1, ["one", "two", "three"]],
+  ])("moves a rule %s", (_name, from, before, order) => {
+    const { settings, number } = setup({ holders, rules });
+    const ids = ruleIds(number());
+    expect(settings.rule("n1", { action: "move", rule: ids[from]!, before: before === null ? null : ids[before]! })).toBe("saved");
+    expect(names(number())).toEqual(order);
+  });
+
+  it("changes no other rule when somebody changed, moved or removed the one that was meant", () => {
+    const { settings, number } = setup({ holders, rules });
+    const [one, two, three] = ruleIds(number());
+    settings.rule("n1", { action: "move", rule: three!, before: one! });
+    expect(settings.rule("n1", { action: "change", rule: two!, holder: "b1", mentions: ["second"] })).toBe("saved");
+    expect(names(number())).toEqual(["three", "one", "second"]);
+    const before = number().rules;
+    expect(settings.rule("n1", { action: "change", rule: two!, holder: "b1", mentions: ["other"] })).toBe("gone");
+    expect(settings.rule("n1", { action: "remove", rule: two! })).toBe("gone");
+    expect(settings.rule("n1", { action: "move", rule: two!, before: null })).toBe("gone");
+    expect(settings.rule("n1", { action: "move", rule: one!, before: two! })).toBe("gone");
+    expect(number().rules).toEqual(before);
+  });
+
+  it("refuses a holder that is gone, that may not answer, or that does not have the number", () => {
+    const department = { id: "Sales", kind: "department", role: "answers", scope: "all", pick: "free", members: ["b3"] } as const;
+    const { settings, number, bots, departments } = setup({ holders: [...holders, { ...department, members: [...department.members] }], rules });
+    const add = (id: string) => settings.rule("n1", { action: "add", holder: id, mentions: ["new"] });
+    expect(add("b3")).toBe("no_holder");
+    expect(add("b9")).toBe("no_holder");
+    // Its only member may only read, also inside the department.
+    departments.set("Sales", new Set(["b3"]));
+    expect(add("Sales")).toBe("no_holder");
+    bots.delete("b2");
+    expect(add("b2")).toBe("no_holder");
+    const id = ruleIds(number())[1]!;
+    expect(settings.rule("n1", { action: "change", rule: id, holder: "b2", mentions: ["new"] })).toBe("no_holder");
+    expect(number().rules).toEqual(rules);
+    // A rule of a bot that is gone can still be moved and removed.
+    expect(settings.rule("n1", { action: "move", rule: id, before: null })).toBe("saved");
+    expect(settings.rule("n1", { action: "remove", rule: id })).toBe("saved");
+    expect(names(number())).toEqual(["one", "three"]);
+  });
+
+  it("refuses the same rule twice, a chat that is not there, one rule too many, and a number that is leaving", () => {
+    const { settings, number, pending } = setup({ holders, rules });
+    expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["ONE"] })).toBe("taken");
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[1]!, holder: "b1", mentions: ["one"] })).toBe("taken");
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b1", mentions: ["one"] })).toBe("saved");
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: [`c_${"0".repeat(20)}`] })).toBe("no_chat");
+    expect(number().rules).toEqual(rules);
+    for (let more = number().rules.length; more < WHATSAPP_MAX_RULES; more += 1) expect(settings.rule("n1", { action: "add", holder: "b1", mentions: [`n${more}`] })).toBe("saved");
+    expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["too many"] })).toBe("full");
+    expect(settings.rule("n9", { action: "remove", rule: "r_0" })).toBe("no_number");
+    pending.push("n1");
+    expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["late"] })).toBe("no_number");
+  });
+
+  it("keeps a chat of a rule that has no message yet", () => {
+    const { settings, number } = setup({ holders, rules: [{ holder: "b1", from: [ANN_LID] }] });
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats: [chatId("n1", ANN_LID)] })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b2", from: [ANN_LID] }]);
   });
 });
 

@@ -31,7 +31,7 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     see: vi.fn((_number: string, id: string) => id === ID),
     chatOf: () => undefined,
   };
-  const settings = { change: vi.fn(), holder: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
+  const settings = { change: vi.fn(), holder: vi.fn(), rule: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
   const rows: unknown[] = [];
   const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
   const server = createServer(async (req, res) => {

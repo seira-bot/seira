@@ -43,9 +43,9 @@ beforeEach(async () => {
   requests = [];
   answers = {};
   records = [
-    { id: a, name: "Shop", phone: "+15550100101", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
-    { id: b, phone: "+15550100102", status: { state: "reconnecting" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
-    { id: c, status: { state: "signed_out" }, holders: [{ id: "gone", kind: "bot", role: "read", scope: "all" }], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: a, name: "Shop", phone: "+15550100101", status: { state: "connected" }, holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: b, phone: "+15550100102", status: { state: "reconnecting" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
+    { id: c, status: { state: "signed_out" }, holders: [{ id: "gone", kind: "bot", role: "read", scope: "all" }], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 },
   ];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     const method = (init.method ?? "GET") as "GET" | "POST" | "PATCH" | "DELETE";
@@ -312,6 +312,24 @@ describe("who handles a number", () => {
     answers.POST = async () => ({ status: 409, body: { error: "No.", code: "not_running" } });
     expect(await save(add)).toBe("failed");
     // Another window removed it first, so what the person wants is so.
+    answers.POST = async () => ({ status: 409, body: { error: "No.", code: "gone" } });
+    expect(await save(remove)).toBeNull();
+  });
+
+  it("sends a rule and says why it was not saved", async () => {
+    await render(true);
+    const move = { action: "move", rule: "r1", before: null } as const, remove = { action: "remove", rule: "r1" } as const;
+    const save = async (what: typeof move | typeof remove) => {
+      let problem: unknown;
+      await act(async () => { problem = await controls.setRule(b, what); });
+      return problem;
+    };
+    expect(await save(move)).toBeNull();
+    expect(sent("POST")).toEqual([{ method: "POST", path: `${NUMBERS}/${b}/rules`, body: move }]);
+    for (const [code, problem] of [["no_holder", "no_holder"], ["taken", "taken"], ["gone", "gone"], ["no_chat", "no_chat"], ["full", "full"], ["not_running", "failed"]]) {
+      answers.POST = async () => ({ status: 409, body: { error: "No.", code } });
+      expect(await save(move)).toBe(problem);
+    }
     answers.POST = async () => ({ status: 409, body: { error: "No.", code: "gone" } });
     expect(await save(remove)).toBeNull();
   });
