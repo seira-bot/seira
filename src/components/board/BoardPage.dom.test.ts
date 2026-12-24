@@ -304,6 +304,12 @@ describe("the Board page", () => {
       expect(rows()).toHaveLength(4);
       await act(async () => { requestBoardCard("handoff:f"); });
       expect($("[data-board-card='handoff:f']")!.getAttribute("aria-current")).toBe("true");
+      expect(rows()).toEqual(["a", "b", "c", "d", "f"].map((id) => `handoff:${id}`));
+      expect(fold()!.textContent).toBe("Show 1 more");
+      await click(fold());
+      expect(rows()).toHaveLength(6);
+      await click(fold());
+      expect(rows()).toHaveLength(5);
     });
 
     it("shows four parts without a fold", async () => {
@@ -318,6 +324,42 @@ describe("the Board page", () => {
       expect($("[data-board-column=done]")!.contains(box())).toBe(true);
       expect(summary()).toBe("2 of 2 done");
       expect($("[data-board-all-done]")!.textContent).toBe("Nothing needs you. 1 thing finished today.");
+    });
+
+    it("says that nothing needs the person while the conversation of a finished goal rests", async () => {
+      setNeedsYou([]);
+      await show([goal("done", 1, 1), part("a", done), card("thread:root", { parentCardId: "goal:g", idle: true })]);
+      expect($("[data-board-all-done]")!.textContent).toBe("Nothing needs you. 1 thing finished today.");
+    });
+
+    it("shows the problem of a part that failed, and the words of a conversation", async () => {
+      await show([goal("needs-you", 0, 1), part("a", { column: "needs-you", state: "failed", error: "No access to the folder" }), card("thread:root", { parentCardId: "goal:g", statusLine: "Two pages compared" })]);
+      const failed = $("[data-board-card='handoff:a']")!;
+      expect(failed.textContent).toBe("ScoutRan into a problemNo access to the folder");
+      expect(failed.querySelector("[data-board-part-dot]")!.className).toContain("bg-danger");
+      expect(summary()).toBe("0 of 1 done · 1 needs you");
+      expect($("[data-board-card='thread:root']")!.textContent).toContain("Two pages compared");
+    });
+
+    it("keeps the focus on the goal when a part moves under the fold", async () => {
+      const others = ["a", "b", "c", "d"].map((id) => part(id));
+      await show([goal("needs-you", 0, 5), ...others, part("q", asks)]);
+      await click($("[data-board-card='handoff:q']"));
+      server.cards = [goal("working", 1, 5), ...others, part("q", done)];
+      await click(buttonNamed("Move to Done")); await settle();
+      await key($("[data-board-panel]")!, "Escape");
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+      expect(box().contains(document.activeElement)).toBe(true);
+    });
+
+    it("stays unfolded after a part was open on a narrow screen", async () => {
+      media(true);
+      await show([goal("needs-you", 0, 6), ...["a", "b", "c", "d", "e", "f"].map((id) => part(id, asks))]);
+      await click(fold());
+      await click($("[data-board-card='handoff:f']"));
+      expect($("[data-board-goal]")).toBeNull();
+      await key($("[data-board-panel]")!, "Escape");
+      expect(rows()).toHaveLength(6);
     });
 
     it("says that it still works when the bots go on after the parts so far", async () => {
@@ -353,6 +395,9 @@ describe("the Board page", () => {
       expect(rows()).toEqual(["handoff:b", "handoff:a"]);
       await click($("[data-board-card='handoff:b']"));
       expect($("[data-board-panel]")!.textContent).toContain("Which price?");
+      server.cards = [goal("working", 0, 1, { botId: "scout" }), part("a", { botId: "cleo" })];
+      await act(async () => { await loadBoard(); });
+      expect(rows()).toEqual(["handoff:a"]);
       await act(async () => { setBoardFilter("nobody"); });
       expect($("[data-board-goal]")).toBeNull();
     });

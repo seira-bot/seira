@@ -48,6 +48,7 @@ export function BoardPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [tab, setTab] = useState<BoardColumnId>("needs-you");
   const [mode, setMode] = useState<BoardViewMode>(readBoardViewMode);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const opener = useRef<HTMLElement | null>(null);
   const asked = useRef<string | null>(null);
 
@@ -72,7 +73,7 @@ export function BoardPage() {
       return;
     }
     asked.current = null;
-    if (filter && visibleCards([wanted], filter).length === 0) setBoardFilter(null);
+    if (filter && !visibleCards(board.cards, filter).includes(wanted)) setBoardFilter(null);
     setOpenId(wanted.id);
     clearBoardCardRequest();
   }, [request, board.loaded, board.cards, filter]);
@@ -88,7 +89,21 @@ export function BoardPage() {
   }, [actions.moved, actions.clearMoved]);
 
   const openCard = (card: BoardCard) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(card.id); };
-  const closePanel = () => { setOpenId(null); opener.current?.focus(); };
+  const closePanel = () => {
+    const goal = open?.parentCardId;
+    setOpenId(null);
+    opener.current?.focus();
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+      (find(`[data-board-card="${CSS.escape(openId ?? "")}"]`) ?? (goal ? find(`[data-board-goal="${CSS.escape(goal)}"] button`) : null))?.focus();
+    });
+  };
+  const toggleGoal = (goalId: string) => setUnfolded((before) => {
+    const next = new Set(before);
+    if (!next.delete(goalId)) next.add(goalId);
+    return next;
+  });
   const startAdding = (draft: NewTodo = { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) }) => { setAdding(draft); setTab("todo"); };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -105,7 +120,7 @@ export function BoardPage() {
   if (needs) counts["needs-you"] = needsYouTotal(needs, filter);
   const empty = board.loaded && cards.length === 0 && !adding;
   const finished = doneTodayIn(top).length;
-  const doneNote = allDone(cards, board.cards, needs) && (
+  const doneNote = allDone(top, board.cards, needs) && (
     <div data-board-all-done="" className="px-2 py-6 text-center">
       <SeiraCharacter state="happy" size={64} className="mx-auto mb-2" />
       <p className="text-balance text-[13px] text-ink-secondary">
@@ -151,7 +166,7 @@ export function BoardPage() {
   ) : (
     <div id="board-tabpanel" role={narrow ? "tabpanel" : undefined} aria-labelledby={narrow ? `board-tab-${tab}` : undefined} className="flex min-h-0 flex-1 gap-4 px-4 sm:px-6">
       {columns.map((column) => (
-        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(top, column.id)} parts={parts} bots={state.bots} openId={openId} onOpen={openCard}
+        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(top, column.id)} parts={parts} unfolded={unfolded} onToggleGoal={toggleGoal} bots={state.bots} openId={openId} onOpen={openCard}
           lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} note={column.id === "needs-you" ? doneNote : undefined} />
       ))}
     </div>

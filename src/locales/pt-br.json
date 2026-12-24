@@ -13950,7 +13950,7 @@
   "board.state.closed": "Encerrada {time}",
   "board.state.closedBy": "Encerrada por {name}",
   "board.card.from": "De {bot}",
-  "board.goal.done": "{done} de {total} concluídas",
+  "board.goal.done": "Concluídas: {done} de {total}",
   "board.goal.needsYou.one": "{count} precisa de você",
   "board.goal.needsYou.other": "{count} precisam de você",
   "board.goal.more": "Mostrar mais {count}",

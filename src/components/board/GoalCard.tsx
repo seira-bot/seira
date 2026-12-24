@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 
 import type { BoardCard } from "../../../shared/board";
 import { cn } from "@/lib/cn";
@@ -24,7 +24,7 @@ function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: read
   return (
     <li>
       <button type="button" data-board-card={part.id} aria-current={selected || undefined} onClick={onOpen}
-        className="flex w-full items-start gap-2 rounded-lg px-1.5 py-1 text-start transition-colors duration-150 hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus aria-[current=true]:bg-raised motion-reduce:transition-none">
+        className="flex w-full touch:min-h-10 items-start gap-2 rounded-lg px-1.5 py-1 text-start transition-colors duration-150 hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus aria-[current=true]:bg-raised motion-reduce:transition-none">
         <span aria-hidden="true" data-board-part-dot={part.column} className={cn("mt-[5px] size-2 shrink-0 rounded-full", dotOf(part))} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px]">
@@ -40,18 +40,19 @@ function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: read
 }
 
 /** One goal with its parts as rows. Each row opens the panel of its part; the goal itself has no action. */
-export function GoalCard({ card, parts, bots, openId, onOpen }: {
+export function GoalCard({ card, parts, bots, openId, unfolded, onOpen, onToggle }: {
   card: BoardCard;
   parts: readonly BoardCard[];
   bots: readonly Bot[];
   openId: string | null;
+  unfolded: boolean;
   onOpen: (part: BoardCard) => void;
+  onToggle: () => void;
 }) {
   const title = useId();
   const list = useId();
-  const [unfolded, setUnfolded] = useState(false);
-  const folded = parts.length - SHOWN_PARTS;
-  const all = unfolded || parts.slice(SHOWN_PARTS).some((part) => part.id === openId);
+  const short = parts.filter((part, at) => at < SHOWN_PARTS || part.id === openId);
+  const hidden = parts.length - short.length;
   const asking = parts.filter((part) => part.column === "needs-you").length;
   const { done, total } = card.children ?? { done: parts.filter((part) => part.column === "done").length, total: parts.length };
   const summary = [
@@ -66,14 +67,14 @@ export function GoalCard({ card, parts, bots, openId, onOpen }: {
         <p data-board-goal-summary="" className={cn("text-[12px]", asking > 0 ? "font-medium text-accent-text" : "text-ink-tertiary")}>{summary}</p>
       </div>
       <ul id={list} aria-labelledby={title} className="flex flex-col">
-        {(all ? parts : parts.slice(0, SHOWN_PARTS)).map((part) => (
+        {(unfolded ? parts : short).map((part) => (
           <PartRow key={part.id} part={part} bots={bots} selected={part.id === openId} onOpen={() => onOpen(part)} />
         ))}
       </ul>
-      {folded > 0 && (
-        <button type="button" data-board-goal-fold="" aria-expanded={all} aria-controls={list} onClick={() => setUnfolded(!all)}
-          className="min-h-7 self-start rounded-lg px-1.5 py-1 text-[12px] font-medium text-ink-secondary hover:bg-raised-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
-          {all ? t("board.goal.less") : t("board.goal.more", { count: folded })}
+      {hidden > 0 && (
+        <button type="button" data-board-goal-fold="" aria-expanded={unfolded} aria-controls={list} onClick={onToggle}
+          className="min-h-7 touch:min-h-10 self-start rounded-lg px-1.5 py-1 text-[12px] font-medium text-ink-secondary hover:bg-raised-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus">
+          {unfolded ? t("board.goal.less") : t("board.goal.more", { count: hidden })}
         </button>
       )}
     </li>

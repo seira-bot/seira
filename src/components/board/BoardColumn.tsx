@@ -15,12 +15,15 @@ const GROUP_LABELS: Record<BoardTodoGroup, LocaleKey> = {
   scheduled: "board.group.scheduled",
 };
 
-export function BoardColumn({ id, label, cards, parts, bots, openId, onOpen, lineOf, actionOf, top, note }: {
+export function BoardColumn({ id, label, cards, parts, unfolded, onToggleGoal, bots, openId, onOpen, lineOf, actionOf, top, note }: {
   id: string;
   label: LocaleKey;
   cards: readonly BoardCard[];
   /** The parts of each goal card, by its id. */
   parts: ReadonlyMap<string, readonly BoardCard[]>;
+  /** The goal cards that show all their rows. */
+  unfolded: ReadonlySet<string>;
+  onToggleGoal: (goalId: string) => void;
   bots: readonly Bot[];
   openId: string | null;
   onOpen: (card: BoardCard) => void;
@@ -33,7 +36,7 @@ export function BoardColumn({ id, label, cards, parts, bots, openId, onOpen, lin
 }) {
   const botOf = (botId: string | undefined) => (botId ? bots.find((bot) => bot.id === botId) : undefined);
   const row = (card: BoardCard) => card.kind === "goal" ? (
-    <GoalCard key={card.id} card={card} parts={parts.get(card.id) ?? []} bots={bots} openId={openId} onOpen={onOpen} />
+    <GoalCard key={card.id} card={card} parts={parts.get(card.id) ?? []} bots={bots} openId={openId} onOpen={onOpen} unfolded={unfolded.has(card.id)} onToggle={() => onToggleGoal(card.id)} />
   ) : (
     <BoardCardButton key={card.id} card={card} bot={botOf(card.botId)} fromBot={botOf(card.fromBotId)} closer={closerName(card, bots)} selected={openId === card.id}
       onOpen={() => onOpen(card)} line={lineOf(card)} action={actionOf(card)} />
