@@ -379,7 +379,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   outstandingFor(threadId: string): HandoffView[] {
     this.ready();
-    return this.store.all({ nonTerminal: true, assigneeThreadId: threadId })
+    return this.liveIn(threadId)
       .flatMap(parent => this.store.children(parent.id).filter(a => !isTerminal(a) && a.reply !== "none").map(a => ({ a, parent })))
       .sort((x, y) => x.a.createdAt - y.a.createdAt)
       .map(({ a, parent }) => view(a, parent));
@@ -387,7 +387,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   runningIn(threadId: string): HandoffView[] {
     this.ready();
-    return this.store.all({ nonTerminal: true, assigneeThreadId: threadId }).map(a => this.project(a)).filter(n => n.status === "running");
+    return this.liveIn(threadId).map(a => this.project(a)).filter(n => n.status === "running");
   }
 
   beginTurn(req: BeginTurnRequest): HandoffView {
@@ -433,7 +433,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   followCard(threadId: string, from: string, to: string): void {
     this.ready();
-    for (const n of this.live()) if (n.assignee.destination.threadId === threadId && n.cards?.includes(from)) this.runtime.followCard(n.id, from, to);
+    for (const n of this.liveIn(threadId)) if (n.cards?.includes(from)) this.runtime.followCard(n.id, from, to);
   }
 
   /** Nothing can answer what this parked turn waits on any more. */
@@ -468,7 +468,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   parkedDirect(threadId: string): HandoffView | undefined {
     this.ready();
-    const a = this.live().find(n => n.parentId === undefined && n.status === "needs_input" && this.direct(n, threadId));
+    const a = this.liveIn(threadId).find(n => n.parentId === undefined && n.status === "needs_input" && this.direct(n, threadId));
     return a && this.project(a);
   }
 
@@ -499,7 +499,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   cancelDirect(threadId: string, reason = STOPPED_BY_USER): void {
     this.ready();
-    this.stopFor(reason, () => { for (const n of this.live()) if (this.direct(n, threadId)) this.runtime.cancel(n.id, reason, "stopped"); });
+    this.stopFor(reason, () => { for (const n of this.liveIn(threadId)) if (this.direct(n, threadId)) this.runtime.cancel(n.id, reason, "stopped"); });
   }
 
   cancelUnder(rootId: string, reason: string): void {
@@ -511,7 +511,7 @@ export class RuntimeCoordinator implements Coordinator {
   stopAwaitingDirect(threadId: string, reason?: string): void {
     this.ready();
     const cause = reason ?? this.stopCause ?? STOPPED_BY_USER;
-    const stopping = cause === STOPPED_BY_USER ? this.live().filter(n => n.assignee.destination.threadId === threadId) : [];
+    const stopping = cause === STOPPED_BY_USER ? this.liveIn(threadId) : [];
     const trees = stopping.map(n => ({ root: this.store.get(n.rootId), work: this.subtree(n).filter(a => !isTerminal(a)) }));
     this.stopFor(cause, () => this.runtime.stopRequester({ threadId }, cause));
     for (const { root, work } of trees) if (root) this.rememberStop(root, work);
@@ -544,12 +544,12 @@ export class RuntimeCoordinator implements Coordinator {
 
   activeDirect(threadId: string): boolean {
     this.ready();
-    return this.live().some(n => this.direct(n, threadId));
+    return this.liveIn(threadId).some(n => this.direct(n, threadId));
   }
 
   assignerOf(threadId: string): HandoffView | undefined {
     this.ready();
-    for (const n of this.live()) {
+    for (const n of this.liveIn(threadId)) {
       if (!n.parentId || !this.direct(n, threadId)) continue;
       const parent = this.store.get(n.parentId);
       if (parent && !isTerminal(parent)) return this.project(parent);
@@ -592,9 +592,9 @@ export class RuntimeCoordinator implements Coordinator {
 
   continuesAfterRestart(threadId: string): boolean {
     this.ready();
-    return this.live().some(n => n.assignee.destination.threadId === threadId && (
+    return this.liveIn(threadId).some(n =>
       (n.status === "running" && (n.restart !== "rerun" || childrenSince(this.store, n).length > 0)) ||
-      ((n.status === "queued" || n.status === "resume") && n.restart === "rerun")));
+      ((n.status === "queued" || n.status === "resume") && n.restart === "rerun"));
   }
 
   note(id: string): string | undefined {
@@ -634,18 +634,17 @@ export class RuntimeCoordinator implements Coordinator {
 
   progress(threadId: string): void {
     this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.progress(n.id);
+    for (const n of this.liveIn(threadId)) if (n.status === "running") this.runtime.progress(n.id);
   }
 
   held(threadId: string, why: string): void {
     this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.held(n.id, why);
+    for (const n of this.liveIn(threadId)) if (n.status === "running") this.runtime.held(n.id, why);
   }
 
   answer(threadId: string, text: string): boolean {
     this.ready();
-    const parked = this.live().find(n => n.parentId !== undefined && n.status === "needs_input" && !isBlocked(n) && !(n.cards && n.cards.length > 0) &&
-      n.assignee.destination.threadId === threadId);
+    const parked = this.liveIn(threadId).find(n => n.parentId !== undefined && n.status === "needs_input" && !isBlocked(n) && !(n.cards && n.cards.length > 0));
     return parked ? this.runtime.answer(parked.id, text) : false;
   }
 
@@ -743,6 +742,11 @@ export class RuntimeCoordinator implements Coordinator {
     return this.store.all({ nonTerminal: true });
   }
 
+  /** The live work of one chat. Status reads ask this for each chat, so the rows of the other chats must not be copied. */
+  private liveIn(threadId: string): Assignment[] {
+    return this.store.all({ nonTerminal: true, assigneeThreadId: threadId });
+  }
+
   /** The same request to the same bot from another requester (same words, mode, approval level and finish line), asked
    * earlier and still being answered when this one was asked, whose answer this one's requester may read
    * (host.shareAnswer): two teammates asking the same thing at the same time get one answer. An answer from before this
@@ -791,7 +795,7 @@ export class RuntimeCoordinator implements Coordinator {
   }
 
   private parkedIn(threadId: string): Assignment | undefined {
-    return this.live().find(n => n.status === "needs_input" && n.assignee.destination.threadId === threadId);
+    return this.liveIn(threadId).find(n => n.status === "needs_input");
   }
 
   private direct(a: Assignment, threadId: string): boolean {

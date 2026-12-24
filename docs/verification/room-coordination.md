@@ -91,7 +91,7 @@ original thread. These tests verify orchestration, not live-model planning.
 
 In an ordinary bot chat or group conversation, ask the lead to consult named
 teammates or have them build and review a concrete artifact. No new dashboard,
-incoming-route panel or mandatory discussion. The existing **Finish together** goal loop
+incoming-route panel or mandatory discussion. The existing **Work until done** goal loop
 remains unchanged and owns its own teammate turns; it does not run a competing
 handoff loop inside those turns.
 
@@ -453,7 +453,7 @@ with `reply: "none"`, a fresh thread with `thread: "new"`) and reads it with
 separate work on itself, without moving the person's selected conversation;
 the runtime's depth limit bounds the tree. A teammate's hand-off to a bot
 runs in that bot's work thread for the sender, never in a conversation a
-coordination lives in, so it cancels no coordination there. Finish together
+coordination lives in, so it cancels no coordination there. Work until done
 remains separate too. Cancelling a request
 stops the descendants it is still waiting on, except a teammate whose turn had
 already started when the person stopped the conversation above it: that process

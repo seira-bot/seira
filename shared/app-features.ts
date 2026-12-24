@@ -156,7 +156,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
-    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there. Read only, for five servers. Sign out and Remove from list delete it. A workspace on this computer says Starting… first.",
+    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there. You can type: it goes out then. Five servers. Sign out and Remove from list delete it. A workspace on this computer says Starting… first.",
   },
   {
     id: "hide-this-computer",
@@ -224,7 +224,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "sheets",
     name: "Sheets",
     place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
-    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
+    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), formats, bold, fill, sort, filter, rows kept in view, Undo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
   },

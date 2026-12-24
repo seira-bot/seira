@@ -43,7 +43,7 @@ export type SheetWrite =
   | { ok: false; code: "sheet_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 /** What a write did, for `keep`. */
-export interface SheetMade { before: SheetTab[]; inverse: SheetOp[]; title?: [was: string, left: string] }
+export interface SheetMade { before: SheetTab[]; inverse: SheetOp[]; sorts: Record<string, number>; title?: [was: string, left: string] }
 export type SheetUndone =
   | { ok: true; state: SheetState; restored: number; skipped: number }
   | { ok: false; code: "sheet_not_found" | "already_undone" | "sheet_changed" };
@@ -183,7 +183,7 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
           ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: input.base === null ? null : othersWrote ? input.base : seq,
           cells: applied.cells, shape: applied.shape + (titleChanged ? 1 : 0), addedTabs: applied.addedTabs,
           undo: input.undo ? undoOps(before, applied.tabs, applied.inverse, { author, seq }) : null,
-          made: { before, inverse: applied.inverse, ...(titleChanged ? { title: [row.title as string, renamed] as [string, string] } : {}) },
+          made: { before, inverse: applied.inverse, sorts: applied.sorts, ...(titleChanged ? { title: [row.title as string, renamed] as [string, string] } : {}) },
         };
       });
     },
@@ -192,11 +192,11 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
     keep(state: SheetState, made: SheetMade, join?: string): string | null {
       return transaction(() => {
         let change: CardChange | null;
-        if (join === undefined) change = cardChange(made.before, state.tabs, made.inverse, made.title);
+        if (join === undefined) change = cardChange(made.before, state.tabs, made);
         else {
           const row = q.getWrite.get(join) as Record<string, unknown> | undefined;
           if (!row || row.sheet_id !== state.id || row.undone || row.seq !== state.seq - 1) return null;
-          change = joinChanges(JSON.parse(row.change as string) as CardChange, { before: made.before, after: state.tabs, inverse: made.inverse, ...(made.title ? { title: made.title } : {}) });
+          change = joinChanges(JSON.parse(row.change as string) as CardChange, { ...made, after: state.tabs });
         }
         const text = change && JSON.stringify(change);
         if (!text || text.length > KEPT_CHARS) return null;

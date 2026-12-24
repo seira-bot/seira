@@ -11,8 +11,8 @@ type Outcome = NonNullable<SheetCardData["undone"]>;
 
 export function sheetCountsLine(card: Pick<SheetCardData, "cells" | "shape">): string {
   const parts = [
-    card.cells > 0 ? t("sheet.card.cells", { count: card.cells }) : "",
-    card.shape > 0 ? t("sheet.card.shape", { count: card.shape }) : "",
+    card.cells > 0 ? t(card.cells === 1 ? "sheet.card.cellsOne" : "sheet.card.cells", { count: card.cells }) : "",
+    card.shape > 0 ? t(card.shape === 1 ? "sheet.card.shapeOne" : "sheet.card.shape", { count: card.shape }) : "",
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(", ") : t("sheet.card.new");
 }

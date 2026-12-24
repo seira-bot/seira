@@ -175,3 +175,13 @@ it("takes back a mix of edits, moved rows and looks all the way", async () => {
   for (let i = 0; i < 4; i++) await again();
   expect([shown(), editor.canRedo]).toEqual([after, false]);
 });
+
+it("forgets the steps before a sort that can't be taken back", async () => {
+  await others([set("A1", "c"), set("A2", "a"), set("A3", "b"), set("B2", "yes")]);
+  await type("B1", "yes");
+  await send({ op: "sort", tab: "t1", range: "A1:B3", by: "A", order: "asc" });
+  await others([set("A1", "bot")]);
+  await back();
+  await back();
+  expect([cell("B1"), cell("B3"), editor.note, editor.canUndo]).toEqual(["yes", "yes", "undo", false]);
+});

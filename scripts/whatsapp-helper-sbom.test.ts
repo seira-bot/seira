@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { TARGETS } from "./whatsapp-helper-release.mjs";
 import { licenseProblem, readChecksums, readPolicy, readTables, readTree, satisfies, sbom, spdx } from "./whatsapp-helper-sbom.mjs";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -181,5 +182,27 @@ describe.skipIf(process.platform === "win32")("the SBOM command", () => {
       expect(result, message).toMatchObject({ status: 1, written: false });
       expect(result.stderr).toContain(message);
     }
+  });
+});
+
+describe("the licence texts that ship with the WhatsApp program", () => {
+  it.skipIf(process.platform === "win32")("are asked from Cargo for every target that is built", () => {
+    const folder = mkdtempSync(join(tmpdir(), "seira-wa-licences-"));
+    try {
+      writeFileSync(join(folder, "cargo"), '#!/bin/sh\necho "$*" >> "$ANSWERS/calls"\necho \'{"packages":[],"resolve":{"root":"a","nodes":[{"id":"a","deps":[]}]}}\'\n', { mode: 0o755 });
+      const script = fileURLToPath(new URL("../third_party/seira-wa/generate.mjs", import.meta.url));
+      // The answer has no packages, so --check finds a difference and writes nothing.
+      const result = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8", env: { ...process.env, ANSWERS: folder, PATH: `${folder}${delimiter}${process.env.PATH}` } });
+      expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining("does not match") });
+      const asked = readFileSync(join(folder, "calls"), "utf8").trim().split("\n").map((call) => /--filter-platform (\S+)$/.exec(call)?.[1]);
+      expect(asked).toEqual(Object.values(TARGETS).map(({ triple }) => triple));
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("name the packages that only the Windows ARM build has", () => {
+    const names = read("../third_party/seira-wa/THIRD_PARTY_LICENSES.txt").split("\n").map((line) => line.split(" | ")[0]);
+    for (const name of ["windows-sys", "windows-targets", "windows_aarch64_msvc"]) expect(names).toContain(`${name} ${name === "windows-sys" ? "0.52.0" : "0.52.6"}`);
   });
 });

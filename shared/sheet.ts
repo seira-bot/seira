@@ -32,6 +32,9 @@ export const SHEET_LIMITS = {
   /** Sheets in one conversation. */
   perThread: 100,
   width: { min: 40, max: 800 },
+  /** Rows and columns a tab can keep in view while it scrolls. */
+  frozen: { rows: 20, columns: 10 },
+  sortsPerWrite: 5,
 } as const;
 
 export type SheetAuthor = DocumentAuthor;
@@ -81,6 +84,8 @@ export interface SheetTab {
   widths?: Record<string, number>;
   /** Styled cells by address. A cell can have a style and hold nothing. */
   styles?: Record<string, SheetStyle>;
+  /** Rows from the top and columns from the start that stay in view while the rest scrolls. */
+  frozen?: { rows?: number; columns?: number };
   /** The change that last renamed, added or removed rows or columns of this tab, and its author. */
   seq: number;
   by: SheetAuthor;
@@ -122,7 +127,11 @@ export type SheetOp =
   | { op: "insert_columns"; tab: string; at: string; count?: number }
   | { op: "delete_columns"; tab: string; at: string; count?: number }
   | { op: "format"; tab: string; columns: string; format: SheetFormat | null }
-  | { op: "width"; tab: string; column: string; width: number | null };
+  | { op: "width"; tab: string; column: string; width: number | null }
+  /** Puts the rows of `range` in the order of its column `by`. Empty cells go last. */
+  | { op: "sort"; tab: string; range: string; by: string; order?: "asc" | "desc"; seen?: number }
+  /** Keeps this many rows from the top, or columns from the start, in view. 0 for none. */
+  | { op: "freeze"; tab: string; rows?: number; columns?: number };
 
 /** 0 is A, 25 is Z, 26 is AA. */
 export function columnName(index: number): string {

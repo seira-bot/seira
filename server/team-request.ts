@@ -48,7 +48,7 @@ export function takeTeamRequest(store: TeamRequestStore, turn: TeamTurn): Messag
   const index = thread.findIndex((message) => message.id === line.id);
   const before = index < 0 ? thread : thread.slice(0, index);
   const ask = before.findLastIndex((message) => message.teamAsk);
-  if (ask < 0 || before.slice(ask + 1).some((message) => message.role === "user")) return null;
+  if (ask < 0 || before.slice(ask + 1).some((message) => message.role === "user" && !message.waited)) return null;
   return mark(store, threadId, line);
 }
 

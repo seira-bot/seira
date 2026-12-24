@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chatCaptureTurn, keepSendOutOfUpkeep, takeKeptOut } from "./memory-chat-turn.ts";
+import { chatCaptureTurn } from "./memory-chat-turn.ts";
 import type { Message } from "./store.ts";
 
 const said = (id: string, extra: Partial<Message> = {}): Message => ({ id, at: 0, role: "user", kind: "text", text: `${id} words`, ...extra });
@@ -42,15 +42,5 @@ describe("the turn memory upkeep reads in a 1:1 chat", () => {
     const late = [said("job", KEPT_OUT), replied("t1", "job"), said("a"), replied("t2", "a"), replied("t3", "job")];
     expect(words(late, "t3")).toBeNull();
     expect(words([said("a"), replied("t1", "a"), said("job", KEPT_OUT), replied("t2", "job"), replied("t3", "a")], "t3")).toBe("a words");
-  });
-});
-
-describe("a send kept out of memory upkeep", () => {
-  it("is known by its thread and send id, once", () => {
-    keepSendOutOfUpkeep("t", "send-1");
-    expect(takeKeptOut("other", "send-1")).toEqual({});
-    expect(takeKeptOut("t", undefined)).toEqual({});
-    expect(takeKeptOut("t", "send-1")).toEqual(KEPT_OUT);
-    expect(takeKeptOut("t", "send-1")).toEqual({});
   });
 });

@@ -20,7 +20,7 @@ import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
 import { requestNeedsInput } from "../guarded-requests.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { isStopCommand } from "../room-holds.ts";
+import { isStopCommand } from "../../shared/room-holds.ts";
 import { serverLine } from "../server-lines.ts";
 import { cancelSteeredMessage, onSteeredQueueChange, queuedSteeredMessage, queuedSteerSender } from "../steer-queue.ts";
 import type { BotRecord, Message, Store } from "../store.ts";

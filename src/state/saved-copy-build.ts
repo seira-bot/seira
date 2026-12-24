@@ -1,5 +1,6 @@
 import { peerLine } from "@/lib/peer-message";
 import { botUnreadCount } from "@/lib/bot-unread";
+import { roomNeedsSetup } from "@/lib/room-setup";
 import { roomThreadWorking } from "@/lib/room-threads";
 import {
   SAVED_COPY_FORMAT, SAVED_MESSAGES_MAX, savedCopyKey, savedText,
@@ -44,6 +45,12 @@ function savedMessage(message: Message): SavedMessage | null {
   return made;
 }
 
+/** A room goes by the bots in it: writing there makes every one of them answer. */
+function writableThread(state: Shown, owner: Bot | Group): string | null {
+  const members = "memberIds" in owner ? state.bots.filter((bot) => owner.memberIds.includes(bot.id)) : [owner];
+  return members.some((bot) => bot.yourAccess === "view") || ("memberIds" in owner && roomNeedsSetup(owner)) ? null : owner.threadId;
+}
+
 function openChat(state: Shown): SavedChat | null {
   const owner = state.groups.find((group) => group.id === state.selectedId) ?? state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
   if (!owner) return null;
@@ -52,7 +59,7 @@ function openChat(state: Shown): SavedChat | null {
     const message = savedMessage(all[at]!);
     if (message) kept.unshift(message);
   }
-  return { ownerId: owner.id, name: owner.name, messages: kept };
+  return { ownerId: owner.id, threadId: writableThread(state, owner), name: owner.name, messages: kept };
 }
 
 /** The first list read brings one message per chat; the open chat's page follows. A copy made between them would replace a full page with one line. */

@@ -526,7 +526,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** Saved by a send that starts a turn; the server reads it only when that send comes again after a restart. */
   turnOwed?: true;
   /** False on a line whose sender asked memory upkeep not to read the turn it starts (`seira run --no-memory-upkeep`). */
-  memoryUpkeep?: false;
+  memoryUpkeep?: false; /** Typed on a device before it connected and sent later: never the answer to a question or card, which the person may not have seen. */ waited?: true;
   /** The last assistant text item from a settled provider turn. */
   turnTerminal?: boolean;
   turnCompletedAt?: number; savedSteps?: SavedStepsMark;

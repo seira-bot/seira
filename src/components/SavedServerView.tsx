@@ -1,18 +1,21 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { ArrowUp, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import type { SavedBotRow, SavedCopy, SavedMessage, SavedRoomRow, SavedRowStatus } from "@/lib/saved-copy";
 import type { AppState } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatTime } from "@/lib/clock-time";
 import { t } from "@/lib/i18n";
 import { loadSidebarWidth } from "@/lib/sidebar-preferences";
+import { useQueuedMessages } from "@/lib/saved-copy-page";
+import { waitedTooLong } from "@/lib/saved-queue";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { BotAvatar } from "./Avatar";
 import { SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ChatNotice } from "./ChatErrorBanner";
-import { SIMPLE_COMPOSER } from "./composer-simple";
 import { WindowDragStrip } from "./DesktopCapabilities";
+import { SavedComposer } from "./SavedComposer";
+import { QueueNews, WaitingLine, waitingNews } from "./SavedQueue";
 import { RoomMark } from "./StackedSeiras";
 
 const STATUS: Record<Exclude<SavedRowStatus, "idle">, { label: "glance.working" | "glance.needsYou" | "savedCopy.failed"; dot: string }> = {
@@ -72,18 +75,19 @@ function Line({ message, chatName }: { message: SavedMessage; chatName: string }
 }
 
 /** The server's saved copy, to read while the live data loads. It takes only the copy and never the store, so nothing
- * saved can reach a live list, and nothing saved here can act on the server. `account` is the app's own You and Settings. */
+ * saved can reach a live list. What is typed here waits on this device (`SavedComposer`): nothing here sends. `account` is the app's own You and Settings. */
 export function SavedServerView({ copy, notice, account }: { copy: SavedCopy; notice: AppState["notice"]; account?: ReactNode }) {
   const narrow = useMediaQuery(PHONE_LAYOUT);
   const log = useRef<HTMLDivElement>(null);
   const chat = copy.chat;
-  useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [chat]);
+  const queued = useQueuedMessages(), stop = queued.findIndex((message) => message.state === "failed" || waitedTooLong(message));
+  const waiting = queued.map((message, at) => ({ message, held: stop !== -1 && at >= stop })).filter(({ message }) => message.ownerId === chat?.ownerId && message.threadId === chat.threadId);
+  useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [chat, waiting.length]);
   const waits = (event: MouseEvent) => {
-    if (!(event.target instanceof Element) || !event.target.closest("a, button")) return;
+    if (!(event.target instanceof Element) || !event.target.closest("a, button") || event.target.closest("[data-saved-waiting]")) return;
     event.preventDefault();
     event.stopPropagation();
   };
-  const later = t("savedCopy.whenConnected");
   const row = copy.sections.flatMap((section) => [...section.bots, ...section.rooms]).find((entry) => entry.id === chat?.ownerId);
   return (
     <>
@@ -100,16 +104,10 @@ export function SavedServerView({ copy, notice, account }: { copy: SavedCopy; no
         </header>
         <ChatNotice notice={notice} />
         <div ref={log} tabIndex={0} aria-label={t("savedCopy.messages")} role="region" onClickCapture={waits} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-          <ol className="mx-auto flex w-full max-w-[48rem] flex-col gap-5">{chat?.messages.map((message) => <Line key={message.id} message={message} chatName={chat.name} />)}</ol>
+          <ol className="mx-auto flex w-full max-w-[48rem] flex-col gap-5">{chat?.messages.map((message) => <Line key={message.id} message={message} chatName={chat.name} />)}{waiting.map(({ message, held }) => <WaitingLine key={message.id} message={message} held={held} />)}</ol>
         </div>
-        <div className="mx-auto w-full max-w-[50rem] shrink-0 px-4 pb-4">
-          <div title={later} className={cn("rounded-[22px]", SIMPLE_COMPOSER)}>
-            <textarea disabled rows={1} dir="auto" aria-label={later} placeholder={later} className="block w-full resize-none bg-transparent text-[15px] leading-[22px] text-ink placeholder:text-ink-tertiary disabled:cursor-not-allowed" />
-            <div className="flex justify-end">
-              <button type="button" disabled aria-label={later} className="flex size-8 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"><ArrowUp size={18} aria-hidden="true" /></button>
-            </div>
-          </div>
-        </div>
+        <QueueNews lines={waitingNews(waiting)} />
+        <SavedComposer key={`${chat?.ownerId}:${chat?.threadId}`} chat={chat} room={row?.kind === "room"} listed={row !== undefined} />
         {narrow && account && <div className="shrink-0 border-t-[0.5px] border-edge px-3 pb-2 pt-1.5">{account}</div>}
       </main>
     </>

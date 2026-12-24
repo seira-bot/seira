@@ -6,11 +6,11 @@ import { writeSheet } from "@/state/sheets";
 export type SheetNote = "conflict" | "refused" | "failed" | "undo" | null;
 
 /** A change this person can take back: the ops for it, the sheet's change number they were made at, and what the change
- * left in the places that they write over. */
-interface Step { ops: SheetOp[]; base: number; left: Record<string, string> }
+ * left in the places that they write over. `moved`: it moved cells to other addresses. */
+interface Step { ops: SheetOp[]; base: number; left: Record<string, string>; moved: boolean }
 const MOVES = new Set<SheetOp["op"]>(["insert_rows", "delete_rows", "insert_columns", "delete_columns", "add_tab", "delete_tab"]);
-/** Whether the ops move cells to other addresses, so that steps from before them fit only after they ran. */
-const moves = (ops: readonly SheetOp[]) => ops.some((op) => MOVES.has(op.op));
+/** Whether the ops move cells to other addresses, so that steps from before them fit only once they are taken back. */
+const moves = (ops: readonly SheetOp[]) => ops.some((op) => MOVES.has(op.op) || op.op === "sort");
 const lookOf = (style: SheetStyle | undefined) => `${style?.bold ?? ""}|${style?.fill ?? ""}|${style?.align ?? ""}`;
 /** One text for all that a tab holds, whatever order its cells are kept in. */
 const contentOf = (tab: SheetTab): string => {
@@ -38,6 +38,7 @@ const leftIn = (ops: readonly SheetOp[], sheet: SheetState): Record<string, stri
     if (MOVES.has(op.op)) left[tab.id] ??= contentOf(tab);
     else if (op.op === "set") for (const address of cellsOf(op)) left[`${tab.id}!${address}`] = tab.cells[address]?.v ?? "";
     else if (op.op === "style" && "cells" in op) for (const address of Object.keys(op.cells)) left[`${tab.id}~${address}`] = lookOf(tab.styles?.[address]);
+    else if (op.op === "freeze") left[`${tab.id}|frozen`] = `${tab.frozen?.rows ?? 0}|${tab.frozen?.columns ?? 0}`;
     else if (op.op === "width") left[`${tab.id}|${op.column}`] = String(tab.widths?.[op.column] ?? "");
   }
   return left;
@@ -96,7 +97,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
   const [saving, setSaving] = useState(0);
   const [note, setNote] = useState<SheetNote>(null);
 
-  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string; left?: Step["left"] } | null): Promise<boolean> => {
+  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string; left?: Step["left"]; moved?: boolean } | null): Promise<boolean> => {
     const work = chain.current.then(async (): Promise<boolean> => {
       const current = latest.current;
       const change = current && take();
@@ -113,11 +114,11 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
         replace(saved.sheet);
         if (saved.refused) {
           const conflict = saved.refused.some((one) => one.code === "sheet_changed" || one.code === "bad_seq");
-          if (kind !== "edit" && moves(change.ops)) (kind === "undo" ? undos : redos).current = [];
+          if (kind !== "edit" && change.moved) (kind === "undo" ? undos : redos).current = [];
           setNote(kind === "edit" ? (conflict ? "conflict" : "refused") : "undo");
           return false;
         }
-        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq, left: leftIn(saved.undo, saved.sheet) } : null;
+        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq, left: leftIn(saved.undo, saved.sheet), moved: change.moved ?? moves(change.ops) } : null;
         if (kind === "undo") {
           if (back) redos.current.push(back);
         } else {
@@ -129,7 +130,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
         setNote((was) => (was === "failed" || was === "undo" ? null : was));
         return true;
       } catch {
-        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base!, left: change.left ?? {} });
+        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base!, left: change.left ?? {}, moved: change.moved === true });
         setNote("failed");
         return false;
       } finally {
@@ -159,7 +160,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
       if (!next) return null;
       if (!stepIsStale(next, latest.current!, own.current, shapes.current)) return next;
       // The steps before one that moved cells have addresses that fit only once it is taken back.
-      if (moves(next.ops)) (kind === "undo" ? undos : redos).current = [];
+      if (next.moved) (kind === "undo" ? undos : redos).current = [];
       setNote("undo");
       setVersion((n) => n + 1);
       return null;

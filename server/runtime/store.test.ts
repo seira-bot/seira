@@ -2,7 +2,7 @@ import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { openRuntimeStore, type RuntimeStore } from "./store.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -166,6 +166,29 @@ describe("runtime store", () => {
       probe.close();
       expect(plan.map(step => step.detail)).toEqual(["SCAN assignments USING INDEX assignments_live"]);
     } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("reads the live rows of one chat from the index of the live rows, however many ended ones the chat has", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runtime-store-"));
+    try {
+      const path = join(dir, "runtime.db");
+      const store = openRuntimeStore(path);
+      store.insert(assignment("ended", { status: "completed", outcome: "done", finishedAt: 2_000 }), { kind: "enqueued" });
+      store.insert(assignment("live", { createdAt: 3_000 }), { kind: "enqueued" });
+      store.insert(assignment("elsewhere", { assignee: { botId: "chief", destination: { kind: "standing_thread", threadId: "other-chat" } } }), { kind: "enqueued" });
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      expect(store.all({ nonTerminal: true, assigneeThreadId: "chief-chat" }).map(x => x.id)).toEqual(["live"]);
+      const sql = prepare.mock.calls[0]![0];
+      prepare.mockRestore();
+      store.close();
+      const probe = new DatabaseSync(path, { readOnly: true });
+      const plan = probe.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("chief-chat") as Array<{ detail: string }>;
+      probe.close();
+      expect(plan.map(step => step.detail)).toEqual(["SCAN assignments USING INDEX assignments_live"]);
+    } finally {
+      vi.restoreAllMocks();
       await removeTempDir(dir);
     }
   });
