@@ -3,7 +3,7 @@ import { act, createElement, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DocumentBlock, DocumentState } from "../../../shared/document";
+import type { DocumentBlock, DocumentOp, DocumentState } from "../../../shared/document";
 
 const writes: { seq: number; ops: unknown[]; title?: string }[] = [];
 let answer: (doc: DocumentState) => Promise<unknown>;
@@ -54,7 +54,7 @@ describe("the document editor", () => {
     act(() => editor.type("b1", "hello brave world"));
     answer = async () => { throw new Error("offline"); };
     const split = splitOps(current.blocks[0]!, "hello brave world", 6);
-    await act(async () => { await editor.change(split.ops); });
+    await act(async () => { await editor.change(split.ops).saved; });
     expect(writes[0]!.ops).toEqual([
       { op: "update", id: "b1", set: { text: "hello brave world" } },
       { op: "update", id: "b1", set: { text: "hello " } },
@@ -109,5 +109,133 @@ describe("the document editor", () => {
     await show(true);
     await act(async () => { cell.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
     expect(writes.at(-1)!.ops).toEqual([{ op: "update", id: "b1", seen: 2, set: { rows: [["Who", "Role"], ["Ada", ""]] } }]);
+  });
+
+  describe("while the server has not answered yet", () => {
+    // Answers like the server: applies the ops, and gives each new block an id of its own.
+    let release: (() => void)[] = [];
+    let nextId = 10;
+    const applied = (doc: DocumentState, ops: DocumentOp[]) => {
+      const added: string[] = [];
+      let blocks = doc.blocks;
+      const seq = doc.seq + 1;
+      for (const op of ops) {
+        if (op.op === "insert") {
+          const id = `b${nextId++}`;
+          added.push(id);
+          const at = blocks.findIndex((one) => one.id === op.after);
+          if (at < 0) throw new Error(`no block ${String(op.after)}`);
+          blocks = [...blocks.slice(0, at + 1), { ...op.block, id, seq, by }, ...blocks.slice(at + 1)];
+        } else {
+          if (!blocks.some((one) => one.id === op.id)) throw new Error(`no block ${op.id}`);
+          blocks = op.op === "delete" ? blocks.filter((one) => one.id !== op.id)
+            : blocks.map((one) => (one.id === op.id && op.op === "update" ? { ...one, ...op.set, seq } : one));
+        }
+      }
+      return { doc: { ...doc, seq, blocks }, added, refused: null };
+    };
+    const slow = (result?: (doc: DocumentState) => unknown) => {
+      answer = (doc) => {
+        const ops = writes.at(-1)!.ops as DocumentOp[];
+        return new Promise((resolve, reject) => release.push(() => {
+          try { resolve(result ? result(doc) : applied(doc, ops)); } catch (error) { reject(error as Error); }
+        }));
+      };
+    };
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); release.shift()?.(); await vi.advanceTimersByTimeAsync(0); });
+    const field = () => host.querySelector("textarea")!;
+    const key = (name: string) => act(() => { field().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
+    const setter = () => Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const type = (text: string) => {
+      for (const letter of text) act(() => {
+        const at = field().selectionStart;
+        setter().call(field(), field().value.slice(0, at) + letter + field().value.slice(at));
+        field().setSelectionRange(at + 1, at + 1);
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const lines = () => current.blocks.map((one) => [one.type, one.text]);
+    const open = async (text: string) => {
+      current = { ...current, blocks: [block("b1", 1, { text })] };
+      await show(true);
+      act(() => { host.querySelector<HTMLElement>("[data-block-text]")!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    };
+    beforeEach(() => { release = []; nextId = 10; slow(); });
+
+    it("puts letters typed after Enter in the new block", async () => {
+      await open("");
+      type("# Launch plan");
+      key("Enter");
+      type("Second line");
+      key("Enter");
+      type("Third");
+      for (let i = 0; i < 3; i++) await settle();
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      expect(lines()).toEqual([["heading", "Launch plan"], ["paragraph", "Second line"], ["paragraph", "Third"]]);
+      expect(field().value).toBe("Third");
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("keeps one copy of a new block when news of the change comes before the answer", async () => {
+      await open("one");
+      key("Enter");
+      type("two");
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const early = applied(current, writes.at(-1)!.ops as DocumentOp[]).doc;
+      nextId = 10;
+      const before = current;
+      current = early;
+      await show(true);
+      expect(host.querySelectorAll("[data-document-block]")).toHaveLength(2);
+      current = before;
+      await settle();
+      expect(host.querySelectorAll("[data-document-block]")).toHaveLength(2);
+      expect(field().value).toBe("two");
+    });
+
+    it("keeps the typing in the block before when the new block can't be saved", async () => {
+      slow(() => { throw new Error("offline"); });
+      await open("one");
+      key("Enter");
+      type("two");
+      await settle();
+      expect(editor.note).toBe("failed");
+      expect(host.querySelectorAll("[data-document-block]")).toHaveLength(1);
+      expect(field().value).toBe("one\ntwo");
+      slow();
+      type("!");
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      expect(lines()).toEqual([["paragraph", "one\ntwo!"]]);
+    });
+
+    it("sends the typing again after a refusal, on the newer document", async () => {
+      await open("one");
+      slow((doc) => ({ doc: { ...doc, seq: 9 }, added: [], refused: [{ code: "too_big" }] }));
+      key("Enter");
+      type("two");
+      await settle();
+      expect(editor.note).toBe("refused");
+      slow();
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      expect(writes.at(-1)!.seq).toBe(9);
+      expect(lines()).toEqual([["paragraph", "one\ntwo"]]);
+    });
+
+    it("joins a new block back before the server knows it", async () => {
+      await open("one");
+      key("Enter");
+      type("two");
+      act(() => { field().setSelectionRange(0, 0); });
+      key("Backspace");
+      expect(field().value).toBe("onetwo");
+      expect(field().selectionStart).toBe(3);
+      await settle();
+      await settle();
+      expect(lines()).toEqual([["paragraph", "onetwo"]]);
+    });
   });
 });
