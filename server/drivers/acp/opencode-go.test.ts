@@ -1322,6 +1322,27 @@ describe("OpenCode access to folders Seira owns", () => {
     }
   });
 
+  it.each(["ask", "full"] as const)("keeps a turn's folder limits when OPENCODE_PERMISSION cannot be read (%s)", async (approvalMode) => {
+    const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-unreadable-"));
+    const dump = join(scratch, "env.json"), cwd = join(scratch, "work");
+    mkdirSync(cwd);
+    const instance = await createOpenCodeDriver(async () => catalog("opencode/big-pickle")).create({
+      instanceId: "opencode-unreadable", displayName: "OpenCode", enabled: true, config: { cli: FAKE_CLI, fullAuto: false, workspace: scratch },
+      environment: { HOME: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch, OPENCODE_PERMISSION: "{nope", FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_DUMP: dump },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-unreadable", botId: "bot-7", text: "hi", model: "opencode/big-pickle", approvalMode, cwd, folders: { limited: true, grants: [] } });
+      expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
+    } finally {
+      recorder.stop();
+      await instance.dispose();
+      await removeTempDir(scratch);
+    }
+  });
+
   it("adds a grant to the allow-list and no deny for an unlimited turn with only a can-change grant", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-folders-open-"));
     const dump = join(scratch, "env.json");

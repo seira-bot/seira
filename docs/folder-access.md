@@ -73,7 +73,9 @@ A kept engine process starts again on the bot's next turn when its folders chang
   inner folder, so it becomes read-only. A folder name with `*`, `?`, brackets or parentheses can stop a deny rule from
   matching.
 - **OpenCode project settings.** When a bot's folders are limited or read-only, OpenCode does not read the project's own
-  `opencode.json` and `.opencode/`. It still gets the project's `AGENTS.md` or `CLAUDE.md`. Your own global settings stay.
+  settings: `opencode.json`, `.opencode/`, `.claude/` and `.agents/`, with their agents, skills and MCP servers. It still
+  gets each `AGENTS.md` or `CLAUDE.md` from the repository's root down to the working folder, or only the one in the
+  working folder when there is no repository. Your own global settings stay.
 - **OpenCode path forms.** The `edit` deny rules use three path forms. Not every OpenCode version was checked against them.
 - **A folder swap during a call.** Seira's file tools check a path and then use it. A folder swapped between the two
   steps is not caught. The bot box binds real paths when the process starts.

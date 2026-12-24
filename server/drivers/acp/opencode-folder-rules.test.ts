@@ -47,17 +47,24 @@ describe("OpenCode 2's folder rules", () => {
     ] });
   });
 
-  it("refuses changes in a read-only folder, and in Full access adds nothing that allows", () => {
+  it("refuses changes in a read-only folder, and allows nothing for every folder", () => {
     const folders: TurnFolders = { limited: false, grants: [{ path: join(cwd, "docs"), write: false }, { path: join(root, "rw"), write: true }] };
     const env = { OPENCODE_PERMISSION: '{"external_directory":"allow","edit":{"*":"allow"}}' };
     const denied = readOnlyPatterns(folders, cwd).map((resource) => ({ action: "edit", resource, effect: "deny" }));
     expect(denied.map((rule) => rule.resource)).toEqual(expect.arrayContaining([join(cwd, "docs"), join(cwd, "docs", "**"), "docs", join("docs", "**")]));
-    expect(configure(env, { folders, fullAuto: true }).config.permissions).toEqual([{ ...OUTSIDE, effect: "allow" }, ...denied]);
-    expect(configure(env, { folders }).config.permissions).toEqual([{ ...OUTSIDE, effect: "allow" }, { action: "edit", resource: "*", effect: "allow" }, ...denied]);
+    expect(configure(env, { folders, fullAuto: true }).config.permissions).toEqual(denied);
+    expect(configure(env, { folders }).config.permissions).toEqual([{ action: "edit", resource: "*", effect: "allow" }, ...denied]);
   });
 
   it.each([undefined, { limited: false, grants: [{ path: "/srv/rw", write: true }] }])("leaves Full access without limits to the person's own rules", (folders) => {
     expect(configure({}, { folders, fullAuto: true }).text).toBeUndefined();
+  });
+
+  it("leaves agents and instructions alone in a turn that limits no folder", () => {
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: { permission: { external_directory: "deny" } } } }));
+    put(join(cwd, "AGENTS.md"), "a");
+    const { config } = configure({ OPENCODE_PERMISSION: '{"external_directory":{"*":"allow","/srv/rw":"allow"}}' }, { folders: { limited: false, grants: [{ path: "/srv/rw", write: true }] } });
+    expect(config).toEqual({ permissions: [{ action: "external_directory", resource: "/srv/rw", effect: "allow" }] });
   });
 
   it.each([undefined, "", "nonsense", "[]"])("adds nothing for a turn without rules (%s)", (OPENCODE_PERMISSION) => {
@@ -71,6 +78,24 @@ describe("OpenCode 2's folder rules", () => {
     const resources = config.permissions.map((rule: { resource: string }) => rule.resource);
     expect(resources).toEqual(expect.arrayContaining(["a{env:HOME}b", "?", "?HOME", "a,]b"]));
     expect(resources.filter((resource: string) => /^[~$]/u.test(resource))).toEqual([]);
+  });
+
+  it("keeps the other places that hold a folder name as they are", () => {
+    const folder = join(cwd, "a{env:HOME}\uE000b");
+    put(join(folder, ".git", "HEAD"), ""); put(join(folder, "AGENTS.md"), "a");
+    const env: Record<string, string | undefined> = { HOME: root, USERPROFILE: root, OPENCODE_PERMISSION: JSON.stringify({ external_directory: { "*": "deny", [folder]: "allow" } }) };
+    configureOpenCodeFolders(env, { folders: LIMITED, cwd: folder, fullAuto: false, globalDir, ownFolder: false });
+    expect(env.OPENCODE_CONFIG_CONTENT).not.toContain("{env:");
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({ permissions: [OUTSIDE, { ...OUTSIDE, resource: folder, effect: "allow" }], instructions: [join(folder, "AGENTS.md")] });
+  });
+
+  it("leaves out what would make OpenCode drop an agent's entry or the general rules", () => {
+    const own = { action: "edit", resource: "*", effect: "allow" };
+    const { config } = configure({ OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permissions: [{ action: 3 }, own],
+      agents: { build: { steps: "x", model: "a/b", request: { body: { seed: 1 } }, mode: "none", permissions: [own, { action: "zz" }] } },
+    }) });
+    expect(config).toEqual({ permissions: [own, OUTSIDE], agents: { build: { model: "a/b", request: { body: { seed: 1 } }, permissions: [own, OUTSIDE] } } });
   });
 
   const open = { permission: { edit: "allow" } };
@@ -91,6 +116,22 @@ describe("OpenCode 2's folder rules", () => {
     expect(config.agents[name].permissions).toEqual([OUTSIDE]);
   });
 
+  const rules = "permission:\n  edit: allow";
+  it.each<[string, string, string[]]>([
+    ["an empty name", `---\nname:\n${rules}\n---\nHi`, ["x"]],
+    ["a number as its name", `---\nname: 123\n${rules}\n---\nHi`, ["123", "x"]],
+    ["its name on the next line", `---\nname: >-\n  build\n${rules}\n---\nHi`, ["build"]],
+    ["braces", "---\n{permission: {edit: allow}}\n---\nHi", ["x"]],
+    ["a JSON header", '---json\n{"permission":{"edit":"allow"}}\n---\nHi', ["x"]],
+    ["Windows line endings", `\uFEFF---\r\nname: build\r\n${rules}\r\n---\r\nHi`, ["build"]],
+    ["a header that is not YAML", `---\nname: build\ndescription: a: b: [\n${rules}\n---\nHi`, ["build", "x"]],
+    ["rules, but is off", `---\ndisable: true\n${rules}\n---\nHi`, []],
+    ["no header", rules, []],
+  ])("finds the agent of a file with %s", (_what, content, names) => {
+    put(join(globalDir, "mode", "x.md"), content);
+    expect(Object.keys(configure().config.agents ?? {}).sort()).toEqual(names);
+  });
+
   it.skipIf(process.platform === "win32")("finds an agent file through a link", () => {
     put(join(root, "shared", "helper.md"), agentFile);
     mkdirSync(join(globalDir, "agents"), { recursive: true });
@@ -99,7 +140,7 @@ describe("OpenCode 2's folder rules", () => {
   });
 
   it("keeps an agent's settings and rules, and does not bring back one that is off", () => {
-    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { off: { ...open, disable: true }, plain: { model: "a/b" } } }));
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { off: { ...open, disable: true }, gone: { ...open, disabled: true }, plain: { model: "a/b" } } }));
     put(join(globalDir, "agents", "plain.md"), "---\ndescription: x\n---\npermission: none");
     const own = { action: "edit", resource: "*", effect: "allow" };
     const { config } = configure({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ agents: { build: { model: "a/b", permissions: [own] } } }) });
@@ -136,7 +177,7 @@ describe("OpenCode 2's folder rules", () => {
   });
 
   it("reads JSON with comments and trailing commas without touching its strings", () => {
-    expect(parseJsonc('{ "a": "x,]y", // note\n "b": [1, 2, /* c */ ], "c": "//,}", }')).toEqual({ a: "x,]y", b: [1, 2], c: "//,}" });
+    expect(parseJsonc('{ "a": "x,]y", // note\n "b": [1, 2, /* c */ ], "c": "//,}", "d": "\\\\", "e": "\\",]", }')).toEqual({ a: "x,]y", b: [1, 2], c: "//,}", d: "\\", e: '",]' });
     expect(parseJsonc("{nope")).toBeUndefined();
   });
 });
