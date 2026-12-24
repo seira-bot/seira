@@ -18,6 +18,7 @@ import {
   type SheetStyle,
   type SheetTab,
 } from "../../shared/sheet.ts";
+import { moveRows, sortedRows } from "./sort.ts";
 import type { Refusal } from "../documents/ops.ts";
 
 export type { Refusal };
@@ -102,7 +103,7 @@ export function applySheetOps(
   const tabs: SheetTab[] = (context.inPlace ? input : structuredClone(input)) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0;
+  let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0, sorts = 0;
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -319,6 +320,11 @@ export function applySheetOps(
         }
         // Rows or columns added at the end move nothing.
         if (atIndex < size) tab!.moved = seq;
+        const held = tab!.frozen?.[rowsOp ? "rows" : "columns"] ?? 0;
+        if (atIndex < held) {
+          const now = inserting ? Math.min(held + n, L.frozen[rowsOp ? "rows" : "columns"]) : held - Math.min(gone, held - atIndex);
+          tab!.frozen = { ...tab!.frozen, [rowsOp ? "rows" : "columns"]: now };
+        }
         if (rowsOp) tab!.rows += delta;
         else tab!.columns += delta;
         const failed = rewriteAll(check, tab!.name, (formula, here) => shiftIn(formula, { here: here.name, tab: tab!.name, axis: rowsOp ? "row" : "col", at: atIndex, count: delta }), tab!);
@@ -394,8 +400,38 @@ export function applySheetOps(
         tab!.widths = { ...tab!.widths, [columnName(col)]: Math.round(Math.min(L.width.max, Math.max(L.width.min, raw.width))) };
         return;
       }
+      case "sort": {
+        const range = typeof raw.range === "string" ? parseCellRange(raw.range, tab!.rows) : null;
+        if (!range) return refuse("bad_op", "range is the rows to sort without the header, such as A2:F40.");
+        const by = typeof raw.by === "string" ? columnIndex(raw.by) : null;
+        if (by === null || by < range.from.col || by > range.to.col) return refuse("bad_op", "by is the letter of a column inside range, such as C.");
+        if (raw.order !== undefined && raw.order !== "asc" && raw.order !== "desc") return refuse("bad_op", "order is asc or desc.");
+        if (range.to.row >= tab!.rows || range.to.col >= tab!.columns) return refuse("bad_op", "range is past the end of the tab.");
+        // Security: each sort computes the values of its column, so one write runs only a few.
+        if (++sorts > L.sortsPerWrite) return refuse("too_big", `One write sorts at most ${L.sortsPerWrite} times.`);
+        written += (range.to.row - range.from.row + 1) * (range.to.col - range.from.col + 1);
+        if (written > cellsPerWrite) return refuse("too_big", `One write fills or moves at most ${cellsPerWrite} cells. Sort a smaller range.`);
+        const inside: string[] = [];
+        for (let row = range.from.row; row <= range.to.row; row++) for (let col = range.from.col; col <= range.to.col; col++) inside.push(cellAddress({ row, col }));
+        if (!seenFits(inside)) return refuse("bad_seq", "seen is newer than every cell this op moves. Put the newest @seq of the cells you read.");
+        if (shapeMoved()) return refuse("sheet_changed", `${CHANGED} Rows or columns of this tab moved.`, tab!.id);
+        const blocked = inside.filter((address) => othersChangedCell(tab!, address, check));
+        if (blocked.length) return refuse("sheet_changed", `${CHANGED} Cells: ${blocked.slice(0, 20).join(", ")}${blocked.length > 20 ? "…" : ""}.`, blocked[0]);
+        const box = { top: range.from.row, bottom: range.to.row, left: range.from.col, right: range.to.col, by, descending: raw.order === "desc" };
+        cells += moveRows(tab!, box, sortedRows(tabs, tab!, box), { seq, author });
+        return;
+      }
+      case "freeze": {
+        for (const side of ["rows", "columns"] as const) {
+          const n = raw[side];
+          if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > Math.min(L.frozen[side], tab![side]))) return refuse("bad_op", `${side} is 0 to ${L.frozen[side]}, and no more than the tab has.`);
+        }
+        const next = { ...tab!.frozen, ...(raw.rows === undefined ? {} : { rows: raw.rows as number }), ...(raw.columns === undefined ? {} : { columns: raw.columns as number }) };
+        tab!.frozen = { ...(next.rows ? { rows: next.rows } : {}), ...(next.columns ? { columns: next.columns } : {}) };
+        return;
+      }
       default:
-        return refuse("bad_op", "op is set, clear, add_tab, rename_tab, delete_tab, insert_rows, delete_rows, insert_columns, delete_columns, format, style or width.");
+        return refuse("bad_op", "op is set, clear, add_tab, rename_tab, delete_tab, insert_rows, delete_rows, insert_columns, delete_columns, sort, format, style, width or freeze.");
     }
   });
 

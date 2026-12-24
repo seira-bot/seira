@@ -2067,6 +2067,10 @@ body {
 [data-settings-look] :is([data-settings-page], [data-settings-hit], [data-settings-key-result], [data-settings-rows] > button, [data-settings-rows] > * > button[aria-expanded], [data-settings-fold] > button, [data-settings-rows] > button[data-pair-with-cloud]):focus-visible {
   outline-offset: -2px;
 }
+/* A sheet's grid shows focus on its active cell, whose frame then takes the accent colour. */
+[data-sheet-grid]:focus-visible {
+  outline: none;
+}
 /* A menu row shows keyboard focus as its hover fill. */
 [role="menu"] :is(button, [role^="menuitem"]):focus-visible {
   outline: none;

@@ -11,11 +11,11 @@ export const boxRange = (box: CellBox): string => {
 export const inBox = (box: CellBox, at: CellPosition): boolean => at.row >= box.top && at.row <= box.bottom && at.col >= box.left && at.col <= box.right;
 
 /** How many of the selected cells hold something, how many of those are numbers, and the sum of the numbers. */
-export function summarize(tab: Pick<SheetTab, "cells">, box: CellBox, value: (address: string) => CellValue): SelectionSummary {
+export function summarize(tab: Pick<SheetTab, "cells">, box: CellBox, value: (address: string) => CellValue, hidden?: (row: number) => boolean): SelectionSummary {
   const summary: SelectionSummary = { count: 0, numbers: 0, sum: 0 };
   for (const [address, cell] of Object.entries(tab.cells)) {
     const at = cell.v === "" ? null : parseCellAddress(address);
-    if (!at || !inBox(box, at)) continue;
+    if (!at || !inBox(box, at) || hidden?.(at.row)) continue;
     const result = value(address);
     summary.count++;
     if (typeof result === "number") {

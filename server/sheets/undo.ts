@@ -5,7 +5,7 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 const keysOf = (...maps: Array<Record<string, unknown> | undefined>) => new Set(maps.flatMap((map) => Object.keys(map ?? {})));
 const styleKey = (style: SheetStyle | undefined) => (style ? `${style.bold ?? ""}|${style.fill ?? ""}|${style.align ?? ""}` : "");
 
-/** The ops that turn `after` back into what `before` showed: its tabs, cells, formulas, formats, styles and widths.
+/** The ops that turn `after` back into what `before` showed: its tabs, cells, formulas, formats, styles, widths and what stays in view.
  * `inverse` is what applySheetOps answered for the change. Null when they can't be made within one write's limits. */
 export function undoOps(before: readonly SheetTab[], after: readonly SheetTab[], inverse: readonly SheetOp[], context: { author: SheetAuthor; seq: number }): SheetOp[] | null {
   const ops: SheetOp[] = [...inverse];
@@ -37,6 +37,8 @@ export function undoOps(before: readonly SheetTab[], after: readonly SheetTab[],
     for (const column of keysOf(was.widths, now.widths)) {
       if (was.widths?.[column] !== now.widths?.[column]) ops.push({ op: "width", tab: was.id, column, width: was.widths?.[column] ?? null });
     }
+    const held = [was.frozen?.rows ?? 0, was.frozen?.columns ?? 0] as const;
+    if (held[0] !== (now.frozen?.rows ?? 0) || held[1] !== (now.frozen?.columns ?? 0)) ops.push({ op: "freeze", tab: was.id, rows: held[0], columns: held[1] });
   }
   return ops;
 }

@@ -42,7 +42,7 @@ export function createSheets(deps: SheetWiringDeps) {
   const cardText = (card: SheetCardData, created: boolean): string => {
     const language = deps.language?.();
     if (created) return serverLine(language, "server.sheet.started", { title: card.title });
-    return serverLine(language, "server.sheet.updated", { title: card.title, cells: card.cells });
+    return serverLine(language, card.cells === 1 ? "server.sheet.updatedOne" : "server.sheet.updated", { title: card.title, cells: card.cells });
   };
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);

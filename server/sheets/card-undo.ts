@@ -4,7 +4,7 @@ import { applySheetOps } from "./ops.ts";
 /** What one address or column showed before the change, and what the change left there. */
 type Pair<T> = [was: T | null, left: T | null];
 type Pairs<T> = Record<string, Pair<T>>;
-interface TabChange { cells: Pairs<string>; styles: Pairs<SheetStyle>; formats: Pairs<SheetFormat>; widths: Pairs<number>;
+interface TabChange { cells: Pairs<string>; styles: Pairs<SheetStyle>; formats: Pairs<SheetFormat>; widths: Pairs<number>; frozen: Pairs<number>;
   /** The change each cell's earlier value came from. After this change is taken back, the value counts as written then,
    * so an earlier change can still be taken back too. */
   from: Record<string, [seq: number, v: string]>;
@@ -18,24 +18,25 @@ export interface CardChange { inverse: SheetOp[]; tabs: Record<string, TabChange
   names: Record<string, string>;
   title?: [was: string, left: string] }
 
-const FIELDS = ["cells", "styles", "formats", "widths"] as const;
+const FIELDS = ["cells", "styles", "formats", "widths", "frozen"] as const;
 const ANYONE: SheetAuthor = { kind: "person", id: "" };
 /** One text per value, whatever order its fields were set in. */
-const key = (value: unknown): string => (value === undefined || value === null || value === "" ? ""
+const key = (value: unknown): string => (value === undefined || value === null || value === "" || value === 0 ? ""
   : typeof value === "object" ? JSON.stringify(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : JSON.stringify(value));
 const filled = (tabs: readonly SheetTab[]) => tabs.reduce((sum, tab) => sum + filledCount(tab), 0);
 const broken = (tabs: readonly SheetTab[]) => tabs.reduce((sum, tab) => sum + Object.values(tab.cells).filter((cell) => cell.v.includes("#REF!")).length, 0);
 /** The change a cell's value was written in. */
 const wroteAt = (cell: SheetCell) => cell.from ?? cell.seq;
-const valueAt = (tab: SheetTab | undefined, field: (typeof FIELDS)[number], at: string): unknown => (field === "cells" ? tab?.cells[at]?.v : tab?.[field]?.[at]);
+const valueAt = (tab: SheetTab | undefined, field: (typeof FIELDS)[number], at: string): unknown => (field === "cells" ? tab?.cells[at]?.v : (tab?.[field] as Record<string, unknown> | undefined)?.[at]);
 /** Every address or column in `a` or `b` whose value differs. */
 function differences(a: SheetTab, b: SheetTab, field: (typeof FIELDS)[number], found: (at: string, was: unknown, now: unknown) => void): void {
   const check = (at: string) => {
     const was = valueAt(a, field, at), now = valueAt(b, field, at);
     if (was !== now && key(was) !== key(now)) found(at, was, now);
   };
-  for (const at in a[field] ?? {}) check(at);
-  for (const at in b[field] ?? {}) if (a[field]?.[at] === undefined) check(at);
+  const mine: Record<string, unknown> = a[field] ?? {};
+  for (const at in mine) check(at);
+  for (const at in b[field] ?? {}) if (mine[at] === undefined) check(at);
 }
 
 // Security: a change to rows, columns or tabs is taken back by going through every cell once per step, on the server's one
@@ -60,7 +61,7 @@ export function cardChange(before: readonly SheetTab[], after: readonly SheetTab
   for (const was of before) {
     const now = reached.tabs.find((tab) => tab.id === was.id);
     if (!now) return null;
-    const change: TabChange = { cells: {}, styles: {}, formats: {}, widths: {}, from: {} };
+    const change: TabChange = { cells: {}, styles: {}, formats: {}, widths: {}, frozen: {}, from: {} };
     for (const field of FIELDS) {
       const pairs = change[field] as Pairs<unknown>;
       differences(was, now, field, (at, from, to) => { pairs[at] = [from ?? null, to ?? null]; });
@@ -99,7 +100,8 @@ function joinValues(first: CardChange, next: { before: readonly SheetTab[]; afte
     // The value before both is the first change's, with the change that it came from.
     for (const [at, from] of Object.entries(later.from)) if (!earlier.cells[at]) earlier.from[at] = from;
     for (const field of FIELDS) {
-      const pairs = earlier[field] as Pairs<unknown>;
+      // A change kept by an earlier version may not have every field.
+      const pairs = (earlier[field] ??= {}) as Pairs<unknown>;
       for (const [at, [was, left]] of Object.entries(later[field] as Pairs<unknown>)) {
         const start = pairs[at] ? pairs[at][0] : was;
         if (key(start) !== key(left)) pairs[at] = [start, left];
@@ -149,7 +151,7 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
     const moved = !now || (was?.moved ?? 0) > last;
     for (const field of FIELDS) {
       const earlier: Record<string, unknown> = {};
-      for (const [at, [before, left]] of Object.entries(pairs[field] as Pairs<unknown>)) {
+      for (const [at, [before, left]] of Object.entries((pairs[field] ?? {}) as Pairs<unknown>)) {
         if (moved || key(valueAt(now, field, at)) !== key(left)) skipped++;
         else earlier[at] = before;
       }
@@ -160,6 +162,7 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
       if (field === "cells") ops.push({ op: "set", tab: id, cells: Object.fromEntries(entries.map(([at, v]) => [at, (v ?? "") as string])) });
       else if (field === "styles") ops.push({ op: "style", tab: id, cells: earlier as Record<string, SheetStyle | null> });
       else if (field === "formats") for (const [columns, format] of entries) ops.push({ op: "format", tab: id, columns, format: format as SheetFormat | null });
+      else if (field === "frozen") ops.push({ op: "freeze", tab: id, ...Object.fromEntries(entries.map(([side, n]) => [side, n ?? 0])) });
       else for (const [column, width] of entries) ops.push({ op: "width", tab: id, column, width: width as number | null });
     }
   }

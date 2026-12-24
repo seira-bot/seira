@@ -55,9 +55,17 @@ The tools above the cells change how the selected cells look:
 
 The formats are **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** and **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
 
+## Sort, filter and keep rows in view
+
+These tools are above the cells, and in the **⋯** of a column or a row header too. They work on the table around the selected cell.
+
+- **Sort** puts the rows in the order of the selected column: **Smallest first, A to Z** or **Largest first, Z to A**. The header row and a last row of totals stay where they are, empty cells go last, and a formula that uses cells of its own row moves with them. **Undo** brings the old order back.
+- **Filter** shows only the rows with the values you pick in the selected column. It changes only what you see in this window: the sheet, the bot and the download keep every row. While a filter is on, clearing, styling, copying and pasting skip the rows it hides. **Show all rows** at the bottom ends it.
+- **Keep in view** holds the first row or the first column in place while the rest scrolls. To hold more of them, use **Keep rows up to…** or **Keep columns up to…** in the **⋯** of a header, up to 20 rows and 10 columns. The Excel download keeps this.
+
 ## Working with the bot
 
-While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it, and it can set formats, bold, fill and alignment too: "make the header row bold" works.
+While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it, and it can sort, keep rows in view and set formats, bold, fill and alignment too: "sort by price, highest first" or "make the header row bold" works.
 
 Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
 

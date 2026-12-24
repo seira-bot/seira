@@ -51,3 +51,9 @@ it("says how many cells stayed, or that the change could not be undone", async (
   expect(host.querySelector('[role="status"]')!.textContent).toBe("Undone. Cells that changed since stay as they are: 1.");
   expect(buttons()).toEqual(["Open"]);
 });
+
+it("counts one cell and one change as one", () => {
+  show({ cells: 1, shape: 1 });
+  expect(host.textContent).toContain("1 cell, 1 tab, row or column change");
+  expect(host.textContent).not.toMatch(/cells|changes/);
+});

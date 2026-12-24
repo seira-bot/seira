@@ -44,7 +44,9 @@ export function tabLine(tab: SheetTab, seq = false): string {
   const formats = Object.entries(tab.formats ?? {}).map(([letter, format]) => `${letter} ${formatText(format)}`);
   const styles = styleRanges(tab);
   const shown = styles.slice(0, STYLES_SHOWN).join(", "), more = styles.length > STYLES_SHOWN ? ` and ${styles.length - STYLES_SHOWN} more` : "";
-  return `Tab ${tab.id} ${JSON.stringify(tab.name)}${seq ? ` @${tab.seq}` : ""}: ${tab.rows} rows × ${tab.columns} columns, ${filledCount(tab)} filled${formats.length ? `; formats ${formats.join(", ")}` : ""}${shown ? `; styles ${shown}${more}` : ""}`;
+  const { rows = 0, columns = 0 } = tab.frozen ?? {};
+  const held = [rows ? `${rows} rows` : "", columns ? `${columns} columns` : ""].filter(Boolean).join(" and ");
+  return `Tab ${tab.id} ${JSON.stringify(tab.name)}${seq ? ` @${tab.seq}` : ""}: ${tab.rows} rows × ${tab.columns} columns, ${filledCount(tab)} filled${formats.length ? `; formats ${formats.join(", ")}` : ""}${shown ? `; styles ${shown}${more}` : ""}${held ? `; the first ${held} stay in view` : ""}`;
 }
 
 /** Cells as a bot reads them: one line per row that holds something, `row| A: value | B: =formula → value`. With seq, each

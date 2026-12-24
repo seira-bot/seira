@@ -1,24 +1,33 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { MoreHorizontal, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { ListFilter, MoreHorizontal, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { createEvaluator, isFormula, type CellValue } from "../../../shared/sheet-formula";
 import { alignsRight, formatCellValue } from "../../../shared/sheet-format";
-import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
+import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStyle, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
+import { sortBox } from "./sheet-block";
 import { alignClass, fillColor, fillText, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
 import { boxRange, inBox, summarize } from "./sheet-summary";
+import { SheetFilterMenu } from "./SheetFilterMenu";
 import { SheetToolbar } from "./SheetToolbar";
 import type { SheetEditor } from "./use-sheet-editor";
+import { useSheetFilter } from "./use-sheet-filter";
 
 const ROW_H = 28;
 const HEAD_H = 28;
 const NUM_W = 48;
 const COL_W = 104;
 const MORE_ROWS = 100;
+const SELECTED_TINT = "color-mix(in srgb, var(--color-accent) 12%, transparent)";
+/** The rows or columns to draw: those in view, and the first ones that stay there. */
+const withHeld = (held: number) => (range: Range) => {
+  const seen = defaultRangeExtractor(range);
+  return [...Array.from({ length: Math.min(held, range.count) }, (_, i) => i).filter((i) => i < (seen[0] ?? 0)), ...seen];
+};
 
 interface Selection { anchor: CellPosition; focus: CellPosition }
 interface Editing { tab: string; at: CellPosition; text: string; base: number }
@@ -74,32 +83,56 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
   const widthOf = (col: number) => widths[columnName(col)] ?? tab.widths?.[columnName(col)] ?? COL_W;
   const formatOf = (col: number): SheetFormat | undefined => tab.formats?.[columnName(col)];
 
-  const rows = useVirtualizer({ count: tab.rows, getScrollElement: () => scroll.current, estimateSize: () => ROW_H, overscan: 8, paddingStart: HEAD_H });
-  const cols = useVirtualizer({ horizontal: true, count: tab.columns, getScrollElement: () => scroll.current, estimateSize: widthOf, overscan: 3, paddingStart: NUM_W });
-  useEffect(() => { cols.measure(); }, [tab.id, tab.widths, widths]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const active = selection.focus;
-  const box = bounds(selection);
-  const range = boxRange(box);
-  const report = useRef(onSelection);
-  useEffect(() => { report.current = onSelection; });
-  useEffect(() => { report.current?.({ tab: tab.id, range }); }, [tab.id, range]);
   const shown = (at: CellPosition): { text: string; value: CellValue } => {
     const typed = raw(at);
     const value = typed === "" ? null : evaluator.value(tab.id, cellAddress(at));
     const format = formatOf(at.col);
     if (!isFormula(typed) && format?.kind === "text") return { text: typed, value: typed };
+    // A typed date counts as a number; with no format chosen it still shows as the date.
+    if (!format && typeof value === "number" && /^\d{4}-\d{2}-\d{2}$/.test(typed)) return { text: typed, value };
     return { text: formatCellValue(value, format, locale), value };
   };
+  const filter = useSheetFilter(tab, (at) => shown(at).text, evaluator);
+  const [filtering, setFiltering] = useState(false);
+  const visible = filter.rows;
+  const rowAt = (index: number) => visible?.[index] ?? index;
+  /** The place of a row among those that show; of a hidden one, the place of the next that does. */
+  const indexOf = (row: number): number => {
+    if (!visible) return row;
+    const found = visible.findIndex((one) => one >= row);
+    return found < 0 ? visible.length - 1 : found;
+  };
+  const heldRows = tab.frozen?.rows ?? 0, heldColumns = tab.frozen?.columns ?? 0;
+  const heldWidth = Array.from({ length: heldColumns }, (_, col) => widthOf(col)).reduce((a, b) => a + b, 0);
 
+  const rows = useVirtualizer({ count: visible?.length ?? tab.rows, getScrollElement: () => scroll.current, estimateSize: () => ROW_H, overscan: 8, paddingStart: HEAD_H,
+    scrollPaddingStart: HEAD_H + heldRows * ROW_H, rangeExtractor: useCallback(withHeld(heldRows), [heldRows]) }); // eslint-disable-line react-hooks/exhaustive-deps
+  const cols = useVirtualizer({ horizontal: true, count: tab.columns, getScrollElement: () => scroll.current, estimateSize: widthOf, overscan: 3, paddingStart: NUM_W,
+    scrollPaddingStart: NUM_W + heldWidth, rangeExtractor: useCallback(withHeld(heldColumns), [heldColumns]) }); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { cols.measure(); }, [tab.id, tab.widths, widths]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const active = selection.focus;
+  const box = bounds(selection);
+  const hides = useMemo(() => {
+    const showing = visible && new Set(visible);
+    return (row: number) => Boolean(showing && !showing.has(row));
+  }, [visible]);
+  const range = boxRange(box);
+  const report = useRef(onSelection);
+  useEffect(() => { report.current = onSelection; });
+  useEffect(() => { report.current?.({ tab: tab.id, range }); }, [tab.id, range]);
   const send = (ops: SheetOp[], base = sheet.seq) => { void editor.send(ops, { base }); };
   const focusGrid = () => scroll.current?.focus({ preventScroll: true });
-  const reveal = (at: CellPosition) => { rows.scrollToIndex(at.row); cols.scrollToIndex(at.col); };
+  const reveal = (at: CellPosition) => { rows.scrollToIndex(indexOf(at.row)); cols.scrollToIndex(at.col); };
   const select = (at: CellPosition, extend = false) => {
     const clamped = { row: Math.max(0, Math.min(tab.rows - 1, at.row)), col: Math.max(0, Math.min(tab.columns - 1, at.col)) };
     setSelection((was) => (extend ? { anchor: was.anchor, focus: clamped } : { anchor: clamped, focus: clamped }));
     reveal(clamped);
   };
+  /** The row `step` rows away among those that show. */
+  const rowBy = (row: number, step: number) => (step === 0 || !visible ? row + step : rowAt(Math.max(0, Math.min(visible.length - 1, indexOf(row) + step))));
+  /** The rows of the selection that show: a filter keeps changes and copies off the rows it hides. */
+  const selectedRows = () => Array.from({ length: box.bottom - box.top + 1 }, (_, i) => box.top + i).filter((row) => !hides(row));
   const startEdit = (text?: string) => {
     if (!canWrite) return;
     // In the same key press, so the next letter already goes into the cell.
@@ -112,13 +145,16 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     setEditing(null);
     if (editing.tab !== tab.id) return;
     if (text !== raw(at)) send([{ op: "set", tab: tab.id, at: cellAddress(at), values: [[text]] }], base);
-    if (move) select({ row: at.row + move.row, col: at.col + move.col });
+    if (move) select({ row: rowBy(at.row, move.row), col: at.col + move.col });
     focusGrid();
   };
   const cancel = () => { setEditing(null); focusGrid(); };
   const clearSelection = () => {
     if (!canWrite) return;
-    send([{ op: "clear", tab: tab.id, range: boxRange(box) }]);
+    if (!visible) return send([{ op: "clear", tab: tab.id, range: boxRange(box) }]);
+    const cells: Record<string, string> = {};
+    for (const row of selectedRows()) for (let col = box.left; col <= box.right; col++) if (raw({ row, col }) !== "") cells[cellAddress({ row, col })] = "";
+    if (Object.keys(cells).length) send([{ op: "set", tab: tab.id, cells }]);
   };
   const setFormat = (format: SheetFormat | null) => {
     send([{ op: "format", tab: tab.id, columns: `${columnName(box.left)}:${columnName(box.right)}`, format }]);
@@ -134,16 +170,35 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     focusGrid();
   };
   const setStyle = (style: SheetStylePatch) => {
-    send([{ op: "style", tab: tab.id, range: boxRange(box), style }]);
+    if (!visible) send([{ op: "style", tab: tab.id, range: boxRange(box), style }]);
+    else {
+      const cells: Record<string, SheetStyle | null> = {};
+      for (const row of selectedRows()) for (let col = box.left; col <= box.right; col++) {
+        const address = cellAddress({ row, col });
+        const { bold, fill, align } = { ...tab.styles?.[address], ...style };
+        cells[address] = bold || fill || align ? { ...(bold ? { bold } : {}), ...(fill ? { fill } : {}), ...(align ? { align } : {}) } : null;
+      }
+      send([{ op: "style", tab: tab.id, cells }]);
+    }
+    focusGrid();
+  };
+  const sortable = useMemo(() => sortBox(tab, active), [tab, active]);
+  const sortBy = (order: "asc" | "desc") => {
+    if (!sortable) return;
+    send([{ op: "sort", tab: tab.id, range: boxRange(sortable), by: columnName(active.col), order }]);
+    focusGrid();
+  };
+  const hold = (held: { rows?: number; columns?: number }) => {
+    send([{ op: "freeze", tab: tab.id, ...held }]);
     focusGrid();
   };
   const activeStyle = tab.styles?.[cellAddress(active)];
   const summary = useMemo(() => {
     const { top, bottom, left, right } = bounds(selection);
     if (top === bottom && left === right) return null;
-    const found = summarize(tabs.find((one) => one.id === tab.id)!, { top, bottom, left, right }, (address) => evaluator.value(tab.id, address));
+    const found = summarize(tabs.find((one) => one.id === tab.id)!, { top, bottom, left, right }, (address) => evaluator.value(tab.id, address), hides);
     return found.count > 1 ? found : null;
-  }, [selection, tabs, tab.id, evaluator]);
+  }, [selection, tabs, tab.id, evaluator, hides]);
 
   const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editing || event.target !== scroll.current) return;
@@ -157,7 +212,7 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     if (move) {
       event.preventDefault();
       const far = event.metaKey || event.ctrlKey;
-      select({ row: far && move[0] ? (move[0] < 0 ? 0 : tab.rows - 1) : active.row + move[0], col: far && move[1] ? (move[1] < 0 ? 0 : tab.columns - 1) : active.col + move[1] }, event.shiftKey);
+      select({ row: far && move[0] ? (move[0] < 0 ? 0 : tab.rows - 1) : rowBy(active.row, move[0]), col: far && move[1] ? (move[1] < 0 ? 0 : tab.columns - 1) : active.col + move[1] }, event.shiftKey);
       return;
     }
     if (event.key === "Tab") { event.preventDefault(); select({ row: active.row, col: active.col + (event.shiftKey ? -1 : 1) }); return; }
@@ -174,7 +229,7 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     if (editing) return;
     event.preventDefault();
     const lines: string[] = [];
-    for (let row = box.top; row <= box.bottom; row++) {
+    for (const row of selectedRows()) {
       const cells: string[] = [];
       for (let col = box.left; col <= box.right; col++) cells.push(shown({ row, col }).text.replace(/[\t\n]/g, " "));
       lines.push(cells.join("\t"));
@@ -187,8 +242,13 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     const values = pastedRows(event.clipboardData.getData("text/plain"));
     const width = Math.max(...values.map((row) => row.length));
     if (box.top + values.length > SHEET_LIMITS.rows || box.left + width > SHEET_LIMITS.columns) return;
-    send([{ op: "set", tab: tab.id, at: cellAddress({ row: box.top, col: box.left }), values }]);
-    setSelection({ anchor: { row: box.top, col: box.left }, focus: { row: box.top + values.length - 1, col: box.left + width - 1 } });
+    if (!visible) send([{ op: "set", tab: tab.id, at: cellAddress({ row: box.top, col: box.left }), values }]);
+    else {
+      const cells = values.flatMap((row, r) => row.map((v, c) => [cellAddress({ row: rowBy(box.top, r), col: box.left + c }), v] as const));
+      if (indexOf(box.top) + values.length > visible.length) return;
+      send([{ op: "set", tab: tab.id, cells: Object.fromEntries(cells) }]);
+    }
+    setSelection({ anchor: { row: box.top, col: box.left }, focus: { row: rowBy(box.top, values.length - 1), col: box.left + width - 1 } });
   };
 
   const resizeFrom = (col: number) => (event: PointerEvent<HTMLDivElement>) => {
@@ -217,14 +277,21 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     return FORMAT_CHOICES.map(({ key, format }) => ({ key, label: t(key), checked: sameFormat(current, format), onSelect: () => set(format) }));
   };
   const columnMenu = (col: number): InlineMenuItem[] => [
-    { key: "left", label: t("sheet.column.insertLeft"), disabled: tab.columns >= SHEET_LIMITS.columns, onSelect: () => send([{ op: "insert_columns", tab: tab.id, at: columnName(col) }]) },
+    { key: "asc", label: t("sheet.sort.asc"), disabled: !sortable, onSelect: () => sortBy("asc") },
+    { key: "desc", label: t("sheet.sort.desc"), disabled: !sortable, onSelect: () => sortBy("desc") },
+    { key: "filter", label: t("sheet.filter"), onSelect: () => setFiltering(true) },
+    { key: "left", separatorBefore: true, label: t("sheet.column.insertLeft"), disabled: tab.columns >= SHEET_LIMITS.columns, onSelect: () => send([{ op: "insert_columns", tab: tab.id, at: columnName(col) }]) },
     { key: "right", label: t("sheet.column.insertRight"), disabled: tab.columns >= SHEET_LIMITS.columns, onSelect: () => send([{ op: "insert_columns", tab: tab.id, at: columnName(col + 1) }]) },
-    { key: "format", label: t("sheet.column.format"), submenu: formatItems(col) },
+    { key: "format", label: t("sheet.column.format"), separatorBefore: true, submenu: formatItems(col) },
+    heldColumns === col + 1 ? { key: "hold", label: t("sheet.hold.noColumns"), onSelect: () => hold({ columns: 0 }) }
+      : { key: "hold", label: t("sheet.hold.columnsTo", { column: columnName(col) }), disabled: col >= SHEET_LIMITS.frozen.columns, onSelect: () => hold({ columns: col + 1 }) },
     { key: "delete", label: t("sheet.column.delete"), danger: true, separatorBefore: true, disabled: tab.columns <= 1, onSelect: () => send([{ op: "delete_columns", tab: tab.id, at: columnName(col) }]) },
   ];
   const rowMenu = (row: number): InlineMenuItem[] => [
     { key: "above", label: t("sheet.row.insertAbove"), disabled: tab.rows >= SHEET_LIMITS.rows, onSelect: () => send([{ op: "insert_rows", tab: tab.id, at: row + 1 }]) },
     { key: "below", label: t("sheet.row.insertBelow"), disabled: tab.rows >= SHEET_LIMITS.rows, onSelect: () => send([{ op: "insert_rows", tab: tab.id, at: row + 2 }]) },
+    heldRows === row + 1 ? { key: "hold", label: t("sheet.hold.noRows"), separatorBefore: true, onSelect: () => hold({ rows: 0 }) }
+      : { key: "hold", label: t("sheet.hold.rowsTo", { row: row + 1 }), separatorBefore: true, disabled: row >= SHEET_LIMITS.frozen.rows, onSelect: () => hold({ rows: row + 1 }) },
     { key: "delete", label: t("sheet.row.delete"), danger: true, separatorBefore: true, disabled: tab.rows <= 1, onSelect: () => send([{ op: "delete_rows", tab: tab.id, at: row + 1 }]) },
   ];
   const tabMenu = (one: SheetTab): InlineMenuItem[] => [
@@ -243,15 +310,21 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
   const left = (col: number) => cols.getVirtualItems().find((item) => item.index === col)?.start ?? NUM_W + Array.from({ length: col }, (_, i) => widthOf(i)).reduce((a, b) => a + b, 0);
   // A sum of dates is no date.
   const sumFormat = formatOf(active.col)?.kind === "date" ? undefined : formatOf(active.col);
+  const rowTop = (row: number) => {
+    const index = indexOf(row), start = rows.getVirtualItems().find((item) => item.index === index)?.start ?? HEAD_H + index * ROW_H;
+    return row < heldRows ? scrollTop + start : start;
+  };
+  const colLeft = (col: number) => (col < heldColumns ? scrollLeft : 0) + left(col);
+  const filterMenu = <SheetFilterMenu filter={filter} col={active.col} column={columnName(active.col)} open={filtering} onOpen={setFiltering} />;
   const activeText = editing ? editing.text : raw(active);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {canWrite && (
+      {canWrite ? (
         // An open edit is saved before a tool runs, or it would be saved over what the tool did.
         <div onClickCapture={() => commit()}><SheetToolbar format={formatOf(active.col)} style={activeStyle} align={activeStyle?.align ?? (alignsRight(shown(active).value) ? "right" : "left")}
-          history={editor} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
-      )}
+          history={editor} onSort={sortable ? sortBy : null} held={{ rows: heldRows, columns: heldColumns }} onHold={hold} filter={filterMenu} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
+      ) : <div className="flex border-b border-hairline/40 px-2 py-1">{filterMenu}</div>}
       <div className="flex items-center gap-2 border-b border-hairline/40 px-3 py-1.5">
         <span data-sheet-address className="w-14 shrink-0 rounded bg-ink/[0.04] px-2 py-0.5 text-center font-mono text-[12px] text-ink-secondary">{cellAddress(active)}</span>
         <span aria-hidden className="text-[13px] italic text-ink-tertiary">fx</span>
@@ -263,25 +336,29 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
       <div ref={scroll} role="grid" aria-label={t("sheet.gridLabel", { tab: tab.name })} aria-rowcount={tab.rows} aria-colcount={tab.columns} tabIndex={0}
         aria-activedescendant={`sheet-cell-${cellAddress(active)}`} data-sheet-grid
         onKeyDown={onGridKey} onCopy={onCopy} onPaste={onPaste}
-        className="relative min-h-0 flex-1 overflow-auto outline-none">
+        className="group/grid relative min-h-0 flex-1 overflow-auto">
         <div style={{ height: rows.getTotalSize(), width: cols.getTotalSize() }} className="relative">
           {rows.getVirtualItems().map((row) => cols.getVirtualItems().map((col) => {
-            const at = { row: row.index, col: col.index };
+            const at = { row: rowAt(row.index), col: col.index };
+            const heldRow = at.row < heldRows, heldCol = at.col < heldColumns;
             const { text, value } = shown(at);
             const inside = inBox(box, at), style = tab.styles?.[cellAddress(at)], cell = tab.cells[cellAddress(at)];
             const marked = since !== undefined && cell !== undefined && cell.seq > since && cell.by.kind === "bot";
-            const isActive = row.index === active.row && col.index === active.col;
+            const isActive = at.row === active.row && col.index === active.col;
+            const layers = [inside && !isActive ? SELECTED_TINT : null, fillColor(style?.fill)].filter((color) => color != null).map((color) => `linear-gradient(${color},${color})`);
             return (
               <div key={`${row.index}:${col.index}`} id={`sheet-cell-${cellAddress(at)}`} role="gridcell" aria-selected={inside}
                 data-cell={cellAddress(at)} data-changed={marked || undefined}
                 onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
                 onPointerEnter={() => { if (dragging.current) select(at, true); }}
                 onDoubleClick={() => startEdit()}
-                style={{ top: row.start, left: col.start, width: col.size, height: row.size, backgroundColor: fillColor(style?.fill), color: fillText(style?.fill) }}
+                style={{ top: heldRow ? scrollTop + row.start : row.start, left: heldCol ? scrollLeft + col.start : col.start, width: col.size, height: row.size,
+                  backgroundImage: layers.length ? layers.join(",") : undefined, color: fillText(style?.fill) }}
                 className={cn("absolute select-none truncate border-b border-e border-hairline/30 px-1.5 text-[13px] leading-[27px] text-ink",
                   alignClass(style?.align, alignsRight(value)), alignsRight(value) && "tabular-nums", style?.bold && "font-semibold",
                   marked && !isActive && "shadow-[inset_0_0_0_2px_var(--color-success)]",
-                  inside && !isActive && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_12%,transparent),color-mix(in_srgb,var(--color-accent)_12%,transparent))]", isActive && "z-[1] outline outline-2 -outline-offset-1 outline-accent")}>
+                  (heldRow || heldCol) && "bg-panel", heldRow && heldCol ? "z-[3]" : heldRow || heldCol ? "z-[2]" : isActive && "z-[1]",
+                  heldRow && at.row === heldRows - 1 && "border-b-ink/30", heldCol && at.col === heldColumns - 1 && "border-e-ink/30", isActive && "outline outline-2 -outline-offset-1 outline-ink/40 group-focus-within/grid:outline-accent")}>
                 {text}
               </div>
             );
@@ -289,17 +366,19 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
           {editing && (
             <input ref={input} value={editing.text} dir="auto" aria-label={t("sheet.editCell", { cell: cellAddress(editing.at) })}
               onChange={(event) => setEditing({ ...editing, text: event.target.value })} onKeyDown={onEditKey} onBlur={() => commit()}
-              style={{ top: (rows.getVirtualItems().find((item) => item.index === editing.at.row)?.start ?? HEAD_H + editing.at.row * ROW_H), left: left(editing.at.col), width: Math.max(widthOf(editing.at.col), 160), height: ROW_H }}
-              className="absolute z-[3] bg-panel px-1.5 text-[13px] text-ink shadow-md outline outline-2 -outline-offset-1 outline-accent" />
+              style={{ top: rowTop(editing.at.row), left: colLeft(editing.at.col), width: Math.max(widthOf(editing.at.col), 160), height: ROW_H }}
+              className="absolute z-[4] bg-panel px-1.5 text-[13px] text-ink shadow-md outline outline-2 -outline-offset-1 outline-accent" />
           )}
-          <div className="absolute start-0 z-[4] flex" style={{ top: scrollTop, height: HEAD_H, width: cols.getTotalSize() }}>
-            <div className="absolute start-0 top-0 z-[1] border-b border-e border-hairline/40 bg-raised" style={{ left: scrollLeft, width: NUM_W, height: HEAD_H }} />
+          <div className="absolute start-0 z-[7] flex" style={{ top: scrollTop, height: HEAD_H, width: cols.getTotalSize() }}>
+            <div className="absolute start-0 top-0 z-[2] border-b border-e border-hairline/40 bg-raised" style={{ left: scrollLeft, width: NUM_W, height: HEAD_H }} />
             {cols.getVirtualItems().map((col) => (
-              <div key={col.index} role="columnheader" data-column={columnName(col.index)} style={{ left: col.start, width: col.size, height: HEAD_H }}
+              <div key={col.index} role="columnheader" data-column={columnName(col.index)} style={{ left: colLeft(col.index), width: col.size, height: HEAD_H }}
                 className={cn("absolute top-0 flex select-none items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] font-medium text-ink-secondary",
-                  col.index >= box.left && col.index <= box.right && "bg-accent/15 text-ink")}
+                  col.index < heldColumns && "z-[1]",
+                  col.index >= box.left && col.index <= box.right && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_15%,transparent),color-mix(in_srgb,var(--color-accent)_15%,transparent))] text-ink")}
                 onPointerDown={(event) => { if ((event.target as HTMLElement).closest("button,[data-resize]")) return; setSelection({ anchor: { row: 0, col: col.index }, focus: { row: tab.rows - 1, col: col.index } }); focusGrid(); }}>
                 {columnName(col.index)}
+                {filter.has(col.index) && <ListFilter size={12} aria-label={t("sheet.filter.on")} className="ms-1 text-accent" />}
                 {canWrite && col.index === active.col && (
                   <div className="absolute end-1 top-0.5">
                     <InlineMenu items={columnMenu(col.index)} label={t("sheet.column.menu", { column: columnName(col.index) })} align="end"
@@ -310,10 +389,11 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
               </div>
             ))}
           </div>
-          {rows.getVirtualItems().map((row) => (
-            <div key={row.index} role="rowheader" data-row={row.index + 1} style={{ top: row.start, left: scrollLeft, width: NUM_W, height: row.size }}
-              className={cn("absolute z-[2] flex select-none items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] text-ink-secondary",
-                row.index >= box.top && row.index <= box.bottom && "bg-accent/15 text-ink", canWrite && row.index === active.row && "justify-start ps-1.5")}
+          {rows.getVirtualItems().map((item) => ({ index: rowAt(item.index), size: item.size })).map((row) => (
+            <div key={row.index} role="rowheader" data-row={row.index + 1} style={{ top: rowTop(row.index), left: scrollLeft, width: NUM_W, height: row.size }}
+              className={cn("absolute flex select-none items-center justify-center border-b border-e border-hairline/40 bg-raised text-[12px] text-ink-secondary",
+                row.index < heldRows ? "z-[6]" : "z-[5]",
+                row.index >= box.top && row.index <= box.bottom && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_15%,transparent),color-mix(in_srgb,var(--color-accent)_15%,transparent))] text-ink", canWrite && row.index === active.row && "justify-start ps-1.5")}
               onPointerDown={(event) => { if ((event.target as HTMLElement).closest("button")) return; setSelection({ anchor: { row: row.index, col: 0 }, focus: { row: row.index, col: tab.columns - 1 } }); focusGrid(); }}>
               {row.index + 1}
               {canWrite && row.index === active.row && (
@@ -360,6 +440,12 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
           </button>
         )}
       </div>
+      {visible && (
+        <div data-sheet-filtered role="status" className="flex shrink-0 items-center gap-2 px-3 text-[12px] leading-4 text-ink-secondary">
+          <span>{t("sheet.filter.showing", { showing: filter.showing, total: filter.total })}</span>
+          <button type="button" className="ui-button ui-button-sm" onClick={filter.clear}>{t("sheet.filter.clear")}</button>
+        </div>
+      )}
       {summary && (
         <div data-sheet-summary className="flex shrink-0 items-center gap-3 px-3 text-[12px] leading-4 tabular-nums text-ink-secondary">
           {summary.numbers > 0 && <span>{t("sheet.summary.sum", { value: formatCellValue(summary.sum, sumFormat, locale) })}</span>}

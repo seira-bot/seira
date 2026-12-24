@@ -833,3 +833,14 @@ export function shiftIn(formula: string, change: { here: string; tab: string; ax
     return `${prefix}${text}`;
   });
 }
+
+/** A formula after its row moved from `from` to `to`, zero-based, as a sort moves it: a reference to cells of that same
+ * row follows it, and one to any other cell, or with a fixed row such as B$2, stays. */
+export function moveRowIn(formula: string, change: { here: string; from: number; to: number }): string {
+  return rewrite(formula, (token) => {
+    if (token.sheet !== null && !sameName(token.sheet, change.here)) return token.s;
+    const ends = token.body.split(":").map((end) => /^(\$?[A-Za-z]{1,3})([0-9]+)$/.exec(end));
+    if (!ends.every((end) => end !== null && Number(end[2]) - 1 === change.from)) return token.s;
+    return token.s.slice(0, token.s.length - token.body.length) + ends.map((end) => `${end![1]}${change.to + 1}`).join(":");
+  });
+}

@@ -62,6 +62,14 @@ function sheetNames(tabs: readonly SheetTab[]): string[] {
   return names;
 }
 
+/** The rows and columns that stay in view. */
+function paneOf(tab: SheetTab): string {
+  const { rows = 0, columns = 0 } = tab.frozen ?? {};
+  if (!rows && !columns) return "";
+  const pane = rows && columns ? "bottomRight" : rows ? "bottomLeft" : "topRight";
+  return `<sheetViews><sheetView workbookViewId="0"><pane${columns ? ` xSplit="${columns}"` : ""}${rows ? ` ySplit="${rows}"` : ""} topLeftCell="${cellAddress({ row: rows, col: columns })}" activePane="${pane}" state="frozen"/></sheetView></sheetViews>`;
+}
+
 /** The whole sheet as an .xlsx workbook: every tab, its formulas with their computed values, column formats and widths.
  * Throws ExportTooBig. */
 export function sheetXlsx(sheet: SheetState): Buffer {
@@ -112,7 +120,7 @@ export function sheetXlsx(sheet: SheetState): Buffer {
     }
     const widths = Object.entries(tab.widths ?? {}).map(([letter, px]) => [columnIndex(letter)! + 1, px] as const).sort((a, b) => a[0] - b[0]);
     const cols = widths.length ? `<cols>${widths.map(([n, px]) => `<col min="${n}" max="${n}" width="${Math.round((px / 7) * 100) / 100}" customWidth="1"/>`).join("")}</cols>` : "";
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${cols}<sheetData>${rows.join("")}</sheetData></worksheet>`;
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${paneOf(tab)}${cols}<sheetData>${rows.join("")}</sheetData></worksheet>`;
   });
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
     + (formats.length ? `<numFmts count="${formats.length}">${formats.map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(code)}"/>`).join("")}</numFmts>` : "")
