@@ -1,5 +1,11 @@
 import type { WhatsAppCaller } from "./agent-tools.ts";
 
+/** The WhatsApp tools that a turn lists. `handles`: the bot handles a number. The server still decides on every call. */
+export function whatsappToolset({ fenced, handles, room, exactNames }: Pick<TurnFacts, "fenced" | "room" | "exactNames"> & { handles: boolean }): "chat" | "holder" | undefined {
+  if (fenced) return "chat";
+  return handles && !room && exactNames ? "holder" : undefined;
+}
+
 /** What the server knows about the turn that a tool call came from. */
 export type TurnFacts = {
   bot: string;
@@ -10,6 +16,8 @@ export type TurnFacts = {
   /** The conversation is that of one WhatsApp chat. */
   fenced: boolean;
   room: boolean;
+  /** The engine reports every tool call by its exact name (`exactToolNames`), so the words of these tools stay out of the records. */
+  exactNames: boolean;
   /** Someone outside, or a guest, drives the conversation or the turn. */
   outside: boolean;
   /** The request that the conversation works on now. */
@@ -29,7 +37,7 @@ export function whatsappCaller(turn: TurnFacts): WhatsAppCaller {
     thread: turn.thread,
     turn: `${turn.thread} ${turn.generation}`,
     fenced: turn.fenced,
-    person: !turn.fenced && !turn.room && !turn.outside && turn.depth === 0 && request !== undefined && request.kind === "person" &&
+    person: !turn.fenced && !turn.room && turn.exactNames && !turn.outside && turn.depth === 0 && request !== undefined && request.kind === "person" &&
       request.generation === turn.generation && request.typedLine === true && request.origin?.kind === "user",
     active: turn.active,
   };

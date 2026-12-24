@@ -2003,7 +2003,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         provider: DRIVER_KIND,
         capabilities: {
           sessionModelSwitch: "in-session",
-          guestTurns: "confined",
+          guestTurns: "confined", exactToolNames: true,
           agentsMcp: true,
         customMcp: true,
           computerMcp: true,

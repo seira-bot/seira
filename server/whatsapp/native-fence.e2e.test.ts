@@ -202,6 +202,44 @@ it.skipIf(process.platform === "win32")("starts with the server, and a restart i
   }
 }, hostTimeout(120_000));
 
+it.skipIf(process.platform === "win32")("the calls of a turn reach only what its conversation may use, with the credential of the turn itself", async () => {
+  const { path, bytes } = program();
+  for (const [name, value] of Object.entries({ FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "hang", SEIRA_TEST_WHATSAPP_PROGRAM: path })) vi.stubEnv(name, value);
+  restartable = await launchRestartableServer();
+  const { url, dataDir } = restartable, api = appApi(url), wa = join(dataDir, "wa"), dump = join(dataDir, "fake-claude-dump.json");
+  const bot = (await runControlSeira(["new-bot", "--name", "Desk", "--url", url]) as any).bot;
+  mkdirSync(wa, { mode: 0o700 });
+  writeFileSync(join(wa, "numbers.json"), JSON.stringify({ numbers: [{ id: "n1", holders: [{ id: bot.id, kind: "bot", role: "answers", scope: "all" }] }] }), { mode: 0o600 });
+  /** Calls a route as the turn that runs now and that got these words. */
+  const asTurn = async (words: string) => {
+    await expect.poll(() => bytesOf(dump).includes(words), { timeout: hostTimeout(30_000) }).toBe(true);
+    const { env } = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
+    return async (route: string, args: object) => {
+      const answer = await fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.SEIRA_COMMS_TOKEN}` }, body: JSON.stringify({ args }) });
+      return [answer.status, JSON.stringify(await answer.json())] as const;
+    };
+  };
+  const read = "/api/internal/whatsapp/read", chats = { action: "chats" };
+
+  await install(url, bytes);
+  const inChat = await asTurn("whatsapp-words-marker");
+  expect(await inChat(read, { action: "read" })).toMatchObject([200, expect.stringContaining("whatsapp-words-marker")]);
+  for (const route of ["/api/internal/whatsapp/send", "/api/internal/session-search", "/api/internal/threads"]) expect((await inChat(route, chats))[0], route).toBe(403);
+
+  const own = (await api("GET", "/api/bots")).bots.find((one: any) => one.id === bot.id).tasks.find((one: any) => !one.whatsapp).threadId;
+  await api("POST", `/api/bots/${bot.id}/messages`, { text: "first-own-marker", threadId: own });
+  expect(await (await asTurn("first-own-marker"))(read, chats)).toMatchObject([200, expect.stringContaining(chatId("n1", ANN))]);
+
+  // The same line in a conversation that somebody outside started.
+  await restartable.stop();
+  const file = join(dataDir, "bots.json"), bots = JSON.parse(readFileSync(file, "utf8"));
+  bots[0].tasks.find((one: any) => one.threadId === own).outside = true;
+  writeFileSync(file, JSON.stringify(bots));
+  await restartable.start();
+  await api("POST", `/api/bots/${bot.id}/messages`, { text: "second-own-marker", threadId: own });
+  expect(await (await asTurn("second-own-marker"))(read, chats)).toMatchObject([409, expect.stringContaining("only when a person asks")]);
+}, hostTimeout(120_000));
+
 it("a server without the preview has no route, no folder and no program of it", async () => {
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", SEIRA_TEST_WHATSAPP_PROGRAM: "" });
   const { url, dataDir } = fixture.info;

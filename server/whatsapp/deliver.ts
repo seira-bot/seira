@@ -93,8 +93,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   const written = new Map<string, Message>();
   /** Chats that were left to the person after their last turn started. */
   const left = new Set<string>();
-  /** The chats of the turns that run, and if the bot answered there. */
-  const answers = new Map<string, boolean>();
+  /** The last turn of each chat while it runs, and if its bot answered there. */
+  const answers = new Map<string, { ok: boolean }>();
   let stopped = false;
   let running = false;
   let asked = false;
@@ -186,20 +186,20 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     }
     const group = stored.kind !== "direct";
     const prompt = whatsappPrompt(delivery.context(numberId, chat, group ? chosen.seq : last.seq, WA_CONTEXT_MESSAGES), group);
+    const turn = { ok: false };
     const ended = (ok: boolean): void => {
       if (stopped) return;
-      const answered = answers.get(key) === true;
+      if (answers.get(key) === turn) answers.delete(key);
       // A bot that gave the chat to another one has no more to say about it.
       if (delivery.chat(numberId, chat).owner?.bot === bot) {
-        answers.delete(key);
         delivery.setOwner(numberId, chat, bot, now());
-        if (ok && answered && !left.has(key)) delivery.setWaiting(numberId, chat, false);
+        if (ok && turn.ok && !left.has(key)) delivery.setWaiting(numberId, chat, false);
       }
       run();
     };
     // The bot has the chat before its turn starts: its tools work only in a chat that is its own.
     delivery.setOwner(numberId, chat, bot, now());
-    answers.set(key, false);
+    answers.set(key, turn);
     // Until the turn ends well the chat counts as waiting, so a turn that a stop cuts is not forgotten.
     delivery.setWaiting(numberId, chat, true);
     left.delete(key);
@@ -273,7 +273,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     run,
     answered(numberId, chat, ok) {
       const key = `${numberId} ${chat}`;
-      if (answers.has(key)) answers.set(key, ok);
+      const turn = answers.get(key);
+      if (turn) turn.ok = ok;
       // A person asked for it in the conversation, or in another one: no turn of this module ends here.
       else delivery.setWaiting(numberId, chat, !ok);
     },

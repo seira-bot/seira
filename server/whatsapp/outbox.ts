@@ -48,6 +48,8 @@ export interface Outbox {
   settle(numberId: string, id: string, end: SettledSend): boolean;
   /** The chat that is stored for a person, by either address. */
   chatOf(numberId: string, address: string): string | undefined;
+  /** The address by which a bot started the chat, when one did. WhatsApp can have named the chat by another one since. */
+  startedAs(numberId: string, chat: string): string | undefined;
   /** A message that a bot sent and that is not deleted. */
   sent(numberId: string, chat: string, id: string): SentMessage | undefined;
   /** Every chat of a number, the newest first. */
@@ -106,6 +108,7 @@ export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove,
   );
   /** WhatsApp named the chat by the other address, and the person did not write yet. */
   const movedTo = db.prepare("SELECT s.chat_jid FROM wa_start s JOIN wa_chat c ON c.number_id = s.number_id AND c.chat_jid = s.chat_jid WHERE s.number_id = ? AND s.address = ? ORDER BY s.at DESC LIMIT 1");
+  const startAddress = db.prepare("SELECT address FROM wa_start WHERE number_id = ? AND chat_jid = ? ORDER BY at DESC LIMIT 1");
   const allChats = db.prepare("SELECT chat_jid FROM wa_chat WHERE number_id = ? ORDER BY COALESCE(last_at, 0) DESC, chat_jid");
   const putLog = db.prepare("INSERT INTO wa_log (at, number_id, event, detail) VALUES (?, ?, ?, ?)");
   const readLog = db.prepare("SELECT at, event, detail FROM wa_log WHERE number_id = ? AND event IN ('sent', 'unsent', 'handoff') ORDER BY rowid DESC LIMIT ?");
@@ -172,6 +175,7 @@ export function openOutbox({ db, now, keepPrivate, inTransaction, store, remove,
       if (chatRow.get(numberId, address)) return address;
       return ((directBy.get(numberId, address, address) ?? movedTo.get(numberId, address)) as { chat_jid: string } | undefined)?.chat_jid;
     },
+    startedAs: (numberId, chat) => (startAddress.get(numberId, chat) as { address: string } | undefined)?.address,
     sent(numberId, chat, id) {
       if (keepPrivate(numberId, chat)) return undefined;
       const row = ownRow.get(numberId, chat, id) as Row | undefined;

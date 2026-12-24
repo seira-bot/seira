@@ -25,7 +25,10 @@ const NEVER_LEFT: ReadonlySet<WhatsAppRequestError> = new Set(["unavailable", "u
 
 export type SendInput<R> = {
   numberId: string;
+  /** The chat as it is known now. Its messages go out one after another. */
   chat: string;
+  /** The same chat right before the message leaves: WhatsApp can name a person by another address in the meantime. */
+  chatNow(): string;
   bot: string;
   text: string;
   self: string;
@@ -60,14 +63,15 @@ export function createWhatsAppSender({ driver, chats, sleep = (ms) => new Promis
   const queues = new Map<string, Promise<unknown>>();
 
   async function sendNow<R>(input: SendInput<R>): Promise<SendEnd<R>> {
-    const { numberId, chat, bot, text, self } = input;
+    const { numberId, bot, text, self } = input;
     const before = input.allowed();
     if (before !== undefined) return { sent: false, refused: before };
     // Nobody waits for the typing mark: a message goes out without it too.
-    if (!input.channel) void driver.request({ type: "typing", number: numberId, chat, state: "composing" }).catch(() => {});
+    if (!input.channel) void driver.request({ type: "typing", number: numberId, chat: input.chat, state: "composing" }).catch(() => {});
     await sleep(typingTime(text));
     const now = input.allowed();
     if (now !== undefined) return { sent: false, refused: now };
+    const chat = input.chatNow();
     const id = newMessageId();
     const dailyLimit = input.dailyLimit();
     const seconds = chats.chat(numberId, chat)?.ephemeralSecs;

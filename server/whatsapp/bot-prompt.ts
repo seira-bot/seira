@@ -52,7 +52,7 @@ export function readChatText(lines: readonly ContextLine[], group: boolean, mess
 }
 
 /** Rows that people outside wrote parts of: each part is cleaned, so none can look like another row or end the block. */
-export function readListText(rows: readonly (readonly string[])[]): string {
+export function readListText(rows: readonly (readonly string[])[]): { text: string; count: number } {
   const kept: string[] = [];
   let left = WA_READ_CHARS;
   for (const parts of rows) {
@@ -61,7 +61,7 @@ export function readListText(rows: readonly (readonly string[])[]): string {
     left -= row.length;
     kept.push(row);
   }
-  return [OPEN, ...kept, CLOSE].join("\n");
+  return { text: [OPEN, ...kept, CLOSE].join("\n"), count: kept.length };
 }
 
 /**

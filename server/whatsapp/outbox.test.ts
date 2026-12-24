@@ -31,6 +31,17 @@ function setup() {
   return { chats, clock, hidden, prepare, back, receive, quiet };
 }
 
+it("gives only a message of a bot in a chat that is not private, for Unsend", () => {
+  const { chats, prepare, back, receive, hidden } = setup();
+  prepare("S1");
+  back("P1");
+  receive(ANN, "A1");
+  expect(chats.outbox.sent("n1", ANN, "S1")).toEqual({ bot: "b1", at: NOW });
+  for (const id of ["P1", "A1"]) expect(chats.outbox.sent("n1", ANN, id), id).toBeUndefined();
+  hidden.add(ANN);
+  expect(chats.outbox.sent("n1", ANN, "S1")).toBeUndefined();
+});
+
 describe("a message that comes back from WhatsApp", () => {
   it("is known before the send ends, and starts no quiet period", () => {
     const { chats, prepare, back, quiet } = setup();

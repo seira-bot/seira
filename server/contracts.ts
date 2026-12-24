@@ -331,6 +331,9 @@ export interface ProviderAdapter {
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */
     guestTurns?: "confined";
+    /** Security: every tool call is reported with the exact name of its tool. The tools that read private chats need it, because their
+     * words are taken out of the records by that name. */
+    exactToolNames?: boolean;
     /** "meter": `contextTokens` / `contextWindow` are the engine's own report, shown on the context meter but never used to time compaction. */
     contextReading?: "meter";
     /** sendTurn calls `engineAdmission` itself before it starts an engine process or joins one. */

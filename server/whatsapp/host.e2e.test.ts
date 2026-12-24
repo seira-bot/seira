@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import type { Message } from "../store.ts";
-import type { WhatsAppCaller } from "./agent-tools.ts";
+import { chatId, type WhatsAppCaller } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_HISTORY_WAIT_MS, WA_QUIET_MS } from "./delivery-state.ts";
 import type { WhatsAppTurnOptions } from "./deliver.ts";
@@ -525,7 +525,7 @@ describe("what a bot does with its tools", () => {
     expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
   });
 
-  it("gives a chat to another bot, which gets the message and keeps the chat (AC-38)", async () => {
+  it("gives a chat to another bot, which gets the message and keeps the chat (AC-20)", async () => {
     const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
     s.host.start();
     await eventually(() => s.turns.length).toBe(1);
@@ -545,6 +545,22 @@ describe("what a bot does with its tools", () => {
     expect(s.turns).toHaveLength(2);
   });
 
+  it("ends the wait with a later message of the person, after the chat went to another bot and back", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+    await eventually(() => s.turns.length).toBe(2);
+    s.end(s.turns[0]!.options, true);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[1]!), { to: "b1" })).toMatchObject({ ok: true });
+    s.end(s.turns[1]!.options, true);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b1" }, waiting: true });
+    const asked = { bot: "b1", thread: "own", turn: "own 1", fenced: false, person: true, active: () => true };
+    expect(await s.host.tool("whatsapp_send", asked, { to: chatId("n1", ANN), text: "x" })).toMatchObject({ ok: true });
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
+  });
+
   it("gives the chat back to the earlier bot when a turn could not start", async () => {
     const s = setup({ emit: [event("A1")], startTurn: async () => { throw Object.assign(new Error("paused"), { code: "bot_held" }); } });
     s.host.start();
@@ -552,7 +568,7 @@ describe("what a bot does with its tools", () => {
     expect(s.look((chats) => chats.delivery.chat("n1", ANN).owner)).toBeUndefined();
   });
 
-  it("unsends a message of a bot for everyone, and nothing else (AC-20)", async () => {
+  it("unsends a message of a bot for everyone, and nothing else (AC-19)", async () => {
     const s = setup({ emit: [event("A1")] });
     s.host.start();
     await eventually(() => s.look((chats) => chats.delivery.chat("n1", ANN).waiting === false && chats.messages("n1", ANN).length)).toBe(2);

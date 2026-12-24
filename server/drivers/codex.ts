@@ -1616,7 +1616,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       provider: DRIVER_KIND,
       capabilities: {
         sessionModelSwitch: "unsupported",
-        guestTurns: "confined",
+        guestTurns: "confined", exactToolNames: true,
         queueing: true,
         computerMcp: true,
         localComputerMcp: true,
