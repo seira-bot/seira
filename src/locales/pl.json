@@ -2625,7 +2625,7 @@
   "approvalMode.edits.label": "Swobodnie edytuj pliki",
   "approvalMode.edits.desc": "Pyta przed wszystkim innym",
   "approvalMode.auto.label": "Pytaj, gdy to ważne",
-  "approvalMode.auto.desc": "Rutynowe kroki idą dalej, o inne pyta",
+  "approvalMode.auto.desc": "Własna kontrola AI przepuszcza rutynowe kroki i wyszukiwanie w sieci, a o resztę pyta",
   "approvalMode.full.label": "Pełny dostęp",
   "approvalMode.full.desc": "Nigdy nie pyta. Najwyższe ryzyko",
   "approvalMode.custom.label": "Niestandardowe (config.toml)",

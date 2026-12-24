@@ -3173,7 +3173,7 @@
   "approvalMode.edits.label": "自由编辑文件",
   "approvalMode.edits.desc": "其他操作之前都会询问",
   "approvalMode.auto.label": "重要时才问",
-  "approvalMode.auto.desc": "例行步骤直接进行，其他会询问",
+  "approvalMode.auto.desc": "由 AI 自己的审核放行例行步骤和网页搜索，其余会询问",
   "approvalMode.full.label": "完全访问",
   "approvalMode.full.desc": "从不询问。风险最高",
   "approvalMode.custom.label": "自定义（config.toml）",

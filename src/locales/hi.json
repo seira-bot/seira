@@ -1123,7 +1123,7 @@
   "approvalMode.ask.label": "हर बार पूछें",
   "approvalMode.ask.desc": "कमांड और फ़ाइल बदलाव से पहले",
   "approvalMode.auto.label": "ज़रूरी होने पर पूछें",
-  "approvalMode.auto.desc": "सामान्य चरण चलते रहते हैं, बाकी के लिए पूछता है",
+  "approvalMode.auto.desc": "AI की अपनी जाँच सामान्य चरण और वेब खोज को आगे बढ़ने देती है, बाकी के लिए पूछती है",
   "approvalMode.full.label": "पूर्ण पहुँच",
   "approvalMode.full.desc": "कभी नहीं पूछता। सबसे ज़्यादा जोखिम",
   "approvalMode.custom.label": "कस्टम (config.toml)",

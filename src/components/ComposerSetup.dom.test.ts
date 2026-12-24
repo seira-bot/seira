@@ -153,7 +153,7 @@ describe("when the bot asks first", () => {
     expect(levels).toEqual([
       "Ask every timeBefore commands and file changes",
       "Edit files freelyAsks before anything else",
-      "Ask when it mattersRoutine steps go ahead, others ask",
+      "Ask when it mattersThe AI's own review lets routine steps and web search go ahead, and asks about the rest",
       "Full accessNever asks. Highest risk",
     ]);
     expect(chosen()).toContain("access:auto");
@@ -201,6 +201,7 @@ describe("the foot of the panel", () => {
     click(chip());
     expect(back().disabled).toBe(true);
     render({ onPin, approval: access("ask", onSelect), task: { surface: "vm" } });
+    expect(back().title, "says which level one click brings back").toContain("Full access");
     click(back());
     expect(onPin).toHaveBeenCalledWith(null);
     expect(onSelect).toHaveBeenCalledWith("full");

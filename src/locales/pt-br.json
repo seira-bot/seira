@@ -4349,7 +4349,7 @@
   "approvalMode.edits.label": "Editar arquivos livremente",
   "approvalMode.edits.desc": "Pergunta antes de qualquer outra coisa",
   "approvalMode.auto.label": "Perguntar quando importa",
-  "approvalMode.auto.desc": "Etapas de rotina seguem, as outras perguntam",
+  "approvalMode.auto.desc": "A revisão da própria IA libera etapas de rotina e buscas na web, e pergunta sobre o resto",
   "approvalMode.full.label": "Acesso total",
   "approvalMode.full.desc": "Nunca pergunta. Risco mais alto",
   "approvalMode.custom.label": "Personalizado (config.toml)",

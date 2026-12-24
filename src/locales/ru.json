@@ -2657,7 +2657,7 @@
   "approvalMode.edits.label": "Свободно править файлы",
   "approvalMode.edits.desc": "Спрашивает перед всем остальным",
   "approvalMode.auto.label": "Спрашивать о важном",
-  "approvalMode.auto.desc": "Обычные шаги выполняются, об остальных спрашивает",
+  "approvalMode.auto.desc": "Собственная проверка ИИ пропускает обычные шаги и веб-поиск, об остальном спрашивает",
   "approvalMode.full.label": "Полный доступ",
   "approvalMode.full.desc": "Никогда не спрашивает. Самый высокий риск",
   "approvalMode.custom.label": "Свой (config.toml)",

@@ -2144,7 +2144,7 @@
   "approvalMode.edits.label": "Dosyaları serbestçe düzenle",
   "approvalMode.edits.desc": "Diğer her şeyden önce sorar",
   "approvalMode.auto.label": "Önemli olunca sor",
-  "approvalMode.auto.desc": "Rutin adımlar sürer, diğerleri sorulur",
+  "approvalMode.auto.desc": "Yapay zekânın kendi incelemesi rutin adımlara ve web aramasına izin verir, gerisini sorar",
   "approvalMode.full.label": "Tam erişim",
   "approvalMode.full.desc": "Hiç sormaz. En yüksek risk",
   "approvalMode.custom.label": "Özel (config.toml)",

@@ -1353,7 +1353,7 @@
   "approvalMode.edits.label": "Вільно редагувати файли",
   "approvalMode.edits.desc": "Питає перед усім іншим",
   "approvalMode.auto.label": "Питати про важливе",
-  "approvalMode.auto.desc": "Звичні кроки виконуються, про інші питає",
+  "approvalMode.auto.desc": "Власна перевірка ШІ пропускає звичні кроки та пошук в інтернеті, а про решту питає",
   "approvalMode.full.label": "Повний доступ",
   "approvalMode.full.desc": "Ніколи не питає. Найвищий ризик",
   "approvalMode.custom.label": "Власний (config.toml)",

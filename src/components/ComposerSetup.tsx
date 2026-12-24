@@ -103,6 +103,8 @@ function SetupPanel({ bot, task, onPin, approval, defaultApproval, className, on
     if (level !== mode && approval?.confirmsFirst?.(level)) onClose();
     approval?.onSelect(level);
   };
+  // What the button goes back to, so one click never raises a level without a word about it.
+  const defaults = [resetsPlace && t(placeLabelKey(bot.computer ?? "auto")), approval && resetsAccess && simpleApprovalName(shownApprovalMode(approval.driverKind, defaultApproval), approval.driverKind)].filter(Boolean).join(", ");
   const title = t("composer.setup.title", { name: bot.name });
   const nameHere = { name: bot.name };
   return (
@@ -151,7 +153,7 @@ function SetupPanel({ bot, task, onPin, approval, defaultApproval, className, on
           </div>
           <div className="flex items-center gap-3 px-2.5 pb-1.5 pt-0.5">
             <p className="min-w-0 flex-1 text-[13px] leading-[18px] text-ink-secondary">{t("composer.setup.scope")}{busy && approval ? ` ${t("composer.setup.next")}` : ""}</p>
-            <button type="button" data-setup-defaults disabled={!resetsPlace && !resetsAccess}
+            <button type="button" data-setup-defaults disabled={!resetsPlace && !resetsAccess} title={defaults || undefined}
               onClick={() => { if (resetsPlace) onPin?.(null); if (resetsAccess) pickLevel(defaultApproval); }}
               className="shrink-0 rounded-md px-2 py-1.5 text-[13px] font-medium text-ink hover:bg-menu-hover disabled:opacity-45 disabled:hover:bg-transparent">
               {t("composer.setup.defaults", nameHere)}

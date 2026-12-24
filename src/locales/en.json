@@ -4534,7 +4534,7 @@
   "approvalMode.edits.label": "Edit files freely",
   "approvalMode.edits.desc": "Asks before anything else",
   "approvalMode.auto.label": "Ask when it matters",
-  "approvalMode.auto.desc": "Routine steps go ahead, others ask",
+  "approvalMode.auto.desc": "The AI's own review lets routine steps and web search go ahead, and asks about the rest",
   "approvalMode.full.label": "Full access",
   "approvalMode.full.desc": "Never asks. Highest risk",
   "approvalMode.custom.label": "Custom (config.toml)",

@@ -25,7 +25,7 @@ describe("approval mode selector", () => {
       {
         mode: "auto",
         label: "Ask when it matters",
-        description: "Routine steps go ahead, others ask",
+        description: "The AI's own review lets routine steps and web search go ahead, and asks about the rest",
       },
       {
         mode: "full",
@@ -90,7 +90,7 @@ describe("approval mode selector", () => {
   });
 
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {
-    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toBe("Routine steps go ahead, others ask");
+    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toBe("The AI's own review lets routine steps and web search go ahead, and asks about the rest");
     expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("works like Ask every time");
     expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });

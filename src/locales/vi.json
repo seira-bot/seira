@@ -2144,7 +2144,7 @@
   "approvalMode.edits.label": "Tự do sửa tệp",
   "approvalMode.edits.desc": "Hỏi trước mọi việc khác",
   "approvalMode.auto.label": "Chỉ hỏi khi quan trọng",
-  "approvalMode.auto.desc": "Bước thông thường cứ tiếp tục, còn lại sẽ hỏi",
+  "approvalMode.auto.desc": "Phần đánh giá của chính AI cho qua các bước thông thường và tìm kiếm web, còn lại sẽ hỏi",
   "approvalMode.full.label": "Toàn quyền truy cập",
   "approvalMode.full.desc": "Không bao giờ hỏi. Rủi ro cao nhất",
   "approvalMode.custom.label": "Tùy chỉnh (config.toml)",

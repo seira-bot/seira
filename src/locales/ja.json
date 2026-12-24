@@ -2951,7 +2951,7 @@
   "approvalMode.edits.label": "ファイルは自由に編集",
   "approvalMode.edits.desc": "それ以外は先に確認",
   "approvalMode.auto.label": "大事なときだけ確認",
-  "approvalMode.auto.desc": "定型の手順は進め、ほかは確認",
+  "approvalMode.auto.desc": "AI 自身のレビューが定型の手順とウェブ検索を進め、ほかは確認します",
   "approvalMode.full.label": "フルアクセス",
   "approvalMode.full.desc": "確認しません。リスク最大",
   "approvalMode.custom.label": "カスタム (config.toml)",

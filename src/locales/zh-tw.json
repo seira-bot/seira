@@ -3133,7 +3133,7 @@
   "approvalMode.edits.label": "自由編輯檔案",
   "approvalMode.edits.desc": "其他操作之前都會詢問",
   "approvalMode.auto.label": "重要時才問",
-  "approvalMode.auto.desc": "例行步驟直接進行，其他會詢問",
+  "approvalMode.auto.desc": "由 AI 自己的審查放行例行步驟和網頁搜尋，其餘會詢問",
   "approvalMode.full.label": "完整存取權",
   "approvalMode.full.desc": "從不詢問。風險最高",
   "approvalMode.custom.label": "自訂（config.toml）",

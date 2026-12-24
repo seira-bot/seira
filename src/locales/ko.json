@@ -2828,7 +2828,7 @@
   "approvalMode.edits.label": "파일은 자유롭게 편집",
   "approvalMode.edits.desc": "그 밖의 작업 전에는 물어봐요",
   "approvalMode.auto.label": "중요할 때만 묻기",
-  "approvalMode.auto.desc": "일상적인 단계는 진행하고 나머지는 물어봐요",
+  "approvalMode.auto.desc": "AI의 자체 검토가 일상적인 단계와 웹 검색은 진행하고 나머지는 물어봐요",
   "approvalMode.full.label": "전체 접근",
   "approvalMode.full.desc": "묻지 않아요. 위험이 가장 높아요",
   "approvalMode.custom.label": "사용자 지정(config.toml)",

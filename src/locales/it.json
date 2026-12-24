@@ -2569,7 +2569,7 @@
   "approvalMode.edits.label": "Modifica i file liberamente",
   "approvalMode.edits.desc": "Chiede prima di tutto il resto",
   "approvalMode.auto.label": "Chiedi quando conta",
-  "approvalMode.auto.desc": "I passaggi di routine proseguono, gli altri chiedono",
+  "approvalMode.auto.desc": "La revisione dell'IA lascia passare i passaggi di routine e la ricerca web, e chiede per il resto",
   "approvalMode.full.label": "Accesso completo",
   "approvalMode.full.desc": "Non chiede mai. Rischio massimo",
   "approvalMode.custom.label": "Personalizzato (config.toml)",

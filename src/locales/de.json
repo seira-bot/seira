@@ -1420,7 +1420,7 @@
   "approvalMode.ask.label": "Jedes Mal fragen",
   "approvalMode.ask.desc": "Vor Befehlen und Dateiänderungen",
   "approvalMode.auto.label": "Fragen, wenn es wichtig ist",
-  "approvalMode.auto.desc": "Routineschritte laufen weiter, andere fragen",
+  "approvalMode.auto.desc": "Die eigene Prüfung der KI lässt Routineschritte und Websuche zu und fragt beim Rest",
   "approvalMode.full.label": "Voller Zugriff",
   "approvalMode.full.desc": "Fragt nie. Höchstes Risiko",
   "approvalMode.custom.label": "Benutzerdefiniert (config.toml)",

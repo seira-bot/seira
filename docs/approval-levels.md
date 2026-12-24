@@ -174,8 +174,8 @@ by Clive, a Chief of Staff on Ask when it matters"); you can still change it in
 that thread. Work a Chief hands out inside a room runs at the Chief's level
 for that turn. It flows down every hop, not just the first: when Ada, working
 for Clive, hands part of it to Bea, Bea's work runs at Clive's level too
-("Ask when it matters — delegated by Ada, from Clive, a Chief of Staff on Approve
-for me"), in threads and rooms alike. Each hand-off looks up its chain to the
+("Ask when it matters — delegated by Ada, from Clive, a Chief of Staff on Ask
+when it matters"), in threads and rooms alike. Each hand-off looks up its chain to the
 nearest Chief conversation (`server/host/delegated-level.ts`). The level is
 computed once when the assignment is written and recorded on it
 (docs/runtime-contract.md §3); the turn runs with exactly that level.

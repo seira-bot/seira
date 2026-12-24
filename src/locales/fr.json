@@ -1123,7 +1123,7 @@
   "approvalMode.ask.label": "Demander à chaque fois",
   "approvalMode.ask.desc": "Avant les commandes et les modifications de fichiers",
   "approvalMode.auto.label": "Demander quand c'est important",
-  "approvalMode.auto.desc": "Les étapes courantes se poursuivent, les autres demandent",
+  "approvalMode.auto.desc": "La vérification de l'IA laisse passer les étapes courantes et la recherche web, et demande pour le reste",
   "approvalMode.full.label": "Accès complet",
   "approvalMode.full.desc": "Ne demande jamais. Risque maximal",
   "approvalMode.custom.label": "Personnalisé (config.toml)",
