@@ -104,6 +104,9 @@ const NO_POST: Record<NoPost, string> = {
 /** An id of a chat for the bot. It has no phone number in it, and it names nothing by itself: each call checks the chat. */
 export const chatId = (numberId: string, chat: string): string => `c_${createHash("sha256").update(`${numberId}\0${chat}`).digest("hex").slice(0, 20)}`;
 
+/** The id that a tool takes, with the name that the person gave the number. */
+const numberLabel = ({ id, name }: WaNumber): string => (name === undefined ? id : `${id} (${name.slice(0, 80)})`);
+
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
 const count = (value: unknown, fallback: number, max: number): number => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(Math.floor(value), max)) : fallback);
 
@@ -243,7 +246,7 @@ export function createWhatsAppTools(deps: WhatsAppToolsDeps): WhatsAppTools {
     if (!digits || digits.length < 6 || digits.length > 15) return "Give one chat id from whatsapp_read, or one phone number with + and the country code. One call sends to one chat.";
     const held = heldNumbers(caller.bot, asked);
     if (held.length === 0) return NO_CHAT;
-    if (held.length > 1) return `You handle more than one WhatsApp number. Say which one with "number": ${held.map((number) => number.id).join(", ")}.`;
+    if (held.length > 1) return `You handle more than one WhatsApp number. Say which one with "number": ${held.map(numberLabel).join(", ")}.`;
     const numberId = held[0]!.id;
     const address = `${digits}@s.whatsapp.net`;
     const chatNow = (): string => chats.outbox.chatOf(numberId, address) ?? address;
@@ -306,7 +309,7 @@ export function createWhatsAppTools(deps: WhatsAppToolsDeps): WhatsAppTools {
       const skip = count(args.skip, 0, 100_000);
       const page = all.slice(skip, skip + limit);
       if (page.length === 0) return { ok: true, text: "No chats." };
-      const rows = page.map((found) => [idOf(found), found.number.id, found.facts.kind === "newsletter" ? "channel" : found.facts.kind, label(found),
+      const rows = page.map((found) => [idOf(found), numberLabel(found.number), found.facts.kind === "newsletter" ? "channel" : found.facts.kind, label(found),
         found.stored?.lastAt ? new Date(found.stored.lastAt).toISOString() : "no messages", `you can ${ROLE_WORDS[role(found, caller.bot)!]}`, ...(found.waiting ? ["waits for the person"] : [])]);
       if (page.some((found) => found.stored?.title)) turn.titles = true;
       const { text: list, count: shown } = readListText(rows);

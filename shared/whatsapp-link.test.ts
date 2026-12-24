@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatLinkCode, normalizeLinkPhone, qrSecondsLeft, spokenLinkCode, WHATSAPP_QR_LIFETIME_S } from "./whatsapp-link";
+import { formatLinkCode, linkSecondsLeft, normalizeLinkPhone, spokenLinkCode } from "./whatsapp-link";
 
 describe("normalizeLinkPhone", () => {
   it("keeps the plus and the digits and drops spaces and dashes", () => {
@@ -41,10 +41,11 @@ describe("spokenLinkCode", () => {
   });
 });
 
-describe("qrSecondsLeft", () => {
-  it("counts down from the lifetime and stops at 1", () => {
-    expect(qrSecondsLeft(0, 0)).toBe(WHATSAPP_QR_LIFETIME_S);
-    expect(qrSecondsLeft(0, 6_400)).toBe(WHATSAPP_QR_LIFETIME_S - 6);
-    expect(qrSecondsLeft(0, 60_000)).toBe(1);
+describe("linkSecondsLeft", () => {
+  it("counts whole seconds down to 1", () => {
+    expect(linkSecondsLeft(60_000, 0)).toBe(60);
+    expect(linkSecondsLeft(60_000, 40_100)).toBe(20);
+    expect(linkSecondsLeft(60_000, 59_999)).toBe(1);
+    expect(linkSecondsLeft(60_000, 70_000)).toBe(1);
   });
 });

@@ -437,9 +437,9 @@ describe("in the bot's own conversation", () => {
   });
 
   it("asks which number when the bot has two", async () => {
-    const second: WaNumber = { id: "n2", holders: [bot("b1")], rules: [], groups: "always", privateChats: [], dailyLimit: 30 };
+    const second: WaNumber = { id: "n2", name: "Shop", holders: [bot("b1")], rules: [], groups: "always", privateChats: [], dailyLimit: 30 };
     const { tools, caller, sends } = setup({ more: [second] });
-    expect(await tools.call("whatsapp_send", caller(), { to: "+1555010001", text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("n1, n2") });
+    expect(await tools.call("whatsapp_send", caller(), { to: "+1555010001", text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("n1, n2 (Shop)") });
     expect(await tools.call("whatsapp_send", caller(), { to: "+1555010001", text: "x", number: "n3" })).toMatchObject(NOT_SENT);
     expect(await tools.call("whatsapp_send", caller(), { to: "+1555010001", text: "x", number: "n2" })).toMatchObject({ ok: true });
     expect(sends()).toMatchObject([{ number: "n2" }]);

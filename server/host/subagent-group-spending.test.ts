@@ -85,7 +85,7 @@ function boot(over: Partial<GroupSpendingDeps> = {}) {
     groups: runtime.groups, store, onChange: (listener) => store.onChange(listener), registry: { get: () => instance, onReplaced: () => {} },
     engines: async () => [engine], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => personKey(ada.session),
     folder: () => DATA_DIR, held: () => false, paused: () => false, language: () => "en", log: () => {}, limits: { group: 1 },
-    approver: (auth) => (auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER),
+    approver: (auth) => (auth.kind === "session" ? personKey(auth.session) : LOCAL_APPROVER), mayStop: () => true,
     workspaces: createGroupWorkspaces({ storeDir: join(DATA_DIR, "subagent-groups"), workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     notice: { route: (notification) => notification, announce: () => {} },
     spending: createGroupSpending({

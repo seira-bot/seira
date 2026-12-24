@@ -15,11 +15,12 @@ import { authorityProblem, planGroup, providerProblem, startProblem, type GroupA
 import { createProviderBinder } from "../subagent-groups/provider-binding.ts";
 import type { GroupStore, SubagentGroup } from "../subagent-groups/store.ts";
 import type { GroupWorkspaces } from "../subagent-groups/workspaces.ts";
+import { createGroupLine } from "./subagent-group-line.ts";
 import { createGroupNotice, type GroupNoticeDeps } from "./subagent-group-notice.ts";
 
 export interface SubagentGroupsHostDeps {
   groups: GroupStore;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "appendMessage">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "trashedTaskByThread" | "activePath" | "storedMessages" | "appendMessage" | "patchMessage">;
   /** Called with each change of the chats and bots. */
   onChange(listener: (change: StoreChange) => void): unknown;
   registry: {
@@ -47,6 +48,8 @@ export interface SubagentGroupsHostDeps {
   paused(botId: string): boolean;
   /** The key of the person this request comes from when the group's chat is their own, else null. */
   approver(auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat">): string | null;
+  /** Whether the person behind this request may stop the group, or withdraw it while it waits for an approval. */
+  mayStop(auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat" | "approvedBy">): boolean;
   language(threadId: string): string | undefined;
   /** Replaces the runner of tasks, for a test. */
   run?: GroupRunner["run"];
@@ -55,16 +58,21 @@ export interface SubagentGroupsHostDeps {
   log?: (line: string) => void;
 }
 
-export type ProposeResult = { ok: true; group: SubagentGroup } | { ok: false; reason: "held" | "not_here" } | { ok: false; reason: "problems"; problems: GroupProblem[] };
+/** "waiting": the bot proposed already since the person last wrote. */
+export type ProposeResult = { ok: true; group: SubagentGroup } | { ok: false; reason: "held" | "not_here" | "waiting" } | { ok: false; reason: "problems"; problems: GroupProblem[] };
 
 export type GroupApproval = ApproveResult
   | { ok: false; reason: "not_yours" }
   /** These tasks would not reach what the plan was made with. Nothing started, and only a new proposal can. */
   | { ok: false; reason: "provider_changed"; tasks: Array<{ taskId: string; reason: StartProblem["reason"] }> };
 
+/** "over": nothing of it runs or waits, or the named task does not. A proposal is withdrawn only whole. */
+export type GroupStop = { ok: true } | { ok: false; reason: "unknown" | "unreadable" | "not_yours" | "over" };
+
 export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get" | "working" | "approversIn" | "open" | "cut" | "endAll"> {
-  /** Checks a proposal and stores its plan for the person to look at. Starts nothing. */
-  propose(chat: SubagentGroup["chat"], proposal: unknown): Promise<ProposeResult>;
+  /** Checks a proposal, stores its plan and shows it in the chat, in place of an earlier one that still waits there. Starts nothing. `asking` says whether the turn that
+   * proposes still may, once the providers answered. */
+  propose(chat: SubagentGroup["chat"], proposal: unknown, asking?: () => boolean): Promise<ProposeResult>;
   /** What each person allows. A model that is taken back ends the tasks that use it. */
   grants: Pick<GroupGrants, "get" | "set">;
   /** Looks soon at who may still come here, what they may do in a chat, and its level: ends what the running groups may no
@@ -72,6 +80,10 @@ export interface SubagentGroupsHost extends Pick<GroupScheduler, "cancel" | "get
   review(): void;
   /** Starts the group whose plan has this digest for the person who sent the request. "not_yours": the chat is not theirs. */
   approve(id: string, digest: string, auth: RequestAuth): Promise<GroupApproval>;
+  /** Whether the person who sent the request may approve or stop this group now. */
+  may(group: SubagentGroup, auth: RequestAuth): { approve: boolean; stop: boolean };
+  /** Ends one task, or without `taskId` the whole group, for the person who sent the request. */
+  stopGroup(id: string, auth: RequestAuth, taskId?: string): GroupStop;
   /** What the person's Stop does: it ends the running groups whose approver they may stop, or all of them without `may`.
    * A proposal runs nothing, so it stays for the person to decide on. Returns whether that ended any. */
   stopChat(threadId: string, may?: (approver: string) => boolean): boolean;
@@ -92,6 +104,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   const log = deps.log ?? ((line: string) => console.error("subagent groups:", line));
   const { bind } = createProviderBinder(deps.groups.providers, deps.registry, log);
   const notice = createGroupNotice(deps.notice);
+  const line = createGroupLine({ store, language: deps.language });
   let started = false;
   // Chats are deleted while the server still boots: what a group does about that waits for the start.
   const held = () => !started || deps.held();
@@ -164,7 +177,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
 
   const { run } = deps.run ? { run: deps.run } : createTaskRunner({ registry: deps.registry, current, bind, folder: deps.folder, workspaces, spending: deps.spending, ...(deps.log ? { log: deps.log } : {}) });
   const scheduler = createGroupScheduler({
-    store: deps.groups, held,
+    store: deps.groups, held, changed: line.redraw,
     ...(deps.limits ? { limits: deps.limits } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.log ? { log: deps.log } : {}),
     runner: {
       run,
@@ -196,6 +209,23 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       grants.noteMadeFor(keysOf);
     }
     for (const person of grants.people()) if (!deps.known(person)) grants.forget(person);
+  }
+  const read = (ids: string[]) => ids.flatMap((id) => { const group = scheduler.get(id); return group && group !== "unreadable" ? [group] : []; });
+  const proposalsIn = (threadId: string) => read(deps.groups.stoppableIds()).filter((group) => group.phase === "proposed" && group.chat.threadId === threadId);
+  /** A crash or a restored workspace can leave a line that says what the group no longer is, a proposal without one, or
+   * an earlier proposal next to the one that takes its place. */
+  function mendLines(): void {
+    const waits = new Set<string>();
+    // The newest first: it is the one that stays.
+    for (const group of read(deps.groups.ids()).reverse()) {
+      const { id, phase, chat: { threadId } } = group;
+      try {
+        const seen = line.redraw(group);
+        if (phase !== "proposed") continue;
+        if (seen && !waits.has(threadId)) waits.add(threadId);
+        else scheduler.cancel(id);
+      } catch (error) { log(`the line of group ${id} was not checked: ${String(error)}`); }
+    }
   }
   const notChecked = (what: string, error: unknown) => log(`${what} was not checked: ${String(error)}`);
   function review(): void {
@@ -241,7 +271,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
   });
 
   return {
-    async propose(chat, proposal) {
+    async propose(chat, proposal, asking = () => true) {
       settlePeople();
       const person = deps.proposer(chat.threadId), owner = owners;
       const now = await current(chat, person);
@@ -253,10 +283,21 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         if (held()) return { ok: false, reason: "held" };
         // The providers can take seconds to answer: what is stored is what the person and the chat allow after that.
         settlePeople();
-        const authority = owner === owners ? allowed(chat, person) : null;
+        const authority = owner === owners && asking() ? allowed(chat, person) : null;
         if (!authority) return { ok: false, reason: "not_here" };
         const again = planGroup(proposal, now.engines, authority);
-        if (isDeepStrictEqual(again, plan)) return problems.length ? { ok: false, reason: "problems", problems } : { ok: true, group: scheduler.propose(chat, tasks) };
+        if (isDeepStrictEqual(again, plan)) {
+          if (problems.length) return { ok: false, reason: "problems", problems };
+          const waiting = proposalsIn(chat.threadId);
+          // One proposal for each message of a person: a bot that goes on proposing does not fill the chat.
+          const asked = store.activePath(chat.threadId).findLast((message) => message.role === "user" && !message.automated && !message.peerAsk)?.at ?? 0;
+          if (waiting.some(({ createdAt }) => createdAt >= asked)) return { ok: false, reason: "waiting" };
+          const group = scheduler.propose(chat, tasks);
+          // One that nobody can see must not wait for an approval.
+          try { line.add(group); } catch (error) { scheduler.cancel(group.id); throw error; }
+          for (const { id } of waiting) try { scheduler.cancel(id); } catch (error) { log(`group ${id} was not withdrawn: ${String(error)}`); }
+          return { ok: true, group };
+        }
         plan = again;
       }
     },
@@ -290,6 +331,16 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
       ticks.kick();
       return answer;
     },
+    may: (group, auth) => ({
+      approve: group.phase === "proposed" && !deps.paused(group.chat.botId) && deps.approver(auth, group) !== null,
+      stop: (group.phase === "proposed" || group.phase === "running") && deps.mayStop(auth, group),
+    }),
+    stopGroup(id, auth, taskId) {
+      const group = scheduler.get(id);
+      if (!group || group === "unreadable") return { ok: false, reason: group ?? "unknown" };
+      if (!deps.mayStop(auth, group)) return { ok: false, reason: "not_yours" };
+      return scheduler.cancel(id, taskId) ? { ok: true } : { ok: false, reason: "over" };
+    },
     stopChat(threadId, may = () => true) {
       const ends = ({ chat, approvedBy }: Pick<SubagentGroup, "chat" | "approvedBy">) => chat.threadId === threadId && approvedBy !== undefined && may(approvedBy);
       let any = false;
@@ -302,6 +353,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
     start() {
       started = true;
       if (!scheduler.working()) removeTaskLogs();
+      if (!held()) mendLines();
       ticks.start({ tick() { review(); scheduler.tick(); }, pace: scheduler.pace });
     },
     stop: ticks.stop,

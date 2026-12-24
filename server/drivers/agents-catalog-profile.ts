@@ -40,6 +40,8 @@ export interface CatalogProfile {
   appHosting?: boolean;
   /** The WhatsApp tools: `chat` lists nothing but the tools for that one chat. */
   whatsapp?: WhatsAppToolProfile;
+  /** A bot may propose a group of helper tasks in this chat: propose_helpers is mounted. */
+  subagentGroups?: boolean;
   /** The tool groups this bot's person turned off: none of their tools is mounted. */
   toolsOff?: readonly ToolGroup[];
 }
@@ -65,6 +67,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     meetings: env.SEIRA_MEETINGS === "1",
     appHosting: env.SEIRA_APP_HOSTING === "1",
     whatsapp: whatsappProfileFromEnv(env[WHATSAPP_ENV]),
+    subagentGroups: env.SEIRA_SUBAGENT_GROUPS === "1",
     toolsOff: toolsOffFromEnv(env.SEIRA_TOOLS_OFF),
   };
 }

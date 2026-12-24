@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { holdersFromSetup, initialLinkSetup, linkSetupReady, numberFromSetup, type WhatsAppSetupBot, type WhatsAppSetupDepartment } from "./whatsapp-link-setup";
+import { holdersFromSetup, initialLinkSetup, linkSetupReady, numberFromSetup, numberSetupOf, type WhatsAppSetupBot, type WhatsAppSetupDepartment } from "./whatsapp-link-setup";
 
 const bots: WhatsAppSetupBot[] = [{ id: "b1", name: "Kiri" }, { id: "b2", name: "Milo" }];
 const departments: WhatsAppSetupDepartment[] = [{ id: "d1", name: "Customer service", members: ["Theo", "Kiri"] }];
@@ -61,5 +61,18 @@ describe("numberFromSetup", () => {
 
   it("falls back to the phone number when the name is empty", () => {
     expect(numberFromSetup({ ...initialLinkSetup("   ", bots, departments) }, "+15550100505", "n9", bots, departments).name).toBe("+15550100505");
+  });
+});
+
+describe("numberSetupOf", () => {
+  const setup = { ...initialLinkSetup("  Shop   line ", bots, departments), scope: "new" as const, pick: "turns" as const };
+
+  it("names the one holder that was chosen, and what belongs to it", () => {
+    expect(numberSetupOf({ ...setup, choice: "bot" })).toEqual({ name: "Shop line", holder: { kind: "bot", id: "b1", scope: "new" } });
+    expect(numberSetupOf(setup)).toEqual({ name: "Shop line", holder: { kind: "department", id: "d1", scope: "new", pick: "turns" } });
+  });
+
+  it("has no holder for Several bots, and no name when there is none", () => {
+    expect(numberSetupOf({ ...setup, name: "  ", choice: "several" })).toEqual({ holder: null });
   });
 });

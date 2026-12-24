@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
 import { personKey } from "./person-key.ts";
+import { GROUP_REFUSAL } from "./routes/subagent-group-actions.ts";
 import { LOCAL_APPROVER } from "./subagent-groups/store.ts";
 import { runningGroups } from "./testing/running-group.ts";
 
@@ -14,7 +15,7 @@ let fixture: VerificationServer;
 let first: { id: string; activeTaskId: string };
 const { running, outcome, firstLook, allowed } = runningGroups(() => fixture.info.dataDir);
 beforeAll(async () => {
-  fixture = await launchVerificationServer(process.env);
+  fixture = await launchVerificationServer({ ...process.env, SEIRA_TEST_INTERNAL_CAPABILITY_KEY: "groups-off-fixture-capability" });
   first = await newBot("First");
   await firstLook({ botId: first.id, threadId: first.activeTaskId }, LOCAL_APPROVER);
 }, 120_000);
@@ -134,3 +135,10 @@ it("signs a device out for good while the database is busy, and forgets what it 
   await choice();
   expect(allowed(key)).toEqual([]);
 }, 60_000);
+
+it("takes no proposal while the server does not have groups turned on", async () => {
+  const minted = await fetch(`${fixture.info.url}/api/testing/internal-capability`, { method: "POST", headers: { "content-type": "application/json", "x-seira-test-capability": "groups-off-fixture-capability" }, body: JSON.stringify({ botId: first.id, threadId: first.activeTaskId }) });
+  const { token } = await minted.json() as { token: string };
+  const answer = await ask("POST", "/api/internal/subagent-groups", { tasks: [] }, token);
+  expect([answer.status, await answer.json()]).toEqual([403, { error: GROUP_REFUSAL.off }]);
+}, 30_000);

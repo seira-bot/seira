@@ -81,6 +81,18 @@ export function createGroupApprover(deps: GroupApproverDeps) {
   };
 }
 
+/** Whether this request may stop the group. Security invariant: like an approval, only a person's own action does, and in a
+ * chat with several people only that of the person who approved it or of an admin. Before the approval it is theirs who may
+ * approve it, or an admin's. */
+export function createGroupStopper(deps: GroupApproverDeps) {
+  const personOf = createGroupPerson(deps), approver = createGroupApprover(deps);
+  return (auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat" | "approvedBy">): boolean => {
+    const person = personOf(auth);
+    if (person === null || !deps.sees(auth, group.chat.threadId)) return false;
+    return auth.scopes.includes("admin") || (group.approvedBy === undefined ? approver(auth, group) !== null : group.approvedBy === person);
+  };
+}
+
 export interface GroupPeopleDeps {
   ownServer(): OwnServer;
   /** On a Cloud home nobody sits at the server's own computer. */

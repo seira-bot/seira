@@ -25,8 +25,8 @@ export interface AppFeature {
 
 export const APP_FEATURE_DOES_MAX = 240;
 
-/** Agent tools that no person sees or asks about by name. */
-export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task"]);
+/** Agent tools that no person sees or asks about by name, and propose_helpers, which no app shows a card for yet. */
+export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_read", "suggest_replies", "suggest_tasks", "react_to_task", "propose_helpers"]);
 
 export const APP_FEATURES: readonly AppFeature[] = [
   {
@@ -832,7 +832,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-link",
     name: "Link a WhatsApp number",
     place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "After the phone links the number, a second step asks for its name, who handles it (One bot, A department or Several bots) and Which chats. It notes that WhatsApp may block numbers that send bulk messages.",
+    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number (One bot, A department or Several bots) and Which chats. Cancel, or a code that runs out, leaves no number behind.",
   },
   {
     id: "whatsapp-numbers",

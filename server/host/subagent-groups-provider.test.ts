@@ -56,7 +56,7 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
     groups: runtime.groups, store, onChange: (listener) => store.onChange(listener),
     registry: { get: (id) => instances.get(id) ?? null, onReplaced: (listener) => { replaced = listener; } },
     engines: async () => [...instances.keys()].map(engine), standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => ADA,
-    folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), language: () => "en", log: (line) => { lines.push(line); },
+    folder: () => DATA_DIR, held: () => false, paused: () => false, approver: (auth) => (auth.kind === "session" ? auth.session.id : null), mayStop: (auth) => auth.kind === "session", language: () => "en", log: (line) => { lines.push(line); },
     workspaces: createGroupWorkspaces({ storeDir: join(DATA_DIR, "subagent-groups"), workspacesDir: join(DATA_DIR, "group-spaces"), dataDir: DATA_DIR, box: { view: () => null } }),
     spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: (notification) => notification, announce: () => {} }, ...over,
   });

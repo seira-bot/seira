@@ -77,6 +77,12 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...CHAT, host: { ...HOST, skillAuthoring: false } })).not.toContain("skill_manage");
   });
 
+  it("lists propose_helpers where the server has it on, in a chat with a person and nowhere else", async () => {
+    const lists = async (conversation: AgentsConversation) => (await everyTurn({ ...conversation, host: { ...conversation.host, subagentGroups: true } }))[0]!.wire.includes('"name":"propose_helpers"');
+    expect([await lists(CHAT), await lists(ROOM), await lists({ ...CHAT, botDriven: true })]).toEqual([true, false, false]);
+    for (const conversation of [CHAT, ROOM]) for (const { wire } of await everyTurn(conversation)) expect(wire).not.toContain("propose_helpers");
+  });
+
   it("lists x_search with a research credential, and the research tools only while research works for it", async () => {
     const names = async (conversation: AgentsConversation) =>
       (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => /^(x|research)_/.test(tool));

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CircleAlert, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -6,7 +6,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useWhatsAppInstall } from "@/lib/whatsapp-install";
-import { useWhatsAppLinkFixture } from "@/lib/whatsapp-link-fixture";
+import { useWhatsAppLink, whatsappSetupBots, whatsappSetupDepartments } from "@/lib/whatsapp-link";
 import { useWhatsAppNumbersFixture } from "@/lib/whatsapp-numbers-fixture";
 import { WhatsAppLinkDialog } from "./WhatsAppLinkDialog";
 import { WhatsAppNumbersPage } from "./WhatsAppNumbersPage";
@@ -154,13 +154,20 @@ export function WhatsAppCard({ state, advanced, onInstall, onInstallFromFile, on
 
 /** The card in the Apps panel while the preview is on. `onShown` hears if there is a card: only an owner or admin gets
  * one, and only when this computer can have WhatsApp. */
-export function WhatsAppAppsCard({ onShown }: { onShown?: (shown: boolean) => void }) {
+export function WhatsAppAppsCard({ onShown, bots, sections }: {
+  onShown?: (shown: boolean) => void;
+  bots: readonly { id: string; name: string; section?: string; movedTo?: unknown }[];
+  /** The names of the departments. */
+  sections: readonly string[];
+}) {
   const advanced = useAdvancedMode();
   const { state, install, installFromFile } = useWhatsAppInstall(useOwnerOrAdmin() === true);
   const shown = state !== null;
   useEffect(() => onShown?.(shown), [onShown, shown]);
   const [linking, setLinking] = useState(false);
-  const link = useWhatsAppLinkFixture(linking);
+  const setupBots = useMemo(() => whatsappSetupBots(bots), [bots]);
+  const departments = useMemo(() => whatsappSetupDepartments(bots, sections), [bots, sections]);
+  const link = useWhatsAppLink(linking, setupBots, departments);
   const [numbersOpen, setNumbersOpen] = useState(false);
   const numbers = useWhatsAppNumbersFixture();
   if (!state) return null;

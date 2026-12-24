@@ -191,7 +191,7 @@ const download = z.strictObject({
   path: z.string().min(1).max(4096),
 });
 
-/** Sign the number out of WhatsApp and delete its keys. */
+/** Sign the number out of WhatsApp and delete its keys. A link of the number that still runs ends first, and its code links nothing any more. */
 const logout = z.strictObject({ type: z.literal("logout"), id: opaqueId, number: opaqueId });
 
 /** Stop. The child closes its connections and exits with code 0. */

@@ -5,7 +5,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import { personKey } from "../person-key.ts";
 import type { PublicSession } from "../sessions.ts";
 import { LOCAL_APPROVER } from "../subagent-groups/store.ts";
-import { createGroupApprover, createGroupChatOwner, createGroupPayer, createGroupPeople, createGroupPerson, createGroupStanding, createOnlyGroups, groupKeysOf, type GroupApproverDeps, type GroupPeopleDeps, type GroupPersonDeps, type GroupStandingDeps } from "./subagent-group-approver.ts";
+import { createGroupApprover, createGroupChatOwner, createGroupPayer, createGroupPeople, createGroupPerson, createGroupStanding, createGroupStopper, createOnlyGroups, groupKeysOf, type GroupApproverDeps, type GroupPeopleDeps, type GroupPersonDeps, type GroupStandingDeps } from "./subagent-group-approver.ts";
 
 const group = { id: "g", chat: { botId: "b", threadId: "t" } };
 const session = (id: string, more: { admin?: true; token?: true } = {}) => ({
@@ -18,6 +18,18 @@ const approver = (over: Partial<GroupApproverDeps> = {}) => createGroupApprover(
 
 it("is the person who opened the chat, and no other, an admin included", () => {
   expect([session("ada"), session("bo"), session("bo", { admin: true }), HERE].map((auth) => approver()(auth, group))).toEqual(["ada", null, null, null]);
+});
+
+it("is whoever approved it, or an admin, who may stop it, and nobody who does not see the chat", () => {
+  const people = [session("ada"), session("bo"), session("cy", { admin: true }), session("ada", { token: true }), { kind: "loopback", scopes: ["admin"], trust: "service" } as RequestAuth];
+  const may = (approvedBy?: string, over: Partial<GroupApproverDeps> = {}) => {
+    const stopper = createGroupStopper({ sees: () => true, cardRefusal: () => null, chatOwner: () => "ada", ownServer: () => null, live: () => true, personOf: (auth) => auth.session.id, ...over });
+    return people.map((auth) => stopper(auth, { ...group, ...(approvedBy ? { approvedBy } : {}) }));
+  };
+  expect(may("bo"), "it runs on Bo's approval").toEqual([false, true, true, false, false]);
+  expect(may(), "it waits for Ada").toEqual([true, false, true, false, false]);
+  expect(may("bo", { sees: () => false })).toEqual(people.map(() => false));
+  expect(may("bo", { live: () => false })).toEqual(people.map(() => false));
 });
 
 it("is an admin in a chat that nobody is known to have opened", () => {
