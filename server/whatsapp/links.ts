@@ -56,7 +56,7 @@ export interface WhatsAppLinksDeps extends Pick<WhatsAppDeliveryDeps, "runningTu
   numbers: Pick<NumbersConfigStore, "read" | "write" | "number">;
   removals: Pick<NumberRemovals, "reserve" | "keep" | "remove" | "pending">;
   delivery: Pick<DeliveryState, "numberSeen">;
-  phones: Pick<OwnPhones, "phone" | "expect">;
+  phones: Pick<OwnPhones, "phone" | "expect" | "left">;
   now?: () => number;
   log: (line: string) => void;
 }
@@ -82,6 +82,8 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
   /** Sign-outs of numbers whose new link was cancelled. The next link of the same number waits for them. */
   const cancelling = new Map<string, Promise<unknown>>();
   const waits = new Set<() => void>();
+  /** Ends the wait of a link for its phone. */
+  const phoneKnown = new Map<Link, () => void>();
   let stopped = false;
 
   const detach = driver.onEvent((event) => {
@@ -135,22 +137,27 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     discard(link.number);
   }
 
-  const pause = (ms = READY_RETRY_MS): Promise<void> => new Promise((resolve) => {
+  const pause = (ms = READY_RETRY_MS, link?: Link): Promise<void> => new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
       waits.delete(done);
+      if (link) phoneKnown.delete(link);
       resolve();
     };
     const timer = setTimeout(done, ms);
     timer.unref?.();
     waits.add(done);
+    if (link) phoneKnown.set(link, done);
   });
 
   async function run(link: Link, command: WhatsAppRequest, onLinked?: () => void): Promise<void> {
-    const giveUpAt = now() + READY_WAIT_MS;
     const isOpen = (): boolean => !stopped && link.state.phase === "open";
-    if (link.again) await cancelling.get(link.number);
+    if (link.again) {
+      await cancelling.get(link.number);
+      await deps.phones.left(link.number);
+    }
     if (!isOpen()) return;
+    const giveUpAt = now() + READY_WAIT_MS;
     let result = await driver.request(command);
     // The driver sent nothing after this answer, so asking again starts no second link.
     while (isOpen() && !result.ok && result.error === "unavailable" && now() < giveUpAt) {
@@ -162,7 +169,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     // From here no reader gets a code any more.
     if (link.again) {
       link.state = { phase: "checking" };
-      if (!link.phoneChecked) await pause(WA_PHONE_CHECK_MS);
+      if (!link.phoneChecked) await pause(WA_PHONE_CHECK_MS, link);
       // The check ends the link when it was another phone.
       if (stopped || link.state.phase !== "checking") return;
       if (!link.phoneChecked) {
@@ -204,13 +211,10 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       if (again !== undefined && (removals.pending().includes(again) || numbers.number(again) === undefined)) return "no_number";
       const old = links.get(person);
       if (again !== undefined) {
-        const open = [...links.values()].filter(({ number, state }) => number === again && state.phase === "open");
+        const open = [...links.values()].filter(({ number, state }) => number === again && (state.phase === "open" || state.phase === "checking"));
         if (open.some((link) => link !== old)) return "busy";
         // A link that ends now, or that was cancelled just now, leaves the number signed out.
-        if (open.length === 0 && !cancelling.has(again) && driver.status(again)?.state !== "signed_out") {
-          // The driver does not know a number while another phone is signed out of it.
-          return driver.status(again) === undefined ? "busy" : "not_signed_out";
-        }
+        if (open.length === 0 && !cancelling.has(again) && !deps.phones.left(again) && driver.status(again)?.state !== "signed_out") return "not_signed_out";
       }
       if (old) drop(person, old, true);
       if ([...links.values()].filter(({ state }) => state.phase === "open").length >= WA_MAX_OPEN_LINKS) return "busy";
@@ -262,7 +266,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
         else if (check.result === "duplicate") end(link, "already_linked", numbers.number(check.of)?.name ?? deps.phones.phone(check.of));
         else {
           link.phoneChecked = true;
-          if (link.state.phase === "checking") for (const done of waits) done();
+          phoneKnown.get(link)?.();
         }
       }
     },

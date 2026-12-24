@@ -28,7 +28,7 @@ function setup(answers: WhatsAppRequestResult[] = []) {
   const phones = createOwnPhones({
     delivery: chats.delivery, numbers, removals: { pending: () => pending }, log: (line) => void logged.push(line),
     driver: {
-      register: (id) => void calls.push(`register ${id}`),
+      register: (id, initial) => void calls.push(`register ${id} ${initial}`),
       unregister: (id) => void calls.push(`unregister ${id}`),
       request: async ({ type, number }) => { calls.push(`${type} ${number}`); return answers.shift() ?? { ok: true }; },
     },
@@ -63,7 +63,7 @@ it("signs a number out whose phone another number has, and does not keep the pho
   expect(phones.check("n2", ["15550100505:3@s.whatsapp.net"])).toEqual({ result: "duplicate", of: "n1" });
   expect([phones.phone("n2"), phones.known("n2")]).toEqual([undefined, false]);
   await wait();
-  expect(calls).toEqual(["unregister n2", "logout n2", "register n2"]);
+  expect(calls).toEqual(["unregister n2", "logout n2", "register n2 signed_out"]);
   // The number that had the phone first keeps it.
   expect(phones.check("n1", [PHONE, LID])).toEqual({ result: "own" });
   pending.push("n1");
@@ -98,10 +98,15 @@ it("drops another phone at once, signs it out until that worked, and lets the nu
   // The first phone stays the one of this number.
   expect(phones.phone("n1")).toBe("+15550100505");
   expect(phones.check("n1", OTHER)).toEqual({ result: "other_phone" });
+  const left = vi.fn();
+  void phones.left("n1")!.then(left);
   await wait(1_000);
+  expect(left).not.toHaveBeenCalled();
   expect(calls).toEqual(["unregister n1", "logout n1", "logout n1"]);
   await wait(2_000);
-  expect(calls).toEqual(["unregister n1", "logout n1", "logout n1", "logout n1", "register n1"]);
+  expect(calls).toEqual(["unregister n1", "logout n1", "logout n1", "logout n1", "register n1 signed_out"]);
+  expect(left).toHaveBeenCalledOnce();
+  expect(phones.left("n1")).toBeUndefined();
   expect(logged.join()).not.toMatch(/\d{5}/);
 });
 
