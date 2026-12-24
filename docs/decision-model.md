@@ -276,7 +276,8 @@ above). A room decision sends the state described above (the room's name, its
 people, recent room lines and the new message) and the bots' descriptions. A
 bot's own `decide` call sends the text and questions the bot writes. Inbox
 triage sends what is listed below, and a bot's own `extract` call sends its
-text or image to the reading provider. With Workers AI the provider is
+text or image to the reading provider. Noticing tracked work sends what is
+listed under "Noticing tracked work". With Workers AI the provider is
 Cloudflare, or the server `workersAiBaseUrl` points to, which also receives the
 token. With OpenRouter that is OpenRouter and the host it routes the model to,
 under OpenRouter's privacy settings and your account's data policy, or the
@@ -320,6 +321,57 @@ message stays as news. Cloud's included account does not take this job. Add
 your own decision-model key to use it. To turn it off, set
 `"jobs": { "inboxSort": false }` in `config.json`.
 
+## Noticing tracked work
+
+Seira marks a conversation as tracked work by itself and writes **Tracking this
+as work.** in it. One strong signal is enough, and no model is asked:
+
+- a bot hands work to another bot;
+- you ask for something by a date ("Send it by Friday") or name the deadline
+  ("Deadline: Monday");
+- a goal (**Work until done** or `/goal`) starts.
+
+Two of these weaker signals in the last 7 days ask the decision model for a yes
+or a no, with the `threadTracking` job:
+
+- your message has several steps;
+- your message asks for something to deliver (a post, a list, a file), or the bot
+  sent one;
+- the bot stopped to ask you a question;
+- you came back with a request on a second day.
+
+A question to be answered, small talk, a routine or webhook run, and a question
+that one bot asks another for advice never mark a conversation. Text that you
+paste or quote, code and attachments do not count as your words. Deadlines, steps
+and results in your words are recognised in English, Portuguese and German. A
+date alone ("The shop closes by 5pm") is no deadline, and Seira misses some
+deadlines rather than mark a wrong one.
+
+No screen has a button to undo the mark yet; `POST /api/threads/<id>/untrack`
+takes it away ("Don't track"). Seira then never marks that conversation again by
+itself. After 3 such choices in the conversations of one bot or room, weaker
+signals do nothing there.
+
+The job sends two things to the provider whose key decides:
+
+- up to 5 requests from the last 7 days, 600 characters each, all from the person
+  who wrote last;
+- the names of the signals.
+
+Pasted text, quotes, code, attachments and recognised secrets are taken out
+first. It never sends the conversation's title, the bot's messages or another
+person's messages.
+
+It asks once for each new combination of signals, and at most 30 times an hour in
+all. When it is off, late or fails, the conversation stays as it was.
+
+The job does not run on a server that a team shares (a team's Cloud or a hosted
+one), in a conversation that a guest drives, for a line that a guest wrote on your
+Cloud, or for a bot that may not use the helper model. Cloud's included account does not
+take this job: add your own decision-model key to use it. To turn it off, set
+`"jobs": { "threadTracking": false }` in `config.json`. Strong signals still
+count then.
+
 ## Turning it off
 
 Switch off **Use fast decisions and extraction** to stop every decision.
@@ -349,7 +401,7 @@ mentioned**.
   "customBaseUrl": "https://gateway.example.com/v1",
   "customModel": "<decision-model-id>",
   "customApi": "systemone",
-  "jobs": { "roomRouting": true, "inboxTriage": true, "inboxSort": true }
+  "jobs": { "roomRouting": true, "inboxTriage": true, "inboxSort": true, "threadTracking": true }
 }
 ```
 
