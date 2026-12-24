@@ -98,6 +98,22 @@ describe("what is unread beside a line", () => {
   });
 });
 
+it("reads only the conversations of the lines it returns", () => {
+  const f = setup();
+  f.store.taskByThread = (_botId, threadId) => ({ threadId, title: threadId });
+  for (let index = 0; index < 230; index++) {
+    f.tick(1);
+    if (index % 2) f.inbox.message("eli", `eli-${index}`, `Report ${index}`);
+    else f.inbox.route({ kind: "done", botId: "eli", botName: "Eli", threadId: `eli-${index}`, title: "Done", body: `Report ${index}` } as Notification, { routine: true });
+  }
+  const read = new Set<string>(), messagesFor = f.store.messagesFor;
+  f.store.messagesFor = (threadId) => { read.add(threadId); return messagesFor(threadId); };
+  const rows = f.inbox.view(OWNER).rows;
+  expect(rows.map((row) => row.text)).toEqual(Array.from({ length: 200 }, (_, index) => `Report ${229 - index}`));
+  expect(rows.every((row) => row.beside === "nothing")).toBe(true);
+  expect([...read].sort()).toEqual(rows.map((row) => row.origin!.threadId).sort());
+});
+
 describe("finished work reaches the inbox once", () => {
   const summary = { kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Done", body: "All three pages are live." } as Notification;
   const routine = { kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Done", body: "Weekly report." } as Notification;

@@ -25,7 +25,7 @@ import { peerStatus, peerStatusWords } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store, StoreChange } from "../store.ts";
 import type { Representative, SharedFacts } from "./representative.ts";
-import { besideLine, hasUnreadReply, readLineOf } from "./inbox-beside.ts";
+import { besideLine, hasUnreadReply } from "./inbox-beside.ts";
 import { clip, oneLine } from "./text-clip.ts";
 
 export const PERSON_INBOX_FILE = "person-inbox.json";
@@ -104,7 +104,7 @@ export interface PersonInboxDeps {
   person(key: string): Teammate | undefined;
   /** What one person may read, as their own session would. */
   sees(person: string, threadId: string): boolean;
-  /** The line this person read a shared conversation up to, when they have a read line of their own there. */
+  /** The line this person read a conversation up to; undefined when they have none, never someone else's. */
   readUpTo?(person: string, threadId: string): string | undefined;
   /** Whether the person may use this bot, as their own session would. */
   seesBot?(person: string, botId: string): boolean;
@@ -504,7 +504,6 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       const said = store.messagesFor(at.threadId);
       const lines = new Map(said.map((message) => [message.id, message]));
       const theirs = (message: Message) => message.role === "user" && !message.peerAsk && message.sender?.id === person;
-      const readUpTo = (botId: string, threadId: string) => deps.readUpTo?.(person, threadId) ?? readLineOf(store, botId, threadId);
       const own = items.filter((item) => item.person === person && item.threadId === at.threadId && lines.has(item.id)).sort((a, b) => b.at - a.at);
       const rows = own.slice(0, VIEW_ROWS).map((item): InboxRow => {
         const posted = lines.get(item.id)!, from = posted.inbox?.origin;
@@ -513,11 +512,12 @@ export function createPersonInbox(deps: PersonInboxDeps) {
           ...(posted.inbox?.origin ? { origin: posted.inbox.origin } : {}), text: clip(posted.text ?? item.text, ROW_TEXT_MAX), at: item.at, unread: !item.seen,
           ...(posted.inbox?.replies ? { replies: true as const } : {}), ...(posted.inbox?.answers?.length ? { answers: posted.inbox.answers } : {}),
           ...(item.kind === "ask" && posted.card ? { card: posted.card } : {}),
-          ...(from && item.kind !== "ask" ? { beside: besideLine(store.messagesFor(from.threadId), { id: from.messageId, at: item.at }, readUpTo(from.botId, from.threadId), theirs) } : {}),
+          ...(from && item.kind !== "ask" && deps.sees(person, from.threadId) ? { beside: besideLine(store.messagesFor(from.threadId), { id: from.messageId, at: item.at }, deps.readUpTo?.(person, from.threadId), theirs) } : {}),
         };
       });
       const anchor = own.find((item) => item.kind === "ask") ?? own[0];
-      return { botId: at.botId, threadId: at.threadId, rows, anchor: anchor?.id ?? null, unreadReply: hasUnreadReply(said, readUpTo(at.botId, at.threadId), theirs) };
+      return { botId: at.botId, threadId: at.threadId, rows, anchor: anchor?.id ?? null,
+        ...(deps.sees(person, at.threadId) ? { unreadReply: hasUnreadReply(said, deps.readUpTo?.(person, at.threadId), theirs) } : {}) };
     },
     /** The person is done with a line of news; an ask is done only once its card is answered or closed where it was asked. */
     markDone(person: string, id: string): "done" | "unknown" | "an ask" {

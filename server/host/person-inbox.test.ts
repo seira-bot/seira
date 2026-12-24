@@ -406,6 +406,39 @@ describe("what is unread beside the inbox's lines", () => {
     expect(rows()[0]).not.toHaveProperty("beside");
   });
 
+  it("says nothing more of a conversation the person may no longer open", () => {
+    const f = fixture();
+    f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Weekly numbers." });
+    f.team.route(report, { routine: true });
+    const view = () => f.team.inbox.view(key(BEN.email))!;
+    expect(view().rows[0]).toMatchObject({ beside: "nothing" });
+    f.hidden.push("rep-main");
+    f.said("rep-main", "Which week?", CLEO);
+    f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Week 51." });
+    expect(view().rows).toHaveLength(1);
+    expect(view().rows[0]).not.toHaveProperty("beside");
+    expect(view().unreadReply).toBe(false);
+    f.hidden.push(f.inboxOf(BEN).threadId);
+    expect(view()).not.toHaveProperty("unreadReply");
+  });
+
+  it("counts from the viewer's own read line and words, not from another member's", () => {
+    const read = new Map<string, string>();
+    const f = fixture({ readUpTo: (person, threadId) => read.get(`${person}:${threadId}`) });
+    f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Weekly numbers." });
+    f.team.route(report, { routine: true });
+    const beside = () => f.team.inbox.view(key(BEN.email))!.rows[0]!.beside;
+    f.said("rep-main", "Which week?", CLEO);
+    const answer = f.store.appendMessage("rep-main", { role: "bot", kind: "text", text: "Week 51." });
+    f.said("rep-main", "Thanks.", CLEO);
+    expect(beside(), "Cleo's words are not Ben's").toBe("reply");
+    Object.assign(f.bots.find((bot) => bot.id === "reporter")!.tasks[0]!, { lastReadMessageId: answer.id });
+    read.set(`${key(CLEO.email)}:rep-main`, answer.id);
+    expect(beside(), "nor is a mark Ben did not set").toBe("reply");
+    read.set(`${key(BEN.email)}:rep-main`, answer.id);
+    expect(beside()).toBe("nothing");
+  });
+
   it("tells the bot's own reply in the inbox from the lines around it", () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "The launch moved to Friday.");

@@ -229,13 +229,16 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     id: line.id, kind: line.kind, tab: lineTab(line), from: { name: line.from, botId: line.botId }, ...(line.workingFor ? { workingFor: line.workingFor } : {}),
     origin: { botId: line.botId, threadId: line.threadId, title: titleOf(line.botId, line.threadId), ...(line.groupId ? { groupId: line.groupId } : {}), messageId: line.id },
     text: clip(line.text, ROW_TEXT_MAX), at: line.at, unread: !line.seen, ...(line.kind === "message" ? { replies: true as const } : {}),
-    ...(line.decision ? { decision: true as const } : {}), beside: besideLine(store.messagesFor(line.threadId), line, readLineOf(store, line.botId, line.threadId), theirs),
+    ...(line.decision ? { decision: true as const } : {}),
   });
+  const besideOf = (line: Line) => besideLine(store.messagesFor(line.threadId), line, readLineOf(store, line.botId, line.threadId), theirs);
 
   const summarizerOf = (): string | null => (summarizer ? summarizer.botId : store.bots.find((bot) => bot.defaultBot)?.id ?? null);
 
   function view(auth: RequestAuth): InboxView {
-    const rows = [...askRows(readerOf(auth)), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS);
+    const newest = new Map(lines.filter((line) => lineFor(auth, line)).sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS).map((line) => [line.id, line]));
+    const rows = [...askRows(readerOf(auth)), ...[...newest.values()].map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS)
+      .map((row) => { const line = newest.get(row.id); return line ? { ...row, beside: besideOf(line) } : row; });
     const owner = deps.summarize && deps.viewer(auth).kind === "owner";
     const covers = summary && !summary.hidden ? new Set(summary.covers) : null;
     const card = owner && summary && covers && lines.some((line) => covers.has(line.id) && lineTab(line) === "info" && lineFor(auth, line))
