@@ -32,10 +32,11 @@ let editor: WhiteboardEditor;
 let host: HTMLDivElement;
 let root: Root;
 function Probe() { editor = useWhiteboardEditor("wb1"); return null; }
-const settle = () => act(async () => { for (let i = 0; i < 3; i += 1) await Promise.resolve(); });
-const put = (id: string, x = 0, by: "person" | "bot" = "person") => { board.elements.set(id, { id, type: "sticky", x, y: 0, rev: 1, by: { kind: by, id: by === "bot" ? "rai" : "ana" } }); };
+const settle = () => act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
+const put = (id: string, x = 0, by: "person" | "bot" = "person") => { board.elements.set(id, { id, type: "sticky", x, y: 0, z: "V", rev: 1, by: { kind: by, id: by === "bot" ? "rai" : "ana" } }); };
 const move = async (id: string, x: number) => { await act(async () => { editor.patch([{ id, set: { x } }]); }); await settle(); };
 const undo = async () => { await act(async () => { editor.undo(); }); await settle(); };
+const redo = async () => { await act(async () => { editor.redo(); }); await settle(); };
 const xs = (...ids: string[]) => ids.map((id) => board.elements.get(id)?.x);
 
 beforeEach(() => {
@@ -98,5 +99,81 @@ describe("Undo steps of the person (AC-33)", () => {
     await undo();
     expect(board.writes).toEqual([]);
     expect(xs("a")).toEqual([77]);
+  });
+
+  it("puts an undone change back with Redo, one change at a time, and forgets it after a new change", async () => {
+    put("a");
+    await move("a", 10);
+    await move("a", 20);
+    expect([editor.canUndo, editor.canRedo]).toEqual([true, false]);
+    await undo();
+    await undo();
+    expect([xs("a")[0], editor.canUndo, editor.canRedo]).toEqual([0, false, true]);
+    await redo();
+    await redo();
+    expect([xs("a")[0], editor.canUndo, editor.canRedo]).toEqual([20, true, false]);
+    await undo();
+    expect(xs("a")).toEqual([10]);
+    await move("a", 30);
+    expect(editor.canRedo).toBe(false);
+    await redo();
+    expect(xs("a")).toEqual([30]);
+  });
+
+  it("takes back every change when Undo is pressed faster than the server answers", async () => {
+    put("a");
+    await act(async () => { for (const x of [10, 20, 30]) editor.patch([{ id: "a", set: { x } }]); editor.undo(); editor.undo(); });
+    await settle();
+    expect(xs("a")).toEqual([10]);
+    await undo();
+    expect(xs("a")).toEqual([0]);
+  });
+
+  it("goes on undoing older changes of an item that Undo brought back", async () => {
+    put("a");
+    await move("a", 10);
+    await move("a", 20);
+    await act(async () => editor.remove(["a"]));
+    await settle();
+    expect(board.elements.has("a")).toBe(false);
+    await undo();
+    expect(xs("a")).toEqual([20]);
+    await undo();
+    expect(xs("a")).toEqual([10]);
+    await undo();
+    expect(xs("a")).toEqual([0]);
+    await redo();
+    await redo();
+    await redo();
+    expect(board.elements.has("a")).toBe(false);
+  });
+
+  it("goes past a change that a bot replaced to the one before it", async () => {
+    put("a");
+    put("b");
+    await move("a", 10);
+    await move("b", 10);
+    board.elements.set("b", { ...board.elements.get("b")!, x: 77, rev: 5, by: { kind: "bot", id: "rai" } });
+    await undo();
+    expect(xs("a", "b")).toEqual([0, 77]);
+  });
+
+  it("copies items next to themselves with the arrow between them, as one step", async () => {
+    put("a");
+    put("b", 300);
+    put("c", 600);
+    const arrow = (id: string, from: string, to: string) => board.elements.set(id, { id, type: "arrow", from: { id: from }, to: { id: to }, rev: 1, z: "V", by: { kind: "person", id: "ana" } });
+    arrow("ab", "a", "b");
+    arrow("bc", "b", "c");
+    let copies: string[] = [];
+    await act(async () => { copies = editor.duplicate(["a", "b"]); });
+    await settle();
+    expect(copies).toHaveLength(2);
+    expect(xs(...copies)).toEqual([20, 320]);
+    expect(board.elements.size).toBe(8);
+    const copied = [...board.elements.values()].filter((el) => el.type === "arrow" && el.id !== "ab" && el.id !== "bc");
+    expect(copied.map((el) => [el.from, el.to])).toEqual([[{ id: copies[0] }, { id: copies[1] }]]);
+    await undo();
+    expect(board.elements.size).toBe(5);
   });
 });

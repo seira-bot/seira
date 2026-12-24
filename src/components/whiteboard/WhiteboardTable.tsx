@@ -1,8 +1,7 @@
 import type { WhiteboardBrand, WhiteboardTable as TableElement } from "../../../shared/whiteboard";
 import { tableLayout, WHITEBOARD_CELL_PADDING, WHITEBOARD_CELL_SIZE, WHITEBOARD_LINE_HEIGHT, WHITEBOARD_TEXT_PX } from "../../../shared/whiteboard-geometry";
-import { fillCss } from "./whiteboard-model";
+import { fillCss, textOnCss } from "./whiteboard-model";
 
-const INK = "var(--wb-ink-ink)";
 const EDGE = "color-mix(in srgb, var(--wb-ink-ink) 35%, transparent)";
 
 /** A table of a whiteboard: the first row is the header row, each cell can have a fill from the palette. The widths and
@@ -16,7 +15,7 @@ export function WhiteboardTable({ el, brand }: { el: TableElement; brand?: White
     padding: WHITEBOARD_CELL_PADDING,
     border: `1px solid ${EDGE}`,
     background: fillCss(fills.get(`${r},${c}`), brand),
-    color: INK,
+    color: textOnCss(fills.get(`${r},${c}`), brand),
     fontSize: WHITEBOARD_TEXT_PX[WHITEBOARD_CELL_SIZE],
     lineHeight: WHITEBOARD_LINE_HEIGHT,
     fontWeight: r === 0 ? 700 : 400,

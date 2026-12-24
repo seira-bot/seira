@@ -67,10 +67,10 @@ function elementSchema(form: "input" | "full") {
   const textSize = z.enum(["s", "m", "l", "xl"]);
   const base = { ...common, ...server };
   return z.discriminatedUnion("type", [
-    z.strictObject({ ...base, type: z.literal("sticky"), ...dims, text: input ? z.string().default("") : z.string(), color: input ? fillColor.default("yellow") : fillColor }),
+    z.strictObject({ ...base, type: z.literal("sticky"), ...dims, text: input ? z.string().default("") : z.string(), color: input ? fillColor.default("yellow") : fillColor, size: textSize.optional() }),
     z.strictObject({
       ...base, type: z.literal("shape"), ...dims,
-      kind: z.enum(["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon"]),
+      kind: z.enum(["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon", "triangle"]),
       text: z.string().optional(), fill: fillColor.optional(), stroke: inkColor.optional(), size: textSize.optional(),
     }),
     z.strictObject({

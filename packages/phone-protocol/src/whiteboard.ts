@@ -48,7 +48,7 @@ export type WhiteboardInkColor = WhiteboardInk | WhiteboardBrandColor;
 
 export type WhiteboardSide = "top" | "right" | "bottom" | "left";
 export type WhiteboardStyle = "clean" | "marker";
-export type WhiteboardShapeKind = "rect" | "rounded" | "ellipse" | "diamond" | "pill" | "database" | "cloud" | "hexagon";
+export type WhiteboardShapeKind = "rect" | "rounded" | "ellipse" | "diamond" | "pill" | "database" | "cloud" | "hexagon" | "triangle";
 export type WhiteboardTextSize = "s" | "m" | "l" | "xl";
 
 /** Who made the last change to an element. */
@@ -74,7 +74,7 @@ export interface WhiteboardElementBase {
   hint?: string;
 }
 
-export interface WhiteboardSticky extends WhiteboardElementBase, WhiteboardBox { type: "sticky"; text: string; color: WhiteboardFillColor }
+export interface WhiteboardSticky extends WhiteboardElementBase, WhiteboardBox { type: "sticky"; text: string; color: WhiteboardFillColor; size?: WhiteboardTextSize }
 export interface WhiteboardShape extends WhiteboardElementBase, WhiteboardBox {
   type: "shape";
   kind: WhiteboardShapeKind;

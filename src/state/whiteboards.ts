@@ -4,6 +4,7 @@ import type {
   Whiteboard, WhiteboardChanges, WhiteboardClaim, WhiteboardElement, WhiteboardElementInput, WhiteboardFrame, WhiteboardOp,
   WhiteboardSummary, WhiteboardWriteResult,
 } from "../../shared/whiteboard";
+import { WHITEBOARD_LIMITS } from "../../shared/whiteboard";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
 import { api, ApiError } from "@/state/api";
@@ -371,6 +372,23 @@ export function writeWhiteboard(boardId: string, ops: readonly WhiteboardOp[]): 
   const outcome = entry.queue.then(() => send(entry, write));
   entry.queue = outcome.catch(() => undefined);
   return outcome;
+}
+
+/** Gives the whiteboard a new title. It shows at once and goes back when the server refuses it. */
+export async function renameWhiteboard(boardId: string, title: string): Promise<void> {
+  const entry = entries.get(boardId);
+  const summary = entry?.view.summary;
+  const next = title.trim().slice(0, WHITEBOARD_LIMITS.title);
+  if (!entry || !summary || next === "" || next === summary.title) return;
+  commit(entry, { summary: { ...summary, title: next }, note: null });
+  try {
+    const saved = await api<WhiteboardSummary>(path(boardId), { method: "PATCH", body: JSON.stringify({ title: next }) });
+    if (entry.view.summary) commit(entry, { summary: { ...entry.view.summary, title: saved.title } });
+  } catch (error) {
+    const denied = error instanceof ApiError && error.status === 403;
+    if (entry.view.summary?.title === next) commit(entry, { summary: { ...entry.view.summary, title: summary.title } });
+    commit(entry, denied ? { readOnly: true, note: "readOnly" } : { note: "failed" });
+  }
 }
 
 /** Tells the server that a person is typing in an element, at most once every 10 seconds. */

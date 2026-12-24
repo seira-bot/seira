@@ -14,8 +14,8 @@ const open = () => (fixture = whiteboardAgentFixture({ threads: { t1: ["scout"] 
 const sticky = (id: string, x: number, y: number) => ({ op: "add", element: { id, type: "sticky", x, y, w: 100, h: 80, text: id, color: "yellow" } });
 
 describe("the whiteboard tool definition", () => {
-  it("offers list, create, claim, read and write, in at most 2,500 characters of description and schema (AC-16)", () => {
-    expect(WHITEBOARD_TOOL_DEFINITION.inputSchema.properties.action.enum).toEqual(["list", "create", "claim", "read", "write"]);
+  it("offers list, create, claim, read, write and rename, in at most 2,500 characters of description and schema (AC-16)", () => {
+    expect(WHITEBOARD_TOOL_DEFINITION.inputSchema.properties.action.enum).toEqual(["list", "create", "claim", "read", "write", "rename"]);
     const size = WHITEBOARD_TOOL_DEFINITION.description.length + JSON.stringify(WHITEBOARD_TOOL_DEFINITION.inputSchema).length;
     expect(size).toBeLessThanOrEqual(WHITEBOARD_DESCRIPTION_LIMIT);
     expect(WHITEBOARD_DESCRIPTION_LIMIT).toBe(2_500);
@@ -26,6 +26,7 @@ describe("the whiteboard tool definition", () => {
     expect(text).toContain(`ONE write, up to ${WHITEBOARD_LIMITS.opsPerWrite} ops`);
     expect(text).toMatch(/near:\{id,side,gap\} or layout/);
     expect(text).toContain("empty text with a hint");
+    expect(text).toContain("triangle, database, cloud");
     expect(text).toContain("Read first before you change a board that a person changed");
   });
 

@@ -31,6 +31,13 @@ With the `whiteboard` tool, section 3 still applies. Sections 2, 4, 5 and 6 do n
 
 - `create` the board, `claim` the area you draw in, then `write` the elements of one step in one write.
 - Use `sticky`, `shape`, `text`, `arrow`, `frame` and `table` for the content. Put a doodle in an `image` with `svg`, without `<text>`.
+- Give the board a `title` that says what it is about ("How we answer a refund"), in the person's language. `rename` it when the topic changes.
+- Pick the shape by its meaning: `rounded` for a step, `diamond` for a choice, `ellipse` for a start or an end, `database` for
+  stored data, `cloud` for something outside, `triangle` for a warning. Label the arrows that leave a choice ("Yes", "No").
+- Use colour to group, never as decoration: one `color` per theme on stickies, at most 3 on a board, and leave shapes without
+  a `fill` unless the colour means something. `size` is `s`, `m`, `l` or `xl`: `xl` for the board's heading, `m` for the rest.
+- The person sees these names: Note (`sticky`), Shape, Arrow, Text, Draw (`stroke`), Section (`frame`) and Picture (`image`).
+  Use them when you write to the person.
 - Each write returns `issues`. Fix overlaps and cut-off text before you reply.
 - Write an open question as a `text` with empty `text` and your guess in `hint`.
 

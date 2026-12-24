@@ -21,7 +21,7 @@ describe("marker style (AC-36)", () => {
   });
 
   it("makes a closed marker path for each shape kind and a line for an arrow", () => {
-    for (const kind of ["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon"] as const) {
+    for (const kind of ["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon", "triangle"] as const) {
       expect(markerPath(shapeLoop(kind, { x: 0, y: 0, w: 160, h: 100 }), "s", true), kind).toMatch(/^M[\d.,\- L]+Z$/);
     }
     expect(markerLine([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }], "arrow")).toMatch(/^M.* Z$/);
