@@ -118,7 +118,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "documentCard" | "sheetCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "documentCard" | "sheetCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount" | "tracking"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -207,7 +207,7 @@ export interface GroupTask {
   pinned?: boolean;
   updatedAt?: number;
   turnTimeoutMinutes?: number;
-  archivedAt?: number; snoozedUntil?: number; activity?: "waiting-on-you";
+  archivedAt?: number; snoozedUntil?: number; activity?: "waiting-on-you"; tracked?: true;
   lastThreadOrderAt?: number;
   working?: boolean;
   busyBotId?: string | null;
@@ -220,7 +220,7 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy"> {
+export interface Task extends Pick<WireTask, "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "tracked"> {
   waitingForTeammates?: boolean; sharedChat?: true;
   threadId: string;
   origin?: import("../../shared/wire").ForkOrigin;

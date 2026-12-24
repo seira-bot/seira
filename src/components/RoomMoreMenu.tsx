@@ -1,5 +1,5 @@
 import { useState, type JSX } from "react";
-import { Copy, Download, Folder, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer, Trash2 } from "lucide-react";
+import { Copy, Download, Flag, FlagOff, Folder, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer, Trash2 } from "lucide-react";
 
 import { requestChatFind, useChatFindOpen } from "@/lib/chat-find";
 import { cn } from "@/lib/cn";
@@ -13,6 +13,7 @@ import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useStore, type Group } from "@/state/store";
+import { useTrackAction } from "@/state/thread-tracking";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "./ConversationTurnLimit";
 import { groupUsageSummary } from "./GroupUsageChip";
@@ -32,7 +33,7 @@ function turnLimitLabel(minutes: number): string {
 export type RoomMoreFolder = { open: boolean; onToggle: () => void };
 
 function useRoomMoreItems(group: Group, folder: RoomMoreFolder | undefined, onDelete: () => void): { items: SidebarMenuItem[]; on: boolean } {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
   const findOpen = useChatFindOpen(group.threadId);
   const limit = useConversationTurnLimit(group);
@@ -41,6 +42,7 @@ function useRoomMoreItems(group: Group, folder: RoomMoreFolder | undefined, onDe
   const hasMessages = messages.length > 0;
   const transcript = () => formatTranscriptMarkdown({ title: group.name, messages, isGroup: true });
   const threads = showThreads ? [] : orderedThreadList(group.tasks ?? []);
+  const track = useTrackAction(group, group.threadId, state.bots, dispatch);
   const usage = groupUsageSummary(group.usage);
   const canDelete = !group.dm && window.ogb?.remoteClient?.active !== true;
   const items: SidebarMenuItem[] = [
@@ -81,6 +83,13 @@ function useRoomMoreItems(group: Group, folder: RoomMoreFolder | undefined, onDe
       })),
       onSelect: () => {},
     } satisfies SidebarMenuItem]),
+    ...(track ? [{
+      key: "track",
+      label: t(track.tracked ? "tracking.untrack" : "tracking.track"),
+      icon: track.tracked ? <FlagOff size={16} /> : <Flag size={16} />,
+      disabled: track.pending,
+      onSelect: () => void track.toggle(),
+    } satisfies SidebarMenuItem] : []),
     {
       key: "copy",
       heading: t("chat.export.heading"),

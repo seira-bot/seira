@@ -6,6 +6,7 @@ import { useStore, type Message } from "@/state/store";
 import { bugReportFixedText } from "./BugReportNote";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { FirstReplyRescueRow } from "./FirstReplyRescueRow";
+import { TrackingLine } from "./TrackingLine";
 
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
 
@@ -15,6 +16,7 @@ export function StatusActivityRow({ message }: { message: Message }) {
   if (!status) return null;
   if (status.kind === "stopped") return <CancelledTurnRow name={message.tool?.name} stoppedBy={message.stoppedBy} />;
   if (message.tool?.rescue) return <FirstReplyRescueRow rescue={message.tool.rescue} text={status.text} at={message.at} />;
+  if (message.tracking) return <TrackingLine message={message} text={status.text} />;
   const Icon = status.kind === "recovery" ? RefreshCw : Info;
   // A notice that signing in fixes (an AI signed out) opens the place to sign in again.
   if (status.kind === "notice" && message.tool?.setup === true) {

@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, LayoutTemplate, ListChecks, MessagesSquare, Monitor, MoreHorizontal, Pencil, RotateCcw, Search, Share, SquarePen, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Flag, FlagOff, Gauge, LayoutTemplate, ListChecks, MessagesSquare, Monitor, MoreHorizontal, Pencil, RotateCcw, Search, Share, SquarePen, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, useStore, visibleMessages, type Bot } from "@/state/store";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -28,6 +28,7 @@ import { tasksOfSide } from "@/state/team-side";
 import { openConversationDialog, shareChoices } from "./conversation-share/conversation-share";
 import { askBot } from "@/lib/template-share";
 import { TEMPLATE_SHARE_MESSAGE } from "../../shared/share-card";
+import { useTrackAction } from "@/state/thread-tracking";
 
 /** One item list for the chat's ⋯ menu wherever it sits; it lists the threads whenever the sidebar hides them. The
  * Simple bot panel draws the same items as rows, and its Share button holds the two that export. */
@@ -43,6 +44,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
   const usage = usageSummary(bot, state.instances);
   const hasMessages = messages.length > 0;
   const contextAction = useContextAction();
+  const track = useTrackAction(profile, bot.threadId, state.bots, dispatch);
   const atFreshStart = messages.at(-1)?.compaction?.fresh === true;
   const transcript = () => formatTranscriptMarkdown({ title: bot.name, messages, botName: bot.name, isGroup: false });
   const side = useConversationSide(profile);
@@ -132,6 +134,13 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       title: t(bot.busy ? "contextWarning.busy" : "chat.startFresh.hint"),
       onSelect: () => contextAction.run(`/api/bots/${profile.id}/start-fresh`, { threadId: bot.threadId }),
     },
+    ...(track ? [{
+      key: "track",
+      label: t(track.tracked ? "tracking.untrack" : "tracking.track"),
+      icon: track.tracked ? <FlagOff size={16} /> : <Flag size={16} />,
+      disabled: track.pending,
+      onSelect: () => void track.toggle(),
+    } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {
       key: "copy",

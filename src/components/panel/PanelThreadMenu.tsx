@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, CheckCheck, Clock, FolderInput, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, CheckCheck, Clock, Flag, FlagOff, FolderInput, Mail, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { PanelThread } from "@/lib/panel-threads";
 import type { PanelThreadOps } from "@/lib/panel-thread-actions";
-import type { BotProject } from "@/state/store";
+import type { Action, Bot, BotProject, Group } from "@/state/store";
+import { useTrackAction } from "@/state/thread-tracking";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { PanelActionSheet } from "./PanelActionSheet";
 import { MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "../menu-recipe";
@@ -28,6 +29,9 @@ function moveFocus(event: ReactKeyboardEvent<HTMLElement>): boolean {
 
 export interface PanelThreadMenuProps {
   row: PanelThread;
+  owner: Bot | Group;
+  bots: readonly Bot[];
+  dispatch: (action: Action) => void;
   at: { x: number; y: number };
   ops: PanelThreadOps;
   folders?: readonly BotProject[];
@@ -44,12 +48,13 @@ export interface PanelThreadMenuProps {
 const threadRow = (threadId: string) => document.querySelector<HTMLElement>(`[data-panel-thread="${CSS.escape(threadId)}"]`);
 
 /** A pane 2 row's menu: the row •••, a right-click, touch and hold on a phone, Shift+F10 or the Menu key open it. */
-export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onArchive, onSnooze, onDelete, onClose, sheet = false }: PanelThreadMenuProps) {
+export function PanelThreadMenu({ row, owner, bots, dispatch, at, ops, folders, folderId, onRename, onArchive, onSnooze, onDelete, onClose, sheet = false }: PanelThreadMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: at.x, top: at.y });
   const archived = row.section === "archived";
   const snoozed = row.section === "snoozed";
   const running = row.status === "running";
+  const track = useTrackAction(owner, row.threadId, bots, dispatch);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -84,6 +89,7 @@ export function PanelThreadMenu({ row, at, ops, folders, folderId, onRename, onA
       {row.unread
         ? item("read", <CheckCheck size={16} aria-hidden="true" />, t("sidebar.bot.simple.markRead"), () => ops.markRead(row.threadId))
         : item("unread", <Mail size={16} aria-hidden="true" />, t("sidebar.bot.simple.markUnread"), () => ops.markUnread(row.threadId))}
+      {track && item("track", track.tracked ? <FlagOff size={16} aria-hidden="true" /> : <Flag size={16} aria-hidden="true" />, t(track.tracked ? "tracking.untrack" : "tracking.track"), () => void track.toggle())}
       {ops.snooze && onSnooze && (snoozed
         ? item("unsnooze", <BellOff size={16} aria-hidden="true" />, t("task.stopSnoozing"), () => ops.snooze!(row.threadId, false))
         : item("snooze", <Clock size={16} aria-hidden="true" />, t("panel.action.snoozeTomorrow"), onSnooze, { disabled: running }))}

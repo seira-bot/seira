@@ -78,6 +78,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["panelPhoneActions", "panelThreadActions", "threadUnreadSnooze"],
   },
   {
+    id: "track-thread",
+    name: "Track this",
+    place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
+    does: "Marks a thread as work, with a line in the chat. Don't track on the newest such line, or in the menu, takes the mark away; Rename gives the work a name. When a bot closed the thread, the line says Done, with Open result.",
+  },
+  {
     id: "panel-thread-keys",
     name: "Thread list keys in Panel",
     place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",

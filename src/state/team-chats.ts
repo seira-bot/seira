@@ -20,9 +20,11 @@ type BotLike = { id: string; tasks?: TaskLike[]; yourAccess?: string };
 
 let current: TeamChats | null = null;
 const watchers = new Set<() => void>();
-/** Hears every change of the team on screen, the person signed in and the conversations known to be theirs. */
-export function onTeamChats(watcher: () => void): void {
+/** Hears every change of the team on screen, the person signed in and the conversations known to be theirs, until the
+ * returned function is called. */
+export function onTeamChats(watcher: () => void): () => void {
   watchers.add(watcher);
+  return () => { watchers.delete(watcher); };
 }
 export function setTeamChats(next: TeamChats | null) {
   current = next;
