@@ -498,6 +498,67 @@ describe("when things change under the sender", () => {
   });
 });
 
+describe("a device that is slow or full", () => {
+  /** A page that gave up waiting for its database. `arrive` opens it. */
+  const slowPage = async (sessionId: string | null = null) => {
+    let open = () => {}, page: Awaited<ReturnType<typeof openPage>> | undefined;
+    db.openAfter(new Promise((done) => { open = done; }));
+    void openPage(A, sessionId).then((made) => { page = made; });
+    await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(100); expect(page).toBeDefined(); }, { timeout: 10_000, interval: 1 });
+    db.openAfter(Promise.resolve());
+    return { ...page!, arrive: async () => { open(); await vi.advanceTimersByTimeAsync(100); } };
+  };
+
+  it("messages of a database that opens late still show and go out, before or after the live data", async () => {
+    await visited(A);
+    for (const text of ["one", "two"]) {
+      const before = await openPage(A);
+      await before.type(text);
+      before.close();
+      const page = await slowPage();
+      if (text === "one") await page.live();
+      expect(requests.map((send) => send.text)).not.toContain(text);
+      await page.arrive();
+      if (text === "two") {
+        expect(page.page.queuedMessages()).toHaveLength(1);
+        await page.live();
+      }
+      expect(queue()).toEqual([]);
+      page.close();
+    }
+    expect(texts(A)).toEqual(["one", "two"]);
+  });
+
+  it("a page whose database opened late, after a sign-out, saves nothing", async () => {
+    await visited(A, "anna");
+    await (await openPage(A, "anna")).type("Private");
+    const { wipeSavedCopies } = await import("@/lib/saved-copy-db");
+    const page = await slowPage("anna");
+    await page.live();
+    await wipeSavedCopies(db.factory);
+    await page.arrive();
+    await page.live({ bots: [bot({ name: "Nova two" })] });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(page.page.savedCopyOwner()).not.toBeNull();
+    expect(await page.type("late")).toBe(false);
+    expect(db.rows(SAVED_COPY_DB, "copies")).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("messages stay on screen when the copy can't be saved, and Retry sends them", async () => {
+    await visited(A);
+    const page = await openPage(A, null, (send) => send.onError?.(new Error("offline")));
+    await page.type("one");
+    await page.live();
+    db.full(SAVED_COPY_DB, "copies", true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const strip = page.strip();
+    page.respond.answer = accept(A);
+    await press(strip, "Retry");
+    expect(texts(A)).toEqual(["one"]);
+  });
+});
+
 describe("the strip", () => {
   it("gives the text of a failed message back, and names each button's message", async () => {
     await visited(A);

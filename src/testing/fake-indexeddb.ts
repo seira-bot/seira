@@ -57,6 +57,7 @@ class FakeDb {
 /** IndexedDB as the saved copies use it: transactions of one database run one after another, in the order they were made. */
 export function fakeIndexedDb() {
   const all = new Map<string, Data>();
+  let slow: Promise<void> | null = null;
   const lose = (name: string) => {
     const gone = all.get(name);
     all.delete(name);
@@ -66,7 +67,7 @@ export function fakeIndexedDb() {
     factory: {
       open(name: string, version = 1) {
         const request = { result: null as unknown, error: null, onsuccess: null as Handler, onerror: null as Handler, onupgradeneeded: null as Handler };
-        void soon().then(() => {
+        void (slow ?? soon()).then(() => {
           if (!all.has(name)) all.set(name, { version: 0, stores: new Map(), connections: new Set(), tail: Promise.resolve(), full: new Set() });
           const data = all.get(name)!, upgrade = data.version < version;
           if (upgrade) for (const db of data.connections) db.onversionchange?.();
@@ -92,6 +93,8 @@ export function fakeIndexedDb() {
       for (const db of lose(name)?.connections ?? []) { db.close(); db.onclose?.(); }
     },
     rows: (name: string, store: string) => [...(all.get(name)?.stores.get(store)?.rows.values() ?? [])],
+    /** Databases open only once `until` is done. */
+    openAfter: (until: Promise<void>) => { slow = until; },
     /** Hears each list that is read and each write, before it happens. */
     watch: (name: string, listener?: Watch) => { all.get(name)!.watch = listener; },
     /** Writes and deletes in this store fail from here on, and their transaction with them. */

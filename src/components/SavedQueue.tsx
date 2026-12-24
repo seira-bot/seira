@@ -15,7 +15,7 @@ export const QUEUE_LATE_MS = 1_000;
 const ACTION = "shrink-0 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:min-h-10 touch:px-3";
 
 /** Names what `what` (a button, or the state) is about, since several messages can wait. */
-const about = (what: string, { chatName, text }: QueuedMessage) => t("savedCopy.queue.about", { what, chat: chatName, text: text.length > 60 ? `${[...text.slice(0, 120)].slice(0, 60).join("")}…` : text });
+const about = (what: string, { chatName, text }: QueuedMessage) => t("savedCopy.queue.about", { what, chat: chatName, text: text.length > 60 ? `${Array.from(text.slice(0, 120)).slice(0, 60).join("")}…` : text });
 
 /** Says each message's state to a screen reader when it changes. It stays on the page while nothing waits, because a
  * region that comes with its first words is often not read. */

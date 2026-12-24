@@ -9,10 +9,11 @@ const CHANNEL = "seira-saved-copy", QUEUE_CHANNEL = "seira-saved-queue";
 const NONE: readonly QueuedMessage[] = [];
 
 /** What this page may do with the saved copies. `owner` comes from the server's own answer to this page, never from
- * what an earlier page kept. */
-interface Page { hold: SavedCopyHold; owner: SavedOwner | null; openedAt: number }
+ * what an earlier page kept. Without `saves`, the page only sends or cancels the messages that already wait: it writes no
+ * copy and takes no new message. */
+interface Page { hold: SavedCopyHold; owner: SavedOwner | null; openedAt: number; saves: boolean }
 
-let page: Page | null = null;
+let page: Page | null = null, known: SavedOwner | null = null;
 let ended = false;
 let shown: SavedCopy | null = null;
 let queued = NONE;
@@ -56,19 +57,25 @@ export async function openSavedCopies(): Promise<void> {
   if (channel) channel.onmessage = stopSavedCopies;
   queueChannel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(QUEUE_CHANNEL);
   if (queueChannel) queueChannel.onmessage = () => void readQueue();
-  let late = false;
-  const hold = await within(holdSavedCopies(indexedDB, stopSavedCopies).then((made) => { if (late) made.close(); return made; }), null);
-  late = !hold;
-  if (!hold) return;
-  if (ended) hold.close();
-  else page = { hold, owner: null, openedAt: Date.now() };
+  const opening = holdSavedCopies(indexedDB, stopSavedCopies);
+  const begin = (hold: SavedCopyHold, saves: boolean) => {
+    if (ended) hold.close();
+    else page = { hold, owner: known, openedAt: Date.now(), saves };
+  };
+  const hold = await within(opening, null);
+  if (hold) return begin(hold, true);
+  // It opens after the session was read, so it must not save (see `holdSavedCopies`). What a sign-out deleted is not
+  // there any more, so what still waits can go out.
+  void opening.then((late) => { begin(late, false); return readQueue(); }).catch(() => {});
 }
 
 /** Puts `owner`'s copy on screen, if there is one, until the server's own answer replaces it. */
 export async function showSavedCopy(owner: SavedOwner | null): Promise<void> {
+  known = owner;
   const mine = page;
   if (!mine || !owner) return;
   mine.owner = owner;
+  if (!mine.saves) return void readQueue();
   const [copy] = await Promise.all([within(mine.hold.read(owner), null), within(readQueue(), NONE)]);
   if (page === mine) show(copy);
 }
@@ -78,11 +85,12 @@ export const dropSavedCopy = () => show(null);
 export const savedCopyOwner = () => page?.owner ?? null;
 export const savedCopyOpenedAt = () => page?.openedAt ?? 0;
 
-/** A copy that cannot be written, or that a wipe refused, ends saving for this page. */
+/** A copy that cannot be written ends saving for this page, and the messages that wait stay. One that a wipe refused ends both. */
 export async function writeSavedCopy(copy: SavedCopy): Promise<void> {
   const mine = page;
-  if (!mine) return;
-  if (!(await mine.hold.write(copy).catch(() => false)) && page === mine) stopSavedCopies();
+  if (!mine?.saves) return;
+  const written = await mine.hold.write(copy).catch(() => { mine.saves = false; });
+  if (written === false && page === mine) stopSavedCopies();
 }
 
 /** The person signed out here, or the server ended the session: every copy this address holds goes, in every window. */
@@ -98,8 +106,8 @@ export async function endSavedCopies(): Promise<void> {
 export async function readQueue(): Promise<readonly QueuedMessage[]> {
   const mine = page;
   if (!mine?.owner) return NONE;
-  const messages = await mine.hold.queued(mine.owner).catch(() => NONE);
-  if (page !== mine) return NONE;
+  const messages = await mine.hold.queued(mine.owner).catch(() => null);
+  if (page !== mine || !messages) return NONE;
   showQueue(messages);
   return messages;
 }
@@ -112,7 +120,7 @@ async function queueChanged(): Promise<void> {
 /** Keeps a message on this device until Seira is connected. False when it could not be kept: the text is still the person's. */
 export async function queueMessage(message: NewQueuedMessage): Promise<boolean> {
   const mine = page;
-  if (!mine?.owner || !(await mine.hold.enqueue(mine.owner, message).catch(() => false))) return false;
+  if (!mine?.owner || !mine.saves || !(await mine.hold.enqueue(mine.owner, message).catch(() => false))) return false;
   await queueChanged();
   return true;
 }
