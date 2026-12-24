@@ -72,6 +72,27 @@ describe("app feature catalog", () => {
     }
   });
 
+  it("AC-28: has an entry for each WhatsApp page, tab and action, with the words of the screen", () => {
+    const screen = JSON.parse(readFileSync(new URL("../src/locales/en.json", import.meta.url), "utf8")) as Record<string, string>;
+    for (const [id, keys] of Object.entries({
+      "whatsapp-app": ["link"],
+      "whatsapp-link": ["link"],
+      "whatsapp-numbers": ["numbers", "numbers.private"],
+      "whatsapp-holders": ["numbers.holders"],
+      "whatsapp-rules": ["rules.title", "connection.title"],
+      "whatsapp-keep-private": ["numbers.private"],
+      "whatsapp-activity": ["numbers.tab.activity"],
+      "whatsapp-chats": ["numbers.tab.chats", "chats.filter.waiting"],
+      "whatsapp-older-messages": ["chats.older"],
+      "whatsapp-chat-actions": ["chats.letBotsAnswer", "chats.handTo", "chats.unsend"],
+      "whatsapp-bot-number": [],
+    })) {
+      const entry = APP_FEATURES.find((one) => one.id === id);
+      expect(entry, `${id}. ${FIX}`).toBeDefined();
+      for (const key of keys) expect(`${entry!.place} ${entry!.does}`, `${id}. ${FIX}`).toContain(screen[`apps.whatsapp.${key}`]);
+    }
+  });
+
   it("tells a workflow from a routine", () => {
     const workflows = APP_FEATURES.find((feature) => feature.id === "workflows")!;
     expect(workflows.place).toBe("Automations → Workflows");
@@ -142,27 +163,6 @@ describe("whiteboard feature (AC-47)", () => {
     expect(feature.place).toContain("The + button of the message box, then Whiteboard");
     expect(feature.place).toContain("the Library tab of a bot's panel");
     expect(feature.place).toContain("Open whiteboard in the search box");
-  });
-
-  it("AC-28: has an entry for each WhatsApp page, tab and action, with the words of the screen", () => {
-    const screen = JSON.parse(readFileSync(new URL("../src/locales/en.json", import.meta.url), "utf8")) as Record<string, string>;
-    for (const [id, keys] of Object.entries({
-      "whatsapp-app": ["link"],
-      "whatsapp-link": ["link"],
-      "whatsapp-numbers": ["numbers", "numbers.private"],
-      "whatsapp-holders": ["numbers.holders"],
-      "whatsapp-rules": ["rules.title", "connection.title"],
-      "whatsapp-keep-private": ["numbers.private"],
-      "whatsapp-activity": ["numbers.tab.activity"],
-      "whatsapp-chats": ["numbers.tab.chats", "chats.filter.waiting"],
-      "whatsapp-older-messages": ["chats.older"],
-      "whatsapp-chat-actions": ["chats.letBotsAnswer", "chats.handTo", "chats.unsend"],
-      "whatsapp-bot-number": [],
-    })) {
-      const entry = APP_FEATURES.find((one) => one.id === id);
-      expect(entry, `${id}. ${FIX}`).toBeDefined();
-      for (const key of keys) expect(`${entry!.place} ${entry!.does}`, `${id}. ${FIX}`).toContain(screen[`apps.whatsapp.${key}`]);
-    }
   });
 
   it("names the composer row the menu really has", () => {
