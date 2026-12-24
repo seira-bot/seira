@@ -72,7 +72,7 @@ FAKE_CLAUDE_REPLIES='["Typed hello world into TextEdit. Nothing else changed.","
 In a second terminal set `SCRATCH` to the same folder, `URL` to the printed
 `url` and `DATA` to the printed `dataDir`. `new-bot` prints the bot's `id`
 (`BOT_ID`) and `activeTaskId` (`T1`); a new bot works at Full access. The
-PATCH picks this computer as T1's place, as the composer's place chip does:
+PATCH picks this computer as T1's place, as the composer's setup panel does:
 
 ```sh
 pnpm control:seira new-bot --name Typist --url $URL

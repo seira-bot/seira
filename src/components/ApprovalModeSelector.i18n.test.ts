@@ -26,14 +26,14 @@ describe("held notes name the buttons the selector shows", () => {
   it("resolves the labels when they are read, not when the module loads", () => {
     setLocale("pt-br");
     expect(approvalModeOptions().map((option) => option.label)).toEqual([
-      "Pedir aprovação",
-      "Aceitar edições automaticamente",
-      "Aprovar por mim",
+      "Perguntar sempre",
+      "Editar arquivos livremente",
+      "Perguntar quando importa",
       "Acesso total",
       "Personalizado (config.toml)",
     ]);
 
     setLocale("ja");
-    expect(approvalModeOptions()[2].label).toBe("自動で承認");
+    expect(approvalModeOptions()[2].label).toBe("大事なときだけ確認");
   });
 });

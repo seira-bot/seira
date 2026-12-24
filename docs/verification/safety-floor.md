@@ -134,7 +134,7 @@ The test itself writes the Bash request to the broker's socket. It proves
 that a shell request reaching the server at Full access is denied; it does
 not show that Claude Code sends one, and under `bypassPermissions` the real
 CLI does not. The saved-command leg is the path a real Claude Code, Codex or
-ACP agent takes at "Ask for approval".
+ACP agent takes at "Ask every time".
 
 The fake engine is parked throughout, so nothing here is evidence about a
 real model's behaviour, and no Settings control exists yet: the switch is the

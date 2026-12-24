@@ -10,15 +10,14 @@ import type { LocaleKey } from "@/locales";
 const APPROVAL_MODE_KEYS: ReadonlyArray<{
   mode: ApprovalMode;
   labelKey: LocaleKey;
-  chipKey: LocaleKey;
   descriptionKey: LocaleKey;
   Icon: typeof Hand;
 }> = [
-  { mode: "ask", labelKey: "approvalMode.ask.label", chipKey: "approvalMode.ask.chip", descriptionKey: "approvalMode.ask.desc", Icon: Hand },
-  { mode: "edits", labelKey: "approvalMode.edits.label", chipKey: "approvalMode.edits.chip", descriptionKey: "approvalMode.edits.desc", Icon: FilePen },
-  { mode: "auto", labelKey: "approvalMode.auto.label", chipKey: "approvalMode.auto.chip", descriptionKey: "approvalMode.auto.desc", Icon: ShieldCheck },
-  { mode: "full", labelKey: "approvalMode.full.label", chipKey: "approvalMode.full.chip", descriptionKey: "approvalMode.full.desc", Icon: ShieldAlert },
-  { mode: "custom", labelKey: "approvalMode.custom.label", chipKey: "approvalMode.custom.chip", descriptionKey: "approvalMode.custom.desc", Icon: Settings },
+  { mode: "ask", labelKey: "approvalMode.ask.label", descriptionKey: "approvalMode.ask.desc", Icon: Hand },
+  { mode: "edits", labelKey: "approvalMode.edits.label", descriptionKey: "approvalMode.edits.desc", Icon: FilePen },
+  { mode: "auto", labelKey: "approvalMode.auto.label", descriptionKey: "approvalMode.auto.desc", Icon: ShieldCheck },
+  { mode: "full", labelKey: "approvalMode.full.label", descriptionKey: "approvalMode.full.desc", Icon: ShieldAlert },
+  { mode: "custom", labelKey: "approvalMode.custom.label", descriptionKey: "approvalMode.custom.desc", Icon: Settings },
 ];
 
 /** Simple mode's name for a level: the label Advanced mode's selector shows, so a level has one name in both modes.
@@ -32,16 +31,14 @@ export function simpleApprovalName(mode: ApprovalMode, driverKind?: string): str
 export interface ApprovalModeOption {
   mode: ApprovalMode;
   label: string;
-  chip: string;
   description: string;
   Icon: typeof Hand;
 }
 
 export function approvalModeOptions(): ApprovalModeOption[] {
-  return APPROVAL_MODE_KEYS.map(({ mode, labelKey, chipKey, descriptionKey, Icon }) => ({
+  return APPROVAL_MODE_KEYS.map(({ mode, labelKey, descriptionKey, Icon }) => ({
     mode,
     label: t(labelKey),
-    chip: t(chipKey),
     description: t(descriptionKey),
     Icon,
   }));
@@ -59,7 +56,6 @@ export function approvalModeOptionsFor(driverKind: string, trustedModesAvailable
         return {
           ...option,
           label: t("approvalMode.antigravity.label"),
-          chip: t("approvalMode.auto.chip"),
           description: t("approvalMode.antigravity.desc"),
         };
       }

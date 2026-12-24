@@ -172,9 +172,9 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "content-type: application/js
 
 | `cap` | Approval level |
 |---|---|
-| `ask` (the default) | Ask for approval |
-| `edits` | Auto-accept edits |
-| `auto` | Approve for me |
+| `ask` (the default) | Ask every time |
+| `edits` | Edit files freely |
+| `auto` | Ask when it matters |
 
 Work from the other server runs at the bot's own [approval level](approval-levels.md), but never above the cap. A bot
 on Full access or Custom runs that work at the cap. When the work of several links meets in one thread, the lowest cap

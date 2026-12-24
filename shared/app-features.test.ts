@@ -166,7 +166,7 @@ describe("whiteboard feature (AC-47)", () => {
   });
 
   it("names the composer row the menu really has", () => {
-    const menu = readFileSync(new URL("../src/components/ComposerPlusMenu.tsx", import.meta.url), "utf8");
-    expect(menu).toMatch(/key: "whiteboard",\s+ui: ui\("composer\.whiteboard"\)/);
+    const menu = readFileSync(new URL("../src/components/composer-mode-ui.ts", import.meta.url), "utf8");
+    expect(menu).toMatch(/whiteboard: ui\("composer\.whiteboard"\)/);
   });
 });

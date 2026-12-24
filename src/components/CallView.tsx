@@ -6,7 +6,7 @@ import { openBot, useStore, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { endCall, startCall, useOnCall } from "@/lib/call";
-import { CALL_MODES, callModeHint, effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
+import { CALL_MODES, callModeHint, effectiveCallMode, liveDisclosure, setCallMode, turnsVoiceLeaves, useCallMode, type CallMode } from "@/lib/call-mode";
 import { dismissStartPrompt, hangUpLiveCall, isLiveCallRunning, startLiveCall, useLiveMedia } from "@/lib/live-call-media";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
@@ -21,14 +21,14 @@ import { onCallStartRequest } from "@/lib/call-start-request";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { VoiceSetupDialog } from "./VoiceSetupDialog";
 import { openBotSettings } from "./bot-panel/panel-link";
-import { MENU_SHEET } from "./menu-recipe";
+import { MENU_HEADING, MENU_SHEET } from "./menu-recipe";
 
 /** `panel`: the small round button beside the bot in its panel, with no chevron. It leaves the composer's + menu to the
  * composer's own button: two buttons answering it would start two calls. */
 export type CallButtonPlacement = "header" | "composer" | "panel";
 
-/** `fill` (Simple composer): a round button in that colour with its glyph in `ink`, and no chevron; the + menu picks the
- * call mode. */
+/** `fill` (the composer): a round button in that colour with its glyph in `ink`. With both kinds of call to offer it opens
+ * a menu of the two. */
 /** `inverse` (phone composer): a round ink-coloured button with an app-coloured glyph: white on Midnight, dark on Meadow. */
 export function CallButton({ bot, placement = "header", fill, ink, inverse }: { bot: Bot; placement?: CallButtonPlacement; fill?: string; ink?: string; inverse?: boolean }) {
   const { state } = useStore();
@@ -202,7 +202,7 @@ export function CallTargetButton({
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       closePopovers();
-      (menuOpen ? chevronRef : buttonRef).current?.focus();
+      (menuOpen && chevronRef.current ? chevronRef : buttonRef).current?.focus();
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
     document.addEventListener("keydown", closeOnEscape);
@@ -235,6 +235,12 @@ export function CallTargetButton({
             closePopovers();
             return;
           }
+          if (composer && round && canLive) {
+            const opening = !menuOpen;
+            closePopovers();
+            setMenuOpen(opening);
+            return;
+          }
           if (unavailable) {
             setMenuOpen(false);
             setHelpOpen((open) => !open);
@@ -242,8 +248,9 @@ export function CallTargetButton({
           }
           start(liveMode ? "live" : "turns");
         }}
-        aria-expanded={unavailable ? helpOpen : startPrompt ? true : undefined}
-        aria-controls={unavailable ? helpId : startPrompt ? keyId : undefined}
+        aria-haspopup={composer && round && canLive && !active ? "menu" : undefined}
+        aria-expanded={composer && round && canLive && !active ? menuOpen || helpOpen || startPrompt : unavailable ? helpOpen : startPrompt ? true : undefined}
+        aria-controls={composer && round && canLive && menuOpen ? menuId : unavailable ? helpId : startPrompt ? keyId : undefined}
         aria-label={label}
         title={label}
         data-call-button={placement}
@@ -309,6 +316,7 @@ export function CallTargetButton({
           mode={mode}
           turnsUnavailable={turnsHere ? null : capabilityHelp}
           placement={placement}
+          talkTo={composer && round ? targetName : undefined}
           cloudHome={cloudHome}
           onClose={closePopovers}
           onChoose={(next) => {
@@ -389,7 +397,9 @@ export function CallTargetButton({
   );
 }
 
-export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header", cloudHome = false, turnsUnavailable = null }: {
+export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header", cloudHome = false, turnsUnavailable = null, talkTo }: {
+  /** The composer's menu: named after the bot, one short line for each choice, and where the voice goes below them. */
+  talkTo?: string;
   id: string;
   mode: CallMode;
   turnsUnavailable?: CallCapabilityHelp | null;
@@ -402,20 +412,25 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
   }, []);
+  // Take turns sends the voice to Fish Audio on some computers, and the line under it has to say so.
+  const hint = (entry: CallMode) => !talkTo || (entry === "turns" && turnsVoiceLeaves()) ? callModeHint(entry, { cloudHome })
+    : t(entry === "live" ? "call.talk.live" : "call.talk.turns", { name: talkTo });
   return (
     <div
       ref={ref}
       id={id}
       role="menu"
-      aria-label={t("call.mode.menu")}
+      aria-label={talkTo ? t("call.talk.title", { name: talkTo }) : t("call.mode.menu")}
       onKeyDown={(event) => {
         if (event.key === "Tab") onClose();
         else navigateThreadMenu(event);
       }}
-      className={cn("animate-pop-in absolute right-0 z-30 w-[280px] text-left", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
+      className={cn("animate-pop-in absolute right-0 z-30 text-left", talkTo ? "w-[320px] max-w-[calc(100vw-2rem)]" : "w-[280px]", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
     >
-      {CALL_MODES.map((entry) => {
+      {talkTo && <div className={MENU_HEADING}>{t("call.talk.title", { name: talkTo })}</div>}
+      {(talkTo ? [...CALL_MODES].reverse() : CALL_MODES).map((entry) => {
         const unavailable = entry.id === "turns" ? turnsUnavailable : null;
+        const Icon = entry.id === "live" ? Phone : AudioLines;
         return (
           <button
             key={entry.id}
@@ -432,16 +447,18 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
               mode === entry.id && "bg-menu-active",
             )}
           >
+            {talkTo && <Icon size={16} className="mt-px shrink-0 text-ink-secondary" aria-hidden="true" />}
             <span className="min-w-0 flex-1">
               <span className={cn("block text-[14px] leading-[18px]", unavailable ? "text-ink-tertiary" : "text-ink")}>{t(entry.label)}</span>
               <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink-secondary">
-                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : callModeHint(entry.id, { cloudHome })}
+                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : hint(entry.id)}
               </span>
             </span>
             {mode === entry.id && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />}
           </button>
         );
       })}
+      {talkTo && <div className="border-t border-hairline/50 px-2 pb-1 pt-2 text-[12px] leading-[1.4] text-ink-tertiary">{liveDisclosure({ cloudHome })}</div>}
     </div>
   );
 }

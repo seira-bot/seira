@@ -19,7 +19,7 @@ export function useComposerDictation({ draftId, text, onText }: {
   const [speechError, setSpeechError] = useState<ReactNode>(null);
   const draft = useRef({ id: draftId, text });
   draft.current = { id: draftId, text };
-  const session = useRef({ draftId: "", base: "" });
+  const session = useRef({ draftId: "", base: "", written: "" });
   const cancel = useRef<(() => void) | null>(null);
   const finish = useRef<(() => void) | null>(null);
   const stop = useCallback(() => {
@@ -56,6 +56,7 @@ export function useComposerDictation({ draftId, text, onText }: {
       if (typeof line.text !== "string" || !line.text.trim()) return;
       lastText = base ? `${base}${/\s$/.test(base) ? "" : " "}${line.text}` : line.text;
       draft.current.text = lastText;
+      session.current.written = lastText;
       onText(lastText);
     });
     const offEnd = bridge.onSpeechEnd(({ code, reason, message }) => {
@@ -94,9 +95,15 @@ export function useComposerDictation({ draftId, text, onText }: {
       if (finish.current) finish.current();
       else stop();
     } else {
-      session.current = { draftId, base: text };
+      session.current = { draftId, base: text, written: text };
       setRecording(true);
     }
   };
-  return { recording, ready, speechError, toggle, stop };
+  /** Stops and puts back the text from before the recording, unless something else changed it since. */
+  const discard = () => {
+    const { draftId: recorded, base, written } = session.current;
+    stop();
+    if (recorded === draftId && draft.current.text === written) onText(base);
+  };
+  return { recording, ready, speechError, toggle, stop, discard };
 }

@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { BotAccessLevel } from "../../shared/bot-access.ts";
@@ -70,6 +72,41 @@ function agent(context: Partial<InternalTriggerContext> = {}) {
   } } as never);
   return { send, tool, posted };
 }
+
+describe("opening a file in a new sheet", () => {
+  const sent: string[] = [];
+  const fileRoute = createSheetRoutes({ store: () => store, visible: () => visible, threadBots, person: () => "p_ada", changed: (input) => void sent.push("state" in input ? input.state.id : "gone") });
+  async function upload(id: string, name: string, file: string | Buffer, type = "application/octet-stream") {
+    const reply: Reply = { status: 0 };
+    const path = `/api/sheets/${id}/import`;
+    await fileRoute({
+      req: Object.assign(Readable.from([Buffer.from(file as string)]), { headers: { "content-type": type } }) as unknown as IncomingMessage, res: {} as ServerResponse,
+      url: new URL(`${path}?name=${encodeURIComponent(name)}`, "http://127.0.0.1"), path, method: "POST", auth, readBody: (async () => ({})) as RouteContext["readBody"],
+      json: ((_res: ServerResponse, status: number, body: unknown) => { reply.status = status; reply.body = body; }) as RouteContext["json"],
+    });
+    return reply;
+  }
+
+  it("fills an empty sheet, names it after the file, and leaves one that holds something", async () => {
+    const id = store.create({ threadId: "t-1", title: "", creator: { kind: "person", id: "p_ada" } })!.id;
+    expect(await upload(id, "costs 2026.csv", "Item,Cost\nTea,4")).toMatchObject({ status: 200, body: { title: "costs 2026", seq: 1, tabs: [{ name: "costs 2026", cells: { B2: { v: "4", seq: 1, by: { id: "p_ada" } } } }] } });
+    expect(sent).toEqual([id]);
+    expect(await upload(id, "more.csv", "x")).toMatchObject({ status: 409, body: { code: "sheet_not_empty" } });
+    expect((await call("POST", `/api/sheets/${id}/write`, { seq: 1, ops: [{ op: "set", tab: store.get(id)!.tabs[0]!.id, at: "B2", values: [["5"]] }] })).status).toBe(200);
+  });
+
+  it("says what is wrong with a file, and takes none from someone who can't write there or from a plain form", async () => {
+    const id = store.create({ threadId: "t-1", title: "Mine", creator: { kind: "person", id: "p_ada" } })!.id;
+    expect(await upload(id, "x.xlsx", "PK\x03\x04 broken")).toMatchObject({ status: 422, body: { code: "file_unreadable" } });
+    expect(await upload(id, "x.csv", Buffer.alloc(10_000_001, 65))).toMatchObject({ status: 413, body: { code: "file_too_big" } });
+    expect((await upload(id, "x.csv", "a", "text/plain")).status).toBe(415);
+    levels["bot-1"] = "view";
+    expect((await upload(id, "x.csv", "a")).status).toBe(403);
+    hidden = ["t-1"];
+    expect((await upload(id, "x.csv", "a")).status).toBe(404);
+    expect(store.get(id)).toMatchObject({ seq: 0, title: "Mine" });
+  });
+});
 
 describe("the sheet routes", () => {
   it("creates, writes and downloads a sheet of a conversation the person can see", async () => {

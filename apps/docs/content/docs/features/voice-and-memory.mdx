@@ -58,7 +58,7 @@ Room calls always take turns. Each bot answers in its own voice, and when two bo
 
 ### Take turns or Live
 
-On the desktop, the call button starts the kind of call you picked last; the arrow next to it picks **Take turns** or **Live** and starts that call.
+On the desktop, the talk button at the right end of an empty message box opens a menu: **Live** or **Take turns**. Your choice starts that call. In a bot's header in Advanced mode, the call button starts the kind of call you picked last, and the arrow next to it picks the other kind.
 
 - **Take turns** is the call described above: the bot's own voice, one side talks at a time. It works in the desktop app on This computer. On a Mac it listens on-device. On Windows and Linux it listens through Fish Audio, so it needs a Fish Audio key in **Settings → AI → Other services**; until one is saved, **Take turns** is off and says so. Each turn's recorded clip, with the silence trimmed, goes to Fish Audio to be turned into text, and the bot still answers in its own voice. Fish Audio has no live talking model, so **Live** stays on OpenAI or Azure.
 - **Live** runs the conversation through [OpenAI GPT-Live](https://developers.openai.com/api/docs/guides/live). You can talk over it and interrupt at any time. It works on the desktop, iPhone and Android.
@@ -87,7 +87,7 @@ Without a key, **Live** shows "Live calls use your own OpenAI key. To add it, se
 
 ## Dictation
 
-On macOS, the composer microphone uses Apple's local speech recognition. On Windows and Linux it uses Fish Audio speech-to-text with the Fish Audio key you saved for voices. Click the microphone to start and click it again to stop. The clip is sent to Fish Audio when you stop, with the silence trimmed, and the text lands in the composer. The microphone is hidden until a Fish Audio key is saved. A server's page in a browser has no dictation.
+On macOS, the composer microphone uses Apple's local speech recognition. On Windows and Linux it uses Fish Audio speech-to-text with the Fish Audio key you saved for voices. Click the microphone to start. A bar in the message box shows that it listens and for how long: **Done** keeps the words, **Cancel** drops them. You can also dictate while a bot works. The clip is sent to Fish Audio when you choose **Done**, with the silence trimmed, and the text lands in the composer. The microphone is hidden until a Fish Audio key is saved. A server's page in a browser has no dictation.
 
 ## Memory
 

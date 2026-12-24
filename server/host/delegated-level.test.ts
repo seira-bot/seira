@@ -74,8 +74,8 @@ describe("a Chief's level, every hop down", () => {
       { botId: "bea", threadId: "bea-work", approvalMode: "auto", handedLevel: "auto", autoApprove: false, alwaysAllow: [] },
     ]);
     expect(w.lines).toEqual([
-      "Approve for me — handed on by Clive, a Chief of Staff on Approve for me",
-      "Approve for me — handed on by Ada, from Clive, a Chief of Staff on Approve for me",
+      "Ask when it matters — handed on by Clive, a Chief of Staff on Ask when it matters",
+      "Ask when it matters — handed on by Ada, from Clive, a Chief of Staff on Ask when it matters",
     ]);
   });
 

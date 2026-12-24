@@ -936,14 +936,14 @@ describe("every other setting applies at once with Undo, Full access or not", ()
   it("a lower approval mode says what it allows and applies at once; Undo restores the earlier mode", async () => {
     const fx = fixture();
     const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.approvalModes" }, fx.turn)).body.text));
-    expect(got).toMatchObject({ tier: "safe", value: "Kiwi: Full access; Clive: Ask for approval" });
+    expect(got).toMatchObject({ tier: "safe", value: "Kiwi: Full access; Clive: Ask every time" });
     expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "kiwi", mode: "ask" }))).status).toBe(200);
-    expect(fx.cards()[0]!.card.subtitle).toBe("Make Kiwi ask you before each command or file change (Ask for approval)");
+    expect(fx.cards()[0]!.card.subtitle).toBe("Make Kiwi ask you before each command or file change (Ask every time)");
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.botPatches).toEqual([{ botId: "kiwi", body: { approvalMode: "ask", applyToAllThreads: true } }, { botId: "kiwi", body: { approvalMode: "full" } }]);
   });
 
-  it("refuses an unknown bot, an invalid mode, Custom, and Approve for me on this computer's own desktop", async () => {
+  it("refuses an unknown bot, an invalid mode, Custom, and Ask when it matters on this computer's own desktop", async () => {
     const fx = fixture();
     expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "ghost", mode: "ask" })))).toMatchObject({ status: 409, body: { error: "No bot has the id ghost. Use list_bots for the ids." } });
     expect((await fx.set("bots.name", JSON.stringify({ botId: "ghost", name: "Boo" }))).status).toBe(409);
@@ -1234,8 +1234,8 @@ describe("settings changes judged on the turn's own request", () => {
     expect(fx.bots[0]).toMatchObject({ approvalMode: "ask" });
   });
 
-  it("Undo is refused, and nothing changes, when a conversation would go to Approve for me on a bot that uses this computer's desktop", async () => {
-    const fx = fixture({ threadRefusal: (_id, mode) => (mode === "auto" ? "Approve for me on this computer's own desktop needs a warning only the bot's Settings shows." : null) });
+  it("Undo is refused, and nothing changes, when a conversation would go to Ask when it matters on a bot that uses this computer's desktop", async () => {
+    const fx = fixture({ threadRefusal: (_id, mode) => (mode === "auto" ? "Ask when it matters on this computer's own desktop needs a warning only the bot's Settings shows." : null) });
     fx.threads.kiwi!["t-kiwi-2"] = "auto";
     (fx.bots[0] as { approvalMode: string }).approvalMode = "auto";
     await fx.set("bots.approvalModes", JSON.stringify({ botId: "kiwi", mode: "ask" }));

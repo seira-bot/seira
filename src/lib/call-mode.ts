@@ -52,9 +52,12 @@ export function liveKeyFormKey(live: Partial<Pick<LiveSettings, "provider" | "az
   return endpoint ? `${provider}|${endpoint}` : provider;
 }
 
+/** Whether a Take turns call here has a service write down what is said. */
+export const turnsVoiceLeaves = (): boolean => desktopCapabilitiesNow().dictation.engine === "fish-audio";
+
 export function callModeHint(mode: CallMode, where: { cloudHome?: boolean } = {}): string {
   if (mode === "live") return `${t("call.mode.liveHint")} ${liveDisclosure(where)}`;
-  return t(desktopCapabilitiesNow().dictation.engine === "fish-audio" ? "call.mode.turnsHintFish" : "call.mode.turnsHint");
+  return t(turnsVoiceLeaves() ? "call.mode.turnsHintFish" : "call.mode.turnsHint");
 }
 
 export function effectiveCallMode(stored: CallMode, { turnsHere, canLive }: { turnsHere: boolean; canLive: boolean }): CallMode {

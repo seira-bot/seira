@@ -2,7 +2,7 @@
 // Marco's Chief Fuchs, whose chat is his inbox, hands work to Dachs and Otter. At Full access (every
 // bot's default) nothing a bot can settle reaches Marco: Dachs's question goes to Fuchs, and Dachs goes on with its
 // default when Fuchs sends no answer; only a sign-in, which only Marco can do, reaches him, once, while the rest of the
-// work moves on. On "Ask for approval" a question waits for Marco however long it takes: an answer he gives through Fuchs
+// work moves on. On "Ask every time" a question waits for Marco however long it takes: an answer he gives through Fuchs
 // settles it, a restart neither drops nor posts it again, and a question whose turn is gone leaves Needs you and his
 // inbox. The engine is the scripted synthetic Claude CLI, so this proves where things land, not a model's judgement.
 import { randomBytes } from "node:crypto";
@@ -188,7 +188,7 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
   }, hostTimeout(180_000));
 });
 
-describe("Ask for approval: a question waits for the person, and an answer counts wherever they give it", () => {
+describe("Ask every time: a question waits for the person, and an answer counts wherever they give it", () => {
   beforeAll(async () => {
     for (const bot of [fuchs, dachs]) expect((await team.as(marco, "PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
   });

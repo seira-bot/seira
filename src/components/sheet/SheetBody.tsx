@@ -1,6 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { ListFilter, MoreHorizontal, Plus } from "lucide-react";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type Ref } from "react";
+import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { createEvaluator, FormulaError, formulaParses, isFormula, type CellValue } from "../../../shared/sheet-formula";
@@ -16,6 +16,7 @@ import { alignClass, fillColor, fillText, FORMAT_CHOICES, sameFormat, withDecima
 import { boxRange, inBox, summarize } from "./sheet-summary";
 import { SheetFilterMenu } from "./SheetFilterMenu";
 import { CellErrorCard, FormulaHintCard } from "./SheetHints";
+import { SheetStart } from "./SheetStart";
 import { SheetToolbar } from "./SheetToolbar";
 import type { SheetEditor } from "./use-sheet-editor";
 import { useSheetFilter } from "./use-sheet-filter";
@@ -25,10 +26,18 @@ const HEAD_H = 28;
 const NUM_W = 48;
 const COL_W = 104;
 const MORE_ROWS = 100;
+/** A sheet that nobody changed yet starts with a question, for someone who may fill it. */
+export function SheetBody(props: Parameters<typeof SheetGrid>[0]) {
+  const [begun, setBegun] = useState(false);
+  if (!begun && props.canWrite && props.sheet.seq === 0) return <SheetStart sheet={props.sheet} editor={props.editor} onDone={() => setBegun(true)} />;
+  return <SheetGrid {...props} />;
+}
+
 /** Room a hint needs below its cell; with less, it goes above. */
 const HINT_H = 200, HINT_W = 288;
 /** Cells looked through for where an error comes from. */
 const SOURCE_CELLS = 2_000;
+const NOW_STEPS = 200_000;
 const ERROR_TINT = "color-mix(in srgb, var(--color-danger) 14%, transparent)";
 const SELECTED_TINT = "color-mix(in srgb, var(--color-accent) 12%, transparent)";
 /** The rows or columns to draw: those in view, and the first ones that stay there. */
@@ -60,7 +69,7 @@ export interface SheetHandle {
 /** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
  * and a formula bar above it, and the tabs and the sum of the selection below. With `since`, the cells a bot changed after
  * that change number are marked. */
-export function SheetBody({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: {
+function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: {
   sheet: SheetState; editor: SheetEditor; canWrite: boolean; since?: number;
   /** The selected cells, such as "B2:C9" ("B2:B2" for one), and the id of their tab. */
   onSelection?: (selection: { tab: string; range: string }) => void;
@@ -212,13 +221,16 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection, onAsk, 
     startEdit(text);
     if (range) setPicked({ start: text.length - range.length, end: text.length });
   };
+  // After the letter shows, and with few steps, so that typing stays quick in a sheet with many formulas.
+  const settled = useDeferredValue(editing);
   const nowShows = useMemo(() => {
-    if (!editing || editing.tab !== tab.id || !isFormula(editing.text)) return null;
-    const text = closed(editing.text), address = cellAddress(editing.at);
+    if (!settled || settled.tab !== tab.id || !isFormula(settled.text)) return null;
+    const text = closed(settled.text), address = cellAddress(settled.at);
     if (!formulaParses(text)) return null;
-    const { value } = createEvaluator(tabs.map((one) => (one.id === tab.id ? { ...one, cells: { ...one.cells, [address]: { v: text, seq: 0, by: one.by } } } : one)));
-    return formatCellValue(value(tab.id, address), tab.formats?.[columnName(editing.at.col)], locale) || null;
-  }, [editing, tabs, tab, locale]);
+    const { value, used } = createEvaluator(tabs.map((one) => (one.id === tab.id ? { ...one, cells: { ...one.cells, [address]: { v: text, seq: 0, by: one.by } } } : one)), { steps: NOW_STEPS });
+    const result = value(tab.id, address);
+    return used().spent ? null : formatCellValue(result, tab.formats?.[columnName(settled.at.col)], locale) || null;
+  }, [settled, tabs, tab, locale]);
   const used = useMemo(() => (editing ? usedBoxes(editing.text, { id: editing.tab }, tab) : []), [editing, tab]);
   const commit = (move?: { row: number; col: number }) => {
     if (!editing) return;

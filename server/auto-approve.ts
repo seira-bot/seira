@@ -1,6 +1,6 @@
 // Nothing here decides whether an action is safe: each level is the provider's own permission mode passed through, and a
 // request reaching this process is one the provider left for a person. The app's own grants are Full access, the person's
-// exact saved commands and remembered MCP read tools, Approve for me's web search, and a bot's plain reads of its own files
+// exact saved commands and remembered MCP read tools, Ask when it matters's web search, and a bot's plain reads of its own files
 // at every level (own-file-reads.ts). A bot's question always reaches a human.
 
 import { supportsApprovalMode, type ApprovalMode } from "../shared/approval-mode.ts";
@@ -48,7 +48,7 @@ export function delegatedApprovalMode(input: {
   recipientKeepsOwnLevel?: boolean;
 }): ApprovalMode | null {
   if (!input.senderIsChief || input.sameBot || input.recipientKeepsOwnLevel) return null;
-  // A Chief's Custom reads as Approve for me for a teammate, like any peer-started Custom turn.
+  // A Chief's Custom reads as Ask when it matters for a teammate, like any peer-started Custom turn.
   const sender = LEVEL_RANK[approvalModeForOrigin(input.senderMode, { peerInitiated: true })] ?? 0;
   const own = LEVEL_RANK[input.recipientMode];
   if (own === undefined) return null;
@@ -65,14 +65,14 @@ export function delegatedApprovalMode(input: {
 // no answer ("The user did not answer the questions."), so no mode may answer one.
 const ASKS_A_PERSON = new Set(["askuserquestion", "ask_user"]);
 
-// Approve for me allows these names and nothing wider: a page fetch and every other tool stay a prompt.
+// Ask when it matters allows these names and nothing wider: a page fetch and every other tool stay a prompt.
 const WEB_SEARCH = new Set(["websearch", "web_search", "web-search", "search_web"]);
 
 function bareToolName(tool: string): string {
   return tool.replace(/^mcp__[^_]+__/, "").toLowerCase();
 }
 
-/** The decision log's "which rule": `full-access` and `command-allowlist` are user grants, `web-search` Approve for me's own,
+/** The decision log's "which rule": `full-access` and `command-allowlist` are user grants, `web-search` Ask when it matters's own,
  * `native-approval` a card the provider's reviewer left, `explicit-approval-block` a sandbox widening only Full may answer. */
 export type AutoVerdictSource =
   | "full-access"
@@ -141,7 +141,7 @@ export const HELD_NOTE = {
   "approval.held.sandbox":
     "This loosens the AI's own safety limits, so only Full access can approve it automatically.",
   "approval.held.undeliveredFull": "Full access couldn't deliver this approval.",
-  "approval.held.undelivered": "Approve for me couldn't answer this one.",
+  "approval.held.undelivered": "Ask when it matters couldn't answer this one.",
 } as const;
 
 export type HeldNoteKey = keyof typeof HELD_NOTE;

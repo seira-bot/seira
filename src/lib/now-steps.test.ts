@@ -40,7 +40,7 @@ describe("the Now card's steps", () => {
     const messages = [
       ask("Build the report"),
       ...Array.from({ length: 5 }, (_, n) => call("Read", { ok: true, step: { activity: "read", target: `notes-${n}.md` } })),
-      { id: "notice", role: "bot", kind: "activity", at: 99, tool: { name: "Approve for me: …", ok: true } } as Message,
+      { id: "notice", role: "bot", kind: "activity", at: 99, tool: { name: "Ask when it matters: …", ok: true } } as Message,
       { ...call("ask_bot", { ok: true }), comm: { groupId: "g", withBotId: "b", withName: "Kai", withColor: "blue" } } as Message,
     ];
     const steps = nowSteps(messages, { activity: "write", itemId: "w1", file: "report.md", bytes: 9_000 });
