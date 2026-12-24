@@ -1110,6 +1110,23 @@ describe("the Board with todos", () => {
     expect($("[data-board-new-todo]")).toBeNull();
   });
 
+  it.each([false, true])("leaves the next form alone when the todo of a cancelled form arrives late (fails: %s)", async (fails) => {
+    let arrive = () => {};
+    server.todoWait = new Promise((resolve) => { arrive = resolve; });
+    server.todoFails = fails;
+    await mount(); await settle();
+    const title = () => $("[data-board-new-todo] input[type=text]") as HTMLInputElement;
+    await click(buttonNamed("New todo"));
+    await type(title(), "Write the brief");
+    await click(buttonNamed("Add todo"));
+    await click(buttonNamed("Cancel"));
+    await click(buttonNamed("New todo"));
+    await type(title(), "Plan the week");
+    await act(async () => arrive()); await settle();
+    expect(title().value).toBe("Plan the week");
+    expect($("[data-board-new-todo] [role=alert]")!.textContent).toBe("");
+  });
+
   it("starts a follow-up in place of a half-typed todo", async () => {
     server.todos = [todo("d", { status: "done" })];
     server.cards = [todoCard("d", { column: "done", state: "completed", group: undefined, place: undefined })];

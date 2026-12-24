@@ -64,6 +64,8 @@ export function BoardPage() {
   const newTodo = useRef<HTMLButtonElement>(null);
   const asked = useRef<string | null>(null);
   const [todoStatus, setTodoStatus] = useState<TodoSendStatus>("typing");
+  /** Counts the new-todo forms, so that a late answer for one does not touch the next. */
+  const todoForm = useRef(0);
   const typedTodo = useRef<TodoFieldValues | null>(null);
   const focusTodoForm = useRef(false);
   const goalBack = useRef<HTMLButtonElement>(null);
@@ -140,13 +142,14 @@ export function BoardPage() {
     if (!next.delete(goalId)) next.add(goalId);
     return next;
   });
+  const clearForm = () => { todoForm.current += 1; typedTodo.current = null; setTodoStatus("typing"); };
   const startAdding = (followUp?: NewTodo) => {
-    if (followUp) { typedTodo.current = null; setTodoStatus("typing"); }
+    if (followUp) clearForm();
     if (followUp || !adding || goal) focusTodoForm.current = true;
     setAdding(followUp ?? adding ?? { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) });
     setGoalId(null);
   };
-  const stopAdding = () => { typedTodo.current = null; setTodoStatus("typing"); setAdding(null); };
+  const stopAdding = () => { clearForm(); setAdding(null); };
   const formInUse = Boolean(adding) && !goal;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -179,7 +182,9 @@ export function BoardPage() {
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.addTodo")}
     </button>
   );
-  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} status={todoStatus} onStatus={setTodoStatus} onClose={stopAdding} />;
+  const shownForm = todoForm.current;
+  const whileShown = <T extends unknown[]>(run: (...args: T) => void) => (...args: T) => { if (todoForm.current === shownForm) run(...args); };
+  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} status={todoStatus} onStatus={whileShown(setTodoStatus)} onClose={whileShown(stopAdding)} />;
 
   const chooseBot = (card: BoardCard) => isOpenTodo(card) && (card.state === "unassigned" || !picker) ? (
     <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={menuBots} current={null} allowAny={false} caret={false}
