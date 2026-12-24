@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
 import { FAKE_DESKTOP_TOKEN, FAKE_HOME, FAKE_TOKEN_URL, fakePagesService } from "../testing/fake-pages.ts";
-import { applyIncludedPagesMessage, pagesHomeSignature, pagesOffered } from "./access.ts";
+import { applyIncludedPagesMessage, PAGES_ACCESS_PATH, pagesHomeSignature, pagesOffered } from "./access.ts";
 import { createPagesClient } from "./client.ts";
 import { PageBundleError, readPageBundle, skippedNote } from "./bundle.ts";
 import * as bundle from "./bundle.ts";
@@ -688,6 +688,40 @@ describe("who can open a page at a Seira link", () => {
     f.service.pages.get(pageId!)!.access = "link";
     await f.publish({ path: "site" });
     expect(stored()?.access).toBeUndefined();
+  });
+
+  it("asks the service who can open a page now, and reads a private page it can't confirm as unknown", async () => {
+    const f = setup({ access: ["invited", "team", "link"] });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [pageId] = [...f.service.pages.keys()];
+    f.service.pages.get(pageId!)!.access = "invited";
+    await f.publish({ path: "site" });
+    let answer: Response | null = null;
+    const asks: unknown[] = [];
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (!request.url.endsWith(PAGES_ACCESS_PATH)) return fetch(input, init);
+      asks.push(await request.json());
+      return answer ?? Response.json({ error: "unavailable" }, { status: 503 });
+    };
+    const record = () => f.pages.store.get(pageId!)!;
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+    await tick();
+    // The owner opened it to anyone with the link on the service's own page.
+    answer = Response.json({ pageId, url: record().url, access: "link" });
+    expect((await f.pages.currentAccess([record()])).get(pageId!)).toBe("link");
+    expect(asks).toEqual([{ pageId, action: "get" }]);
+    // A fresh answer is used again without asking.
+    expect((await f.pages.currentAccess([record()])).get(pageId!)).toBe("link");
+    expect(asks).toHaveLength(1);
+    // A publish after that answer makes it stale; with no answer, the private page is not called private.
+    answer = null;
+    await tick();
+    await f.publish({ path: "site" });
+    expect((await f.pages.currentAccess([record()])).get(pageId!)).toBe("unknown");
   });
 
   it("keeps a page private in the list when the answer to its update is lost", async () => {

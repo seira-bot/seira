@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import type { EstateAccess } from "../../shared/estate-access.ts";
 import type { EstateTargetStatus } from "../../shared/estate-target.ts";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
 import type { ChatApps } from "../chat-apps.ts";
@@ -14,6 +15,10 @@ import { PublishedPagesStore, type PublishedPageRecord } from "./store.ts";
 
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
+/** How long the service's answer on who can open a Seira link is used before it is asked again. */
+const ACCESS_FRESH_MS = 60_000;
+/** Seira links whose access one listing asks for, newest first, and how long it waits for all of them. */
+const ACCESS_ASKED = 50, ACCESS_WAIT_MS = 5_000, ACCESS_AT_ONCE = 4;
 
 const waitingMessage = ({ server, link }: EstateTargetStatus) => (server || link
   ? "The place an admin chose for new Estates doesn't work right now, so nothing was published. An admin can choose again in Settings → Overview → Estates."
@@ -60,7 +65,8 @@ export function createPublishedPages(options: {
   const own = options.selfHosted ? createOwnEstates({ dir: join(options.dataDir, "estates"), address: options.ownAddress ?? null, ...(options.target ? { target: options.target } : {}), records: store }) : undefined;
   if (store.whole) own?.sweep();
   const client: PagesClient = { publish: async (input, call) => (own?.takes(input.pageId) ? own.client.publish(input, call)
-    : !input.pageId && options.target?.waits() ? { ok: false, reason: "unavailable", message: waitingMessage(options.target.status()) } : hosted.publish(input, call)), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call) };
+    : !input.pageId && options.target?.waits() ? { ok: false, reason: "unavailable", message: waitingMessage(options.target.status()) } : hosted.publish(input, call)), unpublish: (pageId, call) => (own?.holds(pageId) ? own.client : hosted).unpublish(pageId, call),
+    currentAccess: (pageId, signal) => (own?.holds(pageId) ? own.client : hosted).currentAccess(pageId, signal) };
   const apps = options.apps;
   const pageRow = (threadId: string, messageId: string) => apps?.store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "app");
   // A page card keeps its own text, the page's: only the card's link changes.
@@ -70,6 +76,12 @@ export function createPublishedPages(options: {
   };
   const publisher = createPagePublisher({ client, store, ...(own ? { own } : {}), shared: options.shared, patch, liveRoots: options.liveRoots, paused: options.paused });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
+  const confirmed = new Map<string, { access: EstateAccess; at: number }>();
+  // An answer from before the page's last publish says nothing about what that publish set.
+  const answer = (record: PublishedPageRecord) => {
+    const known = confirmed.get(record.pageId);
+    return known && known.at > record.updatedAt ? known : null;
+  };
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();
   const appPages = apps ? {
@@ -84,6 +96,27 @@ export function createPublishedPages(options: {
   } : undefined;
   return {
     store, publisher, internal: createPagesInternalRoutes(publisher), routes: createPublishedPageRoutes(publisher, appPages), receive: applyIncludedPagesMessage,
+    /** Who can open each Seira link now, by page id. The owner can change it on the service, so the access the last publish
+     * confirmed is asked for again. Security: a page the service did not answer for reads `unknown` when that publish said it
+     * was narrower than a link, so a label never claims more privacy than the service has confirmed. */
+    currentAccess: async (records: readonly PublishedPageRecord[]): Promise<Map<string, EstateAccess | "unknown">> => {
+      const out = new Map<string, EstateAccess | "unknown">();
+      const links = records.filter((record) => !record.audience && !own?.holds(record.pageId));
+      const asked = [...links].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, ACCESS_ASKED)
+        .filter((record) => !answer(record) || answer(record)!.at < Date.now() - ACCESS_FRESH_MS);
+      const signal = AbortSignal.timeout(ACCESS_WAIT_MS);
+      const ask = async (record: PublishedPageRecord) => {
+        const access = await client.currentAccess(record.pageId, signal).catch(() => null);
+        if (access) confirmed.set(record.pageId, { access, at: Date.now() });
+        else confirmed.delete(record.pageId);
+      };
+      for (let i = 0; i < asked.length; i += ACCESS_AT_ONCE) await Promise.all(asked.slice(i, i + ACCESS_AT_ONCE).map(ask));
+      for (const record of links) {
+        const access = answer(record)?.access;
+        out.set(record.pageId, access ?? (record.access ? "unknown" : "link"));
+      }
+      return out;
+    },
     /** Whether the page opens at its link, as far as this server knows. */
     online: (record: PublishedPageRecord) => !record.audience || own?.serves(record) === true,
     /** Where the person chooses who can open a Seira link, on the service the server publishes through; null for an Estate

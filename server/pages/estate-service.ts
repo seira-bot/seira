@@ -33,6 +33,8 @@ import { z } from "zod";
 const TIMEOUT_MS = 15_000;
 /** Where a connection asks for upload grants: the pages client sends its request there, with the credential. */
 export const ESTATE_GRANT_PATH = "/v1/estate-connection/grant";
+/** Where a connection reads who can open one of its pages now. */
+export const ESTATE_ACCESS_PATH = "/v1/estate-connection/access";
 const ANSWER_MAX_BYTES = 16 * 1024;
 const CODE_MAX_SECONDS = 10 * 60;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);

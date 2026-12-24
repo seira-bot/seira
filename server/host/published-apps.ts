@@ -7,6 +7,7 @@
 // for a record in a folder the bot's conversations share, the bot's message carrying its link. So the list never names
 // an app, or its address, from a conversation the viewer cannot read. An included app whose record is gone belongs to no
 // conversation: only a viewer who sees everything here is shown it.
+import type { EstateAccess } from "../../shared/estate-access.ts";
 import type { PublishedApp, PublishedAppDeleteFailure, PublishedAppDeleteRefusal } from "../../shared/published-apps.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { PublishedPageRecord } from "../pages/store.ts";
@@ -33,6 +34,8 @@ export interface PublishedAppsDeps {
   pageOnline?(page: PublishedPageRecord): boolean;
   /** The page in the person's Seira account where they choose who can open a Seira link; null or absent, none. */
   pageShareUrl?(page: PublishedPageRecord): string | null;
+  /** Who can open each Seira link now, by page id; absent, the access its last publish confirmed. */
+  pageAccess?(pages: readonly PublishedPageRecord[]): Promise<ReadonlyMap<string, EstateAccess | "unknown">>;
   unpublishPage(pageId: string): Promise<{ status: number; text: string; reason?: string }>;
   /** Security: the Netlify token this person's own action may use for this bot's app from this conversation, or null.
    * Never another person's. */
@@ -138,11 +141,13 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     return shareUrl ? { shareUrl } : {};
   };
 
-  function pageEntries(): Entry[] {
+  async function pageEntries(): Promise<Entry[]> {
     const names = new Map(deps.bots().map((bot) => [bot.id, bot.name]));
-    return deps.pages().map((page) => ({
+    const pages = deps.pages();
+    const current = await deps.pageAccess?.(pages).catch(() => null);
+    return pages.map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
-        publishedAt: page.updatedAt, access: page.audience ?? page.access ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
+        publishedAt: page.updatedAt, access: page.audience ?? current?.get(page.pageId) ?? page.access ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
         ...shareOf(page) },
       threads: () => page.cards.map((card) => card.threadId).reverse(),
       needsThread: true,
@@ -218,7 +223,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
 
   async function shown(visible: VisibleSet, auth: RequestAuth): Promise<Shown[]> {
     const bots = deps.bots().filter((bot) => visible.bot(bot.id));
-    const entries = [...pageEntries(), ...await siteEntries(bots), ...await includedEntries(bots, visible.everything)];
+    const entries = [...await pageEntries(), ...await siteEntries(bots), ...await includedEntries(bots, visible.everything)];
     const out: Shown[] = [];
     for (const entry of entries) {
       const botId = entry.app.bot.id;
