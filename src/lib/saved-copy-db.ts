@@ -18,8 +18,8 @@ export interface SavedCopyHold {
   /** False when `owner` has no copy here any more, or the queue is full: then nothing was kept. */
   enqueue(owner: SavedOwner, message: NewQueuedMessage): Promise<boolean>;
   /** Changes one waiting message in the same transaction that reads it: null deletes it, undefined leaves it. Resolves to
-   * the changed message, else null. */
-  changeQueued(owner: SavedOwner, id: string, change: (message: QueuedMessage) => QueuedMessage | null | undefined): Promise<QueuedMessage | null>;
+   * the changed message, else null; false when a wipe came first, so nothing was changed. */
+  changeQueued(owner: SavedOwner, id: string, change: (message: QueuedMessage) => QueuedMessage | null | undefined): Promise<QueuedMessage | null | false>;
   close(): void;
 }
 
@@ -129,7 +129,7 @@ export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = 
             const rows = all.result as QueuedMessage[];
             if (rows.filter((row) => row.key === key).length >= QUEUE_MAX || rows.some((row) => row.id === message.id)) return;
             const seq = rows.reduce((last, row) => Math.max(last, Number(row.seq) || 0), 0) + 1;
-            queue.put({ ...message, key, access: owner.access, seq, askedAt: 0, state: "waiting" } satisfies QueuedMessage);
+            queue.put({ ...message, key, access: owner.access, seq, askedAt: 0, agreed: [], state: "waiting" } satisfies QueuedMessage);
             kept = true;
           };
         };
@@ -147,7 +147,7 @@ export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = 
           else queue.put(made = next);
         };
       });
-      return current ? made : null;
+      return current && made;
     },
     close: () => db.close(),
   };

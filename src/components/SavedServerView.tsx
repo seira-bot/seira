@@ -15,7 +15,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { ChatNotice } from "./ChatErrorBanner";
 import { WindowDragStrip } from "./DesktopCapabilities";
 import { SavedComposer } from "./SavedComposer";
-import { WaitingLine } from "./SavedQueue";
+import { QueueNews, WaitingLine, waitingNews } from "./SavedQueue";
 import { RoomMark } from "./StackedSeiras";
 
 const STATUS: Record<Exclude<SavedRowStatus, "idle">, { label: "glance.working" | "glance.needsYou" | "savedCopy.failed"; dot: string }> = {
@@ -106,6 +106,7 @@ export function SavedServerView({ copy, notice, account }: { copy: SavedCopy; no
         <div ref={log} tabIndex={0} aria-label={t("savedCopy.messages")} role="region" onClickCapture={waits} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <ol className="mx-auto flex w-full max-w-[48rem] flex-col gap-5">{chat?.messages.map((message) => <Line key={message.id} message={message} chatName={chat.name} />)}{waiting.map(({ message, held }) => <WaitingLine key={message.id} message={message} held={held} />)}</ol>
         </div>
+        <QueueNews lines={waitingNews(waiting)} />
         <SavedComposer key={`${chat?.ownerId}:${chat?.threadId}`} chat={chat} room={row?.kind === "room"} listed={row !== undefined} />
         {narrow && account && <div className="shrink-0 border-t-[0.5px] border-edge px-3 pb-2 pt-1.5">{account}</div>}
       </main>

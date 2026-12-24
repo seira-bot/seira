@@ -19,7 +19,7 @@ import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idemp
 import { _queuedCount, drainSteeredMessages, holdSteeredQueue, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { forgetPresence, takeUnwatchedSend } from "../thread-presence.ts";
-import { takeKeptOut } from "../memory-chat-turn.ts";
+import { takeSendMarks } from "../send-marks.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -521,7 +521,7 @@ describe("POST /api/bots/:id/messages kept out of memory upkeep", () => {
   it("marks that send for the line it becomes, and says so", async () => {
     let marked: unknown;
     const { store, threadId, post } = await fixture({ acceptDirectSend: async (input: AcceptInput) => {
-      marked = takeKeptOut(input.threadId, input.sendId);
+      marked = takeSendMarks(input.threadId, input.sendId);
       return { ok: true as const, threadId: input.threadId, message: store.appendMessage(input.threadId, { role: "user", kind: "text", text: input.text, sendId: input.sendId, ...(marked as object) }) };
     } });
     const kept = await post({ threadId, sendId: SEND, text: "Nightly report", memoryUpkeep: false });
@@ -998,5 +998,16 @@ describe("a message that waited in a saved copy", () => {
     expect((await post({ text: "Start", threadId, sendId, waitedFor: { environmentId: "one", sessionId: null } })).status).toBe(202);
     expect(typedCardAnswer).not.toHaveBeenCalled();
     expect(sent()).toHaveLength(1);
+  });
+
+  it("is marked for the line it becomes, also when it waits behind a running turn or names no send id", async () => {
+    const { post, bot, threadId, state } = await fixture({ environmentId: "one" });
+    state.busy = true;
+    for (const extra of [{ sendId }, {}]) {
+      const queued = await post({ text: "hi", threadId, ...extra, waitedFor: { environmentId: "one", sessionId: null } });
+      expect(holdSteeredQueue(bot.id, threadId, queued.body.queueId)!.items[0]).toMatchObject({ waited: true });
+    }
+    const live = await post({ text: "hi", threadId });
+    expect(holdSteeredQueue(bot.id, threadId, live.body.queueId)!.items[0]).not.toHaveProperty("waited");
   });
 });

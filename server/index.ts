@@ -127,7 +127,7 @@ import { createCacheKeepWarm, type KeepWarmStatus, type KeepWarmTarget } from ".
 import { createSkillReview, turnToolSteps } from "./skill-review.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
-import { chatCaptureTurn, keptOutField, takeKeptOut } from "./memory-chat-turn.ts";
+import { chatCaptureTurn } from "./memory-chat-turn.ts"; import { sendMarks, takeSendMarks } from "./send-marks.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
 import { canManage, canReach, departmentRefusal, hasTeamAuthority, inChargeOfEvery, livePeerRoster, livePeerRosterBlock, peerName, peerRosterPrompt, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine, setAccessWalls, walledApart, walledOff } from "./peer-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
@@ -6972,7 +6972,7 @@ async function startOrQueueDirectMessage(botId: string, threadId: string, text: 
       via,
       callId,
       reaction: replyTo?.reactedWith,
-      recoveryTried, owner: ownerProof, ...(saved ? { rowId: saved.id, ...keptOutField(saved) } : {}),
+      recoveryTried, owner: ownerProof, ...(saved ? { rowId: saved.id, ...sendMarks(saved) } : {}),
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, reason: decision.reason, why: waitWords.queued(threadId, decision.reason) };
   }
@@ -7103,14 +7103,14 @@ async function acceptDirectSend(
             replyToId: replyTo?.id,
             sendId,
             ...(dataContext ? { dataContext } : {}), ...(app?.fromApp ? { fromApp: app.fromApp } : {}),
-            steered: true, ...takeKeptOut(threadId, sendId),
+            steered: true, ...takeSendMarks(threadId, sendId),
             sender,
             ...spokenLineFields(via, callId),
           });
           store.setTaskAskedAt(botId, threadId, message.at); if (ownerProof) briefing.ownerMessage(botId, threadId, message.at);
           handoffs.steered(threadId, steerTarget, instance?.instanceId, message.id);
-          signInSettle.answerInChat(botId, threadId);
-          if (personsOwn) personFirst.wait(threadId, { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, ...keptOutField(message), first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, aheadOfOthers: runOwners.askerFirst(threadId) }) });
+          if (!message.waited) signInSettle.answerInChat(botId, threadId);
+          if (personsOwn) personFirst.wait(threadId, { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, ...sendMarks(message), first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, aheadOfOthers: runOwners.askerFirst(threadId) }) });
           return { ok: true as const, steered: true as const, threadId, message };
         }
         if (!current.busy) {
@@ -7460,7 +7460,7 @@ async function beginTurn(
           text,
           replyToId: opts?.replyTo?.id,
           reaction: opts?.replyTo?.reactedWith,
-          sendId: opts?.sendId, ...(opts?.sendId ? { turnOwed: true as const } : {}), ...takeKeptOut(threadId, opts?.sendId),
+          sendId: opts?.sendId, ...(opts?.sendId ? { turnOwed: true as const } : {}), ...takeSendMarks(threadId, opts?.sendId),
           ...(opts?.dataContext ? { dataContext: opts.dataContext } : {}), ...(opts?.app?.fromApp ? { fromApp: opts.app.fromApp } : {}), ...(opts?.app?.pointed ? { pointed: opts.app.pointed } : {}), ...(opts?.app?.whiteboardView ? { whiteboardView: opts.app.whiteboardView } : {}),
           peerAsk: opts?.peerAsk,
           sender: opts?.sender,
@@ -7469,15 +7469,15 @@ async function beginTurn(
         });
   }
   const personLine = !opts?.coordination && !opts?.cardContinuation && !opts?.automationSource && !opts?.compactOnly
-    && !opts?.computerSelectionContinuation && !opts?.editedMessageId && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk; if (personLine) cloudConnections.personTurn(bot, threadId);
-  if (personLine && !userMessage.relayed && (coordinator.answer(threadId, text) || signInSettle.answerInChat(bot.id, threadId, text))) {
+    && !opts?.computerSelectionContinuation && !opts?.editedMessageId && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk, mayAnswer = personLine && !userMessage.relayed && !userMessage.waited; if (personLine) cloudConnections.personTurn(bot, threadId);
+  if (mayAnswer && (coordinator.answer(threadId, text) || signInSettle.answerInChat(bot.id, threadId, text))) {
     askCards.answeredInWords(threadId, text); settleTurnOwed(store, threadId, userMessage);
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.teammates.answerPassed"), ok: true } });
     opts?.onTurnSettled?.();
     queueMicrotask(drainQueuedSends);
     return userMessage;
   }
-  const setupLine = takeSetupRequest(store, { botId: bot.id, threadId, line: userMessage, person: personLine, editedFrom: opts?.editedMessageId, mounted: instance.adapter.capabilities.agentsMcp === true }); if (setupLine) { userMessage = setupLine; providerText = setupTurnText(setupLine, usesNativeImageInput); } const teamLine = setupLine ? null : takeTeamRequest(store, { threadId, line: userMessage, person: personLine, editedFrom: opts?.editedMessageId, mounted: instance.adapter.capabilities.agentsMcp === true }); if (teamLine) { userMessage = teamLine; providerText = teamTurnText(teamLine, usesNativeImageInput); } if (route.quickModel && !opts?.cardContinuation && userMessage.quickModel !== route.quickModel) userMessage = store.patchMessage(threadId, userMessage.id, { quickModel: route.quickModel }) ?? userMessage;
+  const setupLine = takeSetupRequest(store, { botId: bot.id, threadId, line: userMessage, person: mayAnswer, editedFrom: opts?.editedMessageId, mounted: instance.adapter.capabilities.agentsMcp === true }); if (setupLine) { userMessage = setupLine; providerText = setupTurnText(setupLine, usesNativeImageInput); } const teamLine = setupLine ? null : takeTeamRequest(store, { threadId, line: userMessage, person: mayAnswer, editedFrom: opts?.editedMessageId, mounted: instance.adapter.capabilities.agentsMcp === true }); if (teamLine) { userMessage = teamLine; providerText = teamTurnText(teamLine, usesNativeImageInput); } if (route.quickModel && !opts?.cardContinuation && userMessage.quickModel !== route.quickModel) userMessage = store.patchMessage(threadId, userMessage.id, { quickModel: route.quickModel }) ?? userMessage;
   const recoveryUserMessageId = opts?.coordination
     ? store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id
     : userMessage.id;
@@ -15199,7 +15199,7 @@ for (const row of chatFollowups()) {
     role: "user", kind: "text", text: row.payload.text, replyToId: row.payload.replyToId,
     sendId: row.payload.sendId, queueId: row.id, sender: row.payload.sender,
     ...(row.kind === "channel" ? { channelMode: row.payload.mode, via: row.payload.via } : {}),
-    ...(row.kind === "bot" ? { ...spokenLineFields(row.payload.via, row.payload.callId), ...keptOutField(row.payload) } : {}),
+    ...(row.kind === "bot" ? { ...spokenLineFields(row.payload.via, row.payload.callId), ...sendMarks(row.payload) } : {}),
   });
   const recoveredTask = row.kind !== "channel" ? store.taskByThread(row.ownerId, row.threadId) : undefined;
   const order = sinceFreshStart(store.activePath(row.threadId)).filter(isContextMessage).map((m) => m.id);

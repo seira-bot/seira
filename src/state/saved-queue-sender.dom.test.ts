@@ -366,6 +366,78 @@ describe("what does not go out by itself", () => {
     expect(requests).toMatchObject([{ type: "sendGroup", groupId: "room", threadId: "rt", text: "@room hi" }]);
   });
 
+  const TEAM = Array.from({ length: 6 }, (_, n) => bot({ id: `b${n}`, threadId: `t${n}`, name: `Bot${n}` }));
+  const teamRoom = (extra: Partial<Group> = {}) => ({ id: "room", threadId: "rt", name: "Team", memberIds: TEAM.map((one) => one.id), defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [], ...extra }) as unknown as Group;
+  const toTeam = { ownerId: "room", threadId: "rt", room: true, chatName: "Team" };
+
+  it("a late room line says that it wakes many bots, too, before Send now", async () => {
+    await visited(A);
+    const before = await openPage(A);
+    await before.type("@room hi", toTeam);
+    before.close();
+    await vi.advanceTimersByTimeAsync(24 * HOUR + 1);
+    const page = await openPage(A);
+    await page.live({ bots: TEAM, groups: [teamRoom()] });
+    const strip = page.strip();
+    expect(strip.textContent).toContain("Waited more than 24 hours. Wakes more than 5 bots.");
+    await press(strip, "Send now");
+    expect(texts(A)).toEqual(["@room hi"]);
+  });
+
+  it("a yes to the wait is no yes to waking many bots, when that comes up after it", async () => {
+    await visited(A);
+    const before = await openPage(A);
+    await before.type("@room hi", toTeam);
+    before.close();
+    await vi.advanceTimersByTimeAsync(24 * HOUR + 1);
+    const page = await openPage(A, null, () => {});
+    await page.live({ bots: TEAM, groups: [teamRoom({ memberIds: ["b0"] })] });
+    const strip = page.strip();
+    expect(strip.textContent).not.toContain("Wakes");
+    await page.live({ bots: TEAM, groups: [teamRoom()] });
+    await press(strip, "Send now");
+    expect(requests).toEqual([]);
+    const again = page.strip();
+    expect(again.textContent).toContain("Wakes more than 5 bots.");
+    expect(again.textContent).not.toContain("Waited");
+  });
+
+  it.each([
+    ["a stop in a chat", "Stop now please", {}],
+    ["a stop that tags the bot", "@Nova stop", {}],
+    ["a line that holds a bot of a room", "stop @Bot1", toTeam],
+    ["a line that lets a held bot answer again", "@Bot2 go on", toTeam],
+  ])("asks before %s", async (_name, text, to) => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type(text, to);
+    await page.type("after", to);
+    await page.live({ bots: [bot(), ...TEAM], groups: [teamRoom({ holds: { b2: { at: 1 } } })] });
+    expect(requests).toEqual([]);
+    const strip = page.strip();
+    expect(strip.textContent).toContain("Can stop bots or let them answer again.");
+    await press(strip, "Send now");
+    expect(texts(A)).toEqual([text, "after"]);
+  });
+
+  it.each([["Don't stop the import", {}], ["hello @Bot1", toTeam]])("sends %j without a question", async (text, to) => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type(text, to);
+    await page.live({ bots: [bot(), ...TEAM], groups: [teamRoom()] });
+    expect(texts(A)).toEqual([text]);
+  });
+
+  it("a hidden bot counts as gone; a conversation that is not the bot's current one does not", async () => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("one", { ownerId: "pepper", threadId: "p" });
+    await page.type("two", { threadId: "older" });
+    await page.live({ bots: [bot({ tasks: [{ threadId: "older" }, { threadId: "main" }] } as Partial<Bot>), bot({ id: "pepper", threadId: "p", hidden: true })] });
+    expect(requests).toMatchObject([{ botId: "nova", threadId: "older", text: "two" }]);
+    expect(queue().map((message) => message.state)).toEqual(["gone"]);
+  });
+
   it("does not ask about one that had arrived", async () => {
     await visited(A);
     const before = await openPage(A, null, () => {});
@@ -377,5 +449,83 @@ describe("what does not go out by itself", () => {
     await page.live({ bots: [bot({ messages: [{ id: "m2", role: "user", kind: "text", text: "one", at: 2, sendId: "send-one" }] })] });
     expect(requests).toHaveLength(1);
     expect(queue()).toEqual([]);
+  });
+});
+
+describe("when things change under the sender", () => {
+  it.each(["the write that marks it", "the delete after it"])("one try only when this device can't make %s", async (when) => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("one");
+    await page.type("two");
+    const full = (on: boolean) => db.full(SAVED_COPY_DB, "queue", on);
+    if (when === "the write that marks it") full(true);
+    else page.respond.answer = (send) => { full(true); return accept(A)(send); };
+    let writes = 0;
+    db.watch(SAVED_COPY_DB, (store, kind) => { if (store === "queue" && kind === "write" && (writes += 1) > 50) full(false); });
+    await page.live();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests.map((send) => send.text)).toEqual(when === "the write that marks it" ? [] : ["one"]);
+    expect(queue()).toHaveLength(2);
+    expect(writes).toBeLessThan(5);
+    full(false);
+    page.respond.answer = accept(A);
+    await page.live({}, servedBy(A));
+    expect(texts(A)).toEqual(["one", "two"]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("a server that changes while the message is marked gets nothing", async () => {
+    await visited(A);
+    const page = await openPage(A, null, accept(A), false);
+    await page.type("one");
+    db.watch(SAVED_COPY_DB, (store, kind) => { if (store === "queue" && kind === "write") { db.watch(SAVED_COPY_DB); void page.live({}, servedBy(B)); } });
+    await page.live();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requests).toEqual([]);
+    expect(queue().map((message) => message.state)).toEqual(["waiting"]);
+  });
+
+  it.each(["failed", "gone"] as const)("one that another window found %s in the meantime does not go out", async (state) => {
+    await visited(A);
+    const page = await openPage(A, null, accept(A), false), other = await openPage(A);
+    await page.type("one");
+    db.watch(SAVED_COPY_DB, (store, kind) => { if (store === "queue" && kind === "read") { db.watch(SAVED_COPY_DB); void other.page.changeQueuedMessage("send-one", (message) => ({ ...message, state })); } });
+    await page.live();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requests).toEqual([]);
+    expect(queue().map((message) => message.state)).toEqual([state]);
+  });
+});
+
+describe("the strip", () => {
+  it("gives the text of a failed message back, and names each button's message", async () => {
+    await visited(A);
+    const page = await openPage(A, null, (send) => send.onError?.(new Error("refused")));
+    await page.type("one");
+    await page.type("two");
+    await page.live();
+    const strip = page.strip(), writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    await press(strip, "Copy");
+    expect(writeText).toHaveBeenCalledWith("one");
+    const names = [...strip.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual(["Copy (Nova: one)", "Retry (Nova: one)", "Cancel (Nova: one)", "Cancel (Nova: two)"]);
+  });
+
+  it("tells a screen reader what changed, and only that", async () => {
+    await visited(A);
+    const page = await openPage(A), view = page.savedView();
+    const news = () => view.querySelector("[data-queue-news]")!.textContent;
+    const region = view.querySelector("[data-queue-news]");
+    expect(news()).toBe("");
+    await page.type("one");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(news()).toBe("Sending… (Nova: one)");
+    await page.type("two");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(news()).toBe("Sending… (Nova: two)");
+    expect(view.querySelector("[data-queue-news]")).toBe(region);
+    expect([...view.querySelectorAll("[data-saved-waiting] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Cancel (Nova: one)", "Cancel (Nova: two)"]);
   });
 });

@@ -216,7 +216,7 @@ export interface FollowupPayload {
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
   queuedAt?: number;
-  rowId?: string; mentions?: string[]; owner?: true; memoryUpkeep?: false;
+  rowId?: string; mentions?: string[]; owner?: true; memoryUpkeep?: false; waited?: true;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {

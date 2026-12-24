@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeIndexedDb } from "../testing/fake-indexeddb";
 import { SAVED_COPY_FORMAT, savedCopyKey, type SavedCopy, type SavedOwner } from "./saved-copy";
 import { holdSavedCopies, SAVED_COPY_DB, SAVED_SERVERS_MAX, wipeSavedCopies } from "./saved-copy-db";
+import { QUEUE_MAX, QUEUE_TEXT_MAX } from "./saved-queue";
 
 const env = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const local = (n: number): SavedOwner => ({ environmentId: env(n), person: "owner", access: "owner" });
@@ -61,6 +62,26 @@ describe("the messages that wait with a copy", () => {
     expect(await hold.enqueue(local(1), message("later"))).toBe(false);
     expect(late).toBe(true);
     expect(await hold.queued(local(1))).toEqual([]);
+  });
+
+  it("takes at most 50 for one server, and no text over the limit", async () => {
+    const db = fakeIndexedDb(), hold = await holdSavedCopies(db.factory);
+    for (const n of [1, 2]) await hold.write(copyOf(local(n), "S", n));
+    expect(await hold.enqueue(local(1), { ...message("long"), text: "a".repeat(QUEUE_TEXT_MAX + 1) })).toBe(false);
+    expect(await hold.enqueue(local(1), { ...message("0"), text: "a".repeat(QUEUE_TEXT_MAX) })).toBe(true);
+    for (let n = 1; n < QUEUE_MAX; n += 1) expect(await hold.enqueue(local(1), message(`${n}`))).toBe(true);
+    expect(await hold.enqueue(local(1), message("one too many"))).toBe(false);
+    expect(await hold.enqueue(local(2), message("elsewhere"))).toBe(true);
+    expect(await hold.queued(local(1))).toHaveLength(QUEUE_MAX);
+  });
+
+  it("says when a change was not made: a wipe came first", async () => {
+    const db = fakeIndexedDb(), hold = await holdSavedCopies(db.factory);
+    await hold.write(copyOf(local(1), "S"));
+    await hold.enqueue(local(1), message("one"));
+    expect(await hold.changeQueued(local(1), "one", () => undefined)).toBeNull();
+    await wipeSavedCopies(db.factory);
+    expect(await hold.changeQueued(local(1), "one", () => null)).toBe(false);
   });
 
   it("keeps the copies of a database from before there was a queue", async () => {

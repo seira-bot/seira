@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { holdSavedCopies, wipeSavedCopies, type SavedCopyHold } from "./saved-copy-db";
 import type { SavedCopy, SavedOwner } from "./saved-copy";
-import { waitedTooLong, type NewQueuedMessage, type QueuedMessage } from "./saved-queue";
+import { released, waitedTooLong, type NewQueuedMessage, type QueueAsk, type QueuedMessage } from "./saved-queue";
 
 /** How long a page waits for its saved copy before it goes on without one. */
 const WAIT_MS = 500;
@@ -117,20 +117,21 @@ export async function queueMessage(message: NewQueuedMessage): Promise<boolean> 
   return true;
 }
 
-/** `change` as in `changeQueued` of the hold; it sees the message as the disk has it now, whatever another window did. */
-export async function changeQueuedMessage(id: string, change: (message: QueuedMessage) => QueuedMessage | null | undefined): Promise<QueuedMessage | null> {
+/** `change` as in `changeQueued` of the hold; it sees the message as the disk has it now, whatever another window did. Null
+ * when the message was deleted or left as it is; false when this page could not write, so the disk may still have the old one. */
+export async function changeQueuedMessage(id: string, change: (message: QueuedMessage) => QueuedMessage | null | undefined): Promise<QueuedMessage | null | false> {
   const mine = page;
-  if (!mine?.owner) return null;
-  const made = await mine.hold.changeQueued(mine.owner, id, change).catch(() => null);
+  if (!mine?.owner) return false;
+  const made = await mine.hold.changeQueued(mine.owner, id, change).catch(() => false as const);
   await queueChanged();
-  return page === mine ? made : null;
+  return page === mine && made;
 }
 
 /** A message that may just have reached the server stays. */
 export const cancelQueuedMessage = (id: string) => changeQueuedMessage(id, (message) => (message.state === "sending" && !waitedTooLong(message) ? undefined : null));
 
-/** The person asked for it to go out now. */
-export const releaseQueuedMessage = (id: string) => changeQueuedMessage(id, (message) => (message.state === "gone" ? undefined : { ...message, state: "waiting", askedAt: Date.now() }));
+/** The person asked for it to go out now, and said yes to `asks`. */
+export const releaseQueuedMessage = (id: string, asks: readonly QueueAsk[]) => changeQueuedMessage(id, (message) => (message.state === "gone" ? undefined : released(message, asks)));
 
 export const queuedMessages = () => queued;
 

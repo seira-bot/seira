@@ -48,6 +48,14 @@ describe("what a saved copy holds", () => {
     expect(JSON.stringify(copy)).not.toContain("Line other");
   });
 
+  it("takes words for a chat only where the person can write: not in a room that still needs its setup", () => {
+    const thread = (extra: Partial<AppState>) => build(extra).chat?.threadId;
+    expect(thread({ bots: [bot("one")], selectedId: "one" })).toBe("t-one");
+    expect(thread({ bots: [bot("one", { yourAccess: "view" })], selectedId: "one" })).toBeNull();
+    expect(thread({ groups: [room("r")], selectedId: "r" })).toBe("t-r");
+    expect(thread({ groups: [room("r", { setupCompletedAt: null } as Partial<Group>)], selectedId: "r" })).toBeNull();
+  });
+
   it("reads back as it was saved, and drops a field that something else added", () => {
     const copy = build({ bots: [bot("one", { messages: [line("a"), line("b", { role: "user" })] })], groups: [room("r")], selectedId: "one" });
     expect(readSavedCopy(structuredClone(copy), owner)).toEqual(copy);

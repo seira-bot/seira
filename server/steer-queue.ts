@@ -4,7 +4,7 @@ import { newId } from "./contracts.ts";
 import { chatFollowups, saveChatFollowup, settleChatFollowups } from "./message-db.ts";
 import { drainCoalesceHead } from "./admission.ts";
 import { spokenLineFields } from "./live-call-record.ts";
-import { keptOutField, takeKeptOut } from "./memory-chat-turn.ts";
+import { sendMarks, takeSendMarks } from "./send-marks.ts";
 import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
 import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { BotRecord, Message } from "./store.ts";
@@ -48,6 +48,7 @@ interface QueueEntry {
     /** The proven owner sent it from a source that may teach the rhythm. */
     owner?: true;
     memoryUpkeep?: false;
+    waited?: true;
   }>;
 }
 
@@ -117,7 +118,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; owner?: boolean; memoryUpkeep?: false; aheadOfOthers?: string; recoveryTried?: readonly string[] } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; owner?: boolean; memoryUpkeep?: false; waited?: true; aheadOfOthers?: string; recoveryTried?: readonly string[] } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -143,8 +144,8 @@ export function queueSteeredMessage(
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.owner ? { owner: true as const } : {}),
-    ...keptOutField(options),
-    ...takeKeptOut(threadId, options.sendId),
+    ...sendMarks(options),
+    ...takeSendMarks(threadId, options.sendId),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload: item });
   if (options.recoveryTried) recoveryTried.set(id, options.recoveryTried);
@@ -242,7 +243,7 @@ export function drainSteeredMessages(
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
           ...(item.relay ? { relay: item.relay } : {}),
           ...(item.reaction ? { reaction: item.reaction } : {}),
-          ...keptOutField(item),
+          ...sendMarks(item),
         }),
       );
     }
@@ -273,13 +274,13 @@ export function drainSteeredMessages(
 }
 
 /** Who sent it, provenance included: a bot's own work never merges with a person's texts, nor a spoken line with a typed one,
- * nor a line kept out of memory upkeep with one it reads. */
+ * nor a line kept out of memory upkeep with one it reads, nor one that waited in a saved copy with one typed live. */
 function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (recoveryTried.has(item.messageId)) return `recovery:${item.messageId}`; // a resend keeps its own count, so it runs alone
   if (item.peerAsk?.incident) return "incident";
   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
   if (item.unattended === true) return "unattended";
-  const person = `${item.memoryUpkeep === false ? "kept-out:" : ""}${item.owner ? "owner:" : ""}${item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local"}`;
+  const person = `${item.memoryUpkeep === false ? "kept-out:" : ""}${item.waited ? "waited:" : ""}${item.owner ? "owner:" : ""}${item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local"}`;
   return item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person;
 }
 

@@ -3,16 +3,18 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getDraft, openDraftWorkspace, setDraft, setDraftAttachments, setDraftChannelMode } from "@/lib/drafts";
+import { draftRevision, getDraft, openDraftWorkspace, recoverFailedComposerSend, setDraft, setDraftAttachments, setDraftChannelMode } from "@/lib/drafts";
 import type { NewQueuedMessage } from "@/lib/saved-queue";
 
 const queueMessage = vi.fn<(message: NewQueuedMessage) => Promise<boolean>>(async () => true);
 vi.mock("@/lib/saved-copy-page", () => ({ queueMessage }));
+let canWrite: boolean | null = true;
+vi.mock("@/lib/cloud-guest", async (original) => ({ ...await original<typeof import("@/lib/cloud-guest")>(), useCanWriteIn: () => canWrite }));
 const { SavedComposer } = await import("./SavedComposer");
 
 const DRAFT = "bot:nova:main";
 let host: HTMLElement, root: Root;
-const draw = () => flushSync(() => root.render(createElement(SavedComposer, { chat: { ownerId: "nova", threadId: "main", name: "Nova", messages: [] }, room: false, listed: true })));
+const draw = (listed = true) => flushSync(() => root.render(createElement(SavedComposer, { chat: { ownerId: "nova", threadId: "main", name: "Nova", messages: [] }, room: false, listed })));
 const field = () => host.querySelector("textarea")!;
 const button = () => host.querySelector("button")!;
 const type = (text: string) => flushSync(() => {
@@ -28,6 +30,7 @@ beforeEach(() => {
   setDraftAttachments(localStorage, DRAFT, []);
   setDraftChannelMode(localStorage, DRAFT, "chat");
   queueMessage.mockClear();
+  canWrite = true;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   draw();
@@ -70,4 +73,23 @@ it.each<[string, () => void]>([
   await settle();
   expect(queueMessage).not.toHaveBeenCalled();
   expect(host.textContent).toContain("Text only until Seira connects");
+});
+
+it.each([["a chat this person may not write in", false, true], ["a chat that is not in the saved list", true, false]])("takes no words for %s", (_name, allowed, listed) => {
+  canWrite = allowed;
+  draw(listed);
+  expect(field().disabled).toBe(true);
+  expect(button().disabled).toBe(true);
+});
+
+it("a draft that came back from a send the server may have taken goes out under the same id", async () => {
+  recoverFailedComposerSend({ draftId: DRAFT, revision: draftRevision(DRAFT), text: "Hello", sendId: "send-before-restart", attachments: [] } as never);
+  draw();
+  button().click();
+  await settle();
+  expect(queueMessage.mock.calls[0]![0]).toMatchObject({ id: "send-before-restart", text: "Hello" });
+  type("Another");
+  button().click();
+  await settle();
+  expect(queueMessage.mock.calls[1]![0].id).not.toBe("send-before-restart");
 });

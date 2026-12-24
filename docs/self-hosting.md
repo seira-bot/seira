@@ -1145,8 +1145,13 @@ wait for the live app. A message shows as **Sending…**, goes out in the order
 you typed it once the live data is there, and can be cancelled while it waits.
 If one fails, the rest wait until you choose **Retry** or **Cancel**.
 
-A message that waited more than 24 hours asks **Send now** or **Cancel**. When
-its chat is gone, it ends as **Not sent** and never goes to another chat.
+A message asks **Send now** or **Cancel** first when it waited more than 24
+hours, when it wakes more than five bots of a room, or when it can stop bots or
+let stopped ones answer again. When its chat is gone, it ends as **Not sent** and
+never goes to another chat. You can copy the text of a message that failed.
+
+A message that waited never answers a question, an approval or a sign-in card:
+you typed it before you could see that. Answer those in the live app.
 
 Waiting messages stay on this device as you typed them, nothing masked, with the
 copy they belong to. They never go to another server or sign-in, and they are

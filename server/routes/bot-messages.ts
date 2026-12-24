@@ -44,7 +44,7 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { companionAccessCurrent } from "./paired-device.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { markUnwatchedSend } from "../thread-presence.ts";
-import { keepSendOutOfUpkeep, keptOutField, takeKeptOut } from "../memory-chat-turn.ts";
+import { markSend, sendMarks, takeSendMarks } from "../send-marks.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { ownerReview as sharedOwnerReview } from "./owner-review.ts";
@@ -269,6 +269,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (!pressed && !fromAnApp && !typed) return json(res, 400, { error: "text required" });
       const elsewhere = waitedSendRefusal(body.waitedFor, deps.environmentId, auth);
       if (elsewhere) return json(res, 409, elsewhere);
+      const waited = body.waitedFor !== undefined;
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       requirePinnedClientThread(bot.id, body.threadId);
@@ -301,8 +302,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Security invariant: another bot's thread answers like a missing one, before anything reads a widget in it.
       if (pressed && !store.taskByThread(bot.id, threadId)) return json(res, 409, { error: "the bot switched tasks before it could receive the message" });
       const phone = fromPhone(auth);
-      // A phone's, an unwatched or a kept-out send without an id gets one, so the turn it starts can be known as such.
-      const sendId = parseSendId(body.sendId) ?? (phone || unwatched || keptOut ? randomUUID() : undefined);
+      // A phone's, an unwatched, a kept-out or a waited send without an id gets one, so the turn it starts can be known as such.
+      const sendId = parseSendId(body.sendId) ?? (phone || unwatched || keptOut || waited ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
@@ -322,8 +323,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
       const passedBack = !guarded && !press && !appSent && !pointed && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
-      // Written before the person could see a card that asks now, so it decides none.
-      const typedAnswer = passedBack || guarded || press || appSent || pointed || body.waitedFor !== undefined ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth), ...(keptOut ? { memoryUpkeep: false as const } : {}) });
+      // Written before the person could see a card that asks now, so it decides none; its mark says the same to the turn it starts.
+      const typedAnswer = passedBack || guarded || press || appSent || pointed || waited ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth), ...(keptOut ? { memoryUpkeep: false as const } : {}) });
       const answeredBack = passedBack ?? typedAnswer;
       if (answeredBack) return json(res, answeredBack.status, answeredBack.message ? { ok: true, threadId, message: answeredBack.message } : refusalText(answeredBack.error ?? ""));
       // Only a real press or reaction, or an app's own words, marks the reply; a typed reply to the same row never does, whatever its words.
@@ -387,7 +388,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // A script nobody watches (seira run --json): the turn it starts is no sighting of the conversation.
       if (unwatched && sendId) markUnwatchedSend(threadId, sendId);
       const typedAt = ownerProof && body.typed === true && !press && !retried && !unwatched ? deps.annoyance?.now() : undefined;
-      if (keptOut && sendId) keepSendOutOfUpkeep(threadId, sendId);
+      if ((keptOut || waited) && sendId) markSend(threadId, sendId, { ...(keptOut ? { memoryUpkeep: false } : {}), ...(waited ? { waited: true } : {}) });
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
@@ -408,7 +409,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         throw error;
       } finally {
         if (pressKey) pressesInFlight.delete(pressKey);
-        takeKeptOut(threadId, sendId);
+        takeSendMarks(threadId, sendId);
       }
     }
 
@@ -487,7 +488,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-          ...keptOutField(item),
+          ...sendMarks(item),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
