@@ -81,7 +81,7 @@ export type ProposalProblem =
  * name inside the workspace. Security invariant: a name that an OS resolves to another one is refused, never compared:
  * Windows drops a trailing dot or space, reads "a:b" as a stream, "GIT~1" as a short name and "NUL.txt" as a device, macOS
  * HFS+ and ext4 with casefold ignore unseen characters, and Node writes every lone surrogate as U+FFFD. `.git` is refused because Git runs programs named in it. */
-function writeSegments(path: string): string[] | null {
+export function writeSegments(path: string): string[] | null {
   if (path === ".") return [];
   const segments = path.replace(/\/$/, "").split("/");
   const plain = segments.every((segment) => segment !== "" && !/[\\:*?"<>|]|~\d|[. ]$|^\s/.test(segment) && !UNSEEN.test(segment));

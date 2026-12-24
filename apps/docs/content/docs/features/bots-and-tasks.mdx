@@ -115,11 +115,20 @@ Delegation asks another bot to handle a bounded subtask. The delegated task keep
 A bot can also split one job into 1 to 5 helper tasks that run beside its chat, each on a model you allowed. First [choose the models](#choose-the-models-for-helper-tasks), then ask for it, for example: "Have two helpers review this change, one on each model." The bot shows the plan as a card in the chat. Nothing runs until you approve it.
 
 - The card shows each task with its AI provider and model, the files it may read or change, and the tasks it waits for. Open **Instructions** to read all that the helper gets. When the bot's first choice of model could not be used, the card says why. A helper may also search the web, if its AI provider can.
-- A task that changes files works on a copy of the chat's folder. The tasks that wait for it can read the changed copy, but your own files stay as they are and the copy is removed at the end. Only the results in the chat remain, so ask for the changes in the result, or have the bot itself make them afterwards.
+- A task that changes files works on a copy of the chat's folder. The tasks that wait for it can read the changed copy, but your own files stay as they are until you [bring the changes in](#bring-the-changes-of-a-helper-task-into-your-folder).
 - Select **Approve and run** to start, or **Don't run** to withdraw the plan. If you want something else, tell the bot: its new plan takes the place of the one that waits.
 - An approval covers only the plan on the card. If the plan or the account of an AI provider changed since then, nothing starts and the card says so.
 - While the tasks run, the card shows the state of each one. You can stop one task or all of them, and go on using the chat.
 - At the end, **Open results** goes to the one message with all results. When a task fails, the results of the others stay, and the card says why a later task did not start.
+
+#### Bring the changes of a helper task into your folder
+
+When all tasks are over, the card lists the files that each task changed. For each task, select **Bring into the folder** to write its changes into the chat's folder, or **Discard changes** to remove them. A bot can't do this for you.
+
+- Seira never overwrites a file that changed in your folder since the copy was made. It then changes nothing at all, and the card names the files. You can still ask the bot to make those changes, or discard them.
+- Links, files and folders whose name starts with `.git`, and names that don't work on every computer are never brought in. The list on the card marks them.
+- The changes are kept for 7 days, also when Seira restarts. They go away sooner when you delete the chat. A task that changed more than 1,000 files or 100 MB keeps only its result, and so does one that finds no room because 1 GB of changes waits already.
+- Only the person who approved the tasks can bring in or discard their changes. If the chat works in another folder by then, nothing is written.
 
 Only the person whose chat it is can approve, and only that person or an admin can stop the tasks. A bot proposes helper tasks only in its own chat with a person, not in a group, an automation or a chat that holds work from outside. The phone apps for Android and iOS show the plan as a line of text for now: approve it in Seira on a computer or in a browser.
 

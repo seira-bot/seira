@@ -10,10 +10,12 @@ import { settingsOpenAction, settingsPlaceTarget } from "@/lib/ui-place-open";
 import type { LocaleKey } from "@/locales";
 import { knownInstances } from "@/state/known-instances";
 import { api, ApiError, useStore, type InstanceInfo, type Message } from "@/state/store";
+import { HelperTaskChanges } from "@/components/HelperTaskChanges";
 import type { SubagentGroupField, SubagentGroupPhase, SubagentGroupTaskStatus, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
 
 type Line = NonNullable<SubagentGroupField["subagentGroup"]>;
-type Trouble = { text: string; tasks?: ReadonlySet<string>; /** Only a new proposal can go on. */ final?: true };
+type Trouble = { text: string; tasks?: ReadonlySet<string>; /** Only a new proposal can go on. */ final?: true; /** The files of one task that changed in the folder meanwhile. */ conflict?: { taskId: string; files: readonly string[] } };
+type Action = "approve" | "stop" | "bring" | "discard";
 
 const BUTTON = "ui-button ui-button-md touch:min-h-10";
 const ORDER: Record<SubagentGroupPhase, number> = { proposed: 0, running: 1, withdrawn: 2, done: 2 };
@@ -33,6 +35,11 @@ const REFUSED: Record<string, LocaleKey> = {
   held: "helperTasks.error.held",
   provider_changed: "helperTasks.error.providerChanged",
   over: "helperTasks.error.over",
+  running: "helperTasks.error.running",
+  no_changes: "helperTasks.error.noChanges",
+  no_writes: "helperTasks.error.noWrites",
+  folder_changed: "helperTasks.error.folderChanged",
+  failed: "helperTasks.error.failed",
 };
 const REASON: Record<string, LocaleKey> = {
   unknown_provider: "helperTasks.reason.unknown_provider",
@@ -54,18 +61,19 @@ const REASON: Record<string, LocaleKey> = {
 const ended = (status: SubagentGroupTaskStatus) => status !== "queued" && status !== "running";
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
-function troubleOf(failure: unknown, stopping: boolean): Trouble {
+function troubleOf(failure: unknown, action: Action, taskId: string | undefined): Trouble {
   const body = failure instanceof ApiError ? failure.body : undefined;
   if (failure instanceof ApiError && failure.status === 404) return { text: t("helperTasks.gone"), final: true };
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  const key = stopping && reason === "not_yours" ? "helperTasks.error.notYoursToStop" : Object.hasOwn(REFUSED, reason) ? REFUSED[reason]! : "helperTasks.error.action";
+  if (reason === "conflict" && taskId !== undefined && Array.isArray(body?.files)) return { text: "", conflict: { taskId, files: body.files.filter((file) => typeof file === "string") } };
+  const key = action !== "approve" && reason === "not_yours" ? (action === "stop" ? "helperTasks.error.notYoursToStop" : "helperTasks.error.notYoursToDecide") : Object.hasOwn(REFUSED, reason) ? REFUSED[reason]! : "helperTasks.error.action";
   if (reason !== "provider_changed") return { text: t(key) };
   const tasks = Array.isArray(body?.tasks) ? body.tasks as Array<{ taskId?: unknown }> : [];
   return { text: t(key), tasks: new Set(tasks.flatMap(({ taskId }) => (typeof taskId === "string" ? [taskId] : []))), final: true };
 }
 
 /** The group as the server last described it. An answer that was asked for before the newest one shown is dropped. */
-function useGroup({ id, phase, tasks }: Line) {
+function useGroup({ id, phase, tasks, kept = 0 }: Line) {
   const [view, setView] = useState<SubagentGroupView | null>(null);
   const [failed, setFailed] = useState<"failed" | "gone" | "unreadable" | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -76,7 +84,7 @@ function useGroup({ id, phase, tasks }: Line) {
     if (turn > shown.current) { shown.current = turn; setView(answer); setFailed(null); }
   };
   const load = () => ask(() => api<SubagentGroupView>(`/api/subagent-groups/${id}`));
-  const moved = `${phase}:${tasks.queued}:${tasks.running}:${tasks.completed}`;
+  const moved = `${phase}:${tasks.queued}:${tasks.running}:${tasks.completed}:${kept}`;
   useEffect(() => {
     let live = true;
     load().catch((failure: unknown) => {
@@ -87,7 +95,7 @@ function useGroup({ id, phase, tasks }: Line) {
     return () => { live = false; };
   }, [id, moved, attempt]);
   return { view, failed, load, retry: () => { setFailed(null); setAttempt((one) => one + 1); },
-    act: (action: "approve" | "stop", body: object) => ask(() => api<SubagentGroupView>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) })) };
+    act: (action: Action, body: object) => ask(() => api<SubagentGroupView>(`/api/subagent-groups/${id}/${action}`, { method: "POST", body: JSON.stringify(body) })) };
 }
 
 /** The helper tasks that a bot proposed: the plan to approve, then each task while it runs, then a way to the results. */
@@ -111,9 +119,9 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
   const mayStop = !elsewhere && (proposed || phase === "running") && view?.may.stop === true;
   const settings = settingsPlaceTarget("helper-models");
   const modelsMatter = !elsewhere && view?.tasks.some(({ outcome }) => outcome === "model_not_allowed");
-  const onCopy = phase !== "withdrawn" && view?.tasks.some(({ access }) => access === "write");
+  const onCopy = (proposed || phase === "running") && view?.tasks.some(({ access }) => access === "write");
 
-  async function press(action: "approve" | "stop", body: object): Promise<void> {
+  async function press(action: Action, body: { digest?: string; taskId?: string }): Promise<void> {
     // A second click can come before the buttons are drawn as disabled.
     if (inFlight.current) return;
     inFlight.current = true;
@@ -122,7 +130,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
     try {
       await act(action, body);
     } catch (failure) {
-      setTrouble(troubleOf(failure, action === "stop"));
+      setTrouble(troubleOf(failure, action, body.taskId));
       // What is shown is what a next approval covers.
       await load().catch(() => {});
     } finally {
@@ -159,7 +167,9 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
         <ul className="flex flex-col gap-3">
           {view.tasks.map((task) => (
             <TaskRow key={task.id} task={task} all={view.tasks} proposed={phase === "proposed" || phase === "withdrawn"} instances={knownInstances(state)} changed={trouble?.tasks?.has(task.id) === true}
-              onStop={phase === "running" && mayStop && !ended(task.status) ? () => { void press("stop", { taskId: task.id }); } : undefined} busy={busy} />
+              onStop={phase === "running" && mayStop && !ended(task.status) ? () => { void press("stop", { taskId: task.id }); } : undefined} busy={busy}
+              conflicts={trouble?.conflict?.taskId === task.id ? trouble.conflict.files : undefined}
+              onDecide={!elsewhere && phase === "done" && view.may.changes === true ? (action) => { void press(action, { taskId: task.id }); } : undefined} />
           ))}
         </ul>
       ) : failed === "gone" || failed === "unreadable" ? <p className="text-ink-secondary">{t(failed === "gone" ? "helperTasks.gone" : "helperTasks.error.unreadable")}</p>
@@ -169,7 +179,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
             <button type="button" className={BUTTON} onClick={retry}>{t("common.tryAgain")}</button>
           </div>
         ) : <p className="text-ink-tertiary">{t("helperTasks.loading")}</p>}
-      {trouble && <p role="alert" className="text-danger">{trouble.text}</p>}
+      {trouble?.text && <p role="alert" className="text-danger">{trouble.text}</p>}
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {mayApprove && <button type="button" disabled={busy} className={cn(BUTTON, "ui-button-primary")} onClick={() => { void press("approve", { digest: view.digest }); }}>{t("helperTasks.approve")}</button>}
         {mayStop && <button type="button" disabled={busy} className={BUTTON} onClick={() => { void press("stop", {}); }}>{t(proposed ? "helperTasks.withdraw" : "helperTasks.stopAll")}</button>}
@@ -216,9 +226,10 @@ function whyText({ status, outcome, skippedFor, text }: SubagentGroupTaskView, t
   return text ?? null;
 }
 
-function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
+function TaskRow({ task, all, proposed, instances, changed, busy, onStop, conflicts, onDecide }: {
   task: SubagentGroupTaskView; all: readonly SubagentGroupTaskView[]; /** Nothing of it ran yet, so its row has no state. */ proposed: boolean;
   instances: readonly InstanceInfo[]; changed: boolean; busy: boolean; onStop?: () => void;
+  conflicts?: readonly string[]; onDecide?: (action: "bring" | "discard") => void;
 }) {
   const [open, setOpen] = useState(false);
   const textId = useId();
@@ -251,6 +262,7 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop }: {
         <div id={textId} hidden={!open}>
           {open && <p dir="auto" tabIndex={0} className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink">{task.instructions}</p>}
         </div>
+        {task.changes && <HelperTaskChanges title={task.title} changes={task.changes} conflicts={conflicts} busy={busy} onDecide={onDecide} />}
       </div>
       {onStop && <button type="button" disabled={busy} aria-label={t("helperTasks.stopNamed", { task: task.title })} onClick={onStop} className="ui-button ui-button-sm shrink-0 touch:min-h-10">{t("helperTasks.stop")}</button>}
     </li>

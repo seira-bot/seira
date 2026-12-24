@@ -12,9 +12,24 @@ export interface SubagentGroupCounts { total: number; queued: number; running: n
 /** On the bot's line that shows a group. The server writes the line again at each change of the group, which every open
  * chat gets as a changed message. The line's `text` says the same for a client that draws no card. */
 export interface SubagentGroupField {
-  subagentGroup?: { id: string; phase: SubagentGroupPhase; tasks: SubagentGroupCounts; /** The message with the results, once it is in the chat. */ reportId?: string };
+  subagentGroup?: { id: string; phase: SubagentGroupPhase; tasks: SubagentGroupCounts; /** Tasks whose file changes wait for the person. */ kept?: number; /** The message with the results, once it is in the chat. */ reportId?: string };
   /** On the message with the results: the id of its group. */
   subagentGroupReport?: string;
+}
+
+/** `kept`: they wait for the person. `gone`: nobody decided in time. `not_kept`: there were too many of them. */
+export type SubagentGroupChangesState = "kept" | "brought" | "discarded" | "gone" | "not_kept";
+
+/** The files that a task changed in its copy of the chat's folder. */
+export interface SubagentGroupChangesView {
+  state: SubagentGroupChangesState;
+  /** How many files it changed. */
+  files: number;
+  /** While they are kept. A path with `blocked` is never written: a link, a file of git, a name that is not safe on every
+   * computer, or a file and a folder that took each other's place. */
+  list?: Array<{ path: string; change: "added" | "changed" | "removed"; blocked?: "link" | "git" | "name" | "replaced" }>;
+  /** When they are removed, once every task ended. */
+  until?: number;
 }
 
 export interface SubagentGroupTaskView {
@@ -37,6 +52,8 @@ export interface SubagentGroupTaskView {
   skippedFor?: string;
   /** Its result, or why it failed. */
   text?: string;
+  /** For a completed task that changed files. */
+  changes?: SubagentGroupChangesView;
 }
 
 /** GET /api/subagent-groups/<id>. */
@@ -55,5 +72,5 @@ export interface SubagentGroupView {
   finishedAt?: number;
   tasks: SubagentGroupTaskView[];
   /** What the person who asks may do now. */
-  may: { approve: boolean; stop: boolean };
+  may: { approve: boolean; stop: boolean; /** Bring the kept changes of a task into the folder, or discard them. */ changes?: boolean };
 }
