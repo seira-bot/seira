@@ -31,6 +31,8 @@ describe("WhatsApp wire commands", () => {
       { type: "logout", id: "r7", number: "n1" },
       { type: "shutdown" },
       { type: "stored", number: "n1", event: "e1", outcome: "stored" },
+      { type: "numbers", numbers: [] },
+      { type: "numbers", numbers: ["n1", "n2"] },
     ];
     for (const frame of frames) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(true);
   });
@@ -54,6 +56,11 @@ describe("WhatsApp wire commands", () => {
       { type: "download", id: "r8", number: "n1", ref: "ab12" },
       { type: "stored", number: "n1", event: "e1", outcome: "maybe" },
       { type: "shutdown", id: "r1" },
+      // A list that says nothing must not read as a list without numbers.
+      { type: "numbers" },
+      { type: "numbers", numbers: null },
+      { type: "numbers", numbers: "n1" },
+      { type: "numbers", numbers: ["n1", "bad id"] },
     ];
     for (const frame of bad) expect(parseWaCommand(JSON.stringify(frame)).ok, JSON.stringify(frame)).toBe(false);
   });

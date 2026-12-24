@@ -70,7 +70,7 @@ where
     ///
     /// The first frame that breaks the contract and the first event that cannot be written end it
     /// with an error. In every case it cancels the commands that still run and waits for them; they
-    /// get no result. The numbers are connected while it runs.
+    /// get no result. The numbers that the server names are connected while it runs.
     pub async fn serve(
         self: &Arc<Self>,
         input: impl BufRead + Send + 'static,
@@ -99,6 +99,7 @@ where
             while commands.try_join_next().is_some() {}
             match Command::parse(&frame?)? {
                 Command::Shutdown => break,
+                Command::Numbers(list) => self.backend.serve_only(list.numbers).await,
                 Command::Stored(answer) => {
                     self.gate.resolve(
                         answer.number.as_str(),

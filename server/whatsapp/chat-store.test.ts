@@ -483,6 +483,34 @@ describe("edit and delete for everyone (AC-34)", () => {
     expect(kept).toMatchObject({ text: "hello there", edited: false, deleted: false });
   });
 
+  describe("with a copy under each address", () => {
+    /** Two copies that nothing links: neither of them names the other address. */
+    const twoCopies = () => {
+      const { store } = open();
+      store.store(number, msg({ chat: group, sender: ann, text: "first copy" }), "live");
+      store.store(number, msg({ chat: group, sender: annLid, text: "second copy" }), "live");
+      expect(store.messages(number, group)).toHaveLength(2);
+      return store;
+    };
+    const both = { chat: group, sender: ann, sender_alt: annLid };
+
+    it.each([["first", ann], ["second", annLid]])("erases the other copy when the %s one was deleted before", (_which, sender) => {
+      const store = twoCopies();
+      store.store(number, msg({ chat: group, sender, change: "delete", text: undefined }), "live");
+      expect(store.messages(number, group).filter((row) => row.deleted)).toHaveLength(1);
+      expect(store.store(number, msg({ ...both, change: "delete", text: undefined }), "live").outcome).toBe("stored");
+      for (const row of store.messages(number, group)) expect(row).toMatchObject({ text: null, deleted: true });
+      expect(store.search(number, "copy")).toEqual([]);
+    });
+
+    it.each([["first", ann], ["second", annLid]])("changes no copy in an edit when the %s one was deleted before", (_which, sender) => {
+      const store = twoCopies();
+      store.store(number, msg({ chat: group, sender, change: "delete", text: undefined }), "live");
+      expect(store.store(number, msg({ ...both, change: "edit", text: "other words" }), "live").outcome).toBe("duplicate");
+      expect(store.search(number, "other")).toEqual([]);
+    });
+  });
+
   it("knows a late copy from the other address when the delete arrived first", () => {
     const { store } = open();
     store.store(number, msg({ chat: group, sender: ann, sender_alt: annLid, change: "delete", text: undefined }), "live");

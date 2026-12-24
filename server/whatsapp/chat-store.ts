@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
+import { isSamePerson, openChatAddresses, openChatMove, type Person } from "./chat-address.ts";
 import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
 
 /**
@@ -20,6 +21,7 @@ import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
  * - An edit or a delete for everyone changes only the message of the author that it names. The phone-number address and
  *   the LID of a person are one author. A delete by a group admin names the author of the deleted message, not the
  *   admin. When the author has an address that the store cannot match, the message stays.
+ * - Both addresses of a person name one direct chat (`chat-address.ts`), also for Keep private.
  * - One person, with either address, has at most one reaction on a message and one vote in a poll: the newest one by
  *   `at`. Taking it back leaves an empty row with its time, so an older one that arrives late does not bring it back.
  * - A message that is deleted for everyone or expired has no reaction and no vote.
@@ -313,13 +315,6 @@ function secureFile(file: string): void {
 
 type Row = Record<string, unknown>;
 
-type Person = { sender: string; sender_alt?: string | null };
-
-/** A person has a phone-number address and a LID, and either one can be missing. */
-function isSamePerson(a: Person, b: Person): boolean {
-  return [a.sender, a.sender_alt].some((address) => typeof address === "string" && (address === b.sender || address === b.sender_alt));
-}
-
 /** If a stored message has the author that `message` names. */
 function hasAuthor(row: Row, message: WaMessage): boolean {
   // `from_me` tells the two people of a direct chat apart, and it finds the messages of the number in every chat.
@@ -353,7 +348,6 @@ function toMessage(row: Row): StoredMessage {
 
 export function openChatStore(options: ChatStoreOptions): ChatStore {
   const now = options.now ?? Date.now;
-  const keepPrivate = options.keepPrivate ?? (() => false);
   const mediaDir = join(options.dir, "media");
   // Owner-only also when the data folder setting lets the group in: chats are never shared with a group.
   ensurePrivateDir(options.dir, { groupAccess: false });
@@ -372,7 +366,12 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!columns.some(({ name }) => name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
   }
-  const delivery = openDeliveryState(db, { keepPrivate, now });
+  const addresses = openChatAddresses(db);
+  const { chatOf } = addresses;
+  const keepPrivate: KeepPrivate = (numberId, chat) =>
+    options.keepPrivate !== undefined && addresses.addressesOf(numberId, chat).some((address) => options.keepPrivate!(numberId, address));
+  const delivery = openDeliveryState(db, { keepPrivate, now, addresses });
+  const moveChat = openChatMove(db);
   for (const sidecar of [`${file}-wal`, `${file}-shm`]) if (existsSync(sidecar)) secureFile(sidecar);
 
   const chatKind = db.prepare("SELECT kind FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
@@ -457,9 +456,9 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     }
   }
 
-  const discarded = (numberId: string, reason: string): StoreResult => {
+  const discarded = (numberId: string, reason: string, droppedMedia: string[] = []): StoreResult => {
     if (!removedNumbers.has(numberId)) log.run(now(), numberId, "discarded", reason);
-    return { outcome: "discarded", droppedMedia: [] };
+    return { outcome: "discarded", droppedMedia };
   };
 
   function dropIfUnused(sha256: string | null | undefined, into: string[]): void {
@@ -498,14 +497,35 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     deleteVotesOf.run(numberId, chat, message);
   }
 
+  /** The address under which the store has the chat, after it learned what `person` tells about it. Runs in a transaction. */
+  function learnedChat(numberId: string, chat: string, person: Person, dropped: string[]): string {
+    const learned = addresses.learn(numberId, chat, person);
+    if (learned === undefined) return chatOf(numberId, chat);
+    if (learned.from !== undefined) {
+      const { media, erased } = moveChat(numberId, learned.from, learned.chat);
+      for (const { seq, id } of erased) {
+        deleteFts.run(seq);
+        eraseMessage.run(seq);
+        eraseOrphanedAddons(numberId, learned.chat, id);
+      }
+      for (const sha256 of media) dropIfUnused(sha256, dropped);
+      log.run(now(), numberId, "chats", "joined");
+    }
+    // Only the other address was in Keep private until now.
+    if (keepPrivate(numberId, learned.chat)) eraseChatContent(numberId, learned.chat, dropped);
+    return learned.chat;
+  }
+
   const reactions = { label: "reaction", find: findReactions, remove: deleteReaction, put: putReaction };
   const votes = { label: "vote", find: findVotes, remove: deleteVote, put: putVote };
 
   /** Keeps `value` as the newest one of `person` on `message`. */
-  function storeAddon(table: typeof reactions, numberId: string, chat: string, message: string, person: Person, value: string, at: number): StoreOutcome {
+  function storeAddon(table: typeof reactions, numberId: string, named: string, message: string, person: Person, value: string, at: number): StoreOutcome {
     return inTransaction(() => {
       if (removedNumbers.has(numberId)) return discarded(numberId, "removed").outcome;
-      if (isStatusUpdate(chat)) return discarded(numberId, "status").outcome;
+      if (isStatusUpdate(named)) return discarded(numberId, "status").outcome;
+      // A file that no message uses any more is deleted when the media cache opens.
+      const chat = learnedChat(numberId, named, person, []);
       const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
       if (known?.kind === "community") return discarded(numberId, "community").outcome;
       if (keepPrivate(numberId, chat)) return discarded(numberId, "private").outcome;
@@ -526,19 +546,20 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     });
   }
 
-  function storeInTransaction(numberId: string, message: WaMessage, source: MessageSource): StoreResult {
-    const chat = message.chat;
+  function storeInTransaction(numberId: string, arrived: WaMessage, source: MessageSource): StoreResult {
     if (removedNumbers.has(numberId)) return discarded(numberId, "removed");
-    if (isStatusUpdate(chat)) return discarded(numberId, "status");
+    if (isStatusUpdate(arrived.chat)) return discarded(numberId, "status");
+    const dropped: string[] = [];
+    const chat = learnedChat(numberId, arrived.chat, arrived, dropped);
+    const message: WaMessage = { ...arrived, chat };
     const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
     if (known?.kind === "community") return discarded(numberId, "community");
     // A chat in Keep private keeps its row and `last_at`. Nothing else of it is written.
     upsertChat.run(numberId, chat, known ? (known.kind as ChatKind) : kindOfJid(chat), message.at);
     if (!known) delivery.chatAdded(numberId, chat, source === "live");
     else if (source === "history") delivery.chatIsOld(numberId, chat);
-    if (keepPrivate(numberId, chat)) return discarded(numberId, "private");
+    if (keepPrivate(numberId, chat)) return discarded(numberId, "private", dropped);
 
-    const dropped: string[] = [];
     if (message.change === "delete") {
       const rows = authored(numberId, message);
       if (rows.length === 0) {
@@ -591,7 +612,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     // A message that is already past its time is not kept: the purge job would remove it at once.
     if (message.expires_at !== undefined && message.expires_at <= now()) {
       eraseOrphanedAddons(numberId, chat, message.id);
-      return discarded(numberId, "expired");
+      return discarded(numberId, "expired", dropped);
     }
 
     // `edit` of a message that never arrived is stored as the message itself.
@@ -623,6 +644,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     log.run(now(), numberId, "stored", source);
     return { outcome: "stored", droppedMedia: dropped };
   }
+
+  inTransaction(() => {
+    // The files are deleted when the media cache opens.
+    for (const { numberId, chat, person } of addresses.untold()) learnedChat(numberId, chat, person, []);
+  });
 
   return {
     file,
@@ -711,8 +737,9 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         return result;
       });
     },
-    makePrivate(numberId, chat) {
+    makePrivate(numberId, named) {
       return inTransaction(() => {
+        const chat = chatOf(numberId, named);
         const dropped: string[] = [];
         eraseChatContent(numberId, chat, dropped);
         clearMembers.run(numberId, chat);
@@ -751,7 +778,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
       if (busy !== 0) throw new Error("The write-ahead log is in use.");
     },
-    chat(numberId, chat) {
+    chat(numberId, named) {
+      const chat = chatOf(numberId, named);
       const row = db.prepare("SELECT * FROM wa_chat WHERE number_id = ? AND chat_jid = ?").get(numberId, chat) as Row | undefined;
       if (!row) return undefined;
       return {
@@ -763,7 +791,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         lastAt: row.last_at === null ? null : Number(row.last_at),
       };
     },
-    messages(numberId, chat) {
+    messages(numberId, named) {
+      const chat = chatOf(numberId, named);
       // A chat in Keep private returns nothing, and a message past `expires_at` is hidden before the purge job runs.
       if (keepPrivate(numberId, chat)) return [];
       const rows = db
@@ -773,7 +802,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     },
     media({ numberId, chat, id, sender }) {
       if (keepPrivate(numberId, chat)) return undefined;
-      const row = findMedia.get(numberId, chat, id, sender, now()) as StoredMedia | undefined;
+      const row = findMedia.get(numberId, chatOf(numberId, chat), id, sender, now()) as StoredMedia | undefined;
       return row && { ...row };
     },
     usesMedia(sha256) {
