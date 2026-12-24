@@ -26,7 +26,7 @@ export interface AcpFailureSupport {
   limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] };
   /** Plain words for an account failure in place of the provider's raw RPC text. */
   describeAccountError?(code: AccountErrorCode, model?: string): string;
-  accountErrorText?(code: AccountErrorCode): ServerText | undefined;
+  accountErrorText?(code: AccountErrorCode, model?: string): ServerText | undefined;
 }
 
 export function acpStopFailure(result: { error?: unknown; message?: unknown; stopReason?: string | null }, provider: string) {

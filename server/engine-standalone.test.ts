@@ -483,6 +483,12 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
     expect(readFileSync(binPath(), "utf8")).toBe(script());
   });
 
+  it.skipIf(process.platform === "win32")("says that the processor is too old when a new build needs an instruction it lacks", async () => {
+    const old = "#!/bin/sh\nkill -ILL $$\n";
+    await expect(install(await served("raw", {}, old))).rejects.toThrow(/doesn't start on this computer \(this computer's processor is too old for it\)/);
+    expect(leftovers()).toEqual([]);
+  });
+
   it.each([["exits with an error", script(`fake-engine ${VERSION}`, 1)], ["reports another version", script("fake-engine 9.9.9")]])("refuses a build that %s, and keeps none of it", async (_label, program) => {
     await expect(install(await served("raw", {}, program))).rejects.toThrow(/doesn't start on this computer/);
     expect(leftovers()).toEqual([]);

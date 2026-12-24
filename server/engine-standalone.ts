@@ -646,8 +646,9 @@ function probeVersion(executable: string, release: StandaloneRelease): Promise<s
     execFile(executable, ["--version"], { env, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" }, (error, stdout, stderr) => {
       const lines = (text: string) => stripVTControlCharacters(text).split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
       if (error) {
-        const { code, killed } = error as { code?: unknown; killed?: boolean };
-        const said = lines(stderr)[0]
+        const { code, killed, signal } = error as { code?: unknown; killed?: boolean; signal?: string | null };
+        // A processor without an instruction the program was built with: SIGILL, or Windows' STATUS_ILLEGAL_INSTRUCTION.
+        const said = signal === "SIGILL" || code === 0xC000001D ? "this computer's processor is too old for it" : lines(stderr)[0]
           ?? (killed ? "it did not answer in time" : typeof code === "number" ? `it stopped with exit code ${code}` : lines(stdout)[0] ?? "it could not be run");
         return resolveProbe(said.slice(0, 400));
       }

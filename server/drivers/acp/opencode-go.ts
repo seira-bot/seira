@@ -656,16 +656,21 @@ function applyFolderGrants(env: Record<string, string | undefined>, folders: Tur
   env.OPENCODE_PERMISSION = JSON.stringify(permission);
 }
 
+/** The provider behind a model id, by the name the person knows it. */
+function refusingProvider(model?: string): { provider: string; zen: boolean; go: boolean; name: string } {
+  const provider = model && model.includes("/") ? model.slice(0, model.indexOf("/")) : "";
+  const zen = provider === "opencode";
+  const go = provider === "opencode-go";
+  const label = providerLabel(provider);
+  return { provider, zen, go, name: zen ? "OpenCode Zen" : go ? "OpenCode Go" : provider ? (label.length > 24 ? provider.slice(0, 24) : label) : "OpenCode" };
+}
+
 export function describeOpenCodeAccountError(
   code: AccountErrorCode,
   model?: string,
   where: { cloudHome: boolean } = { cloudHome: cloudHomeConfigured() },
 ): string {
-  const provider = model && model.includes("/") ? model.slice(0, model.indexOf("/")) : "";
-  const zen = provider === "opencode";
-  const go = provider === "opencode-go";
-  const label = providerLabel(provider);
-  const name = zen ? "OpenCode Zen" : go ? "OpenCode Go" : provider ? (label.length > 24 ? provider.slice(0, 24) : label) : "OpenCode";
+  const { provider, zen, go, name } = refusingProvider(model);
   switch (code) {
     case "invalid_credentials":
       return zen || go || !provider
@@ -785,6 +790,9 @@ const support = (
     promptUnreachedModel: openCodePromptUnreachedModel,
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
     describeAccountError: describeOpenCodeAccountError,
+    accountErrorText: (code, model) => code === "quota_or_region_restriction"
+      ? { key: "chat.notice.usageLimit", params: { provider: refusingProvider(model).name, detail: "" } }
+      : undefined,
     resolveModels: async (environment, config, instanceId, fresh, allowEnv) => {
       priceCatalog = undefined;
       generation++;
@@ -804,16 +812,22 @@ const support = (
   };
 };
 
+const OUT_OF_CREDIT = /insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|no credits? (?:left|remaining)|payment required|\b402\b/iu;
+
 /** OpenCode 1.18 reports a provider's account refusal as a JSON-RPC internal error wrapping an APIError:
  * `{code: -32603, message: "Internal error: Invalid API key.", data: {service: "session", errorName: "APIError"}}`. */
 const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
-  [/insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|no credits? (?:left|remaining)|payment required|\b402\b/iu, "insufficient_funds"],
+  [OUT_OF_CREDIT, "insufficient_funds"],
   // Not plain "rate limit exceeded": a transient 429 that OpenCode retries itself.
   [/\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|(?:hourly|daily|weekly|monthly|5-hour) limit/iu, "quota_or_region_restriction"],
   [/\bsubscription\b/iu, "inactive_subscription"],
   // "User not found." is OpenRouter's refusal of an unknown key (opencode 1.18.27).
   [/invalid api key|api key (?:is )?(?:invalid|missing|revoked|expired)|incorrect api key|unauthori[sz]ed|\b401\b|authentication (?:failed|required)|(?:^|internal error: )user not found\b/iu, "invalid_credentials"],
 ];
+
+/** OpenCode 2's names for a limit that waiting or paying lifts. 2.5.1 sends all three as -32603; 2.6.7 sends
+ * `provider.quota` as -32003. A provider's HTTP 402 is `provider.quota` too, so its status and text decide first. */
+const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set(["provider.quota", "provider.free-limit", "provider.go-limit"]);
 
 /** A usage limit that only OpenCode's free models met: the paid Go and Zen models on the same login still work, so the
  * refusal holds that login's free models and leaves the account available. */
@@ -850,9 +864,10 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
   const data = value.data && typeof value.data === "object" && !Array.isArray(value.data)
     ? value.data as Record<string, unknown>
     : {};
-  if (code === -32603 && data.errorName === "APIError") {
-    const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
-    return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
+  if (code === -32603 && data.errorName === "APIError") return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  if (code === -32003 || (code === -32603 && LIMIT_ERROR_NAMES.has(data.errorName))) {
+    return data.status === 402 || OUT_OF_CREDIT.test(text) ? "insufficient_funds" : "quota_or_region_restriction";
   }
   return undefined;
 }

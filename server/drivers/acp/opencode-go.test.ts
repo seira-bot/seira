@@ -434,6 +434,27 @@ describe("OpenCode catalog", () => {
       .toEqual({ limit: "engine" });
   });
 
+  // Recorded over ACP from opencode 2.5.1 and 2.6.7 against a local provider that answered 429 or 402. 2.6.7 changed the
+  // code of provider.quota from -32603 to -32003 and dropped "Internal error: "; the other names kept -32603.
+  const limitError = (code: number, errorName: string, status: number, message: string) => Object.assign(
+    new Error(`${message} (session/prompt, service: session, ${errorName})`),
+    { code, data: { service: "session", errorName, status } },
+  );
+  const QUOTA = "You exceeded your current quota, please check your plan and billing details.";
+  it.each([
+    ["2.5.1 quota", limitError(-32603, "provider.quota", 429, `Internal error: ${QUOTA}`), "quota_or_region_restriction"],
+    ["2.6.7 quota", limitError(-32003, "provider.quota", 429, QUOTA), "quota_or_region_restriction"],
+    ["2.5.1 balance", limitError(-32603, "provider.quota", 402, "Internal error: Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 balance", limitError(-32003, "provider.quota", 402, "Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 balance named only by its status", limitError(-32003, "provider.quota", 402, "Add a card"), "insufficient_funds"],
+    ["2.6.7 balance named only by its words", limitError(-32003, "provider.quota", 403, "Insufficient balance"), "insufficient_funds"],
+    ["free models", limitError(-32603, "provider.free-limit", 429, "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."), "quota_or_region_restriction"],
+    ["Go", limitError(-32603, "provider.go-limit", 429, "Internal error: OpenCode Go usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going."), "quota_or_region_restriction"],
+    ["another failure", limitError(-32603, "provider.internal", 500, "Internal error: Usage service is down"), undefined],
+  ] as const)("classifies OpenCode 2's limit: %s", (_name, error, expected) => {
+    expect(classifyOpenCodeError(error)).toBe(expected);
+  });
+
   it("classifies OpenCode 2's authentication refusal and leaves real internal errors alone", () => {
     expect(classifyOpenCodeError({ code: -32000, message: "Authentication required: provider authentication required", data: {} }))
       .toBe("invalid_credentials");
@@ -974,6 +995,20 @@ describe("OpenCode turns without a sign-in gate", () => {
     const { done, events } = await f.run("t-gave-up", "opencode/big-pickle");
     expect(done).toMatchObject({ ok: false });
     expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ limit: "engine" });
+  });
+
+  it.each([
+    ["a quota", "openrouter/openai/gpt-4o-mini", { code: -32003, message: "You exceeded your current quota, please check your plan and billing details.", data: { service: "session", errorName: "provider.quota", status: 429 } }, "engine", "OpenRouter"],
+    ["the free allowance", "opencode/big-pickle", { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", data: { service: "session", errorName: "provider.free-limit", status: 429 } }, "model", "OpenCode Zen"],
+  ] as const)("says in plain words that OpenCode 2 used up %s, so another AI can carry on", async (name, model, failure, limit, provider) => {
+    const f = await open(`opencode-2-limit-${limit}`, (scratch) => ({ FAKE_ACP_MODELS: model, FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify(failure));
+    const { done, events } = await f.run(`t-2-${limit}`, model);
+    expect(done, name).toMatchObject({ ok: false });
+    expect(events.find((event) => event.type === "runtime.error")).toMatchObject({
+      limit, message: `${provider} says this account's usage limit has been reached. Wait for it to reset, or choose another model for this bot.`,
+      text: { key: "chat.notice.usageLimit", params: { provider, detail: "" } },
+    });
   });
 
   it("stops an engine with no open request, no CPU use and nothing logged after a few minutes, not the full silence guard", async () => {
