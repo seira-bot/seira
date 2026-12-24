@@ -105,26 +105,15 @@ describe("the Advanced composer card", () => {
     const pill = container.querySelector('[data-tour="composer"]')!.className.split(" ");
     expect(pill).toEqual(expect.arrayContaining(["rounded-[22px]", "bg-composer", "ring-1"]));
     expect(container.querySelector("[data-composer-row]")!.className).toContain("grid");
-    expect(container.querySelector('button[aria-label="Attach a file"]')).not.toBeNull();
-    const goal = container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-    expect(goal.className.split(" ")).toEqual(expect.arrayContaining(["h-7", "text-[12px]", "font-medium", "rounded-full"]));
-    expect(goal.textContent).toBe("Goal");
+    expect(container.querySelector("[data-composer-plus]")).not.toBeNull();
+    expect(container.querySelector("[data-composer-row] button[aria-pressed]")).toBeNull();
     expect(container.querySelector("[data-composer-context] button")!.textContent).toMatch(/^Context/);
     expect(container.querySelector("[data-composer-context] button")!.className.split(" ")).toContain("h-7");
   });
 
-  it("turns Goal on and off with aria-pressed", () => {
-    render({ bot });
-    const goal = container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-    expect(goal.getAttribute("aria-pressed")).toBe("false");
-    click(goal);
-    expect(container.querySelector("button[aria-pressed]")!.getAttribute("aria-pressed")).toBe("true");
-    expect(container.querySelector("button[aria-pressed]")!.className).toContain("text-accent-text");
-  });
-
   it("keeps the approval level chip and its menu", () => {
     render({ bot });
-    const level = container.querySelector<HTMLButtonElement>('button[aria-label^="Approval"], button[aria-haspopup="menu"]')!;
+    const level = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"][aria-label$="for Claude"]')!;
     expect(chipLabels().join(" ")).toMatch(/Ask|Full access|Auto/);
     click(level);
     expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
@@ -163,32 +152,26 @@ describe("the Advanced composer card", () => {
     flushSync(() => container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
     expect(onEditLast).toHaveBeenCalledOnce();
   });
-
-  it("keeps Simple's + out of the Advanced bar", () => {
-    render({ bot });
-    expect(container.querySelector("[data-composer-plus]")).toBeNull();
-  });
 });
 
 describe("the Advanced slash menu", () => {
-  it("lists text-only rows and moves with the arrows, Tab and Escape", () => {
+  it("has the same rows as Simple and moves with the arrows, Tab and Escape", () => {
     restoreComposerDraft(draft, { text: "/", attachments: [] });
     render({ bot });
     const input = container.querySelector("textarea")!;
     input.setSelectionRange(1, 1);
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keyup", { key: "/", bubbles: true })));
-    const menu = document.body.querySelector<HTMLElement>('[data-slash-menu="advanced"]')!;
+    const menu = document.body.querySelector<HTMLElement>('[data-ui="composer.commands"]')!;
     expect(menu.getAttribute("role")).toBe("listbox");
-    expect(menu.querySelector("svg")).toBeNull();
     const rows = () => [...menu.querySelectorAll<HTMLElement>('[role="option"]')];
     expect(rows()[0]!.className.split(" ")).toContain("min-h-11");
     expect(rows()[0]!.getAttribute("aria-selected")).toBe("true");
     const key = (name: string) => flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
     key("ArrowDown");
     expect(rows()[1]!.getAttribute("aria-selected")).toBe("true");
+    key("ArrowDown");
     key("Tab");
-    expect(input.value.startsWith("/")).toBe(true);
-    expect(input.value.length).toBeGreaterThan(1);
+    expect(input.value).toBe("/burst ");
   });
 
   it("closes on Escape", () => {
@@ -197,7 +180,7 @@ describe("the Advanced slash menu", () => {
     const input = container.querySelector("textarea")!;
     input.setSelectionRange(1, 1);
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keyup", { key: "/", bubbles: true })));
-    expect(document.body.querySelector('[data-slash-menu="advanced"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-ui="composer.commands"]')).not.toBeNull();
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     flushSync(() => input.dispatchEvent(escape));
     expect(escape.defaultPrevented).toBe(true);

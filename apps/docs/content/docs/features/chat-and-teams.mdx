@@ -38,14 +38,28 @@ In the Android and iOS apps, the suggestion shows in grey in the empty message b
 
 A suggestion only appears after a turn you started that ended well. Routines, webhooks, hand-offs between bots and stopped turns never get one. Claude Code skips some turns on its own, such as the first turn of a chat, so not every answer has a suggestion.
 
+## The + menu
+
+The **+** button at the left end of the message box is the same in Simple and Advanced mode:
+
+- **Attach files** adds files. You can also drop them on the chat. They show as cards in the message box until you send.
+- **Document**, **Sheet** and **Whiteboard** ask the bot to make one. Write what it should contain and send it, or choose **Open a blank one** to start on your own.
+- **Work until done** lets the bot keep going until the goal in your message is met. In a group chat it is called **Finish together**.
+- **Teach a task** turns the chat into a skill that the bot can repeat.
+
+A choice shows as a chip in the message box and counts for the next message. Click the **x** on the chip to turn it off.
+
+## Commands
+
+Type `/` in the message box to see the commands and the bot's skills, each with what it does. Keep typing to narrow the list, then press **Enter** to pick one. `/document`, `/sheet`, `/whiteboard`, `/goal` and `/learn` do the same as the + menu. `/burst` splits a job into parts, `/todo` adds a todo to the Board, and `/setup` lets a new bot ask what its job is.
+
 ## Format a message
 
-Press **Aa** at the bottom of the message box to show the format buttons: bold, italic, code, code block, quote, list and link. Press **Aa** again to hide them. They are hidden at first, and the app remembers your choice on that device. On a phone, or in a narrow side pane, press **+** and choose **Formatting**.
+Select words in the message box and a small toolbar opens over them: bold, italic, link, list, quote, code and code block. On a phone it is a row under the message box.
 
-- Select text and press a button to format it. Quote and List work on whole lines.
-- Without a selection, a button puts the marks at the cursor. Type between them. For bold, italic and code, press the same button again to go on without the format.
+- Quote and List work on whole lines.
 - To remove a format, select the text and press the same button again.
-- **Ctrl** or **Cmd** with **B**, **I** or **E** does the same as Bold, Italic and Code, also while the buttons are hidden.
+- **Ctrl** or **Cmd** with **B**, **I** or **E** does the same as Bold, Italic and Code. It also works with no words selected: the marks go at the cursor, and you type between them.
 
 The buttons write Markdown, such as `**bold**`, in the message box. The bot gets the message with these marks, and your own message in the chat shows them as you typed them.
 

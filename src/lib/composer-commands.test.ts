@@ -38,12 +38,12 @@ describe("composer slash commands", () => {
     beforeEach(() => { previousLocale = activeLocale(); });
     afterEach(() => { setLocale(previousLocale); });
 
-    it.each([["zh", "让这"], ["zh-tw", "讓這"]])("finds the translated goal description for %s without translating the command", async (locale, query) => {
+    it.each([["zh", "做到"], ["zh-tw", "持續"]])("finds the translated goal description for %s without translating the command", async (locale, query) => {
       expect(await loadLocale(locale)).toBe(locale);
       const text = `/${query}`;
       const trigger = composerSlashTrigger(text, text.length);
       expect(trigger).toEqual({ query, start: 0, end: text.length });
-      expect(slashCommandMatches({ kind: "command", id: "goal", label: "/goal", description: t("composer.command.goalBotDesc") }, trigger!.query)).toBe(true);
+      expect(slashCommandMatches({ kind: "command", id: "goal", label: "/goal", title: t("composer.goal.soloAria"), description: t("composer.mode.goalNote") }, trigger!.query)).toBe(true);
       expect(goalTextFromComposer(text)).toBeNull();
       expect(skillSlashCommands([{ name: query, description: "Not an executable skill name" }])).toEqual([]);
     });
@@ -92,8 +92,8 @@ describe("composer slash commands", () => {
       { name: "release-notes", description: "Drafts release notes." },
     ]);
     expect(rows).toEqual([
-      { kind: "skill", id: "release-notes", label: "/release-notes", description: "Drafts release notes." },
-      { kind: "skill", id: "standup", label: "/standup", description: "Writes the weekly standup note." },
+      { kind: "skill", id: "release-notes", label: "/release-notes", title: "Release notes", description: "Drafts release notes." },
+      { kind: "skill", id: "standup", label: "/standup", title: "Standup", description: "Writes the weekly standup note." },
     ]);
     expect(slashCommandMatches(rows[1]!, "sta")).toBe(true);
     expect(slashCommandMatches(rows[1]!, "WEEKLY")).toBe(true);
@@ -118,9 +118,9 @@ describe("composer slash commands", () => {
 });
 
 describe("burst", () => {
-  it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
+  it("leaves /burst in the composer for the person to finish, and one with a mode leaves nothing", () => {
     expect(builtInCommandText("burst")).toBe("/burst ");
-    expect(builtInCommandText("learn")).toBe("/learn ");
+    expect(builtInCommandText("learn")).toBe("");
     expect(builtInCommandText("setup")).toBe("/setup ");
     expect(builtInCommandText("goal")).toBe("");
   });

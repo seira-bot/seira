@@ -24,15 +24,17 @@ export function ComposerStopButton({ name, onStop, touch = false }: { name: stri
   );
 }
 
-export function ComposerMicButton({ recording, onToggle, simple }: { recording: boolean; onToggle: () => void; simple: boolean }) {
+/** Starts dictation; the bar it turns into (ComposerDictationBar) ends it. */
+export function ComposerMicButton({ onStart, simple }: { onStart: () => void; simple: boolean }) {
   return (
     <button
-      onClick={onToggle}
-      aria-label={recording ? t("composer.dictation.stop") : t("composer.dictation.start")}
-      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", recording ? "animate-pulse bg-danger/20 text-danger" : simple ? SIMPLE_CONTROL : "text-ink-secondary hover:bg-raised hover:text-ink")}
-      title={recording ? t("composer.dictation.stopHint") : t("composer.dictation.hint")}
+      type="button"
+      onClick={onStart}
+      aria-label={t("composer.dictation.start")}
+      title={t("composer.dictation.hint")}
+      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", simple ? SIMPLE_CONTROL : "text-ink-secondary hover:bg-raised hover:text-ink")}
     >
-      <Mic size={16} strokeWidth={1.75} absoluteStrokeWidth className="[&_rect]:fill-current" />
+      <Mic size={16} strokeWidth={1.75} absoluteStrokeWidth />
     </button>
   );
 }

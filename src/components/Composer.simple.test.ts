@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// Simple mode's composer: one card with the field above a bar holding a round + (attach, Work until done or Finish together, Teach a task), a chip for a
-// mode only while this conversation turns it on, and one round button in the bot's tone that calls, sends or stops.
-// Advanced keeps its row of buttons.
+// The composer: one card with the field above a bar holding a round + (attach, something to make, how to work on it), a chip for a
+// mode only while it is on, and one round button in the bot's tone that calls, sends or stops.
+// Advanced mode has the same +, and its own chips after it.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -88,6 +88,13 @@ function expectBotButton(button: HTMLElement | null, color: Bot["color"]) {
 }
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
 
+const type = (text: string) => flushSync(() => {
+  const input = container.querySelector("textarea")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const enter = () => flushSync(() => container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+
 function openPlus() {
   click(plus());
   expect(menu()).not.toBeNull();
@@ -130,39 +137,68 @@ describe("the Simple composer in a bot chat", () => {
     expect(container.querySelector("[data-composer-plus]")!.className.split(" ")).toEqual(expect.arrayContaining(["size-8", "text-ink-tertiary"]));
     expect(container.querySelector("[data-composer-slot]")!.getAttribute("data-composer-slot")).toBe("voice");
     expect(container.querySelector('button[aria-label="Attach a file"]')).toBeNull();
-    expect(container.querySelector("[data-goal-chip]")).toBeNull();
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
     expect(container.querySelector("[data-approval-chip]")).toBeNull();
     const tone = userBubbleTone("purple");
     expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer", fill: tone.background, ink: tone.ink });
     openPlus();
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document", "sheet"]);
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Teach a task", "Whiteboard", "Document", "Sheet"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach filesor drop them here", "DocumentReports, briefs and notes", "SheetTables, budgets and trackers", "WhiteboardDiagrams and sketches", "Work until doneKeeps going until the goal is met", "Teach a taskTurns this chat into a skill Atlas can repeat"]);
+    expect(menu()!.textContent).toContain("Make with Atlas");
+    expect(menu()!.textContent).toContain("How to work on this");
+    expect(menu()!.textContent).toContain("Type/for commands and skills");
     const row = menu()!.querySelector("[data-menu-key='attach']")!.className.split(" ");
-    expect(row).toEqual(expect.arrayContaining(["min-h-[30px]", "gap-2", "px-2", "text-[14px]"]));
-    expect(menu()!.className.split(" ")).toEqual(expect.arrayContaining(["popover-surface", "bg-menu", "w-max", "min-w-[220px]", "max-w-[280px]"]));
+    expect(row).toEqual(expect.arrayContaining(["min-h-9", "gap-2.5", "px-2"]));
+    expect(menu()!.className.split(" ")).toEqual(expect.arrayContaining(["popover-surface", "bg-menu", "w-[348px]", "max-w-[calc(100cqi-1rem)]"]));
   });
 
-  it("makes a whiteboard in this chat from the Whiteboard row of the + menu (AC-30)", () => {
-    fixture.board.mockClear();
+  it.each([
+    ["document", "Document", "What should the document cover?"],
+    ["sheet", "Sheet", "What should the sheet track?"],
+    ["whiteboard", "Whiteboard", "What should we draw?"],
+  ])("asks what the %s is for, and sends the words as its command", (key, name, asks) => {
     render({ bot });
     openPlus();
-    expect(item("whiteboard")!.textContent).toBe("Whiteboard");
-    click(item("whiteboard"));
-    expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
-    expect(menu()?.getAttribute("aria-hidden") ?? "true").toBe("true");
+    click(item(key));
+    expect(fixture.board).not.toHaveBeenCalled();
+    const chip = container.querySelector<HTMLButtonElement>("[data-composer-mode]")!;
+    expect(chip.textContent).toBe(name);
+    expect(chip.getAttribute("aria-label")).toBe(`Turn off ${name}`);
+    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe(asks);
+    enter();
+    expect(fixture.dispatch, "nothing to make yet").not.toHaveBeenCalled();
+    type("rival prices");
+    enter();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: `/${key} rival prices`, mode: "chat" }));
+    expect(container.querySelector("[data-composer-mode]"), "one message only").toBeNull();
   });
 
-  it("makes the whiteboard of a group chat in the thread of the group", () => {
-    fixture.board.mockClear();
-    render({ group: room, members: [bot, peer] });
+  it("opens a blank one without a message, in the thread of the chat it is in", () => {
+    render({ bot });
     openPlus();
     click(item("whiteboard"));
-    expect(fixture.board).toHaveBeenCalledExactlyOnceWith("room-thread");
+    click([...container.querySelectorAll("button")].find((one) => one.textContent === "Open a blank one")!);
+    expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
+    render({ group: room, members: [bot, peer] });
+    openPlus();
+    click(item("document"));
+    click([...container.querySelectorAll("button")].find((one) => one.textContent === "Open a blank one")!);
+    expect(fixture.doc).toHaveBeenCalledExactlyOnceWith("room-thread");
+  });
+
+  it("opens a blank one straight away when the bot has no tools to make it", () => {
+    fixture.agentsMcp = false;
+    render({ bot });
+    openPlus();
+    click(item("sheet"));
+    expect(fixture.sheet).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
   });
 
   it("says so in plain words when the whiteboard could not be made", async () => {
     fixture.board.mockRejectedValueOnce(new Error("no"));
-    fixture.dispatch.mockClear();
+    fixture.agentsMcp = false;
     render({ bot });
     openPlus();
     click(item("whiteboard"));
@@ -171,12 +207,29 @@ describe("the Simple composer in a bot chat", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "error", message: "Couldn't make a whiteboard. Try again." });
   });
 
-  it("starts a /learn draft from Teach a task, ahead of anything already typed", () => {
+  it("keeps what is typed when Teach a task turns on, and sends it as /learn, also with no words", () => {
     restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "how I file expenses", attachments: [] });
     render({ bot });
     openPlus();
-    click(item("teach"));
-    expect(container.querySelector("textarea")!.value).toBe("/learn how I file expenses");
+    click(item("learn"));
+    expect(container.querySelector("textarea")!.value).toBe("how I file expenses");
+    enter();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: "/learn how I file expenses" }));
+    openPlus();
+    click(item("learn"));
+    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Which task should Atlas learn?");
+    click(sendButton());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "send", text: "/learn" }));
+  });
+
+  it("holds one mode at a time, and picking the one that is on turns it off", () => {
+    render({ bot });
+    const mode = () => container.querySelector("[data-composer-mode]")?.getAttribute("data-composer-mode");
+    for (const [key, on] of [["goal", "goal"], ["sheet", "sheet"], ["sheet", undefined]] as const) {
+      openPlus();
+      click(item(key));
+      expect(mode()).toBe(on);
+    }
   });
 
   it("opens the file picker straight from the + when attaching is its only row", () => {
@@ -321,14 +374,13 @@ describe("the Simple composer in a bot chat", () => {
   it("shows Work until done as a chip with a × only while it is on, and turns it off from there", () => {
     restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "", attachments: [], channelMode: "goal" });
     render({ bot });
-    const chip = container.querySelector<HTMLButtonElement>("[data-goal-chip]")!;
+    const chip = container.querySelector<HTMLButtonElement>("[data-composer-mode]")!;
     expect(chip.textContent).toBe("Work until done");
     expect(chip.querySelector(".lucide-x")).not.toBeNull();
     expect(chip.getAttribute("aria-label")).toBe("Turn off Work until done");
-    expect(chip.hasAttribute("aria-pressed")).toBe(false);
-    expect(chip.className.split(" ")).toEqual(expect.arrayContaining(["ui-pill", "gap-1", "px-2.5", "text-accent"]));
+    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("What should be finished? Atlas keeps going until it is done");
     click(chip);
-    expect(container.querySelector("[data-goal-chip]")).toBeNull();
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
   });
 });
 
@@ -345,9 +397,9 @@ describe("the composer after Set me up", () => {
 });
 
 describe("the Simple composer in a group chat", () => {
-  it("offers Finish together in the + menu and keeps its chip in view while it is on", () => {
+  it("offers Work until done in the + menu, by the same name as in a bot chat, and keeps its chip in view while it is on", () => {
     render({ group: room, members: [bot, peer] });
-    expect(container.querySelector("[data-goal-chip]")).toBeNull();
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
     expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Launch planning");
     expect(fixture.groupCall).toMatchObject({ group: { id: "room" }, placement: "composer", fill: "var(--color-accent)", ink: "var(--color-accent-ink)" });
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "hello room", attachments: [] });
@@ -359,15 +411,15 @@ describe("the Simple composer in a group chat", () => {
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "", attachments: [] });
     render({ group: room, members: [bot, peer] });
     openPlus();
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "goal", "teach", "whiteboard", "document", "sheet"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn"]);
     click(item("goal"));
-    const chip = container.querySelector("[data-goal-chip]");
-    expect(chip?.getAttribute("aria-label")).toBe("Turn off Finish together");
-    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toContain("finish together");
+    const chip = container.querySelector("[data-composer-mode]");
+    expect(chip?.getAttribute("aria-label")).toBe("Turn off Work until done");
+    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("What should be finished? Launch planning keeps going until it is done");
     openPlus();
     expect(item("goal")!.querySelector(".lucide-check")).not.toBeNull();
     click(chip);
-    expect(container.querySelector("[data-goal-chip]")).toBeNull();
+    expect(container.querySelector("[data-composer-mode]")).toBeNull();
   });
 
   it("keeps the room's @ hint only when the room answers to mentions", () => {
@@ -377,75 +429,43 @@ describe("the Simple composer in a group chat", () => {
 });
 
 describe("the Advanced composer", () => {
-  it("offers a whiteboard button in a bot chat, not in a one-on-one chat with a person, and a click makes a board", () => {
+  it("has the same + menu, with nothing to make in a one-on-one chat with a person", () => {
     fixture.advanced = true;
-    fixture.board.mockClear();
     render({ bot });
-    const board = container.querySelector<HTMLButtonElement>('button[aria-label="Whiteboard"]');
-    expect(board).not.toBeNull();
-    click(board);
-    expect(fixture.board).toHaveBeenCalledExactlyOnceWith("atlas-thread");
+    openPlus();
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn"]);
     render({ group: { ...room, dm: true }, members: [bot, peer] });
-    expect(container.querySelector('button[aria-label="Whiteboard"]')).toBeNull();
+    expect(item("whiteboard")).toBeNull();
+    expect(item("goal")).toBeNull();
   });
 
-  it("offers a document button beside it, which makes a document in this chat", () => {
-    fixture.advanced = true;
-    fixture.doc.mockClear();
-    render({ bot });
-    const doc = container.querySelector<HTMLButtonElement>('button[aria-label="Document"]');
-    expect(doc?.getAttribute("data-ui")).toBe("composer.document");
-    click(doc);
-    expect(fixture.doc).toHaveBeenCalledExactlyOnceWith("atlas-thread");
-    render({ group: { ...room, dm: true }, members: [bot, peer] });
-    expect(container.querySelector('button[aria-label="Document"]')).toBeNull();
-  });
-
-  it("offers a sheet button too, which makes a sheet in this chat", () => {
-    fixture.advanced = true;
-    fixture.sheet.mockClear();
-    render({ bot });
-    const sheet = container.querySelector<HTMLButtonElement>('button[aria-label="Sheet"]');
-    expect(sheet?.getAttribute("data-ui")).toBe("composer.sheet");
-    click(sheet);
-    expect(fixture.sheet).toHaveBeenCalledExactlyOnceWith("atlas-thread");
-    render({ group: { ...room, dm: true }, members: [bot, peer] });
-    expect(container.querySelector('button[aria-label="Sheet"]')).toBeNull();
-  });
-
-  it("keeps the attach button, the approval chip and the call button, with no +, on Simple's card", () => {
+  it("keeps the approval chip and the call button beside the +, on Simple's card", () => {
     fixture.advanced = true;
     render({ bot });
-    expect(plus()).toBeNull();
+    expect(plus()).not.toBeNull();
     expect(container.querySelector('[data-tour="composer"]')!.className.split(" ")).toEqual(expect.arrayContaining(["rounded-[22px]", "bg-composer", "ring-1"]));
-    expect(container.querySelector('button[aria-label="Attach a file"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Attach a file"], button[aria-label="Formatting"]')).toBeNull();
     expect(container.querySelector('[aria-haspopup="menu"][aria-label$="for Claude"]')).not.toBeNull();
     expect(fixture.call).toMatchObject({ placement: "composer" });
     expect(container.querySelector("[data-composer-backdrop]")!.className.split(" ")).toContain("-bottom-4");
-  });
-
-  it("offers Teach a task as its own button, which starts a /learn draft ahead of anything typed", () => {
-    fixture.advanced = true;
-    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "how I file expenses", attachments: [] });
-    render({ bot });
-    const teach = container.querySelector<HTMLButtonElement>('button[aria-label="Teach a task"]');
-    expect(teach).not.toBeNull();
-    click(teach);
-    expect(container.querySelector("textarea")!.value).toBe("/learn how I file expenses");
   });
 
   it("leaves Teach a task out when skill authoring is off", () => {
     fixture.advanced = true;
     fixture.config = { features: { skillAuthoring: false } };
     render({ bot });
-    expect(container.querySelector('button[aria-label="Teach a task"]')).toBeNull();
+    openPlus();
+    expect(item("goal")).not.toBeNull();
+    expect(item("learn")).toBeNull();
   });
 
   it("leaves Teach a task out when the bot's engine can't run agents", () => {
     fixture.advanced = true;
     fixture.agentsMcp = false;
     render({ bot });
-    expect(container.querySelector('button[aria-label="Teach a task"]')).toBeNull();
+    openPlus();
+    expect(item("goal")).not.toBeNull();
+    expect(item("learn")).toBeNull();
   });
 
   it("sends with the bot's own button too, and keeps the accent in a room", () => {
@@ -462,10 +482,9 @@ describe("the Advanced composer", () => {
     expect(sendButton()!.style.backgroundColor).toBe("var(--color-accent)");
   });
 
-  it("keeps the room's Goal chip and its header call button", () => {
+  it("keeps the room's header call button", () => {
     fixture.advanced = true;
     render({ group: room, members: [bot, peer] });
-    expect(container.querySelector('[aria-label="Finish together"]')?.getAttribute("aria-pressed")).toBe("false");
     expect(fixture.groupCall).toBeNull();
   });
 

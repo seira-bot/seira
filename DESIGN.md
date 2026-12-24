@@ -425,9 +425,16 @@ on. Simple is the default for new installs.
   icon in a box of 400px or less) and has its own place left of the round slot while the
   bot works. The slot never moves, so Stop never lands where Send was. With text
   in the field, a pill left of Stop names when the message goes (Add now, Send
-  after, Start over); picking one never sends. Advanced fills the bar with quiet 28px
-  chips (Goal, approval level, place, context) where Simple uses the + menu.
-  The slash menu is a 360px text-only popover with 44px rows.
+  after, Start over); picking one never sends. Advanced still shows the approval
+  level, place and context as quiet 28px chips in the bar, where Simple uses the + menu.
+- **One + menu in both modes.** 348px, in groups with a heading: Attach files, Make with
+  the bot (Document, Sheet, Whiteboard), How to work on this (Work until done, Teach a
+  task). A choice becomes one chip in the bar for the next message, with an x to turn it
+  off; it never sends or opens a page by itself. The bar has no button of its own for any of these.
+- **The message box shows a tool when it is useful.** Format buttons float over selected
+  words. Dictation replaces the bar with Cancel, sound bars, the time and Done. The
+  slash menu lists Commands and Skills, each with an icon, a name and what it does.
+  On a phone the + menu is a bottom sheet.
 - **Switching modes never loses data.**
 
 ## 14. Accessibility

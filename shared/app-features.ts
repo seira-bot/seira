@@ -207,7 +207,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whiteboard",
     name: "Whiteboard",
-    place: "The + button of the message box, then Whiteboard (Advanced mode: the whiteboard button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
+    place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
     releaseNotes: ["nativeWhiteboard"],
@@ -215,7 +215,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "documents",
     name: "Documents",
-    place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
+    place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as .docx or Markdown. Bot changes show as cards with Undo; a person's newer edit is never overwritten.",
     tools: ["document"],
     releaseNotes: ["documentTyping", "documentsEverywhere", "documents"],
@@ -223,7 +223,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "sheets",
     name: "Sheets",
-    place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
+    place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
@@ -251,9 +251,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "slash-menu",
     name: "The / list",
     place: "the chat box: type /",
-    does: "Lists the skills of the bot and the built-in commands: /goal, /learn, /setup, /burst and /todo. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
-    slashCommands: ["goal", "learn", "setup", "burst", "todo"],
+    does: "Lists the skills of the bot and the app's commands with what each does: /goal, /learn, /burst, /todo, /setup, /document, /sheet and /whiteboard. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
+    slashCommands: ["goal", "learn", "setup", "burst", "todo", "document", "sheet", "whiteboard"],
     tools: ["burst"],
+  },
+  {
+    id: "message-modes",
+    name: "The + menu of the message box",
+    place: "the + button at the left end of the message box",
+    does: "Attach files, make a document, sheet or whiteboard with the bot, or pick Work until done or Teach a task. A choice shows as a chip and holds for the next message; its x turns it off. Open a blank one skips the bot.",
   },
   {
     id: "todo-from-message",
@@ -291,8 +297,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "format-toolbar",
     name: "Formatting",
-    place: "the Aa button of the message box, next to the + button; on a phone, the + button, then Formatting",
-    does: "Opens buttons for bold, italic, code, code block, quote, list and link. They write Markdown at the selection, and a second press removes it. Off by default; this device remembers it. Your own message shows the Markdown marks.",
+    place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
+    does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the Markdown marks.",
     releaseNotes: ["formatToolbar"],
   },
   {

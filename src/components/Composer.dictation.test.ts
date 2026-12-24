@@ -50,6 +50,9 @@ describe("native dictation in the real composer", () => {
   const input = () => container.querySelector("textarea")!;
   const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   const click = (label: string) => flushSync(() => button(label)!.click());
+  const bar = () => container.querySelector<HTMLElement>("[data-composer-dictation]");
+  const press = (label: string) => flushSync(() => [...bar()!.querySelectorAll("button")].find((one) => one.textContent === label)!.click());
+  const enter = () => flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
   const hear = (text: string) => flushSync(() => transcript({ text, partial: true }));
 
   beforeEach(() => {
@@ -90,9 +93,9 @@ describe("native dictation in the real composer", () => {
     expect(input().value).toBe("ここまで入力した文章。");
   });
 
-  it("stops synchronously on Send and rejects both late speech and end events", () => {
+  it("stops synchronously on a send and rejects both late speech and end events", () => {
     hear("送信する文章。");
-    click(t("composer.send.message"));
+    enter();
     expect(speechStop).toHaveBeenCalled();
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: "送信する文章。" }));
     expect(input().value).toBe("");
@@ -106,10 +109,10 @@ describe("native dictation in the real composer", () => {
 
   it("starts and keeps running while the bot works, and gives its place to the choice of when to send", () => {
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
-    expect(button(t("composer.dictation.stop"))).not.toBeNull();
+    expect(bar()).not.toBeNull();
     hear("Also check the price.");
-    expect(button(t("composer.dictation.stop")), "still listening").not.toBeNull();
-    click(t("composer.dictation.stop"));
+    expect(bar(), "still listening").not.toBeNull();
+    press("Done");
     expect(button(t("composer.dictation.start"))).toBeNull();
     expect(input().value).toBe("Also check the price.");
     click(t("composer.send.message"));
@@ -133,10 +136,10 @@ describe("native dictation in the real composer", () => {
     expect(speechStop).not.toHaveBeenCalled();
   });
 
-  it("keeps the Stop button available after the first transcript and can resume", () => {
+  it("keeps Done available after the first transcript and can resume", () => {
     hear("最初の文章。");
-    expect(button(t("composer.dictation.stop"))).not.toBeNull();
-    click(t("composer.dictation.stop"));
+    expect(bar()).not.toBeNull();
+    press("Done");
     const late = transcript;
     click(t("composer.dictation.start"));
     flushSync(() => late({ text: "古いセッション", partial: true }));
@@ -163,6 +166,24 @@ describe("native dictation in the real composer", () => {
     expect(speechStart).toHaveBeenCalledOnce();
     flushSync(() => root.render(createElement(Composer, { bot })));
     await expect.poll(() => input().value).toBe("元スレッドの文章。");
+  });
+
+  it("turns the bar into Cancel and Done, and keeps Stop at its end while the bot works", () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    expect(container.querySelector("[data-composer-plus]")).toBeNull();
+    expect([...container.querySelectorAll("[data-composer-row] button")].map((one) => one.textContent)).toEqual(["Cancel", "Done", "Stop"]);
+  });
+
+  it("puts back the text from before on Cancel", () => {
+    press("Done");
+    flushSync(() => restoreComposerDraft(draftId, { text: "Typed by hand.", attachments: [] }));
+    click(t("composer.dictation.start"));
+    hear("Then spoken.");
+    expect(input().value).toBe("Typed by hand. Then spoken.");
+    press("Cancel");
+    expect(input().value).toBe("Typed by hand.");
+    expect(bar()).toBeNull();
+    expect(speechStop).toHaveBeenCalled();
   });
 
   it("retains text when recognition ends in an error", () => {

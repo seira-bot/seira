@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The phone composer: a round + beside one pill, in Simple and Advanced mode. The buttons Advanced shows in a row
-// (attach, approval level, where the bot works, Finish together) are entries of that +, and the call button is inverse.
+// (attach, the modes, approval level, where the bot works) are entries of that +, and the call button is inverse.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -113,7 +113,7 @@ describe("the phone composer", () => {
     expect(fixture.call).toMatchObject({ inverse: true });
     openPlus();
     const keys = [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
-    expect(keys).toEqual(expect.arrayContaining(["attach", "teach", "place", "approval", "call:turns", "call:live"]));
+    expect(keys).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn", "place", "approval"]);
     expect(item("place")?.textContent).toContain("Works on");
   });
 
@@ -121,7 +121,7 @@ describe("the phone composer", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: !query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
     fixture.advanced = true;
     render({ bot });
-    expect(container.querySelector('button[aria-label="Attach a file"]')).not.toBeNull();
+    expect(plus()).not.toBeNull();
     expect(container.querySelector('[data-testid="place-chip"]')).not.toBeNull();
     expect(fixture.call?.inverse).toBe(false);
   });

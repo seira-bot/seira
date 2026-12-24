@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, CaseSensitive, Check, FileText, GraduationCap, ListChecks, Paperclip, Phone, Plus, Presentation, Sheet, Target, X } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ListChecks, Paperclip, Plus } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -8,64 +8,18 @@ import {
   shownApprovalMode,
   simpleApprovalName,
 } from "@/lib/approval-mode-options";
-import { setFormatToolbarOpen, useFormatToolbarOpen } from "@/lib/format-toolbar-preference";
+import { isMakeKind, MODE_COPY, type ComposerMode } from "@/lib/composer-modes";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { CALL_MODES, effectiveCallMode, useCallMode } from "@/lib/call-mode";
-import { callCapabilityHelp } from "@/lib/call-capability";
-import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
-import { requestCallStart } from "@/lib/call-start-request";
-import { useOnCall } from "@/lib/call";
-import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
-import { useStore } from "@/state/store";
-import { createAndOpenWhiteboard } from "@/state/whiteboard-boards";
-import { createAndOpenDocument } from "@/state/documents";
-import { createAndOpenSheet } from "@/state/sheets";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
-import { useDesktopCapabilities } from "./DesktopCapabilities";
-import { liveLineHeldElsewhere } from "./LiveCallBar";
+import { MODE_ICON } from "./ComposerModeChip";
+import { MODE_UI } from "./composer-mode-ui";
 import { useMenuMotion } from "./MenuMotion";
 import { nextMenuIndex, SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import type { ApprovalChoice } from "./thread-approval";
-import { COMPOSER_CHIP, SIMPLE_CONTROL } from "./composer-simple";
-import { MENU_GUTTER, MENU_ICON, MENU_ITEM, MENU_SHEET, MENU_TRAILING } from "./menu-recipe";
-
-/** Finish together: the room (or, `solo`, the one bot) keeps working until the goal is done. The chip turns accent while it is on.
- * `compact` is Simple mode's chip, shown only while the mode is on: its name and a × that turns it off. */
-export function GoalToggle({ on, onToggle, solo = false, compact = false }: { on: boolean; onToggle: () => void; solo?: boolean; compact?: boolean }) {
-  if (compact) {
-    const off = t(solo ? "composer.goal.offSolo" : "composer.goal.off");
-    return (
-      <button
-        type="button"
-        data-goal-chip
-        data-ui={ui("composer.goal")}
-        aria-label={off}
-        title={off}
-        onClick={onToggle}
-        className="ui-pill shrink-0 gap-1 whitespace-nowrap border-accent/35 bg-accent/10 px-2.5 text-accent hover:bg-accent/15 hover:text-accent"
-      >
-        {t(solo ? "composer.goal.soloAria" : "composer.goal.aria")}
-        <X size={12} aria-hidden="true" />
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      data-ui={ui("composer.goal")}
-      aria-pressed={on}
-      aria-label={t(solo ? "composer.goal.soloAria" : "composer.goal.aria")}
-      title={t(solo ? "composer.goal.soloTitle" : "composer.goal.title")}
-      onClick={onToggle}
-      className={cn(COMPOSER_CHIP, on && "bg-accent/[0.12] text-accent-text hover:bg-accent/[0.18] hover:text-accent-text")}
-    >
-      <Target size={14} aria-hidden="true" />
-      {on ? "/goal" : t("composer.goal.chip")}
-    </button>
-  );
-}
+import { SIMPLE_CONTROL } from "./composer-simple";
+import { MENU_GUTTER, MENU_HEADING, MENU_ICON, MENU_ITEM_SEPARATOR, MENU_KEYCAP, MENU_SHEET, MENU_TRAILING } from "./menu-recipe";
 
 const check = <Check size={15} className="shrink-0 text-accent" aria-hidden="true" />;
 
@@ -124,23 +78,6 @@ function approvalItem(name: string, choice: ApprovalChoice, simple: boolean): Si
   };
 }
 
-/** The thread's approval level as a small pill that opens its choices: in the Simple composer while it is not the
- * default, and on the bot panel's Details. */
-export function TeachTaskButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      data-ui={ui("composer.teach")}
-      onClick={onClick}
-      aria-label={t("composer.teachTask")}
-      title={t("composer.teachTask")}
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
-    >
-      <GraduationCap size={16} strokeWidth={1.75} absoluteStrokeWidth />
-    </button>
-  );
-}
-
 export function AttachButton({ onClick, disabled, anchored = true }: { onClick: () => void; disabled?: boolean; anchored?: boolean }) {
   return (
     <button
@@ -157,69 +94,8 @@ export function AttachButton({ onClick, disabled, anchored = true }: { onClick: 
   );
 }
 
-function useMakeWhiteboard(threadId: string) {
-  const { dispatch } = useStore();
-  return () => { createAndOpenWhiteboard(threadId).catch(() => dispatch({ type: "error", message: t("whiteboard.createFailed") })); };
-}
-
-function useMakeSheet(threadId: string) {
-  const { dispatch } = useStore();
-  return () => { createAndOpenSheet(threadId).catch(() => dispatch({ type: "error", message: t("botPanel.library.newSheetFailed") })); };
-}
-
-function useMakeDocument(threadId: string) {
-  const { dispatch } = useStore();
-  return () => { createAndOpenDocument(threadId).catch(() => dispatch({ type: "error", message: t("botPanel.library.newDocumentFailed") })); };
-}
-
-export function WhiteboardButton({ threadId }: { threadId: string }) {
-  const make = useMakeWhiteboard(threadId);
-  return (
-    <button
-      type="button"
-      data-ui={ui("composer.whiteboard")}
-      onClick={make}
-      aria-label={t("composer.whiteboard")}
-      title={t("composer.whiteboard")}
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
-    >
-      <Presentation size={16} strokeWidth={1.75} absoluteStrokeWidth />
-    </button>
-  );
-}
-
-export function DocumentButton({ threadId }: { threadId: string }) {
-  const make = useMakeDocument(threadId);
-  return (
-    <button
-      type="button"
-      data-ui={ui("composer.document")}
-      onClick={make}
-      aria-label={t("composer.document")}
-      title={t("composer.document")}
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
-    >
-      <FileText size={16} strokeWidth={1.75} absoluteStrokeWidth />
-    </button>
-  );
-}
-
-export function SheetButton({ threadId }: { threadId: string }) {
-  const make = useMakeSheet(threadId);
-  return (
-    <button
-      type="button"
-      data-ui={ui("composer.sheet")}
-      onClick={make}
-      aria-label={t("composer.sheet")}
-      title={t("composer.sheet")}
-      className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink"
-    >
-      <Sheet size={16} strokeWidth={1.75} absoluteStrokeWidth />
-    </button>
-  );
-}
-
+/** The thread's approval level as a small pill that opens its choices: in the Simple composer while it is not the
+ * default, and on the bot panel's Details. */
 export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice; quiet?: boolean }) {
   const { current, note, items } = approvalMenu(choice, !useAdvancedMode());
   const CurrentIcon = current.Icon;
@@ -245,99 +121,55 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
   );
 }
 
+const PLUS_ORDER: readonly ComposerMode[] = ["document", "sheet", "whiteboard", "goal", "learn"];
+
 /**
- * The composer's round +: attach files, Work until done (Finish together in a group) and Teach a task. A phone's + also
- * holds what its narrow composer has no room for: the thread's approval level, the call mode and where the bot works,
- * each running the handler its Advanced button runs. With attaching the only choice, the + opens the file picker.
+ * The composer's round +: attach files, something to make with the bot, and how to work on the message. A choice sets the
+ * mode of the next message, which the box then shows as a chip. A phone's + is a sheet that also holds the thread's
+ * approval level and where the bot works. With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, threadId, extraItems = [], circle = false }: {
+export function ComposerPlusMenu({ onAttach, modes = [], mode, onMode, name = "", approval, extraItems = [], circle = false }: {
   onAttach: () => void;
-  /** The conversation a new whiteboard belongs to. Without it the menu has no Whiteboard row. */
-  threadId?: string;
-  /** Starts a /learn draft in the field, where the composer offers /learn. */
-  teach?: () => void;
+  /** The modes this conversation has, in any order. */
+  modes?: readonly ComposerMode[];
+  /** The mode that is on. */
+  mode?: ComposerMode;
+  /** Turns a mode on, or off when it is the one that is on. */
+  onMode?: (mode: ComposerMode) => void;
+  /** Who the message goes to: the bot or the group chat. */
+  name?: string;
   /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
   extraItems?: SidebarMenuItem[];
   /** The phone dock: a round button of its own beside the field, not a small chip inside it. */
   circle?: boolean;
-  goal?: { on: boolean; onToggle: () => void; solo?: boolean };
   approval?: { name: string; choice: ApprovalChoice };
-  /** The bot whose call button the call mode starts, as that button's own mode menu did. */
-  callBotId?: string;
 }) {
-  const { capabilities, ready } = useDesktopCapabilities();
-  const { state } = useStore();
-  const storedMode = useCallMode();
-  const onCall = useOnCall();
-  const media = useLiveMedia();
-  const turnsHere = !ready || listensHere(capabilities, state.config);
-  const callMode = effectiveCallMode(storedMode, { turnsHere, canLive: true });
-  const turnsHelp = turnsHere ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(state.config)?.speechStart), missingListenKey(capabilities, state.config));
-  // As the call button, which hides while Live is the mode and its line is held on another device.
-  const lineHeldElsewhere = callMode === "live" && liveLineHeldElsewhere(media, state.liveCall);
-  const calling = callBotId !== undefined && (onCall === callBotId || isLiveCallRunning(media.phase) || lineHeldElsewhere);
   const simple = !useAdvancedMode();
-  const formatOpen = useFormatToolbarOpen();
-  const makeWhiteboard = useMakeWhiteboard(threadId ?? "");
-  const makeDocument = useMakeDocument(threadId ?? "");
-  const makeSheet = useMakeSheet(threadId ?? "");
+  const shown = PLUS_ORDER.filter((one) => modes.includes(one));
+  const heading = (one: ComposerMode) => {
+    const group = shown.filter((other) => isMakeKind(other) === isMakeKind(one));
+    return group[0] !== one ? undefined : isMakeKind(one) ? t("composer.plus.make", { name }) : t("composer.plus.how");
+  };
   const items: SidebarMenuItem[] = [
-    { key: "attach", ui: ui("composer.attach"), label: t("composer.attachFiles"), icon: <Paperclip size={16} />, onSelect: onAttach },
-    ...(goal ? [{
-      key: "goal",
-      ui: ui("composer.goal"),
-      label: t(goal.solo ? "composer.goal.soloAria" : "composer.goal.aria"),
-      icon: <Target size={16} />,
-      active: goal.on,
-      trailing: goal.on ? check : undefined,
-      onSelect: goal.onToggle,
-    } satisfies SidebarMenuItem] : []),
-    ...(teach ? [{ key: "teach", ui: ui("composer.teach"), label: t("composer.teachTask"), icon: <GraduationCap size={16} />, onSelect: teach } satisfies SidebarMenuItem] : []),
-    ...(threadId ? [{
-      key: "whiteboard",
-      ui: ui("composer.whiteboard"),
-      label: t("composer.whiteboard"),
-      icon: <Presentation size={16} />,
-      onSelect: makeWhiteboard,
-    } satisfies SidebarMenuItem, {
-      key: "document",
-      ui: ui("composer.document"),
-      label: t("composer.document"),
-      icon: <FileText size={16} />,
-      onSelect: makeDocument,
-    } satisfies SidebarMenuItem, {
-      key: "sheet",
-      ui: ui("composer.sheet"),
-      label: t("composer.sheet"),
-      icon: <Sheet size={16} />,
-      onSelect: makeSheet,
-    } satisfies SidebarMenuItem] : []),
-    ...(circle ? [{
-      key: "format",
-      ui: ui("composer.format"),
-      label: t("composer.format.toolbar"),
-      icon: <CaseSensitive size={16} />,
-      active: formatOpen,
-      trailing: formatOpen ? check : undefined,
-      onSelect: () => setFormatToolbarOpen(!formatOpen),
-    } satisfies SidebarMenuItem] : []),
-    ...extraItems,
-    ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
-    ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {
-      const unavailable = entry.id === "turns" ? turnsHelp : null;
+    { key: "attach", ui: ui("composer.attach"), label: t("composer.attachFiles"), value: circle ? undefined : t("composer.plus.drop"), icon: <Paperclip size={16} />, onSelect: onAttach },
+    ...shown.map((one): SidebarMenuItem => {
+      const Icon = MODE_ICON[one];
+      const title = heading(one);
       return {
-        key: `call:${entry.id}`,
-        heading: index === 0 ? t("call.mode.menu") : undefined,
-        separatorBefore: index === 0,
-        label: t(entry.label),
-        // Only a reason it can't be used: the modes' long hints would make the + menu a page.
-        note: unavailable ? `${unavailable.label}. ${unavailable.reason}` : undefined,
-        icon: entry.id === "live" ? <Phone size={16} /> : <AudioLines size={16} />,
-        trailing: callMode === entry.id ? check : undefined,
-        disabled: calling || Boolean(unavailable),
-        onSelect: () => requestCallStart(callBotId, entry.id),
+        key: one,
+        ui: MODE_UI[one],
+        label: t(MODE_COPY[one].name),
+        note: t(MODE_COPY[one].note, { name }),
+        icon: <Icon size={16} />,
+        active: mode === one,
+        trailing: mode === one ? check : undefined,
+        separatorBefore: title !== undefined,
+        heading: title,
+        onSelect: () => onMode?.(one),
       };
-    })),
+    }),
+    ...extraItems.map((item, index) => index === 0 ? { ...item, separatorBefore: true } : item),
+    ...(approval ? [{ ...approvalItem(approval.name, approval.choice, simple), separatorBefore: extraItems.length === 0 }] : []),
   ];
   const trigger = (open: boolean) => circle ? (
     <span
@@ -365,6 +197,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
   if (!circle) return <ComposerMenu items={items} renderTrigger={trigger} />;
   return (
     <SidebarPopoverMenu
+      sheet
       items={items}
       ariaLabel={t("common.add")}
       triggerTitle={t("common.add")}
@@ -372,6 +205,12 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, t
       renderTrigger={({ open }) => trigger(open)}
     />
   );
+}
+
+/** `text` with `mark` in place of `at`, wherever the language puts it. */
+function splitAt(text: string, at: string, mark: ReactNode): ReactNode {
+  const [before = "", after = ""] = text.split(at);
+  return <>{before.trim() && <span>{before.trim()}</span>}{mark}{after.trim() && <span>{after.trim()}</span>}</>;
 }
 
 /** The composer's own + menu: a short list just above the +, in the app's large menu style. Escape or a click
@@ -437,27 +276,38 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
           aria-label={t("common.add")}
           data-composer-menu
           {...motion.exitProps}
-          className={cn(MENU_SHEET, "absolute bottom-full start-0 z-40 mb-2 w-max min-w-[220px] max-w-[280px] origin-bottom-left", motion.className)}
+          className={cn(MENU_SHEET, "absolute bottom-full start-0 z-40 mb-2 max-h-[min(520px,70vh)] w-[348px] max-w-[calc(100cqi-1rem)] origin-bottom-left gap-0 overflow-y-auto overscroll-contain", motion.className)}
         >
           {items.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              data-menu-key={item.key}
-              data-ui={item.ui}
-              disabled={item.disabled}
-              onClick={() => {
-                close(false);
-                item.onSelect();
-              }}
-              className={cn(MENU_ITEM, "text-ink transition-colors hover:bg-menu-hover focus-visible:outline-none disabled:opacity-50")}
-            >
-              <span className={cn(MENU_GUTTER, item.active ? "text-accent" : MENU_ICON)} aria-hidden="true">{item.icon}</span>
-              <span className="min-w-0 flex-1 truncate">{item.label}</span>
-              {item.trailing && <span className={MENU_TRAILING}>{item.trailing}</span>}
-            </button>
+            <Fragment key={item.key}>
+              {item.separatorBefore && <div role="separator" className={cn(MENU_ITEM_SEPARATOR, "my-1")} />}
+              {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
+              <button
+                type="button"
+                role="menuitem"
+                data-menu-key={item.key}
+                data-ui={item.ui}
+                disabled={item.disabled}
+                onClick={() => {
+                  close(false);
+                  item.onSelect();
+                }}
+                className="flex min-h-9 w-full shrink-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-start text-ink transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none disabled:opacity-50"
+              >
+                <span className={cn(MENU_GUTTER, "mt-0.5", item.active ? "text-accent" : MENU_ICON)} aria-hidden="true">{item.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] leading-5">{item.label}</span>
+                  {item.note && <span className="block text-[12px] leading-4 text-ink-secondary">{item.note}</span>}
+                </span>
+                {item.value && <span className="min-w-0 max-w-[50%] truncate text-[12px] leading-5 text-ink-tertiary">{item.value}</span>}
+                {item.trailing && <span className={cn(MENU_TRAILING, "mt-0.5")}>{item.trailing}</span>}
+              </button>
+            </Fragment>
           ))}
+          <div role="separator" className={cn(MENU_ITEM_SEPARATOR, "my-1")} />
+          <div className="flex items-center gap-1.5 px-2 py-1 text-[12px] leading-4 text-ink-secondary">
+            {splitAt(t("composer.plus.slash"), "{key}", <kbd key="key" className={MENU_KEYCAP}>/</kbd>)}
+          </div>
         </div>
       )}
     </div>

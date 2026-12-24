@@ -98,5 +98,11 @@ export function useComposerDictation({ draftId, text, onText }: {
       setRecording(true);
     }
   };
-  return { recording, ready, speechError, toggle, stop };
+  /** Stops and puts back the text from before the recording. */
+  const discard = () => {
+    const { draftId: recorded, base } = session.current;
+    stop();
+    if (recorded === draftId) onText(base);
+  };
+  return { recording, ready, speechError, toggle, stop, discard };
 }
