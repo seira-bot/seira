@@ -432,9 +432,10 @@ describe("the Board page", () => {
       it("goes back to the list when the goal leaves the Board", async () => {
         await click(link());
         server.cards = [card("thread:alone")];
-        await act(async () => { await loadBoard(); }); await drain();
+        await act(async () => { await loadBoard(); }); await frame(); await drain();
         expect(screen()).toBeNull();
         expect($("[data-board-card='thread:alone']")).not.toBeNull();
+        expect(document.activeElement).toBe(buttonNamed("New todo"));
         expect(JSON.stringify(window.history.state)).toBe(before);
       });
 
@@ -443,6 +444,80 @@ describe("the Board page", () => {
         await key(document.body, "n");
         expect(screen()).toBeNull();
         expect($("[data-board-list-group=todo] [data-board-new-todo]")).not.toBeNull();
+      });
+
+      it("keeps a new todo that is half written, without its focus, until N asks for it", async () => {
+        const title = () => $("[data-board-new-todo] input[type=text]") as HTMLInputElement;
+        await click(buttonNamed("New todo"));
+        expect(document.activeElement).toBe(title());
+        await type(title(), "Write the brief");
+        link().focus();
+        await click(link());
+        await click(buttonNamed("Back to the Board")); await frame(); await drain();
+        expect(document.activeElement).toBe(link());
+        expect(title().value).toBe("Write the brief");
+        await click(link());
+        await key(document.body, "n"); await frame();
+        expect(screen()).toBeNull();
+        expect(title().value).toBe("Write the brief");
+        expect(document.activeElement).toBe(title());
+        await click(buttonNamed("Cancel"));
+        await click(buttonNamed("New todo"));
+        expect(title().value).toBe("");
+      });
+
+      it("goes to the columns when the window grows wide, with the focus on the goal", async () => {
+        await click(link());
+        media(false);
+        await mount(); await frame(); await drain();
+        expect(screen()).toBeNull();
+        expect(document.querySelectorAll("[data-board-column]")).toHaveLength(4);
+        expect(box().contains(document.activeElement)).toBe(true);
+        expect(JSON.stringify(window.history.state)).toBe(before);
+        media(true);
+        await mount();
+        expect(list()).not.toBeNull();
+      });
+
+      it("opens a card that another page asked for, and returns to the goal only for its part", async () => {
+        await click(link());
+        await act(async () => { requestBoardCard("handoff:c"); });
+        expect($("[data-board-panel]")).not.toBeNull();
+        await click(buttonNamed("Close"));
+        expect(screen()).not.toBeNull();
+        await act(async () => { requestBoardCard("thread:alone"); }); await drain();
+        expect($("[data-board-panel]")!.textContent).toContain("Title thread:alone");
+        expect(JSON.stringify(window.history.state)).toBe(before);
+        await click(buttonNamed("Close"));
+        expect(list()).not.toBeNull();
+      });
+
+      it("opens the next goal at its top", async () => {
+        server.cards = [...(server.cards as BoardCard[]), card("goal:h", { kind: "goal", title: "Second" }), card("handoff:z", { kind: "handoff", parentCardId: "goal:h" })];
+        await act(async () => { await loadBoard(); });
+        const rowsBox = () => screen()!.querySelector<HTMLElement>(".overflow-y-auto")!;
+        await click(link());
+        await scrollTo(rowsBox(), 90);
+        await click(buttonNamed("Back to the Board"));
+        await click($("[data-board-goal='goal:h'] button"));
+        expect(screen()!.querySelector("h2")!.textContent).toBe("Second");
+        expect(rowsBox().scrollTop).toBe(0);
+      });
+
+      it("adds no history entry for a card outside a goal", async () => {
+        await click($("[data-board-card='thread:alone']"));
+        expect($("[data-board-panel]")).not.toBeNull();
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("hides Coming up on the screen of a goal", async () => {
+        server.strip = { comingUp: [], comingUpMore: 0, runsNow: [] };
+        await act(async () => { await loadBoard(); });
+        expect($("[data-board-coming-up]")).not.toBeNull();
+        await click(link());
+        expect($("[data-board-coming-up]")).toBeNull();
+        await click(buttonNamed("Back to the Board"));
+        expect($("[data-board-coming-up]")).not.toBeNull();
       });
     });
 

@@ -12,6 +12,7 @@ import { useNeedsYou } from "@/state/needs-you";
 import { useStore } from "@/state/store";
 import { useTodos } from "@/state/todos";
 import { SeiraCharacter } from "../seira-character";
+import type { TodoFieldValues } from "../todo/TodoFields";
 import { useSheetHistory } from "../panel/phone-sheet";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "../ToolPageShell";
 import { Segmented } from "../bot-panel/rows";
@@ -62,6 +63,8 @@ export function BoardPage() {
   const opener = useRef<HTMLElement | null>(null);
   const newTodo = useRef<HTMLButtonElement>(null);
   const asked = useRef<string | null>(null);
+  const typedTodo = useRef<TodoFieldValues | null>(null);
+  const focusTodoForm = useRef(false);
   const goalBack = useRef<HTMLButtonElement>(null);
   const listScroll = useRef(0);
   const goalScroll = useRef(0);
@@ -80,7 +83,11 @@ export function BoardPage() {
   const lineCtx = { bots, picker, todos };
 
   useEffect(() => { if (openId && !open && board.loaded) setOpenId(null); }, [openId, open, board.loaded]);
-  useEffect(() => { if (goalId && !goal && board.loaded) setGoalId(null); }, [goalId, goal, board.loaded]);
+  useEffect(() => {
+    if (!goalId || goal || !board.loaded) return;
+    setGoalId(null);
+    focusLost("", goalId);
+  }, [goalId, goal, board.loaded]);
   useEffect(() => { if (goal?.id) goalBack.current?.focus({ preventScroll: true }); }, [goal?.id]);
   useEffect(() => {
     if (!request || !board.loaded) return;
@@ -132,17 +139,24 @@ export function BoardPage() {
     if (!next.delete(goalId)) next.add(goalId);
     return next;
   });
-  const startAdding = (draft: NewTodo = { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) }) => { setAdding(draft); setGoalId(null); };
+  const startAdding = (followUp?: NewTodo) => {
+    if (followUp) typedTodo.current = null;
+    if (followUp || !adding || goal) focusTodoForm.current = true;
+    setAdding(followUp ?? adding ?? { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) });
+    setGoalId(null);
+  };
+  const stopAdding = () => { typedTodo.current = null; setAdding(null); };
+  const formInUse = Boolean(adding) && !goal;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!isNewTodoKey(event) || openId || adding) return;
+      if (!isNewTodoKey(event) || openId || formInUse) return;
       event.preventDefault();
       startAdding();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  usePageRequest("new-todo", () => { if (!openId && !adding) startAdding(); });
+  usePageRequest("new-todo", () => { if (!openId && !formInUse) startAdding(); });
   const chooseView = (next: BoardViewMode) => { setMode(next); writeBoardViewMode(next); };
   const empty = board.loaded && cards.length === 0 && !adding;
   const finished = doneTodayIn(top).length;
@@ -164,7 +178,7 @@ export function BoardPage() {
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.addTodo")}
     </button>
   );
-  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} onClose={() => setAdding(null)} />;
+  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} onClose={stopAdding} />;
 
   const chooseBot = (card: BoardCard) => isOpenTodo(card) && (card.state === "unassigned" || !picker) ? (
     <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={menuBots} current={null} allowAny={false} caret={false}

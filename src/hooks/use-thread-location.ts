@@ -136,7 +136,7 @@ export function useThreadLocation(
       const inPlaceOfSheet = push && window.history.state?.seiraSheet === "closing";
       window.history[push && !inPlaceOfSheet ? "pushState" : "replaceState"]({
         ...window.history.state,
-        ...(inPlaceOfSheet ? { seiraSheet: undefined } : {}),
+        ...(push ? { seiraSheet: undefined, seiraSheetDepth: undefined } : {}),
         seiraThreadPosition: { trail: next.trail, index },
         seiraPane: level,
       }, "", url);

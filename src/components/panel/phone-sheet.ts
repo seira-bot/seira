@@ -7,7 +7,8 @@ const sheetDepth = (): number => (window.history.state?.seiraSheet ? window.hist
 
 /** The sheet's own history entry: Back closes the sheet first. A remount in the same tick keeps the entry. While its
  * sheet closes the entry is marked "closing", so a step opened by that same tap takes the entry's place.
- * `level` is 2 for a sheet over another one: Back closes the upper one first, and both can close at once. */
+ * `level` is 2 for a sheet over another one: Back closes the upper one first, and both can close at once. A sheet that
+ * opens on a deeper entry, which a reload or Forward left without its sheet, goes back to the entry of its own level. */
 export function useSheetHistory(onClose: () => void, level = 1) {
   const close = useRef(onClose);
   close.current = onClose;
@@ -15,6 +16,7 @@ export function useSheetHistory(onClose: () => void, level = 1) {
     clearTimeout(pendingBack);
     if (sheetDepth() < level) window.history.pushState({ ...window.history.state, seiraSheet: true, seiraSheetDepth: level }, "");
     else window.history.replaceState({ ...window.history.state, seiraSheet: true }, "");
+    if (sheetDepth() > level) pendingBack = setTimeout(() => window.history.go(level - sheetDepth()), 0);
     const onPop = () => { if (sheetDepth() < level) close.current(); };
     window.addEventListener("popstate", onPop);
     return () => {
