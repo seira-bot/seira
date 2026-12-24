@@ -17,7 +17,7 @@ export const SHEET_TOOL_DEFINITION = {
     + `Formulas: + - * / ^ & comparisons, A1, A1:B9, B:B, 'Tab name'!A1, and ${FORMULA_FUNCTIONS.length} functions such as SUM, AVERAGE, IF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, TEXTJOIN, DATE. A read shows a formula's error after →, such as #REF! or #DIV/0!: fix it. `
     + "Send seq from your last create, write or whole read; a cell the person changed after it is refused, so read again. A part read (tab, range, or a big sheet) has no seq: put the newest @seq you read as seen on each op. "
     + "Make it easy to read: a bold gray header row that stays in view, a format on each column of money, percents or dates, formulas for totals, and fill only where a color means something. "
-    + "The person can undo your change from its card, so read again when they say it is gone. Don't paste the sheet into your reply.",
+    + "A person opens an Excel or CSV file from a new, empty sheet. The person can undo your change from its card, so read again when they say it is gone. Don't paste the sheet into your reply.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
