@@ -157,6 +157,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there. You can type: it goes out then. Five servers. Sign out and Remove from list delete it. A workspace on this computer says Starting… first.",
+    releaseNotes: ["typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -210,7 +211,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
-    releaseNotes: ["nativeWhiteboard"],
+    releaseNotes: ["whiteboardTools", "nativeWhiteboard"],
   },
   {
     id: "documents",
@@ -223,22 +224,24 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "sheets",
     name: "Sheets",
-    place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
-    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), formats, bold, fill, sort, filter, rows kept in view, Undo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
+    place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
+    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas with help, formats, sort, filter, rows kept in view, Undo. A new one can open an Excel or CSV file. Bot changes are cards with Undo. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
-    releaseNotes: ["sheets"],
+    releaseNotes: ["sheetTools", "sheets"],
   },
   {
     id: "page-beside-chat",
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
     does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
+    releaseNotes: ["pageBesideChat"],
   },
   {
     id: "page-changes",
     name: "Keep or Undo on a page",
     place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
     does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
+    releaseNotes: ["pageChanges"],
   },
   {
     id: "waits",
@@ -254,18 +257,21 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Lists the skills of the bot and the app's commands with what each does: /goal, /learn, /burst, /todo, /setup, /document, /sheet and /whiteboard. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
     slashCommands: ["goal", "learn", "setup", "burst", "todo", "document", "sheet", "whiteboard"],
     tools: ["burst"],
+    releaseNotes: ["formatSelected"],
   },
   {
     id: "message-modes",
     name: "The + menu of the message box",
     place: "the + button at the left end of the message box",
     does: "Attach files, make a document, sheet or whiteboard with the bot, or pick Work until done or Teach a task. A choice shows as a chip and holds for the next message; its x turns it off. Open a blank one skips the bot.",
+    releaseNotes: ["plusMenu"],
   },
   {
     id: "chat-setup",
     name: "How a bot works in one chat",
     place: "the button right of + in the message box, or the + menu on a phone",
     does: "One panel sets where the bot works and when it asks first, for this chat only. Also shows how full the chat is, with Summarize and Start fresh, and Use its defaults. The place can't change while the bot works.",
+    releaseNotes: ["plusMenu"],
   },
   {
     id: "todo-from-message",
@@ -299,13 +305,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Add now, Send after and Start over with this",
     place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
     does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
+    releaseNotes: ["composerStop"],
   },
   {
     id: "format-toolbar",
     name: "Formatting",
     place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
     does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the Markdown marks.",
-    releaseNotes: ["formatToolbar"],
+    releaseNotes: ["formatSelected", "formatToolbar"],
   },
   {
     id: "bots",
@@ -393,7 +400,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread in a group chat",
     place: "A group chat: the replies count under a message opens its thread at the right of the chat",
     does: "The message on top, its replies below and a reply box at the bottom, which takes files (+ button, paste or drop) and has the @ list. Enter sends and Shift+Enter adds a line. The close button or Esc closes it.",
-    releaseNotes: ["roomThreadFiles", "roomThreadSteps", "roomThreadPanel"],
+    releaseNotes: ["threadReply", "roomThreadFiles", "roomThreadSteps", "roomThreadPanel"],
   },
   {
     id: "room-message-replies",
@@ -510,6 +517,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The message an answer belongs to",
     place: "a chat with one bot, on one line under the chat header while you scroll through an answer",
     does: "Once the message that started an answer has scrolled away, its first words (or its file's name) stay on one line at the top. The line changes with the turn on screen, and a click or Enter goes back to the message. Not in group chats.",
+    releaseNotes: ["askedAbove"],
   },
   {
     id: "ai-engines",
@@ -787,7 +795,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot. One card per goal, a row per hand-off says what it waits for. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -796,6 +804,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
     releaseNotes: ["inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+  },
+  {
+    id: "app-tour",
+    name: "App tour",
+    place: "Settings → Updates & help → Help → Replay app tour",
+    does: "Short cards that point at the main buttons of the app, one after the other. It starts by itself for a new person, and can be replayed at any time.",
+    releaseNotes: ["tourPhone"],
   },
   {
     id: "bug-reports",
@@ -956,37 +971,3 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
   },
 ];
-
-const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);
-
-function words(text: string): string[] {
-  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !FILLER.has(word)).map((word) => (word.length > 3 ? word.replace(/s$/, "") : word)))];
-}
-
-function score(feature: AppFeature, query: string, queryWords: readonly string[]): number {
-  const name = feature.name.toLowerCase();
-  const place = feature.place.toLowerCase();
-  const does = feature.does.toLowerCase();
-  const tools = (feature.tools ?? []).join(" ");
-  let total = name.includes(query) || feature.id === query ? 10 : 0;
-  for (const word of queryWords) {
-    if (name.includes(word) || feature.id.includes(word)) total += 5;
-    if (place.includes(word)) total += 3;
-    if (tools.includes(word)) total += 2;
-    if (does.includes(word)) total += 1;
-  }
-  return total;
-}
-
-/** The features that best match `query`, highest score first, at most `limit`. With no usable words it returns every
- * feature in catalog order, so a bot can read the whole list. */
-export function findAppFeatures(query: string, limit = 5): AppFeature[] {
-  const queryWords = words(query);
-  if (!queryWords.length) return [...APP_FEATURES];
-  const phrase = queryWords.join(" ");
-  return APP_FEATURES.map((feature) => ({ feature, score: score(feature, phrase, queryWords) }))
-    .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((hit) => hit.feature);
-}
