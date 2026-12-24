@@ -34,7 +34,8 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
     const apply = () => {
       const dock = el.getBoundingClientRect();
       setHeight(dock.height);
-      setBox(messageBoxHeight(dock, el.querySelector("[data-look=composer]")?.getBoundingClientRect()));
+      // The open page's chip lies above the message box and belongs to it: a page over the chat leaves both free.
+      setBox(messageBoxHeight(dock, el.querySelector("[data-open-page-chip], [data-look=composer]")?.getBoundingClientRect()));
       setCover(coverAbove(dock, el.querySelector("[data-composer-fade]")?.getBoundingClientRect()));
     };
     apply();
