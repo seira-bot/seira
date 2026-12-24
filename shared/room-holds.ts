@@ -85,11 +85,11 @@ function isBareResume(text: string): boolean {
 }
 
 /** A stop word far from every mention changes nothing: re-dispatching a bot the person just stopped is the one mistake to avoid.
- * `groupTags`: the line without its department and named group tags, and the members those tags reach. */
-export function classifyHoldDirective(text: string, mentioned: readonly string[], groupTags: { line: string; members: readonly string[] } = { line: text, members: [] }): HoldDirective {
-  const everyone = addressesEveryone(groupTags.line);
+ * `tagged`: the members that the line's department and named group tags reach. */
+export function classifyHoldDirective(text: string, mentioned: readonly string[], tagged: readonly string[] = []): HoldDirective {
+  const everyone = addressesEveryone(text);
   const stop = stopWordPlacement(text);
-  if (stop === "adjacent") return { hold: [...new Set([...mentioned, ...groupTags.members])], holdAll: everyone, release: [], releaseAll: false };
+  if (stop === "adjacent") return { hold: [...new Set([...mentioned, ...tagged])], holdAll: everyone, release: [], releaseAll: false };
   return {
     hold: [],
     holdAll: false,
@@ -134,6 +134,12 @@ export function applyHoldDirective(
   return { holds: next, held, released };
 }
 
+/** The line with each department and named group tag as one mention, so that the words of a name ("@Pit Stop", "@Night
+ * shift on call") are not read as the person's own. */
+export function lineForHolds(text: string, members: readonly { id: string; name: string; section?: string; hidden?: boolean }[], groups?: readonly RoomMentionGroup[]): string {
+  return withoutGroupTags(text, members, groups, "@_");
+}
+
 /** The holds a person's room line leaves: who it stops and who it brings back. `members` are the room's active bots. A
  * department or named group tag next to a stop word stops its bots; without one it brings nobody back, since the tag
  * skips a stopped bot. */
@@ -145,8 +151,7 @@ export function holdChangeForLine(
   at: number,
   groups: readonly RoomMentionGroup[] = [],
 ): HoldChange {
-  const line = withoutGroupTags(text, members, groups);
-  const mentioned = resolveMentions(line, members, picked).bots.map((bot) => bot.id);
+  const mentioned = resolveMentions(withoutGroupTags(text, members, groups), members, picked).bots.map((bot) => bot.id);
   const tagged = resolveRoomMentions(text, members, picked, groups).departmentMembers.map((bot) => bot.id);
-  return applyHoldDirective(holds, classifyHoldDirective(text, mentioned, { line, members: tagged }), members.map((bot) => bot.id), at);
+  return applyHoldDirective(holds, classifyHoldDirective(lineForHolds(text, members, groups), mentioned, tagged), members.map((bot) => bot.id), at);
 }

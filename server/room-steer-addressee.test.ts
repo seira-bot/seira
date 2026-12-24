@@ -39,5 +39,5 @@ it("reads a queued line's group and department tags as naming their bots", () =>
   const groups = [{ name: "Reviewers", memberIds: ["quill"] }];
   expect(queuedLinesMention([{ text: "@Reviewers check this" }], members, groups)).toEqual(["quill"]);
   expect(queuedLinesMention([{ text: "@Quill and @Reviewers" }, { text: "@Operations too" }], members, groups)).toEqual(["quill", "atlas"]);
-  expect(queuedLinesMention([{ text: "carry on" }], members, groups)).toEqual([]);
+  expect(queuedLinesMention([{ text: "carry on" }, { text: "@room new plan" }], members, groups)).toEqual([]);
 });

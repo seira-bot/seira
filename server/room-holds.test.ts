@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addressesEveryone, applyHoldDirective, classifyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts";
+import { groupTagSkips } from "./room-group-skips.ts";
 import { isStopCommand, MAX_HELD_MESSAGES, rememberHeldMessage } from "./room-holds.ts";
 
 const members = ["scout", "pixel", "bee"];
@@ -107,6 +108,17 @@ describe("holds and group tags", () => {
     expect(change("@All Writing stop").held).toEqual(["quill"]);
     expect(change("stop @Atlas and @Atlas helpers").held).toEqual(["atlas", "pepper"]);
     expect(change("stop @all").held).toEqual(["atlas", "quill", "pepper"]);
+  });
+
+  it("reads a group's name as one tag, so its own words neither stop its bots nor push the stop word away", () => {
+    const pit = [{ id: "atlas", name: "Atlas", section: "Pit Stop" }, { id: "quill", name: "Quill" }];
+    const night = [{ name: "Night shift on call", memberIds: ["quill"] }];
+    const held = (text: string) => holdChangeForLine(text, pit, undefined, undefined, 1, night).held;
+    expect(held("@Pit Stop please look")).toEqual([]);
+    expect(held("@Pit Stop stop")).toEqual(["atlas"]);
+    expect(held("@Night shift on call stop")).toEqual(["quill"]);
+    expect(groupTagSkips("@Pit Stop please look", pit, () => true, () => false, night)).toEqual([{ id: "atlas", name: "Atlas", reason: "held" }]);
+    expect(groupTagSkips("@Night shift on call stop", pit, () => true, () => false, night)).toEqual([]);
   });
 
   it("brings nobody back for a group tag, only for a bot's name or a whole-room tag", () => {

@@ -83,7 +83,7 @@ import { routeDirectTurn } from "./turn-route.ts"; import { QuickModelFallback }
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
-import { heldMemberLine, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts"; import { withoutGroupTags } from "../shared/room-mentions.ts";
+import { heldMemberLine, rememberHeldMessage } from "./room-holds.ts"; import { applyHoldDirective, holdChangeForLine, lineForHolds, stopWordPlacement } from "../shared/room-holds.ts"; import { capGroupTag, groupTagSkippedTool, newGroupTagRun, type GroupTagRun } from "./group-tag-cap.ts"; import { groupSkipNotice, groupTagSkips } from "./room-group-skips.ts"; import { withoutGroupTags } from "../shared/room-mentions.ts";
 import { loggedCode, withLogCode } from "./log-code.ts"; import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { publicErrorMessage, publicErrorBody, PUBLIC_ERROR_MARK, PublicError, unstatused } from "./public-error.ts";
 import { requestFailure } from "./request-failure.ts";
@@ -10580,7 +10580,7 @@ function startGroupTurn(
   const pageBots = channelMode === "chat" ? pointedResponders(options.pointed, availableMembers, () => roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions, group.mentionGroups)) : [];
   let responders = pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions, group.mentionGroups);
   if (!group.dm) {
-    const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
+    const addressed = stopWordPlacement(lineForHolds(text, members, group.mentionGroups)) === "adjacent" ? undefined : message.id;
     for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed, skippedByGroupTag(held));
     responders = responders.filter((responder) => !isHeld(responder));
   } const unsentPick = undeliveredPickBots(options.pointed, responders), notePickNotSent = (id: string) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.rooms.pickNotSent", { bot: store.bot(id)?.name ?? id }), ok: false } }); for (const id of unsentPick) notePickNotSent(id);

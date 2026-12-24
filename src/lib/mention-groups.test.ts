@@ -56,6 +56,8 @@ describe("resolveMentionGroupChips", () => {
     const group = { mentionGroups: [{ name: "Reviewers", memberIds: ["b", "gone"] }] };
     const tags = roomTagPeers(group, members);
     expect(tags).toEqual([{ name: "Sales" }, { name: "Reviewers", groupMemberIds: ["b"] }]);
+    const gone = roomTagPeers({ mentionGroups: [{ name: "All reviewers", memberIds: ["gone"] }] }, members);
+    expect(resolveMentionGroupChips("@All reviewers go", [...members, ...gone], "room")).toEqual([{ tag: "@All reviewers", label: "All reviewers", count: 0, members: [] }]);
     expect(roomTagPeers({ ...group, dm: true }, members)).toEqual([]);
     expect(resolveMentionGroupChips("@reviewers and @room", [...members, ...tags], "room")).toEqual([
       { tag: "@Reviewers", label: "Reviewers", count: 1, members: ["Beacon"] },

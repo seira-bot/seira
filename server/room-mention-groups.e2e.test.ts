@@ -21,6 +21,7 @@ it("wakes only the bots of a tagged group, and drops a bot that leaves the room"
     const { group: room } = (await call("POST", "/api/groups", {
       name: "Desk", memberIds: Object.values(ids), setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
     })).body;
+    expect(room.mentionGroups).toEqual([]);
     const save = (mentionGroups: unknown) => call("PATCH", `/api/groups/${room.id}`, { mentionGroups });
     const groups = [{ name: "Reviewers", memberIds: [ids.Quill, ids.Pepper] }, { name: "Scouts", memberIds: [ids.Scout] }];
     expect((await save(groups)).body.group.mentionGroups).toEqual(groups);

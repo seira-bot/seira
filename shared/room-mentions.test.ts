@@ -154,9 +154,9 @@ describe("named group tags", () => {
     expect(reached("@Reviewers", [])).toEqual([]);
   });
 
-  it("follows the departments in the tag list, marked as a group, and leaves out one with no active bot", () => {
+  it("follows the departments in the tag list, marked as a group", () => {
     const groups = [reviewers, { name: "Gone", memberIds: ["old", "elsewhere"] }, { name: "Empty", memberIds: [] }];
-    expect(roomDepartments(crew, groups).map(({ name, custom }) => [name, custom])).toEqual([["Operations", undefined], ["Writing", undefined], ["Reviewers", true]]);
+    expect(roomDepartments(crew, groups).map(({ name, custom }) => [name, custom])).toEqual([["Operations", undefined], ["Writing", undefined], ["Reviewers", true], ["Gone", true], ["Empty", true]]);
   });
 
   it("gives way to a bot, a department or a reserved tag that has its name", () => {

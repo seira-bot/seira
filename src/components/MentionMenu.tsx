@@ -31,7 +31,7 @@ export const DEVS_CHOICE: MentionChoice = { id: "__devs__", name: DEVS_TAG, devs
  * then each department of the room's members and each of its named groups, which reach their members here. */
 export function roomChoices(members: readonly (Pick<Bot, "name" | "section" | "hidden"> & { id?: string })[], groups?: readonly RoomMentionGroup[]): MentionChoice[] {
   const active = members.filter((member) => !member.hidden);
-  const departments = roomDepartments(active, groups);
+  const departments = roomDepartments(active, groups).filter((tag) => tag.members.length > 0);
   const room: MentionChoice[] = roomTagAt("room", [...active, ...departments].map(({ name }) => name)) === undefined ? [] : [{ id: "__everyone__", name: "room", aliases: ["everyone", "all"] }];
   return [...room, ...departments.map((department) => ({ id: `team:${department.name}`, name: department.name, team: { count: department.members.length, inRoom: true as const, ...(department.custom ? { custom: true as const } : {}) } }))];
 }
