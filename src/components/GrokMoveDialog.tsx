@@ -155,8 +155,9 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
       event.preventDefault();
     };
     const drop = (event: DragEvent) => {
+      const refused = event.defaultPrevented;
       hold(event);
-      if (onStart) readFile.current(event.dataTransfer?.files[0]);
+      if (onStart && !refused) readFile.current(event.dataTransfer?.files[0]);
     };
     const listeners = [["dragenter", hold], ["dragover", hold], ["dragleave", hold], ["drop", drop]] as const;
     for (const [type, listener] of listeners) window.addEventListener(type, listener, true);

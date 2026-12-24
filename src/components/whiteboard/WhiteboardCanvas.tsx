@@ -9,7 +9,7 @@ import type { WhiteboardArrow, WhiteboardBox, WhiteboardBrand, WhiteboardClaim, 
 import { t } from "@/lib/i18n";
 import { zoomAt } from "@/lib/team-canvas";
 import { WhiteboardDropNotices } from "./WhiteboardDropNotices";
-import { WhiteboardElementView } from "./WhiteboardElement";
+import { midpoint, WhiteboardElementView } from "./WhiteboardElement";
 import { WhiteboardOverlay } from "./WhiteboardOverlay";
 import { WhiteboardTextEditor, type TextEdit } from "./WhiteboardTextEditor";
 import { WhiteboardStyleBar } from "./WhiteboardStyleBar";
@@ -61,7 +61,7 @@ const TOP_HEIGHT = 56;
 const CURSORS: Partial<Record<ToolId, string>> = { hand: "grab", sticky: "crosshair", shape: "crosshair", text: "text", pen: "crosshair", frame: "crosshair", arrow: "crosshair", eraser: "cell" };
 
 export function WhiteboardCanvas({
-  boardId, page, seq, since, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, announce,
+  boardId, page, seq, since, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, askName, announce,
 }: {
   boardId: string;
   page: string;
@@ -83,6 +83,8 @@ export function WhiteboardCanvas({
   editor: WhiteboardEditor;
   avatar: (botId: string, size: number) => ReactNode;
   botName: (botId: string) => string;
+  /** The bot of this chat, to ask about the selected items. A room has none. */
+  askName?: string;
   announce: (text: string) => void;
 }) {
   const hintId = useId();
@@ -221,6 +223,16 @@ export function WhiteboardCanvas({
     applyView(savedCamera(cameraKey) ?? fitView(unionBox([...boxes.values()]), w, h - TOOLS_HEIGHT));
   }, [status, cameraKey, measure, applyView, boxes]);
 
+  // A first drawing of several items, from a template or a bot, comes into view as a whole.
+  const drawnBefore = useRef({ key: cameraKey, count: boxes.size });
+  useLayoutEffect(() => {
+    const before = drawnBefore.current;
+    drawnBefore.current = { key: cameraKey, count: boxes.size };
+    if (status !== "ready" || before.key !== cameraKey || before.count > 0 || boxes.size < 2) return;
+    const { w, h } = measure();
+    applyView(fitView(unionBox([...boxes.values()]), w, h - TOOLS_HEIGHT));
+  }, [status, cameraKey, boxes, measure, applyView]);
+
   useEffect(() => {
     const area = viewport.current;
     if (!area) return;
@@ -334,6 +346,7 @@ export function WhiteboardCanvas({
   styledBox.current = unionBox(styled.flatMap((el) => boxes.get(el.id) ?? []));
   useLayoutEffect(placeStyleBar);
 
+  const editedLine = editing ? lines.get(editing)?.line : undefined;
   const edited = editing ? shown.get(editing) : undefined;
   const finishEdit = (el: WhiteboardElement, edit: TextEdit | null) => {
     onEdit(null);
@@ -348,7 +361,7 @@ export function WhiteboardCanvas({
       return;
     }
     if (edit.value === textOfElement(el) && edit.height === undefined) return;
-    editor.patch([{ id: el.id, set: { [field]: edit.value, ...(edit.height === undefined ? {} : { h: edit.height }) } }]);
+    editor.patch([{ id: el.id, set: { [field]: field === "label" && edit.value === "" ? null : edit.value, ...(edit.height === undefined ? {} : { h: edit.height }) } }]);
   };
 
   const view = viewRef.current;
@@ -384,11 +397,11 @@ export function WhiteboardCanvas({
         <WhiteboardOverlay elements={shown} bounds={(el) => elementBounds(el, shown as Map<string, WhiteboardElement>)} selected={selected} resizable={!readOnly && tool === "select"}
           live={live} claims={claims} marks={marks} page={page} connectFrom={keys.connectFrom} fresh={fresh} avatar={avatar} botName={botName} />
         {edited && !readOnly && (
-          <WhiteboardTextEditor key={edited.id} el={edited} {...(brand ? { brand } : {})} onDone={(edit) => finishEdit(edited, edit)} onType={() => editor.typing(edited.id)} />
+          <WhiteboardTextEditor key={edited.id} el={edited} {...(editedLine?.length ? { at: midpoint(editedLine) } : {})} {...(brand ? { brand } : {})} onDone={(edit) => finishEdit(edited, edit)} onType={() => editor.typing(edited.id)} />
         )}
       </div>
       <WhiteboardDropNotices notices={drop.notices} dismiss={drop.dismiss} inputRef={drop.inputRef} onPicked={drop.onPicked} />
-      {styled.length > 0 && <WhiteboardStyleBar ref={styleBar} elements={styled} editing={editing !== null} editor={editor} onSelect={onSelect} />}
+      {styled.length > 0 && <WhiteboardStyleBar ref={styleBar} elements={styled} editing={editing !== null} {...(askName ? { askName } : {})} editor={editor} onSelect={onSelect} />}
       <WhiteboardToolbar tool={tool} readOnly={readOnly} options={options} onTool={onTool}
         onOptions={(patch) => { setOptions((now) => ({ ...now, ...patch })); viewport.current?.focus({ preventScroll: true }); }} />
       <div data-wb-ui className="pointer-events-none absolute right-3 top-3 flex cursor-default">

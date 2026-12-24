@@ -3,7 +3,7 @@ import { z } from "zod";
 import { parseCellRange, SHEET_ID_PATTERN, SHEET_LIMITS as L, type SheetState, type SheetSummary } from "../../shared/sheet.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import { sheetView } from "../sheets/outline.ts";
-import type { SheetStore } from "../sheets/store.ts";
+import type { SheetMade, SheetStore } from "../sheets/store.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export const SHEET_AGENT_ROUTE = "/api/internal/sheet";
@@ -14,7 +14,7 @@ const BODY_BYTES = 4_000_000;
 export interface SheetAgentDeps {
   store(): SheetStore | null;
   /** A sheet changed: tell the open windows and show it in the chat. */
-  changed(input: { state: SheetState; from: InternalTriggerContext["from"]; cells: number; shape: number; created?: boolean }): void;
+  changed(input: { state: SheetState; from: InternalTriggerContext["from"]; cells: number; shape: number; created?: boolean; made?: SheetMade }): void;
 }
 
 const body = z.object({
@@ -80,7 +80,7 @@ export function createSheetAgentRoutes(deps: SheetAgentDeps): (context: Internal
       if (outcome.code === "sheet_not_found") return json(res, 404, { error: NOT_FOUND, code: outcome.code });
       return json(res, 409, { error: "Nothing was changed.", code: "sheet_refused", refused: outcome.refused });
     }
-    deps.changed({ state: outcome.state, from: bot, cells: outcome.cells, shape: outcome.shape });
+    deps.changed({ state: outcome.state, from: bot, cells: outcome.cells, shape: outcome.shape, made: outcome.made });
     // Security: when someone else wrote after the bot's base, the answer keeps that base, so the next write is still
     // checked against the change the bot has not read.
     const { seq: _seq, ...written } = brief(outcome.state);

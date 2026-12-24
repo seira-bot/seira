@@ -4,6 +4,7 @@
 # - `build` and `install` hold no secret, no write token and no cache. A pull request that changes the build runs only these.
 # - `publish` runs only from a manual start on `main`, and only when every target was built, installed and started.
 #   It runs only scripts from the workflow commit. A target that fails publishes nothing.
+# - Each build has an SBOM. A part whose licence seira-wa/deny.toml does not accept fails `build`, so nothing is published.
 # - Rust comes from the archives that seira-wa/ci/rust-release.sha256 pins.
 # - Nothing here changes the app. A pull request pins the published builds in server/whatsapp/release-manifest.json.
 # scripts/ci-workflow.test.ts holds these rules.
@@ -18,9 +19,11 @@ on:
       - scripts/build-whatsapp-helper.mjs
       - scripts/check-whatsapp-install.ts
       - scripts/whatsapp-helper-release.mjs
+      - scripts/whatsapp-helper-sbom.mjs
       - seira-wa/Cargo.lock
       - seira-wa/Cargo.toml
       - seira-wa/ci/rust-release.sha256
+      - seira-wa/deny.toml
 
 permissions:
   contents: read
@@ -85,6 +88,10 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends musl-tools
+      - name: List the parts of the program and check their licences
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node scripts/whatsapp-helper-sbom.mjs "$TARGET" whatsapp-build
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
