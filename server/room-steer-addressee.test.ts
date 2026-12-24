@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { roomLeadId, steerMeantForSpeaker } from "./room-steer-addressee.ts";
+import { roomLeadId, queuedLinesMention, steerMeantForSpeaker } from "./room-steer-addressee.ts";
 
 describe("roomLeadId", () => {
   it("is the member the room answers with, or the auto room's fallback", () => {
@@ -32,4 +32,12 @@ describe("steerMeantForSpeaker", () => {
     expect(steerMeantForSpeaker({ ...base, mentioned: ["worker"], speakerOnHandedWork: true })).toBe(true);
     expect(steerMeantForSpeaker({ ...base, speakerId: "lead", mentioned: ["worker"] })).toBe(false);
   });
+});
+
+it("reads a queued line's group and department tags as naming their bots", () => {
+  const members = [{ id: "atlas", name: "Atlas", section: "Operations" }, { id: "quill", name: "Quill" }];
+  const groups = [{ name: "Reviewers", memberIds: ["quill"] }];
+  expect(queuedLinesMention([{ text: "@Reviewers check this" }], members, groups)).toEqual(["quill"]);
+  expect(queuedLinesMention([{ text: "@Quill and @Reviewers" }, { text: "@Operations too" }], members, groups)).toEqual(["quill", "atlas"]);
+  expect(queuedLinesMention([{ text: "carry on" }, { text: "@room new plan" }], members, groups)).toEqual([]);
 });

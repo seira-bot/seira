@@ -53,7 +53,10 @@ it; a chat this viewer may not open counts under Private chats), for the owner
 how often their messages sound annoyed by bot or model version
 (`GET /api/usage/annoyance`: signs from `server/annoyance-signals.ts`, kept without
 text by `server/annoyance-record.ts`, counted for the turn before the message;
-under 20 messages a rate is marked), and every run.
+under 20 messages a rate is marked; **Check…** quotes and then, once confirmed,
+sends the messages behind the estimates to the decision model: `POST
+/api/usage/annoyance/quote`, then `GET/POST/DELETE /api/usage/annoyance/check`,
+`server/annoyance-check.ts`), and every run.
 Opening a run shows its trace waterfall. In a chat, each
 turn's work line reads "Worked for …" with **View trace** beside it. **Export
 CSV** stays one line per turn.

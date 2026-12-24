@@ -34,7 +34,7 @@ import type {
   TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
   WireMessage, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
-import { movesThreadToTop } from "../shared/wire.ts";
+import { movesThreadToTop, type RoomMentionGroup } from "../shared/wire.ts";
 import { parseConnectorTools } from "./connector-tools.ts"; import { retireBoatFromBotsAtBoot } from "./boat-retirement.ts"; import { recoverThreadGrantsOnce, rewriteGrantLists, type GrantRewrite } from "./always-allow.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal, type DefaultBotIntro } from "./default-bot.ts";
@@ -230,10 +230,10 @@ export function roomResponders<T extends { id: string; name: string; section?: s
   text: string,
   members: T[],
   defaultResponder: GroupDefaultResponder,
-  picked: readonly string[] = [],
+  picked: readonly string[] = [], groups: readonly RoomMentionGroup[] = [],
 ): T[] {
   const available = members.filter((member) => !member.hidden);
-  const { bots, ambiguous, departmentMembers, wholeRoom } = resolveRoomMentions(text, available, picked);
+  const { bots, ambiguous, departmentMembers, wholeRoom } = resolveRoomMentions(text, available, picked, groups);
   if (wholeRoom) return available;
   const mentioned = [...new Set([...bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot))), ...departmentMembers])];
   if (mentioned.length) return mentioned;
@@ -249,8 +249,8 @@ export function roomResponders<T extends { id: string; name: string; section?: s
   return [];
 }
 
-export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | "heldMessages">): void {
-  for (const key of ["holds", "heldMessages"] as const) {
+/** Drops what a room keeps about bots that left it: their holds, and their places in its named groups. */ export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | "heldMessages" | "mentionGroups">): void {
+  if (group.mentionGroups) group.mentionGroups = group.mentionGroups.map((one) => ({ ...one, memberIds: one.memberIds.filter((id) => group.memberIds.includes(id)) })); for (const key of ["holds", "heldMessages"] as const) {
     const map = group[key];
     if (!map) continue;
     const kept = Object.fromEntries(Object.entries(map).filter(([botId]) => group.memberIds.includes(botId)));
@@ -434,10 +434,10 @@ export class Store {
       const normalized = normalizeGroupDefaultResponder(g.defaultResponder, g.memberIds, Boolean(g.dm));
       if (JSON.stringify(normalized) !== JSON.stringify(g.defaultResponder)) groupsMigrated = true;
       g.defaultResponder = normalized;
-      if (g.holds !== undefined || g.heldMessages !== undefined) {
-        const before = JSON.stringify([g.holds, g.heldMessages]);
+      if (g.holds !== undefined || g.heldMessages !== undefined || g.mentionGroups !== undefined) {
+        const before = JSON.stringify([g.holds, g.heldMessages, g.mentionGroups]);
         pruneRoomHolds(g);
-        if (JSON.stringify([g.holds, g.heldMessages]) !== before) groupsMigrated = true;
+        if (JSON.stringify([g.holds, g.heldMessages, g.mentionGroups]) !== before) groupsMigrated = true;
       }
       if (g.dm) {
         if (g.tasks !== undefined) {
@@ -833,7 +833,7 @@ export class Store {
     );
   }
 
-  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "avatarUrl" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages">>): GroupRecord | null {
+  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "avatarUrl" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "mentionGroups" | "holds" | "heldMessages">>): GroupRecord | null {
     const group = this.group(id);
     if (!group) return null;
     if (Object.prototype.hasOwnProperty.call(patch, "section")) {
@@ -1449,7 +1449,7 @@ export class Store {
     this.legacyActivities.delete(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
     for (const g of rooms) {
-      g.memberIds = g.memberIds.filter((member) => member !== id);
+      g.memberIds = g.memberIds.filter((member) => member !== id); pruneRoomHolds(g);
       if (g.busyBotId === id) { g.busyBotId = null; delete g.turnStartedAt; }
       g.defaultResponder = normalizeGroupDefaultResponder(g.defaultResponder, g.memberIds, false);
     }

@@ -1,3 +1,4 @@
+import { withoutSelfThreadOpening } from "./host/self-threads.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { Message } from "./store.ts";
 import { toolResultPrefix } from "./tool-results.ts";
@@ -59,6 +60,11 @@ export function threadTitlePrompt(text: string, source: ThreadTitleSource = "fir
 interface ExcerptCandidate {
   label?: string;
   text: string;
+}
+
+/** The words of a message without the markup of its attachments and pastes. Empty for a message with only an attachment. */
+export function messageWords(text: string): string {
+  return withoutSelfThreadOpening(text).replace(ATTACHMENT_TAG, " ").split("\n").filter((line) => !PASTE_WRAPPER_LINE.test(line)).join("\n").trim();
 }
 
 /** Attachment markup and secrets are scrubbed before anything leaves this machine. */

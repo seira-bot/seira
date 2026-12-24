@@ -11,7 +11,15 @@ export function selfThreadRefusal(input: { handoff: boolean; requestLine: { peer
   return input.handoff || input.requestLine?.peerAsk ? SELF_THREAD_REFUSAL : undefined;
 }
 
+const OPENED_YOURSELF = "[Thread you opened yourself";
+
 /** The first line of a thread a bot opened on itself. It marks the request as the bot's own words; `sourceTitle` names the parent thread. */
 export function selfThreadOpening(sourceTitle: string, message: string): string {
-  return `[Thread you opened yourself${sourceTitle ? ` from #${sourceTitle}` : ""}. The request below is your own words, not the person's: do the work here and end with a clear result they can read.]\n\n${message}`;
+  return `${OPENED_YOURSELF}${sourceTitle ? ` from #${sourceTitle}` : ""}. The request below is your own words, not the person's: do the work here and end with a clear result they can read.]\n\n${message}`;
+}
+
+/** The request in a message that `selfThreadOpening` wrote; any other message as it is. */
+export function withoutSelfThreadOpening(message: string): string {
+  const end = message.startsWith(OPENED_YOURSELF) ? message.indexOf("]\n\n") : -1;
+  return end < 0 ? message : message.slice(end + 3);
 }

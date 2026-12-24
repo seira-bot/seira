@@ -80,6 +80,16 @@ describe("a bot's or another app's room line that tags a name two bots share", (
     expect(unreachedMentionLines("@Scout look", room, [outsider], undefined)).toEqual([]);
   });
 
+  it("reads a named group or department whose name starts with a bot's name as that group", () => {
+    const groups = [{ name: "Quill team", memberIds: ["scout"] }];
+    expect(sameNameRefusal("@Quill team hi", room, undefined, undefined, groups)).toBeNull();
+    expect(sameNameRefusalForBots("@Quill team hi", room, undefined, "Launch", "sent", groups)).toBeNull();
+    expect(roomPostRefusal(undefined, "@Quill team hi", { name: "Launch", memberIds: room.map(({ id }) => id), mentionGroups: groups }, (id) => room.find((bot) => bot.id === id))).toBeNull();
+    expect(sameNameRefusal("@Quill desk hi", [...room.slice(0, 2), { ...scout, section: "Quill desk" }], undefined, undefined)).toBeNull();
+    expect(sameNameRefusal("@Quill team and @Quill", room, undefined, undefined, groups)).not.toBeNull();
+    expect(unreachedMentionLines("@Quill team, @Bolt crew", room, [{ id: "bolt", name: "Bolt" }], undefined, [...groups, { name: "Bolt crew", memberIds: [] }])).toEqual([]);
+  });
+
   it("tells a bot every turn which other members share a name, by id", () => {
     expect(sharedNamesNote(room, true)).toBe(
       `Some members here share a name, so an @mention of that name reaches none of them: "Quill" is ${ids}. To bring one in, use coordinate_bots with its id.`,

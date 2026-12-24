@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import type { Message } from "./store.ts";
+
 export function attentionSelect(multiExecuteInput: string): string {
   return "SELECT thread_id AS threadId, id, at, kind, json_extract(json, '$.from.botId') AS fromBotId, json_extract(json, '$.digest.botId') AS digestBotId, " +
     "json_extract(json, '$.tool.name') AS name, json_extract(json, '$.tool.setup') AS setup, json_extract(json, '$.tool.place') AS place, " +
@@ -28,4 +30,23 @@ export function attachmentCarried(db: DatabaseSync, threadId: string, name: stri
     .prepare("SELECT 1 AS found FROM messages m, json_each(m.json, '$.attachments') a WHERE m.thread_id = ? AND json_extract(a.value, '$.path') IN (?, ?) LIMIT 1")
     .get(threadId, name, `/api/attachments/${name}`);
   return row !== undefined;
+}
+
+export function workingGoalRuns(db: DatabaseSync): Array<{ threadId: string; message: Message }> {
+  const rows = db
+    .prepare("SELECT thread_id, json FROM messages WHERE kind = 'goal.run' AND json_extract(json, '$.goalRun.status') = 'working'")
+    .all() as Array<{ thread_id: string; json: string }>;
+  return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+}
+
+export interface GoalRunRow { goal: string; coordinatorBotId: string; status: string }
+
+/** What a goal run of this conversation is for and which bot leads it and how it stands, from its card. */
+export function goalRun(db: DatabaseSync, threadId: string, runId: string): GoalRunRow | undefined {
+  return db
+    .prepare(
+      "SELECT json_extract(json, '$.goalRun.goal') AS goal, json_extract(json, '$.goalRun.coordinatorBotId') AS coordinatorBotId, json_extract(json, '$.goalRun.status') AS status " +
+      "FROM messages INDEXED BY messages_goal_run WHERE kind = 'goal.run' AND thread_id = ? AND json_extract(json, '$.goalRun.runId') = ? LIMIT 1",
+    )
+    .get(threadId, runId) as unknown as GoalRunRow | undefined;
 }

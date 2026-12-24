@@ -35,8 +35,8 @@ import { receiptLine, savedWithoutTurn } from "../unstarted-send.ts";
 import { assertTrashCleanupComplete } from "../thread-trash.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
-import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
-import { roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
+import { type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
+import { queuedLinesMention, roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { extractSteerImages } from "../turn-images.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
@@ -513,8 +513,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           // A program on this machine (a bot's shell, a script) reads the ids it can send again with; a person never sees them.
           const sameName = auth.kind === "loopback" && !browserOrigin
-            ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
-            : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
+            ? sameNameRefusalForBots(text, members, mentions, current.name, "sent", current.mentionGroups)
+            : sameNameRefusal(text, members, mentions, conversationLanguage(threadId), current.mentionGroups);
           if (sameName) throw new PublicError(sameName, 409);
           if (!saved && channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const threadWorking = groupThreadIsWorking(current.id, threadId);
@@ -591,7 +591,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const steerInput = extractSteerImages(headGroup.map((item) => item.text));
       const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
-      const mentioned = [...new Set(headGroup.flatMap((item) => mentionedBots(item.text, members, item.mentions ?? []).map((bot) => bot.id)))];
+      const mentioned = queuedLinesMention(headGroup, members, current.mentionGroups);
       const decision = admit("room-steer", {
         speakerPresent: Boolean(speaker),
         speakerAddressed: !speaker || steerMeantForSpeaker({

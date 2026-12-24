@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type Keyboar
 import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot";
 import { sameDrawnBots } from "@/lib/drawn-bots";
 import type { mentionPicksFor } from "@/lib/mention-picks";
+import { roomTagPeers } from "@/lib/mention-groups";
 import { mentionChoicesForQuery, mentionQueryAt, type EveryoneTags, type MentionPeer } from "@/lib/mentions";
 import { useMentionTools } from "@/lib/use-mention-tools";
 import type { Bot, Group } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeammates } from "@/state/team-people";
-import { roomDepartments } from "../../shared/room-mentions";
 import { DEVS_CHOICE, roomChoices, teammateChoices, type MentionChoice, type MentionMenu } from "./MentionMenu";
 import { useMenuMotion } from "./MenuMotion";
 
@@ -35,7 +35,7 @@ export function useMentionPicker({ text, caret, onEdit, inputRef, picks, bot, gr
     if (!mention || mention.start === dismissedAt) return [];
     const pool: MentionChoice[] = group
       ? [
-          ...(!group.dm ? roomChoices(members ?? []) : []),
+          ...(!group.dm ? roomChoices(members ?? [], group.mentionGroups) : []),
           ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
         ]
       : bots
@@ -81,7 +81,7 @@ export function useMentionPicker({ text, caret, onEdit, inputRef, picks, bot, gr
   };
 
   const named = group
-    ? [...(members ?? []), ...(group.dm ? [] : roomDepartments(members ?? []).map(({ name }) => ({ name })))]
+    ? [...(members ?? []), ...roomTagPeers(group, members ?? [])]
     : [...bots.filter((member) => member.id !== bot?.id), ...tools.map(({ name }) => ({ name }))];
   const peers: MentionPeer[] = [...named, ...teammates.peers];
   const everyone: EveryoneTags = group && !group.dm ? "room" : false;

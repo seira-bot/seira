@@ -164,3 +164,10 @@ describe("composer hint, in the reader's language", () => {
     expect(groupComposerHint(room({ kind: "everyone" }), members)).toBe("全員が応答します");
   });
 });
+
+it("routes a named group's tag as the room does, also for a goal", () => {
+  const members = [{ id: "atlas", name: "Atlas" }, { id: "quill", name: "Quill" }, { id: "pepper", name: "Pepper" }];
+  const group = { defaultResponder: { kind: "member" as const, botId: "atlas" }, mentionGroups: [{ name: "Reviewers", memberIds: ["pepper", "quill"] }] };
+  expect(roomRespondersForComposer("@Reviewers look", members, group)).toEqual([members[1], members[2]]);
+  expect(goalCoordinatorForComposer("@Reviewers ship it", members, group)?.id).toBe("quill");
+});

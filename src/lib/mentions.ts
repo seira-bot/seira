@@ -10,7 +10,7 @@ import { roomTagAt } from "../../shared/room-mentions";
 export type EveryoneTags = boolean | "room";
 
 /** A name the @ list offers: a bot's, or (`person`) a teammate's on a Team Cloud. */
-export type MentionPeer = { name: string; hidden?: boolean; color?: SeiraColor; person?: true };
+export type MentionPeer = { name: string; hidden?: boolean; color?: SeiraColor; person?: true; /** A room's named group: the ids of the bots it reaches. */ groupMemberIds?: readonly string[] };
 export type MentionRange = { start: number; end: number; color?: string; you?: true; person?: true };
 export type MentionPerson = { profileName?: string | null };
 

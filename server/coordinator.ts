@@ -75,6 +75,8 @@ export interface HandoffView {
   carrying?: string[];
   cards?: string[];
   continuation?: { note: string; handoffPath?: string; count: number };
+  /** On a requesting turn: `BeginTurnRequest.asked`. */
+  asked?: string;
   goalRunId?: string;
   requestThread?: RequestThread;
 }
@@ -83,6 +85,8 @@ export interface BeginTurnRequest {
   id: string;
   address: RoomAddress;
   brief: string;
+  /** The message that this turn answers, as the conversation shows it: `brief` can hold instructions around it. */
+  asked?: string;
   level: Level;
   opener?: HandoffOpener;
   origin?: WorkOrigin;

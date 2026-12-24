@@ -23,8 +23,8 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
   };
   const sources: BoardSources = {
     handoffs: () => [
-      { id: "h1", parentId: "root", threadId: "t-open", botId: "scout", text: "Find the numbers", createdAt: NOW - 1000, status: "running", result: "", mode: "work" },
-      { id: "h2", parentId: "root", threadId: "t-secret", botId: "scout", text: "Private work", createdAt: NOW - 1000, status: "running", result: "", mode: "work" },
+      { id: "h1", rootId: "root", parentId: "root", threadId: "t-open", botId: "scout", text: "Find the numbers", createdAt: NOW - 1000, status: "running", result: "", mode: "work" },
+      { id: "h2", rootId: "root", parentId: "root", threadId: "t-secret", botId: "scout", text: "Private work", createdAt: NOW - 1000, status: "running", result: "", mode: "work" },
       ...(options.more ?? []),
     ],
     threads: [{ botId: "atlas", task: { threadId: "t-chat", title: "Chat", createdAt: NOW - 5000, activity: "working", tracked: true } }],
@@ -57,10 +57,11 @@ function setup(hidden: { threads?: string[]; bots?: string[] } = {}, options: { 
     ...(options.todoReadable ? { todoReadable: (_auth: RequestAuth, todoId: string) => options.todoReadable!(todoId) } : {}),
     ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}) };
   const route = createBoardRoutes(deps);
-  const call = async (method: string, path: string, body: unknown = {}) => {
+  const call = async (method: string, target: string, body: unknown = {}) => {
+    const url = new URL(target, "http://127.0.0.1"), path = url.pathname;
     const sent: { status?: number; body?: any } = {};
     const out = await route({
-      req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method,
+      req: {} as IncomingMessage, res: {} as ServerResponse, url, path, method,
       auth: { kind: "loopback", scopes: ["client"] } as RequestAuth, readBody: (async () => body) as RouteContext["readBody"],
       json: ((_res: ServerResponse, status: number, body: unknown) => { sent.status = status; sent.body = body; }) as RouteContext["json"],
     });
@@ -104,6 +105,23 @@ describe("GET /api/board", () => {
     expect(body.comingUpMore).toBe(0);
   });
 
+  it("adds the parent card of a goal only for an app that asks, and moves its part, not the goal", async () => {
+    const failed = { id: "h3", rootId: "root", parentId: "root", threadId: "t-three", botId: "scout", text: "Send it", createdAt: NOW - 1000, status: "failed" as const, result: "No access", mode: "work" as const };
+    const { call, closed } = setup({ threads: ["t-secret"] }, { more: [failed] });
+    for (const plain of ["/api/board", "/api/board?goals=0"]) {
+      const { cards } = (await call("GET", plain)).body;
+      expect(cards.map((one: { id: string }) => one.id).sort()).toEqual(["handoff:h1", "handoff:h3", "thread:t-chat"]);
+      expect(JSON.stringify(cards)).not.toContain("parentCardId");
+    }
+    const { cards } = (await call("GET", "/api/board?goals=1")).body;
+    expect(cards.filter((one: { parentCardId?: string }) => !one.parentCardId).map((one: { id: string }) => one.id).sort()).toEqual(["goal:root", "thread:t-chat"]);
+    expect(cards.find((one: { id: string }) => one.id === "goal:root")).toMatchObject({ column: "needs-you", statusLine: "No access", children: { done: 0, total: 2 } });
+    expect(await call("POST", "/api/board/close", { cardId: "goal:root" })).toMatchObject({ status: 404 });
+    expect(await call("POST", "/api/board/move", { cardId: "handoff:h3", column: "done" })).toMatchObject({ status: 200 });
+    expect([...closed.keys()]).toEqual(["handoff:h3"]);
+    expect((await call("GET", "/api/board?goals=1")).body.cards.find((one: { id: string }) => one.id === "goal:root")).toMatchObject({ column: "working", children: { done: 1, total: 2 } });
+  });
+
   it("refuses other methods and leaves other paths alone", async () => {
     const { call } = setup();
     expect(await call("PUT", "/api/board")).toMatchObject({ status: 405, body: { error: "method not allowed" } });
@@ -121,7 +139,7 @@ describe("GET /api/board", () => {
 });
 
 describe("POST /api/board/close", () => {
-  const failed = { id: "h3", parentId: "root", threadId: "t-failed", botId: "scout", text: "Send the report", createdAt: NOW - 5000, status: "failed" as const, result: "It broke", mode: "work" as const };
+  const failed = { id: "h3", rootId: "root", parentId: "root", threadId: "t-failed", botId: "scout", text: "Send the report", createdAt: NOW - 5000, status: "failed" as const, result: "It broke", mode: "work" as const };
   const close = (call: ReturnType<typeof setup>["call"], cardId: string, reason?: string) => call("POST", "/api/board/close", { cardId, ...(reason ? { reason } : {}) });
 
   it("moves a Needs you card to Done with the person's name and reason, and a client may call it", async () => {
@@ -236,7 +254,7 @@ describe("POST /api/board/move", () => {
     const { call, closed } = setup({}, {
       todoActions, ...(options.level ? { level: options.level } : {}), closeTodo: (id) => { host.markDone(id, { kind: "person", name: "Rama" }); },
       todoReadable: (id) => readable(store.get(id)!), board: { todos: () => ({ todos: store.live(), picker: "atlas" }) },
-      more: [{ id: "failed", parentId: "root", threadId: "t-failed", botId: "scout", text: "Fetch", createdAt: NOW - 500, status: "failed", result: "No access", mode: "work" }],
+      more: [{ id: "failed", rootId: "root", parentId: "root", threadId: "t-failed", botId: "scout", text: "Fetch", createdAt: NOW - 500, status: "failed", result: "No access", mode: "work" }],
     });
     const add = (title: string, botId?: string) => host.add([{ title, ...(botId ? { botId } : {}) }], { kind: "person", name: "Rama" }).todos[0]!.id;
     const columnOf = async (cardId: string) => (await call("GET", "/api/board")).body.cards.find((card: { id: string }) => card.id === cardId)?.column;

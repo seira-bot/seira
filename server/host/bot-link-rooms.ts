@@ -369,8 +369,8 @@ export type LinkedRooms = ReturnType<typeof createLinkedRooms>;
 /** What index.ts lends so that the members a far member's answer names take their turns as after any member's answer. */
 export interface RoomFollowPorts<Operation extends { cancelled: boolean; threadRootId?: string }> {
   members(groupId: string): BotRecord[];
-  /** The members `text` mentions. */
-  mentioned(text: string, members: BotRecord[]): BotRecord[];
+  /** The members `text` mentions, by name or by a tag of that room. */
+  mentioned(text: string, members: BotRecord[], groupId: string): BotRecord[];
   begin(groupId: string, threadId: string, botIds: string[]): Operation;
   finish(groupId: string, operation: Operation): void;
   /** One turn after another in each room thread. */
@@ -381,7 +381,7 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean; threadR
 
 export function followRoomMentions<Operation extends { cancelled: boolean; threadRootId?: string }>(ports: RoomFollowPorts<Operation>): NonNullable<LinkedRoomsDeps["follow"]> {
   return (groupId, threadId, speaker, text, hop, threadRootId) => {
-    const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id));
+    const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id), groupId);
     if (!next.length) return;
     const operation = ports.begin(groupId, threadId, next.map((member) => member.id));
     operation.threadRootId = threadRootId;

@@ -61,7 +61,7 @@ describe("the record of annoyed messages", () => {
     await turn(3, 4, { model: "gpt-6.3-astra", botId: "b2", botName: "Ada" });
     await say(5, "great");
     expect(await view()).toEqual({
-      from: DAY.from.toISOString(), to: DAY.to.toISOString(), messages: 2, annoyed: 1,
+      from: DAY.from.toISOString(), to: DAY.to.toISOString(), messages: 2, annoyed: 1, judged: 0,
       bots: [{ key: "bot:b1", label: "Scout", messages: 1, annoyed: 1 }, { key: "bot:b2", label: "Ada", messages: 1, annoyed: 0 }],
       models: [
         { key: "model:claude-opus-5-5", label: "claude-opus-5-5", model: "claude-opus-5-5", messages: 1, annoyed: 1 },

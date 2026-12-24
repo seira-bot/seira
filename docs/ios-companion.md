@@ -375,7 +375,14 @@ Allowed in the first release:
 - Read the Board. `cards` holds a routine run only when it failed or waits on the
   person. `runsNow` lists the runs that are going, `comingUp` the next three
   planned ones within 24 hours, and `comingUpMore` counts the rest. An older
-  computer sends none of the three.
+  computer sends none of the three. With `GET /api/board?goals=1`, `cards` also
+  holds one `goal` card for the hand-offs of one goal, with `children` (how many
+  are done, of how many; one that was done more than seven days ago is not
+  counted). Each part names that card in `parentCardId`: show it
+  under the goal, not as a card of its own. A goal has no action of its own, so
+  send `cardId` of a part to move it. Without `goals=1`, and from an older
+  computer, each hand-off is a card and no card has a parent. The number on
+  Needs you comes from `GET /api/needs-you`, not from the cards.
 - Move a card on the Board by hand (`POST /api/board/move` with `cardId`,
   `column` and, for Done, a `reason`, which a todo does not keep). A card in
   Needs you goes to Done. A todo in To do starts now with `working`. A finished

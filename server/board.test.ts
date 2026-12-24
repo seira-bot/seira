@@ -14,7 +14,7 @@ type Run = ReturnType<BoardSources["runs"]>[number];
 
 const everyone: BoardViewer = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
 const handoff = (over: Partial<Handoff> & { id: string }): Handoff => ({
-  parentId: "root", threadId: `t-${over.id}`, botId: "scout", text: "Find the numbers", createdAt: NOW - 5 * HOUR,
+  rootId: "root", parentId: "root", threadId: `t-${over.id}`, botId: "scout", text: "Find the numbers", createdAt: NOW - 5 * HOUR,
   status: "running", result: "", mode: "work", ...over,
 });
 const thread = (over: Partial<Thread> & { threadId: string }): Thread => ({ title: "Chat", createdAt: NOW - 9 * HOUR, tracked: true, ...over });
