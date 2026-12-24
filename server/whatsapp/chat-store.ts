@@ -370,7 +370,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const { chatOf } = addresses;
   const keepPrivate: KeepPrivate = (numberId, chat) =>
     options.keepPrivate !== undefined && addresses.addressesOf(numberId, chat).some((address) => options.keepPrivate!(numberId, address));
-  const delivery = openDeliveryState(db, { keepPrivate, now, addresses });
+  const removedNumbers = new Set<string>();
+  const delivery = openDeliveryState(db, { keepPrivate, now, removed: (numberId) => removedNumbers.has(numberId), addresses });
   const moveChat = openChatMove(db);
   for (const sidecar of [`${file}-wal`, `${file}-shm`]) if (existsSync(sidecar)) secureFile(sidecar);
 
@@ -435,7 +436,6 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   const numberTables = db.prepare(
     `SELECT t.name FROM sqlite_master t JOIN pragma_table_info(t.name) c WHERE t.type = 'table' AND c.name = 'number_id'`,
   );
-  const removedNumbers = new Set<string>();
   /** False from a removal until the file was rewritten after it. */
   let rewritten = true;
   /** True after this store rewrote the file. */

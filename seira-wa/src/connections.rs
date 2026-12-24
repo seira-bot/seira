@@ -11,6 +11,7 @@ use tokio::time::{sleep, timeout};
 use crate::backend::Events;
 use crate::client::Network;
 use crate::device::DeviceData;
+use crate::event::{Event, State as LinkState};
 use crate::feed::Feed;
 use crate::live::Live;
 use crate::session::Sessions;
@@ -120,9 +121,24 @@ impl Connections {
         while self.waits(number).await {
             match self.sessions.find(number).await {
                 Ok(Some(device)) => return self.connect(number, device).await,
-                Ok(None) => return,
+                Ok(None) => return self.signed_out(number).await,
                 Err(_) => sleep(READ_AGAIN).await,
             }
+        }
+    }
+
+    /// Tells the server that a number it has is not linked, for example because the person removed the device while this
+    /// process did not run.
+    async fn signed_out(&self, number: &str) {
+        let state = self.state.lock().await;
+        if let Some(events) = &state.events
+            && state.wanted.contains(number)
+        {
+            events.emit(&Event::Status {
+                number,
+                state: LinkState::LoggedOut,
+                until: None,
+            });
         }
     }
 

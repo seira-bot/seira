@@ -25,10 +25,20 @@ export interface WhatsAppHolder {
   pick?: WhatsAppPick;
 }
 
+/** One linked number as the server gives it. The names of the holders are not in it: a bot or a department can get another one. */
+export interface WhatsAppNumberRecord extends Omit<WhatsAppNumberView, "name" | "phone" | "holders"> {
+  /** Missing until the person gave one. */
+  name?: string;
+  /** Missing until WhatsApp told it. */
+  phone?: string;
+  holders: readonly Omit<WhatsAppHolder, "name">[];
+}
+
 /** One linked number as the number page shows it. */
 export interface WhatsAppNumberView {
   id: string;
   name: string;
+  /** Empty while WhatsApp did not tell it. */
   phone: string;
   status: WhatsAppNumberStatus;
   holders: readonly WhatsAppHolder[];
@@ -75,15 +85,30 @@ export function whatsappStatusLine(status: WhatsAppNumberStatus, formatTime: (ep
   }
 }
 
-export function withoutNumber(numbers: readonly WhatsAppNumberView[], id: string): WhatsAppNumberView[] {
-  return numbers.filter((number) => number.id !== id);
+/** The phone number, as `+` and digits, that is in the addresses of an account. */
+export function whatsappPhoneOf(addresses: readonly string[]): string | undefined {
+  for (const address of addresses) {
+    const digits = /^(\d{6,15})(?::\d+)?@s\.whatsapp\.net$/.exec(address)?.[1];
+    if (digits) return `+${digits}`;
+  }
+  return undefined;
 }
 
-export function restoreNumber(numbers: readonly WhatsAppNumberView[], removed: WhatsAppNumberView, index: number): WhatsAppNumberView[] {
-  if (numbers.some((number) => number.id === removed.id)) return [...numbers];
-  const next = [...numbers];
-  next.splice(Math.min(Math.max(index, 0), next.length), 0, removed);
-  return next;
+/**
+ * The numbers as the page shows them. A number without a name shows its phone number, or `unnamed` while WhatsApp did
+ * not tell that. A holder that is not there any more has the name `goneName`.
+ */
+export function numberViews(records: readonly WhatsAppNumberRecord[], bots: readonly { id: string; name: string }[], unnamed: string, goneName: string): WhatsAppNumberView[] {
+  return records.map((record) => ({
+    ...record,
+    name: record.name ?? record.phone ?? unnamed,
+    phone: record.phone ?? "",
+    holders: record.holders.map((holder) => ({
+      ...holder,
+      // A department is known by its name.
+      name: holder.kind === "department" ? holder.id : bots.find((bot) => bot.id === holder.id)?.name ?? goneName,
+    })),
+  }));
 }
 
 export function renamedNumber(current: string, typed: string): string {

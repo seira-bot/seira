@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { WhatsAppLinkStarted } from "../../shared/whatsapp-link.ts";
+import { whatsappPhoneOf } from "../../shared/whatsapp-numbers.ts";
 import { openChatStore } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent, WhatsAppRequest, WhatsAppRequestResult } from "./driver.ts";
-import { createWhatsAppLinks, WA_MAX_OPEN_LINKS, type WhatsAppLinksDeps } from "./links.ts";
+import { createWhatsAppLinks, WA_MAX_OPEN_LINKS, WA_PHONE_CHECK_MS, type WhatsAppLinks, type WhatsAppLinksDeps } from "./links.ts";
 import { openNumberRemovals } from "./number-removal.ts";
 import { openNumbersConfig } from "./numbers-config.ts";
 
@@ -32,7 +32,8 @@ function setup(over: Partial<WhatsAppLinksDeps> = {}, dir?: string) {
   const listeners = new Set<(event: WhatsAppDriverEvent) => void>();
   const registered = new Map<string, string>();
   const requests: { command: WhatsAppRequest; answer: (result: WhatsAppRequestResult) => void }[] = [];
-  const driver: Pick<WhatsAppDriver, "register" | "unregister" | "request" | "onEvent"> = {
+  const driver: Pick<WhatsAppDriver, "register" | "unregister" | "request" | "onEvent" | "status"> = {
+    status: (number) => (registered.has(number) ? { state: registered.get(number) as "signed_out" } : undefined),
     register: (number, initial) => void registered.set(number, String(initial)),
     unregister(number) {
       registered.delete(number);
@@ -50,7 +51,7 @@ function setup(over: Partial<WhatsAppLinksDeps> = {}, dir?: string) {
   cleanup.push(() => removals.close());
   const addresses = new Map<string, string[]>();
   const links = createWhatsAppLinks({
-    driver, numbers, removals, delivery: chats.delivery, ownAddresses: (id) => addresses.get(id),
+    driver, numbers, removals, delivery: chats.delivery, phones: { phone: (id) => whatsappPhoneOf(addresses.get(id) ?? []) },
     runningTurns: () => new Map([["b1", 0], ["b2", 0]]),
     departments: () => new Map([["Care", new Set(["b2", "b1", "gone"])], ["Empty", new Set<string>()]]),
     log, ...over,
@@ -68,7 +69,7 @@ function setup(over: Partial<WhatsAppLinksDeps> = {}, dir?: string) {
 }
 
 const tick = () => vi.advanceTimersByTimeAsync(0);
-function begun(result: WhatsAppLinkStarted | "busy" | "failed"): string {
+function begun(result: ReturnType<WhatsAppLinks["start"]>): string {
   if (typeof result === "string") throw new Error(result);
   return result.id;
 }
@@ -321,7 +322,7 @@ describe("a link that does not end well", () => {
   });
 
   it("does not start when its id cannot be written down", () => {
-    const { links, linkRequests, registered, logged } = setup({ removals: { reserve: () => { throw new Error("disk full"); }, keep: () => {}, remove: () => {} } });
+    const { links, linkRequests, registered, logged } = setup({ removals: { reserve: () => { throw new Error("disk full"); }, keep: () => {}, remove: () => {}, pending: () => [] } });
     expect(links.start(ADA, { method: "qr" })).toBe("failed");
     expect(linkRequests()).toEqual([]);
     expect(registered.size).toBe(0);
@@ -376,7 +377,7 @@ describe("a link that does not end well", () => {
 
   it("stops working with the number also when its removal cannot be written down", () => {
     const remove = vi.fn(() => { throw new Error("disk"); });
-    const { links, registered, logged } = setup({ removals: { reserve: () => {}, keep: () => {}, remove } });
+    const { links, registered, logged } = setup({ removals: { reserve: () => {}, keep: () => {}, remove, pending: () => [] } });
     const id = begun(links.start(ADA, { method: "qr" }));
     expect(registered.size).toBe(1);
     expect(links.cancel(ADA, id)).toBe(true);
@@ -405,6 +406,153 @@ describe("a link that does not end well", () => {
     qr(linkRequests()[0]!.command.number, "qr-one");
     links.stop();
     expect(links.read(ADA, id)).toBeUndefined();
+  });
+});
+
+describe("a number whose phone is here already", () => {
+  it("goes away again, and the person learns which number has the phone", async () => {
+    const { links, linkRequests, ids, logouts, numbers } = setup();
+    numbers.write({ numbers: [{ id: "n1", name: "Corner shop", holders: [], rules: [], groups: "mentioned", privateChats: [], dailyLimit: 30 }] });
+    const onLinked = vi.fn();
+    const id = begun(links.start(ADA, { method: "qr" }, onLinked));
+    const { command, answer } = linkRequests()[0]!;
+    links.checked(command.number, { result: "duplicate", of: "n1" });
+    answer({ ok: true });
+    await tick();
+    expect(links.read(ADA, id)).toEqual({ phase: "ended", reason: "already_linked", name: "Corner shop" });
+    expect(ids()).toEqual(["n1"]);
+    expect(logouts()).toEqual([command.number]);
+    expect(onLinked).not.toHaveBeenCalled();
+  });
+
+  it("goes away also when WhatsApp tells the phone after the link, but not later", async () => {
+    const { links, linkRequests, ids, numbers, addresses } = setup();
+    numbers.write({ numbers: [{ id: "n1", holders: [], rules: [], groups: "mentioned", privateChats: [], dailyLimit: 30 }] });
+    addresses.set("n1", ["15550100505@s.whatsapp.net"]);
+    const first = begun(links.start(ADA, { method: "qr" }));
+    linkRequests()[0]!.answer({ ok: true });
+    await tick();
+    links.checked(linkRequests()[0]!.command.number, { result: "duplicate", of: "n1" });
+    // The number has no name, so its phone names it.
+    expect(links.read(ADA, first)).toEqual({ phase: "ended", reason: "already_linked", name: PHONE });
+    expect(ids()).toEqual(["n1"]);
+
+    begun(links.start(ADA, { method: "qr" }));
+    const { command, answer } = linkRequests()[1]!;
+    links.checked(command.number, { result: "own" });
+    answer({ ok: true });
+    await tick();
+    links.checked(command.number, { result: "duplicate", of: "n1" });
+    expect(ids()).toEqual(["n1", command.number]);
+  });
+});
+
+describe("linking a number again", () => {
+  /** `n1` is signed out, with a bot, and `n2` is connected. */
+  function known(over: Partial<WhatsAppLinksDeps> = {}) {
+    const context = setup(over);
+    const holder = { id: "b1", kind: "bot", role: "answers", scope: "all" } as const;
+    context.numbers.write({ numbers: ["n1", "n2"].map((id) => ({ id, name: `Shop ${id}`, holders: [holder], rules: [], groups: "mentioned" as const, privateChats: [], dailyLimit: 30 })) });
+    context.registered.set("n1", "signed_out").set("n2", "connected");
+    return { ...context, before: readFileSync(join(context.wa, "numbers.json"), "utf8"), after: () => readFileSync(join(context.wa, "numbers.json"), "utf8") };
+  }
+
+  it("keeps the id, the name and the bots of the number, and needs no new record", async () => {
+    const { links, linkRequests, qr, before, after, onDisk, addresses } = known();
+    addresses.set("n1", ["15550100505@s.whatsapp.net"]);
+    const onLinked = vi.fn();
+    const id = begun(links.start(ADA, { method: "code", phone: PHONE, number: "n1" }, onLinked));
+    await tick();
+    expect(linkRequests().map(({ command }) => command)).toEqual([{ type: "link_code", number: "n1", phone: "15550100505" }]);
+    qr("n1", "code-one");
+    expect(links.read(ADA, id)).toMatchObject({ phase: "code", code: "code-one" });
+    links.checked("n1", { result: "own" });
+    linkRequests()[0]!.answer({ ok: true });
+    await tick();
+    expect(links.read(ADA, id)).toEqual({ phase: "linked", number: "n1", phone: PHONE });
+    expect(onLinked).toHaveBeenCalledOnce();
+    expect([after(), onDisk()]).toEqual([before, []]);
+  });
+
+  it("is not done before the phone is known, and waits for that only a short time", async () => {
+    const { links, linkRequests } = known();
+    const id = begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    linkRequests()[0]!.answer({ ok: true });
+    await vi.advanceTimersByTimeAsync(WA_PHONE_CHECK_MS - 1);
+    expect(links.read(ADA, id)).toEqual({ phase: "waiting" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(links.read(ADA, id)).toMatchObject({ phase: "linked" });
+  });
+
+  it("ends the wait when WhatsApp told the phone", async () => {
+    const { links, linkRequests } = known();
+    const id = begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    linkRequests()[0]!.answer({ ok: true });
+    await tick();
+    links.checked("n1", { result: "own" });
+    await tick();
+    expect(links.read(ADA, id)).toMatchObject({ phase: "linked" });
+  });
+
+  it.each([true, false])("refuses another phone, and keeps the number (told before the link ends: %s)", async (first) => {
+    const { links, linkRequests, before, after } = known();
+    const onLinked = vi.fn();
+    const id = begun(links.start(ADA, { method: "qr", number: "n1" }, onLinked));
+    await tick();
+    if (first) links.checked("n1", { result: "other_phone" });
+    linkRequests()[0]!.answer({ ok: true });
+    await tick();
+    if (!first) links.checked("n1", { result: "other_phone" });
+    await vi.advanceTimersByTimeAsync(WA_PHONE_CHECK_MS);
+    expect(links.read(ADA, id)).toEqual({ phase: "ended", reason: "other_phone" });
+    expect(onLinked).not.toHaveBeenCalled();
+    expect(after()).toBe(before);
+  });
+
+  it("never removes the number: not when it fails, when it is cancelled, or when it was linked", async () => {
+    const { links, linkRequests, before, after, onDisk, logouts, registered } = known();
+    const failing = begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    linkRequests()[0]!.answer(failed("rejected"));
+    await tick();
+    expect(links.read(ADA, failing)).toEqual({ phase: "ended", reason: "failed" });
+    expect(logouts()).toEqual([]);
+
+    const cancelled = begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    expect(links.cancel(ADA, cancelled)).toBe(true);
+    // A phone that linked it in the last moment is signed out.
+    expect(logouts()).toEqual(["n1"]);
+    expect([after(), onDisk(), registered.has("n1")]).toEqual([before, [], true]);
+  });
+
+  it("waits with a new link for the sign-out of the one that was cancelled", async () => {
+    const { links, linkRequests, requests } = known();
+    const first = begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    links.cancel(ADA, first);
+    begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    expect(linkRequests()).toHaveLength(1);
+    requests.find(({ command }) => command.type === "logout")!.answer({ ok: true });
+    await tick();
+    expect(linkRequests()).toHaveLength(2);
+  });
+
+  it("is only for a number that is here, that is signed out, and that nobody else links now", async () => {
+    const { links, linkRequests, removals } = known();
+    expect(links.start(ADA, { method: "qr", number: "other" })).toBe("no_number");
+    expect(links.start(ADA, { method: "qr", number: "n2" })).toBe("not_signed_out");
+    begun(links.start(ADA, { method: "qr", number: "n1" }));
+    await tick();
+    expect(links.start(BOB, { method: "qr", number: "n1" })).toBe("busy");
+    expect(linkRequests()).toHaveLength(1);
+    // The same person can start again, for example with the other method.
+    begun(links.start(ADA, { method: "code", phone: PHONE, number: "n1" }));
+    removals.remove("n1");
+    expect(links.start(ADA, { method: "qr", number: "n1" })).toBe("no_number");
   });
 });
 

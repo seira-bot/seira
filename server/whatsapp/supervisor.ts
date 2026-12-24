@@ -156,6 +156,10 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     else setStatus(numberId, status);
   }
 
+  function isLinking(numberId: string): boolean {
+    return [...pending.values()].some((request) => request.number === numberId && LINK_TYPES.has(request.type));
+  }
+
   function setStatus(numberId: string, status: WhatsAppNumberStatus | undefined): void {
     underUpdate.delete(numberId);
     show(numberId, status);
@@ -315,6 +319,9 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         if (request.number !== event.number) return violation(run, "number_mismatch");
         clearTimeout(request.timer);
         pending.delete(event.id);
+        // The child says no status when a link ends without a phone, or when it signs a number out.
+        const signedOut = event.ok ? request.type === "logout" : LINK_TYPES.has(request.type) && realStatus(event.number)?.state === "linking";
+        if (signedOut && numbers.has(event.number)) setStatus(event.number, { state: "signed_out" });
         request.settle(event.ok ? { ok: true, message: event.message } : { ok: false, error: event.error ?? "failed", uncertain: false });
         return;
       }
@@ -329,6 +336,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       }
       case "status": {
         const next = numberStatusFromWire(event);
+        // It can still be about the time before the link, because the child checks its numbers beside its other work.
+        if (next.state === "signed_out" && isLinking(event.number)) return;
         return next.state === "reconnecting" ? setReconnecting(event.number, next) : setStatus(event.number, next);
       }
       case "msg":
@@ -506,7 +515,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (!known && command.type !== "logout") return refuse("unknown_number");
       if (LINK_TYPES.has(command.type)) {
         if (known?.state !== "linking" && known?.state !== "signed_out") return refuse("not_allowed");
-        for (const request of pending.values()) if (request.number === command.number && LINK_TYPES.has(request.type)) return refuse("busy");
+        if (isLinking(command.number)) return refuse("busy");
       } else if (CONNECTED_ONLY.has(command.type) && known?.state !== "connected") {
         return refuse("not_connected");
       }

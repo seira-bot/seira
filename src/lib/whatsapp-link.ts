@@ -50,6 +50,10 @@ export interface WhatsAppLinkControls {
   waiting: boolean;
   /** What went wrong with the chosen method. */
   problem: WhatsAppLinkProblem | null;
+  /** For `already_linked`: the name of the number that has this phone. */
+  problemName: string | undefined;
+  /** The number was linked again, so nothing is left to choose. */
+  linkedAgain: boolean;
   /** Asks for a new QR code after a problem. */
   newQr: () => void;
   stage: WhatsAppLinkStage;
@@ -95,11 +99,14 @@ interface Attempt {
 
 type Shown = { method: WhatsAppLinkMethod; view: WhatsAppLinkView; expiresAt: number };
 
-/** Links a number while `open`. A QR code or a pairing code is only in the memory of this hook, and gone when it closes. */
-export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[], departments: readonly WhatsAppSetupDepartment[]): WhatsAppLinkControls {
+/**
+ * Links a number while `open`: a new one, or the signed out one with the id `again`.
+ * A QR code or a pairing code is only in the memory of this hook, and gone when it closes.
+ */
+export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[], departments: readonly WhatsAppSetupDepartment[], again?: string): WhatsAppLinkControls {
   const [method, setMethodState] = useState<WhatsAppLinkMethod>("qr");
   const [shown, setShown] = useState<Shown | null>(null);
-  const [trouble, setTrouble] = useState<{ method: WhatsAppLinkMethod; problem: WhatsAppLinkProblem } | null>(null);
+  const [trouble, setTrouble] = useState<{ method: WhatsAppLinkMethod; problem: WhatsAppLinkProblem; name?: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [phone, setPhoneState] = useState("");
   const [phoneInvalid, setPhoneInvalid] = useState(false);
@@ -130,13 +137,13 @@ export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[]
     const mine: Attempt = { over: false, linked: false };
     attempt.current = mine;
     setShown({ method: request.method, view: { phase: "waiting" }, expiresAt: 0 });
-    const fail = (problem: WhatsAppLinkProblem) => {
+    const fail = (problem: WhatsAppLinkProblem, name?: string) => {
       mine.over = true;
       setShown(null);
-      setTrouble({ method: request.method, problem });
+      setTrouble({ method: request.method, problem, ...(name === undefined ? {} : { name }) });
     };
     const show = (view: WhatsAppLinkView) => {
-      if (view.phase === "ended") return fail(view.reason);
+      if (view.phase === "ended") return fail(view.reason, view.name);
       if (view.phase === "linked") mine.linked = true;
       const at = Date.now();
       setNow(at);
@@ -161,7 +168,7 @@ export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[]
     queue.current = queue.current.then(async () => {
       if (mine.over) return;
       try {
-        const { id, ...view } = await api<WhatsAppLinkStarted>(LINKS, { method: "POST", body: JSON.stringify(request), timeoutMs: TIMEOUT_MS });
+        const { id, ...view } = await api<WhatsAppLinkStarted>(LINKS, { method: "POST", body: JSON.stringify({ ...request, ...(again === undefined ? {} : { number: again }) }), timeoutMs: TIMEOUT_MS });
         mine.id = id;
         if (mine.over) return cancel(id);
         show(view as WhatsAppLinkView);
@@ -170,7 +177,7 @@ export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[]
         if (!mine.over) fail(problemOf(error));
       }
     });
-  }, [cancel, drop]);
+  }, [again, cancel, drop]);
 
   const choices = useRef({ bots, departments });
   choices.current = { bots, departments };
@@ -266,8 +273,10 @@ export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[]
     getCode,
     waiting: current !== null && live === null,
     problem: trouble?.method === method ? trouble.problem : null,
+    problemName: trouble?.method === method ? trouble.name : undefined,
+    linkedAgain: linked !== null && again !== undefined,
     newQr,
-    stage: linked ? "who" : "link",
+    stage: linked && again === undefined ? "who" : "link",
     linkedPhone,
     setup,
     bots,
@@ -277,5 +286,5 @@ export function useWhatsAppLink(open: boolean, bots: readonly WhatsAppSetupBot[]
     saving,
     saveProblem,
     finish,
-  }), [method, setMethod, live, current, now, phone, setPhone, phoneInvalid, getCode, trouble, newQr, linked, linkedPhone, setup, bots, departments, changeSetup, saving, saveProblem, finish]);
+  }), [method, setMethod, live, current, now, phone, setPhone, phoneInvalid, getCode, trouble, newQr, linked, again, linkedPhone, setup, bots, departments, changeSetup, saving, saveProblem, finish]);
 }

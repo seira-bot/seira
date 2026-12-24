@@ -13,7 +13,9 @@
 //   --link=fail             answers link commands with an error
 //   --link-codes=<json>     the codes of one link, one after another: [["code", <seconds that it lives>], ...]
 //   --link-when=<path>      the phone links the number when this file exists. Without a file, the link ends with an error
-//                           after its last code ran out
+//                           after its last code ran out. The addresses in the file, if any, are those of this phone
+//   --session=<path>        keeps the addresses of each linked number in this file. A number of the list that is in it is
+//                           reported as connected, and every other one as logged out
 //   --send=silent           never answers `send`
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
@@ -33,6 +35,16 @@ const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 let sent = 0;
 /** The links that wait for the phone, by number: a function that ends each one. */
 const linking = new Map();
+/** The linked numbers and their addresses, with `--session`. */
+const sessionPath = options.get("session");
+const session = sessionPath && existsSync(sessionPath) ? JSON.parse(readFileSync(sessionPath, "utf8")) : {};
+function keepSession(number, addresses) {
+  if (!sessionPath) return;
+  if (addresses) session[number] = addresses;
+  else delete session[number];
+  writeFileSync(sessionPath, JSON.stringify(session));
+}
+let listed = [];
 
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
@@ -64,7 +76,7 @@ function waitForPhone({ type, id, number }, linked, fail) {
     next = setTimeout(issue, code[1] * 1000);
   };
   const look = setInterval(() => {
-    if (options.has("link-when") && existsSync(options.get("link-when"))) end(linked);
+    if (options.has("link-when") && existsSync(options.get("link-when"))) end(() => linked(readFileSync(options.get("link-when"), "utf8").trim()));
   }, 20);
   linking.set(number, () => end(() => fail("failed")));
   issue();
@@ -79,7 +91,15 @@ lines.on("line", (line) => {
     appendFileSync(logPath, `${JSON.stringify({ type: command.type, numbers: command.numbers, id: command.id, event: command.event, outcome: command.outcome })}\n`);
   }
   if (command.type === "shutdown") process.exit(0);
-  if (command.type === "numbers") return;
+  if (command.type === "numbers") {
+    const added = command.numbers.filter((number) => !listed.includes(number));
+    listed = command.numbers;
+    for (const number of sessionPath ? added : []) {
+      if (session[number]) send({ type: "account", number, addresses: session[number] });
+      send({ type: "status", number, state: session[number] ? "connected" : "logged_out" });
+    }
+    return;
+  }
   if (command.type === "stored") {
     if (unconfirmedPath && command.outcome !== "failed") writeFileSync(unconfirmedPath, JSON.stringify(readUnconfirmed().filter((frame) => frame.eid !== command.event)));
     return;
@@ -88,8 +108,10 @@ lines.on("line", (line) => {
   const { id, number } = command;
   const done = (extra = {}) => send({ type: "result", id, number, ok: true, ...extra });
   const fail = (error) => send({ type: "result", id, number, ok: false, error });
-  const linked = () => {
-    if (options.has("account")) send({ type: "account", number, addresses: String(options.get("account")).split(",") });
+  const linked = (phone) => {
+    const addresses = String(phone || (options.get("account") ?? "")).split(",").filter(Boolean);
+    keepSession(number, addresses);
+    if (addresses.length) send({ type: "account", number, addresses });
     send({ type: "status", number, state: "connected" });
     done();
   };
@@ -103,7 +125,7 @@ lines.on("line", (line) => {
       if (options.has("link-codes")) return waitForPhone(command, linked, fail);
       if (command.type === "link_qr") send({ type: "qr", id, number, code: "fake-qr-code", expires_in: 60 });
       else send({ type: "pair_code", id, number, code: "ABCD-1234", expires_in: 60 });
-      setTimeout(linked, 10);
+      setTimeout(() => linked(), 10);
       return;
     case "send":
       if (options.get("send") === "silent") return;
@@ -122,6 +144,7 @@ lines.on("line", (line) => {
     }
     case "logout":
       linking.get(number)?.();
+      keepSession(number);
       send({ type: "status", number, state: "logged_out" });
       return done();
     default:

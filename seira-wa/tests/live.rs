@@ -1106,6 +1106,17 @@ async fn only_the_numbers_of_the_server_are_connected() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_number_without_keys_is_signed_out() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::without_numbers(&rig).await;
+    helper.has(&["n1", "n2"]);
+    let status = helper.wait(|event| event["state"] == "logged_out").await;
+    assert_eq!(status["number"], "n2");
+    helper.status("connected").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_removed_number_does_not_come_back_after_a_failed_logout() {
     let rig = Rig::linked().await;
     let mut helper = Helper::start(&rig).await;

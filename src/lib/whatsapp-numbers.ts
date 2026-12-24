@@ -1,0 +1,148 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+
+import { t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
+import { numberViews, renamedNumber, WHATSAPP_REMOVE_UNDO_S, type WhatsAppNumberRecord, type WhatsAppNumberView } from "../../shared/whatsapp-numbers";
+
+const NUMBERS = "/api/whatsapp/numbers";
+export const WHATSAPP_NUMBERS_POLL_MS = 2_000;
+const TIMEOUT_MS = 15_000;
+
+/** Why there is no list, or what the person asked for and did not get. */
+export type WhatsAppNumbersProblem = { kind: "list" } | { kind: "rename" | "remove"; name: string };
+
+export interface WhatsAppNumbersControls {
+  /** Null until the list was read for the first time. */
+  numbers: readonly WhatsAppNumberView[] | null;
+  /** The number removed in the last seconds, which Undo brings back. */
+  removed: { id: string; name: string } | null;
+  problem: WhatsAppNumbersProblem | null;
+  rename: (id: string, typed: string) => void;
+  remove: (id: string) => void;
+  undoRemove: () => void;
+}
+
+interface Removals {
+  /** Removed on the screen, and not on the server: Undo still works. */
+  held: { id: string; name: string } | null;
+  /** Not in the list any more. An id is never used again, so one that is removed can stay here. */
+  hidden: ReadonlySet<string>;
+  failed: string | null;
+}
+
+/**
+ * The removals of this window. They outlive the page, because the person can close it while the Undo time runs.
+ * Nothing is sent before that time ends. A window that closes or reloads in between forgets the removal, so the number stays.
+ */
+let removals: Removals = { held: null, hidden: new Set(), failed: null };
+let undoTimer: ReturnType<typeof setTimeout> | undefined;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+function change(next: Partial<Removals>): void {
+  removals = { ...removals, ...next };
+  for (const listener of listeners) listener();
+}
+const without = (id: string): ReadonlySet<string> => new Set([...removals.hidden].filter((other) => other !== id));
+
+async function send(id: string, name: string): Promise<void> {
+  try {
+    await api(`${NUMBERS}/${id}`, { method: "DELETE", timeoutMs: TIMEOUT_MS });
+  } catch (error) {
+    // Another window removed it first.
+    if (error instanceof ApiError && error.body?.code === "no_number") return;
+    change({ hidden: without(id), failed: name });
+  }
+}
+
+/** Ends the Undo time of the number on the screen, and removes it on the server. */
+function commit(): void {
+  clearTimeout(undoTimer);
+  const { held } = removals;
+  if (!held) return;
+  change({ held: null });
+  void send(held.id, held.name);
+}
+
+function hold(id: string, name: string): void {
+  commit();
+  change({ held: { id, name }, hidden: new Set(removals.hidden).add(id), failed: null });
+  undoTimer = setTimeout(commit, WHATSAPP_REMOVE_UNDO_S * 1000);
+}
+
+function undo(): void {
+  clearTimeout(undoTimer);
+  if (removals.held) change({ held: null, hidden: without(removals.held.id) });
+}
+
+/** The linked numbers as the server has them. It reads them again and again while `open`, so each status is the real one. */
+export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; name: string }[]): WhatsAppNumbersControls {
+  const [records, setRecords] = useState<readonly WhatsAppNumberRecord[] | null>(null);
+  const [problem, setProblem] = useState<WhatsAppNumbersProblem | null>(null);
+  /** Names that the person typed and that no list has yet. */
+  const [typedNames, setTypedNames] = useState<Readonly<Record<string, string>>>({});
+  const { held, hidden, failed } = useSyncExternalStore(subscribe, () => removals);
+  /** Only the newest read may change the list. */
+  const newest = useRef(0);
+
+  const read = useCallback(async (background: boolean) => {
+    const mine = (newest.current += 1);
+    try {
+      const answer = await api<{ numbers: WhatsAppNumberRecord[] }>(NUMBERS, { background, timeoutMs: TIMEOUT_MS });
+      if (mine !== newest.current) return;
+      setRecords(answer.numbers);
+      setProblem((current) => (current?.kind === "list" ? null : current));
+    } catch {
+      // The list on the screen stays. A person who has none learns why.
+      if (mine === newest.current) setProblem((current) => current ?? { kind: "list" });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const follow = async (background: boolean) => {
+      await read(background);
+      if (!over) timer = setTimeout(() => void follow(true), WHATSAPP_NUMBERS_POLL_MS);
+    };
+    void follow(false);
+    return () => {
+      over = true;
+      clearTimeout(timer);
+      setProblem(null);
+      if (removals.failed !== null) change({ failed: null });
+    };
+  }, [open, read]);
+
+  const numbers = useMemo(() => {
+    if (records === null) return null;
+    const named = records.filter(({ id }) => !hidden.has(id)).map((record) => (typedNames[record.id] === undefined ? record : { ...record, name: typedNames[record.id] }));
+    return numberViews(named, bots, "WhatsApp", t("apps.whatsapp.numbers.holderGone"));
+  }, [records, hidden, typedNames, bots]);
+
+  const rename = useCallback((id: string, typed: string) => {
+    const before = numbers?.find((number) => number.id === id)?.name;
+    if (before === undefined) return;
+    const name = renamedNumber(before, typed);
+    if (name === before) return;
+    setProblem(null);
+    setTypedNames((names) => ({ ...names, [id]: name }));
+    const forget = () => setTypedNames(({ [id]: current, ...others }) => (current === undefined || current === name ? others : { ...others, [id]: current }));
+    void api(`${NUMBERS}/${id}`, { method: "PATCH", body: JSON.stringify({ name }), timeoutMs: TIMEOUT_MS })
+      .then(() => read(true), () => setProblem({ kind: "rename", name: before }))
+      .finally(forget);
+  }, [numbers, read]);
+
+  const remove = useCallback((id: string) => {
+    const number = numbers?.find((one) => one.id === id);
+    if (!number) return;
+    setProblem(null);
+    hold(id, number.name);
+  }, [numbers]);
+
+  const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
+  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, rename, remove, undoRemove: undo };
+}

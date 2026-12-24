@@ -8,7 +8,6 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { spokenLinkCode, type WhatsAppLinkMethod } from "../../shared/whatsapp-link";
 import type { WhatsAppLinkControls, WhatsAppLinkProblem } from "@/lib/whatsapp-link";
-import type { WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 import { WhatsAppLinkWho } from "./WhatsAppLinkWho";
 
 const METHODS: readonly WhatsAppLinkMethod[] = ["qr", "code"];
@@ -70,6 +69,8 @@ const PROBLEM_TEXT = {
   busy: "apps.whatsapp.link.busy",
   not_running: "apps.whatsapp.link.notRunning",
   not_available_here: "apps.whatsapp.link.notHere",
+  already_linked: "apps.whatsapp.link.alreadyLinked",
+  other_phone: "apps.whatsapp.link.otherPhone",
 } as const satisfies Record<WhatsAppLinkProblem, string>;
 
 function Waiting() {
@@ -81,15 +82,17 @@ function Waiting() {
   );
 }
 
-const Problem = ({ problem }: { problem: WhatsAppLinkProblem }) => <p role="alert" className="text-[13px] leading-5 text-danger">{t(PROBLEM_TEXT[problem])}</p>;
+const Problem = ({ problem, name }: { problem: WhatsAppLinkProblem; name: string | undefined }) => (
+  <p role="alert" className="text-[13px] leading-5 text-danger">{t(PROBLEM_TEXT[problem], { name: name ?? "WhatsApp" })}</p>
+);
 
 /** The place of the QR code has one size, so the dialog does not jump when the code comes, changes or runs out. */
 function QrBox({ link }: { link: WhatsAppLinkControls }) {
-  const { qr, problem, newQr } = link;
+  const { qr, problem, problemName, newQr } = link;
   if (!qr) {
     return (
       <div className="flex h-[218px] w-full flex-col items-center justify-center gap-3 rounded-xl bg-raised p-4 text-center">
-        {problem ? <Problem problem={problem} /> : <span role="status"><Waiting /></span>}
+        {problem ? <Problem problem={problem} name={problemName} /> : <span role="status"><Waiting /></span>}
         {problem && problem !== "not_available_here" && <button type="button" onClick={newQr} className={primaryPill}>{t("apps.whatsapp.link.newCode")}</button>}
       </div>
     );
@@ -107,14 +110,22 @@ function QrBox({ link }: { link: WhatsAppLinkControls }) {
 /**
  * The dialog that links a number: a QR code to scan or a code to type on the phone, then who handles the number.
  * It shows what it is given and links nothing itself. Once the number is linked, closing the dialog keeps it, with nobody to handle it yet.
+ * A number that is linked again has its name and its bots already, so it skips the second step.
  */
-export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: boolean; link: WhatsAppLinkControls; onClose: () => void; onDone: (number: WhatsAppNumberView) => void }) {
+export function WhatsAppLinkDialog({ open, link, again, onClose, onDone }: {
+  open: boolean;
+  link: WhatsAppLinkControls;
+  /** The name of the number that is linked again. */
+  again?: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const { stage } = link;
   const leave = async (withoutHolders: boolean) => {
     if (stage === "link") return onClose();
     const number = await link.finish(withoutHolders);
-    if (number) onDone(number);
+    if (number) onDone();
   };
   const closeAction = useRef(() => leave(true));
   closeAction.current = () => leave(true);
@@ -156,6 +167,12 @@ export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: bool
     };
   }, [open]);
 
+  const doneAction = useRef(onDone);
+  doneAction.current = onDone;
+  useEffect(() => {
+    if (open && link.linkedAgain) doneAction.current();
+  }, [open, link.linkedAgain]);
+
   // The dialog changes from the link step to the next one in place, so the focus moves to its first control.
   useEffect(() => {
     if (open && stage === "who") dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
@@ -181,8 +198,8 @@ export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: bool
         className="flex max-h-full w-full max-w-[400px] flex-col gap-4 overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 shadow-2xl"
       >
         <div className="flex items-baseline justify-between gap-3">
-          <h2 id="whatsapp-link-title" className="text-[15px] font-semibold text-ink">{t("apps.whatsapp.link.title")}</h2>
-          <span className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("apps.whatsapp.link.step", { step: stage === "who" ? 2 : 1 })}</span>
+          <h2 id="whatsapp-link-title" className="text-[15px] font-semibold text-ink">{again === undefined ? t("apps.whatsapp.link.title") : t("apps.whatsapp.link.againTitle", { name: again })}</h2>
+          {again === undefined && <span className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("apps.whatsapp.link.step", { step: stage === "who" ? 2 : 1 })}</span>}
         </div>
         {stage === "link" && <MethodSwitch method={method} onChange={link.setMethod} />}
 
@@ -223,7 +240,7 @@ export function WhatsAppLinkDialog({ open, link, onClose, onDone }: { open: bool
             </form>
             {/* Always there, so a screen reader hears each change: first the wait, then the code. */}
             <div role="status" className={link.waiting ? "flex" : "sr-only"}>{link.waiting ? <Waiting /> : code && `${t("apps.whatsapp.link.yourCode")}: ${spokenLinkCode(code)}`}</div>
-            {link.problem && <Problem problem={link.problem} />}
+            {link.problem && <Problem problem={link.problem} name={link.problemName} />}
             {code && (
               <div className="flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium leading-5 text-ink">{t("apps.whatsapp.link.yourCode")}</span>

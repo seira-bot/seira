@@ -215,6 +215,20 @@ describe("the WhatsApp card on the install routes", () => {
     expect(reads()).toBe(ended);
   });
 
+  it("opens the page with the numbers of the server, and links a signed out one again", async () => {
+    view = { phase: "installed" };
+    await open();
+    view = { status: 200, body: { numbers: [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }] } };
+    await click("Numbers");
+    expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/api/whatsapp/numbers" });
+    const press = (find: string) => act(async () => { [...document.body.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent!.includes(find))!.click(); });
+    await press("Shop");
+    post = async () => ({ status: 201, body: { id: "L1", phase: "waiting" } });
+    await press("Link again");
+    expect(document.body.textContent).toContain("Link Shop again");
+    expect(JSON.parse(String(posts().at(-1)!.init.body))).toEqual({ method: "qr", number: "n1" });
+  });
+
   it("shows progress at once, before the start has an answer, and reads nothing in that time", async () => {
     view = { phase: "idle", totalMb: 21.5 };
     await open();
