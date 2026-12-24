@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { foundExports, grokConnector, grokErrorText, lookForGrokBot, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokConnector, type GrokLook, type GrokPreview, type GrokReport } from "@/lib/grok-move";
+import { foundExports, grokConnector, grokErrorText, lookForGrokBot, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokConnector, type GrokLeftOut, type GrokLook, type GrokPreview, type GrokReport } from "@/lib/grok-move";
 import { t } from "@/lib/i18n";
 import { localSetupImport } from "@/lib/setup-import";
 import { api, useStore } from "@/state/store";
@@ -37,16 +37,35 @@ export function BotCounts({ heading, skills, routines, memories, notes, skillsOf
   );
 }
 
-export function GrokMoveLines({ paused, files = null, apps, moved, unreadable, failed = [] }: { paused: string | null; files?: string | null; apps: number; moved: readonly string[]; unreadable: readonly string[]; failed?: readonly string[] }) {
+/** Bots left out for the same reason share it: a full Seira would otherwise repeat one sentence for each. */
+function byReason(bots: readonly GrokLeftOut[]): Array<[reason: string, names: string]> {
+  const names = new Map<string, string>();
+  for (const bot of bots) names.set(bot.reason, names.has(bot.reason) ? `${names.get(bot.reason)}, ${bot.name}` : bot.name);
+  return [...names];
+}
+
+export function GrokMoveLines({ paused, files = null, apps, moved, unreadable, failed = [] }: { paused: string | null; files?: string | null; apps: number; moved: readonly string[]; unreadable: readonly GrokLeftOut[]; failed?: readonly GrokLeftOut[] }) {
   const lines = [
     paused,
     files,
     apps === 1 ? t("grokMove.appsOne") : apps > 1 ? t("grokMove.appsMany", { count: apps }) : null,
     moved.length ? t("grokMove.alreadyHere", { names: moved.join(", ") }) : null,
-    unreadable.length ? t("grokMove.unreadable", { names: unreadable.join(", ") }) : null,
-    failed.length ? t("grokMove.notAdded", { names: failed.join(", ") }) : null,
   ].filter((line) => line !== null);
-  return lines.length > 0 && <div className="flex flex-col gap-1">{lines.map((line) => <p key={line} className={LINE}>{line}</p>)}</div>;
+  const leftOut = [
+    ...byReason(unreadable).map(([reason, names]) => ({ who: t("grokMove.unreadable", { names }), reason })),
+    ...byReason(failed).map(([reason, names]) => ({ who: t("grokMove.notAdded", { names }), reason })),
+  ];
+  return lines.length + leftOut.length > 0 && (
+    <div className="flex flex-col gap-1">
+      {lines.map((line) => <p key={line} className={LINE}>{line}</p>)}
+      {leftOut.map(({ who, reason }) => (
+        <div key={`${who}\n${reason}`} data-grok-move-left-out>
+          <p className={cn(LINE, "break-words text-ink")}>{who}</p>
+          <p className={cn(LINE, "break-words")}>{reason}</p>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const NO_CONNECTOR: Pick<GrokConnector, "available" | "connectorUrl" | "stopped"> = { available: false, stopped: false };

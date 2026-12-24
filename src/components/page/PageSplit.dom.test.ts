@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,6 +101,26 @@ describe("a page and its chat", () => {
     expect(host.querySelector("[data-chat-covered]")).toBeNull();
     await click(en["page.tab.page"]);
     expect(slot().className).not.toContain("hidden");
+  });
+
+  it("puts what the page covers out of sight and of reach, and brings it back on the Chat tab", async () => {
+    const rule = /\[data-chat-covered\][^{]*\{[^}]*\}/.exec(readFileSync("src/styles.css", "utf8"))![0];
+    const style = document.head.appendChild(document.createElement("style"));
+    style.textContent = rule;
+    width = 600;
+    await show();
+    // Fresh elements each time: happy-dom keeps a style it computed before an ancestor changed.
+    const seen = () => ["data-glass-bar", "data-reading-prompt", "data-turn-ruler", "data-jump-latest"].map((name) => {
+      const part = slot().previousElementSibling!.appendChild(document.createElement("div"));
+      part.setAttribute(name, "");
+      const { visibility } = getComputedStyle(part);
+      part.remove();
+      return visibility;
+    });
+    expect(seen()).toEqual(["hidden", "hidden", "hidden", "hidden"]);
+    await click(en["page.tab.chat"]);
+    expect(seen()).not.toContain("hidden");
+    style.remove();
   });
 
   it("takes the place of the side panel when that makes room, and gives it back", async () => {

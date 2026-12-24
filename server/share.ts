@@ -8,6 +8,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
+import { packageFailureCode } from "../shared/import-error-codes.ts";
 import {
   PackageFormatError,
   packageSecretFindings,
@@ -18,6 +19,7 @@ import {
 import type { TemplateAvatar, TemplateCard, TemplateDetails, TemplateScope } from "../shared/share-card.ts";
 import { manifestDetails, packageDetails } from "../shared/share-details.ts";
 import {
+  folderTooLarge,
   isShareFolderPath,
   isSkillFilePath,
   namedFolderFiles,
@@ -25,6 +27,7 @@ import {
   readShareFolder,
   SHARE_FOLDER_MAX_BYTES,
   SHARE_FOLDER_MAX_FILES,
+  tooManyFolderFiles,
   writeShareFolder,
   type ShareFolder,
   type ShareFolderFiles,
@@ -36,7 +39,7 @@ import type { Routine } from "./routines.ts";
 import { COMMUNITY_MAX_BYTES, COMMUNITY_MAX_FILES, type CommunityPublisher } from "./share-publish.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { parseTeamManifest } from "./team-manifest.ts";
-import { PUBLIC_ERROR_MARK, withheld, inheritingPublicDecision } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK, publicErrorBody, withheld, inheritingPublicDecision } from "./public-error.ts";
 
 export class ShareError extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
@@ -129,9 +132,9 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
     }
     if (!stat.isFile()) return;
     if (!inside(root, realpathSync(full))) return;
-    if (++count > SHARE_FOLDER_MAX_FILES) throw new ShareError("This folder has too many files to be a template.");
+    if (++count > SHARE_FOLDER_MAX_FILES) throw tooManyFolderFiles();
     total += stat.size;
-    if (total > SHARE_FOLDER_MAX_BYTES) throw new ShareError("This folder is larger than 4 MB.", 413);
+    if (total > SHARE_FOLDER_MAX_BYTES) throw folderTooLarge();
     const bytes = readFileSync(full);
     files[rel.split(sep).join("/")] = /\.(md|json)$/.test(rel) ? bytes.toString("utf8") : new Uint8Array(bytes);
   };
@@ -195,6 +198,7 @@ function folderPackage(dir: string, scope: TemplateScope): PackageDocument {
     folder = readShareFolder(readFolderFromDisk(dir));
   } catch (error) {
     if (error instanceof ShareError) throw new ShareError("This template's folder is gone. Make the template again.", 410);
+    if (error instanceof PackageFormatError) throw error;
     throw withheld(new ShareError(error instanceof Error ? error.message : "This template's folder can't be read."));
   }
   if (folder.kind !== "package" || folder.scope !== scope) throw new ShareError(`This template's folder no longer holds its ${scope === "bot" ? "bot.md" : "team.md"}.`);
@@ -445,7 +449,8 @@ export function createShareHost(deps: ShareHostDeps) {
       try {
         document = folderPackage(record.dir, record.scope);
       } catch (error) {
-        if (error instanceof ShareError) return update(record, { status: "failed", error: error.message });
+        if (error instanceof PackageFormatError) return update(record, { status: "failed", error: `${error.message} (${packageFailureCode(error.code)})` });
+        if (error instanceof ShareError) return update(record, { status: "failed", error: publicErrorBody(error, "POST /api/share/:id/publish", "This template's folder can't be read.").error });
         throw error;
       }
       const files = writeShareFolder(withoutSkillFiles(document), record.scope);

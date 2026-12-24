@@ -1,6 +1,7 @@
 import { t } from "@/lib/i18n";
 import { withCode } from "@/lib/server-error";
 import { addTemplate } from "@/lib/template-add";
+import { ApiError } from "@/state/api";
 import { api, type Action, type Bot } from "@/state/store";
 import type { LocaleKey } from "@/locales";
 import { grokFailureCode } from "../../shared/import-error-codes";
@@ -73,6 +74,18 @@ export function grokErrorText(cause: unknown): string {
   return withCode(t(`grokMove.error.${cause.code}` as LocaleKey, { keys: cause.keys.join(", ") }), grokFailureCode(cause.code));
 }
 
+/** Why a Bot could not be added: the refusal Seira answered with, already with its code. Anything else, such as a dropped
+ * connection, was worded by a browser or a proxy and gets the generic sentence. */
+function notAddedReason(cause: unknown): string {
+  return cause instanceof ApiError && typeof cause.body?.error === "string" ? cause.message : t("error.plain.generic");
+}
+
+/** A Bot left out of the move, and why in the person's words. */
+export interface GrokLeftOut {
+  name: string;
+  reason: string;
+}
+
 export interface FoundExports {
   bots: GrokBot[];
   refused: Array<{ file: string; error: string }>;
@@ -97,7 +110,7 @@ export interface GrokPreview {
   /** `addedAs`: the Bot's name here, numbered when it is taken. */
   plans: Array<GrokMovePlan & { addedAs: string }>;
   moved: string[];
-  unreadable: string[];
+  unreadable: GrokLeftOut[];
 }
 
 export interface GrokPreviewFacts {
@@ -106,7 +119,7 @@ export interface GrokPreviewFacts {
   timeZone: string;
 }
 
-/** The whole plan, nothing written. A Bot already moved or that can't be read is named, and costs the others nothing. */
+/** The whole plan, nothing written. A Bot already moved is named, one that can't be read says why, and costs the others nothing. */
 export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFacts): GrokPreview {
   const installed = new Set(facts.bots.flatMap((bot) => bot.installedPackage?.id ?? []));
   const names = new Set(facts.bots.map((bot) => bot.name.trim().toLowerCase()));
@@ -121,8 +134,8 @@ export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFact
       }
       for (const connection of plan.document.package.connections ?? []) servers.add(connection.key);
       preview.plans.push({ ...plan, addedAs: takeImportName(plan.name, names) });
-    } catch {
-      preview.unreadable.push(bot.name);
+    } catch (cause) {
+      preview.unreadable.push({ name: bot.name, reason: grokErrorText(cause instanceof GrokImportError ? cause : new GrokImportError("unusable")) });
     }
   }
   return preview;
@@ -142,11 +155,11 @@ export interface GrokMovedBot {
 export interface GrokReport {
   bots: GrokMovedBot[];
   moved: string[];
-  unreadable: string[];
-  failed: string[];
+  unreadable: GrokLeftOut[];
+  failed: GrokLeftOut[];
 }
 
-/** Imports each plan through the package path, then switches on its skills. One Bot failing is named and the rest carry on. */
+/** Imports each plan through the package path, then switches on its skills. One Bot failing says why and the rest carry on. */
 export async function runGrokMove(preview: GrokPreview, dispatch: (action: Action) => void): Promise<GrokReport> {
   const report: GrokReport = { bots: [], moved: preview.moved, unreadable: preview.unreadable, failed: [] };
   for (const plan of preview.plans) {
@@ -159,8 +172,8 @@ export async function runGrokMove(preview: GrokPreview, dispatch: (action: Actio
         if (!on) skillsOff.push(skill.name);
       }
       report.bots.push({ name: bot.name, skills: plan.skills.length, skillsOff, routines: plan.routines, notes: plan.notes, memories: plan.memories, apps: plan.apps });
-    } catch {
-      report.failed.push(plan.name);
+    } catch (cause) {
+      report.failed.push({ name: plan.name, reason: notAddedReason(cause) });
     }
   }
   return report;

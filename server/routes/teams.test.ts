@@ -95,6 +95,16 @@ describe("a template that this Seira cannot read", () => {
     expect(await load("POST", "/api/team-library/github", { url: "https://github.com/ada/teams/blob/main/newer.json" })).toEqual({ status: 400, body });
   });
 
+  it("answers with the reason and its code for an old team file, chosen as a file or from a GitHub link", async () => {
+    const file = { format: "seira.team", version: 99 };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(file))));
+    const { load } = fixture();
+    const refused = { status: 400, body: { error: "Team file version is not supported", errorCode: "SEI-BOT-146" } };
+    expect(await load("POST", "/api/teams/import", file)).toEqual(refused);
+    expect(await load("POST", "/api/team-library/github", { url: "https://github.com/ada/teams/blob/main/old.json" })).toEqual(refused);
+    expect(await load("POST", "/api/teams/import", { format: "other" })).toEqual({ status: 400, body: { error: "This is not a Seira team file", errorCode: "SEI-BOT-145" } });
+  });
+
   it("gives no code when the template could not be downloaded", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
     const { load } = fixture();

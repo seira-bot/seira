@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createShareGithubAccess } from "./host/share-github-access.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -33,7 +33,7 @@ const helper = { id: "bot-1", name: "Reporter", title: "Weekly reports", color: 
 const ADMIN = { kind: "session", scopes: ["admin", "client"], via: "bearer", session: { id: "s1", email: "olive@acme.test" } } as unknown as RequestAuth;
 const MEMBER = { kind: "session", scopes: ["client"], via: "bearer", session: { id: "s2", email: "rui@acme.test" } } as unknown as RequestAuth;
 
-function setup(options: { team?: boolean; github?: GithubConnection; fetchTemplate?: () => Promise<never> } = {}) {
+function setup(options: { team?: boolean; github?: GithubConnection; fetchTemplate?: () => Promise<never>; importDeps?: () => Promise<never> } = {}) {
   const dataDir = scratch(), botFolder = scratch();
   const publisher = createCommunityPublisher({ access: () => null, selfHosted: true });
   const host = createShareHost({
@@ -44,7 +44,7 @@ function setup(options: { team?: boolean; github?: GithubConnection; fetchTempla
   let added = 0;
   const library = options.team === false ? null : { team: "Acme", templates: createTeamTemplates(dataDir, () => 1_700_000_000_000 + added++) };
   const view = { publicBot: (bot: BotRecord) => bot as never, publicGroup: (group: never) => group, broadcast: () => {} };
-  const importDeps = async () => { throw new Error("not added in this test"); };
+  const importDeps = options.importDeps ?? (async () => { throw new Error("not added in this test"); });
   const github = async () => options.github ?? { ok: false as const, reason: "not_connected" as const, message: CONNECT_GITHUB };
   const fetchTemplate = options.fetchTemplate ?? (async () => { throw new GithubTemplateError("Nothing was found at that GitHub link.", 404); });
   const routes = createShareRoutes({
@@ -222,7 +222,58 @@ describe("GitHub through the connection", () => {
       fetchTemplate: async () => { publicReads += 1; throw new GithubTemplateError("Nothing was found at that GitHub link.", 404); } });
     expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { url: "https://github.com/acme/private/tree/main/none" })).toMatchObject({ status: 404, body: { error: "No bot.md or team.md was found in that folder." } });
     expect(publicReads).toBe(1);
-    expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { url: "https://github.com/acme/big/tree/main/t" })).toMatchObject({ status: 413 });
+    expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { url: "https://github.com/acme/big/tree/main/t" })).toEqual({ status: 413, body: { error: "This template is larger than 4 MB.", errorCode: "SEI-BOT-149" } });
+  });
+
+  it("a private folder that names too many files is refused with the reader's sentence and code", async () => {
+    const repo = fakeGithubRepo({ owner: "acme", repo: "many" });
+    repo.put("main", "t/bot.md", `---\nbotmrr: 2\nname: Many\nskills:\n${Array.from({ length: 300 }, (_, n) => `  - skill-${n}`).join("\n")}\n---\n`);
+    const { request } = setup({ github: connected(repo) });
+    expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { url: "https://github.com/acme/many/tree/main/t" }))
+      .toEqual({ status: 400, body: { error: "This folder has too many files to be a template.", errorCode: "SEI-BOT-148" } });
+  });
+
+  it("refuses uploaded files that can't be a template with the reader's sentence and code", async () => {
+    const { request } = setup();
+    const send = (files: Record<string, unknown>, query = "") => request(ADMIN, "POST", `/api/share/import${query}`, { files });
+    const tooLarge = { status: 413, body: { error: "This folder is larger than 4 MB.", errorCode: "SEI-BOT-149" } };
+    expect(await send({ "bot.md": "x".repeat(8 * 1024 * 1024) })).toEqual(tooLarge);
+    expect(await send({ "bot.md": "x".repeat(6 * 1024 * 1024) })).toEqual(tooLarge);
+    expect(await send({ "bot.md": 5 })).toEqual({ status: 400, body: { error: "This folder couldn't be read.", errorCode: "SEI-BOT-145" } });
+  });
+
+  it("a saved template that grew past the cap says so, on its page and on the card after Publish", async () => {
+    const { request, made } = setup();
+    const { card, dir } = made();
+    writeFileSync(join(dir, "bot.md"), "x".repeat(6 * 1024 * 1024));
+    const refused = { error: "This folder is larger than 4 MB.", errorCode: "SEI-BOT-149" };
+    expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toEqual({ status: 413, body: refused });
+    expect(await request(ADMIN, "POST", `/api/share/${card.id}/publish`)).toMatchObject({ status: 200, body: { status: "failed", error: "This folder is larger than 4 MB. (SEI-BOT-149)" } });
+    rmSync(dir, { recursive: true });
+    expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toMatchObject({ status: 410, body: { error: "This template's folder is gone. Make the template again." } });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a saved template that can't be opened keeps its place on disk out of the card after Publish", async () => {
+    const { request, made } = setup();
+    const { card, dir } = made();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    chmodSync(join(dir, "bot.md"), 0o000);
+    const answer = await request(ADMIN, "POST", `/api/share/${card.id}/publish`);
+    log.mockRestore();
+    expect(answer).toMatchObject({ status: 200, body: { status: "failed", error: "This template's folder can't be read." } });
+  });
+
+  it("an old team file is refused with its reason and code, in the preview and in the import", async () => {
+    const { request } = setup({ importDeps: async () => ({}) as never });
+    const old = (manifest: unknown) => ({ files: { "team.seirateam.json": JSON.stringify(manifest) } });
+    for (const [manifest, body] of [
+      [{ format: "other.team", version: 2 }, { error: "This is not a Seira team file", errorCode: "SEI-BOT-145" }],
+      [{ format: "seira.team", version: 99 }, { error: "Team file version is not supported", errorCode: "SEI-BOT-146" }],
+      [{ format: "seira.team", version: 2, team: { name: "Desk", members: [] } }, { error: "team.members A team needs at least one member", errorCode: "SEI-BOT-148" }],
+    ]) {
+      expect(await request(ADMIN, "POST", "/api/share/import?preview=1", old(manifest))).toEqual({ status: 400, body });
+      expect(await request(ADMIN, "POST", "/api/share/import", old(manifest))).toEqual({ status: 400, body });
+    }
   });
 
   it("the share tool reads a private link through GitHub only for the team's admins", async () => {

@@ -53,6 +53,11 @@ export type ShareFolder =
 
 const refuse = (message: string) => new PackageFormatError("invalid", message);
 
+/** The refusals of every reader's caps, so one sentence keeps one code wherever the cap is checked. */
+export const folderTooLarge = () => new PackageFormatError("too_large", "This folder is larger than 4 MB.");
+export const templateTooLarge = () => new PackageFormatError("too_large", "This template is larger than 4 MB.");
+export const tooManyFolderFiles = () => refuse("This folder has too many files to be a template.");
+
 /** A relative path inside a folder: no absolute paths, no "..", no backslashes, no hidden files. */
 export function safeFolderPath(path: string): string | null {
   const clean = path.replace(/^\.\//, "");
@@ -94,7 +99,7 @@ function namedSkillFiles(files: ReadonlyArray<readonly [string, string | Uint8Ar
  * picked one level up) is looked through. Unsafe paths and files the reader never opens are dropped. */
 export function normalizeShareFolder(files: ShareFolderFiles): ShareFolderFiles {
   const entries = Object.entries(files);
-  if (entries.length > SHARE_FOLDER_MAX_FILES * 4) throw refuse("This folder has too many files to be a template.");
+  if (entries.length > SHARE_FOLDER_MAX_FILES * 4) throw tooManyFolderFiles();
   const safe = entries.flatMap(([path, value]) => {
     const clean = safeFolderPath(path);
     return clean ? [[clean, value] as const] : [];
@@ -113,15 +118,15 @@ export function normalizeShareFolder(files: ShareFolderFiles): ShareFolderFiles 
   for (const [inner, value] of inside) {
     if (isSkillFilePath(inner) && !named.has(inner)) continue;
     total += typeof value === "string" ? utf8Bytes(value) : value.byteLength;
-    if (++count > SHARE_FOLDER_MAX_FILES) throw refuse("This folder has too many files to be a template.");
-    if (total > SHARE_FOLDER_MAX_BYTES) throw new PackageFormatError("too_large", "This folder is larger than 4 MB.");
+    if (++count > SHARE_FOLDER_MAX_FILES) throw tooManyFolderFiles();
+    if (total > SHARE_FOLDER_MAX_BYTES) throw folderTooLarge();
     kept[inner] = value;
   }
   return kept;
 }
 
 function frontmatterOf(markdown: string): { metadata: Record<string, unknown> } {
-  if (utf8Bytes(markdown) > PACKAGE_MAX_BYTES) throw new PackageFormatError("too_large", "This template is larger than 4 MB.");
+  if (utf8Bytes(markdown) > PACKAGE_MAX_BYTES) throw templateTooLarge();
   const match = markdown.replace(/^﻿/, "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) throw new PackageFormatError("not_a_package", "This Markdown is missing YAML frontmatter");
   let metadata: unknown;

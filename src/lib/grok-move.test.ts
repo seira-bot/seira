@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ requests: [] as Array<[string, string | undefined, unknown]>, failImport: "", failSkill: "" }));
+const fixture = vi.hoisted(() => ({ requests: [] as Array<[string, string | undefined, unknown]>, failImport: "", failWith: null as Error | null, failSkill: "" }));
 
 vi.mock("@/state/store", () => ({
   api: vi.fn(async (path: string, init: { method?: string; body?: string }) => {
     const body = JSON.parse(init.body ?? "{}");
     fixture.requests.push([path, init.method, body]);
     if (path.startsWith("/api/teams/import")) {
-      if (fixture.failImport && body.package.name === fixture.failImport) throw new Error("no room");
+      if (fixture.failImport && body.package.name === fixture.failImport) throw fixture.failWith ?? new TypeError("Failed to fetch http://127.0.0.1:1/api");
       return { bots: [{ id: `id-${body.package.name}`, name: body.package.name, threadId: "t1" }], routines: [], connections: [] };
     }
     if (fixture.failSkill && path.endsWith(`/skills/${fixture.failSkill}`)) throw new Error("no");
@@ -15,6 +15,7 @@ vi.mock("@/state/store", () => ({
   }),
 }));
 
+import { ApiError } from "@/state/api";
 import { GROK_EXPORT_FORMAT, parseGrokExport } from "../../shared/grok-import";
 import { foundExports, isSeiraMigrator, previewGrokMove, rosterMatches, runGrokMove, type GrokPreviewFacts } from "./grok-move";
 
@@ -32,6 +33,7 @@ const DESK = {
 beforeEach(() => {
   fixture.requests.length = 0;
   fixture.failImport = "";
+  fixture.failWith = null;
   fixture.failSkill = "";
 });
 
@@ -61,6 +63,16 @@ describe("the preview", () => {
   });
 });
 
+describe("a Bot that can't be turned into a bot", () => {
+  it("is left out with the reason and its code, and never the internal error", () => {
+    const [desk, lobby] = bots(DESK, { name: "Lobby", instructions: "x" });
+    const broken = { ...desk!, get instructions(): string { throw new Error("ENOENT /srv/data/desk.json"); } };
+    const preview = previewGrokMove([broken, lobby!], facts());
+    expect(preview.unreadable).toEqual([{ name: "Desk", reason: "This couldn't be turned into a bot. Ask your Bot to write it again. (SEI-BOT-158)" }]);
+    expect(preview.plans.map((plan) => plan.name)).toEqual(["Lobby"]);
+  });
+});
+
 describe("the import", () => {
   it("imports through the package path, switches on the clean skills only, creates nothing for an event, and counts it", async () => {
     const report = await runGrokMove(previewGrokMove(bots(DESK), facts()), vi.fn());
@@ -77,8 +89,19 @@ describe("the import", () => {
   it("one Bot failing is named and the rest carry on", async () => {
     fixture.failImport = "Desk";
     const report = await runGrokMove(previewGrokMove(bots(DESK, { name: "Lobby", instructions: "x" }), facts()), vi.fn());
-    expect(report.failed).toEqual(["Desk"]);
+    expect(report.failed).toEqual([{ name: "Desk", reason: "Something went wrong. Try again." }]);
     expect(report.bots.map((bot) => bot.name)).toEqual(["Lobby"]);
+  });
+
+  it("gives the refusal's own reason and code, and never what a proxy or a browser wrote", async () => {
+    fixture.failImport = "Desk";
+    const reasonFor = async (cause: Error) => {
+      fixture.failWith = cause;
+      return (await runGrokMove(previewGrokMove(bots(DESK), facts()), vi.fn())).failed;
+    };
+    const refused = new ApiError("No room for more bots. (SEI-BOT-152)", 409, { error: "No room for more bots.", errorCode: "SEI-BOT-152" });
+    expect(await reasonFor(refused)).toEqual([{ name: "Desk", reason: "No room for more bots. (SEI-BOT-152)" }]);
+    expect(await reasonFor(new ApiError("502 Bad Gateway", 502, {}))).toEqual([{ name: "Desk", reason: "Something went wrong. Try again." }]);
   });
 
   it("names a skill that couldn't be switched on", async () => {
