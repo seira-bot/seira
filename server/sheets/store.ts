@@ -3,9 +3,10 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { SHEET_LIMITS as L, SHEET_TAB_ID_PATTERN, type SheetAuthor, type SheetOp, type SheetState, type SheetSummary, type SheetTab } from "../../shared/sheet.ts";
+import { filledCount, SHEET_LIMITS as L, SHEET_TAB_ID_PATTERN, type SheetAuthor, type SheetOp, type SheetState, type SheetSummary, type SheetTab } from "../../shared/sheet.ts";
 import { applySheetOps, type Refusal } from "./ops.ts";
 import { cardChange, joinChanges, undoCard, type CardChange } from "./card-undo.ts";
+import { SheetImportError, type ImportedTab } from "./import.ts";
 import { undoOps } from "./undo.ts";
 
 // Sheets live beside documents, in documents.db, so a backup, a move and a team export carry them with no list of their own.
@@ -130,6 +131,30 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         const id = `sht_${randomBytes(10).toString("hex").slice(0, 16)}`, at = now();
         const first: SheetTab = { id: "t1", name: "Sheet1", rows: 100, columns: 26, cells: {}, seq: 0, by: input.creator };
         q.insert.run(id, input.threadId, title(input.title), JSON.stringify([first]), JSON.stringify(input.creator), at, at);
+        return stateOf(q.get.get(id) as Record<string, unknown>);
+      });
+    },
+    /** Puts the tabs of a file in a sheet that holds nothing yet, and names a sheet with no title of its own. Null when
+     * the sheet is gone, false when it holds something. */
+    fill(id: string, input: { tabs: readonly ImportedTab[]; title: string; author: SheetAuthor }): SheetState | false | null {
+      return transaction(() => {
+        const row = q.get.get(id) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        if ((JSON.parse(row.tabs as string) as SheetTab[]).some((tab) => filledCount(tab) > 0)) return false;
+        const current = row.seq as number, seq = current + 1, author = JSON.stringify(input.author);
+        let nextT = row.next_t as number;
+        const tabs: SheetTab[] = input.tabs.map(({ cells, ...tab }) => ({
+          id: `t${(nextT++).toString(36)}`, ...tab, seq, by: input.author, moved: seq,
+          cells: Object.fromEntries(Object.entries(cells).map(([address, v]) => [address, { v, seq, by: input.author }])),
+        }));
+        const text = JSON.stringify(tabs);
+        if (text.length > L.bytes) throw new SheetImportError("file_too_big");
+        const named = row.title === title("") && title(input.title) !== title("");
+        const writers = JSON.parse(row.writers as string) as Writer[];
+        q.update.run(
+          named ? title(input.title) : (row.title as string), named ? seq : (row.title_seq as number), named ? author : (row.title_by as string),
+          seq, nextT, tabs.length, text, JSON.stringify([...writers, [seq, input.author.kind, input.author.id]].slice(-WRITERS_KEPT)), row.cleared_floor as number, now(), id, current,
+        );
         return stateOf(q.get.get(id) as Record<string, unknown>);
       });
     },
