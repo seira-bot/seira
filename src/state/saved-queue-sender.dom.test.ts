@@ -459,15 +459,14 @@ describe("when things change under the sender", () => {
     await page.type("one");
     await page.type("two");
     const full = (on: boolean) => db.full(SAVED_COPY_DB, "queue", on);
-    if (when === "the write that marks it") full(true);
-    else page.respond.answer = (send) => { full(true); return accept(A)(send); };
     let writes = 0;
-    db.watch(SAVED_COPY_DB, (store, kind) => { if (store === "queue" && kind === "write" && (writes += 1) > 50) full(false); });
+    db.watch(SAVED_COPY_DB, (store, kind) => { if (store === "queue" && kind !== "read") full((writes += 1) < 50 && (kind === "write") === (when === "the write that marks it")); });
     await page.live();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(requests.map((send) => send.text)).toEqual(when === "the write that marks it" ? [] : ["one"]);
     expect(queue()).toHaveLength(2);
     expect(writes).toBeLessThan(5);
+    db.watch(SAVED_COPY_DB);
     full(false);
     page.respond.answer = accept(A);
     await page.live({}, servedBy(A));

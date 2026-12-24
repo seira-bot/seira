@@ -44,6 +44,10 @@ function Field({ chat, threadId, room }: { chat: SavedChat; threadId: string; ro
   const [refused, setRefused] = useState(false);
   const sendKey = useSendKey(), input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
+    // Words from before a reload count as typed here, too.
+    if (text) noteSavedDraft({ ownerId: chat.ownerId, threadId });
+  }, []);
+  useEffect(() => {
     if (window.matchMedia?.("(hover: none) and (pointer: coarse)").matches) return;
     const field = input.current;
     if (!field || !composerTakesFocusOnOpen(document.activeElement, field)) return;

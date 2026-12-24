@@ -1,6 +1,6 @@
 type Handler = ((event?: unknown) => void) | null;
 interface FakeRequest { result: unknown; error: unknown; onsuccess: Handler; onerror: Handler; run: () => unknown }
-type Watch = (store: string, kind: "read" | "write") => void;
+type Watch = (store: string, kind: "read" | "write" | "delete") => void;
 interface Data { version: number; stores: Map<string, { keyPath?: string; rows: Map<string, unknown> }>; connections: Set<FakeDb>; tail: Promise<void>; full: Set<string>; watch?: Watch }
 
 const FULL = new DOMException("The disk is full.", "QuotaExceededError");
@@ -25,13 +25,13 @@ class FakeDb {
     const tx = {
       oncomplete: null as Handler, onabort: null as Handler, onerror: null as Handler, error: null as DOMException | null,
       objectStore: (name: string) => {
-        const write = (run: () => void) => ask(() => { data.watch?.(name, "write"); if (data.full.has(name)) throw FULL; run(); });
+        const write = (run: () => void, kind: "write" | "delete" = "write") => ask(() => { data.watch?.(name, kind); if (data.full.has(name)) throw FULL; run(); });
         const rows = () => data.stores.get(name)!.rows, keyPath = data.stores.get(name)!.keyPath;
         return {
           get: (key: string) => ask(() => structuredClone(rows().get(key))),
           getAll: () => ask(() => { data.watch?.(name, "read"); return structuredClone([...rows().values()]); }),
           put: (value: unknown, key?: string) => { const copy = structuredClone(value); return write(() => { rows().set(key ?? (copy as Record<string, string>)[keyPath!]!, copy); }); },
-          delete: (key: string) => write(() => { rows().delete(key); }),
+          delete: (key: string) => write(() => { rows().delete(key); }, "delete"),
           clear: () => write(() => { rows().clear(); }),
         };
       },

@@ -43,7 +43,7 @@ const inState = (state: QueuedMessage["state"]) => (message: QueuedMessage): Que
  * here. A message that fails or needs a yes holds back the ones after it. A change that this device can't write ends the round:
  * trying again at once would post the same message over and over. Returns its end. */
 export function sendSavedQueue({ getState, subscribe, dispatch }: Pick<StoreSource, "getState" | "subscribe" | "dispatch">): () => void {
-  let ended = false, running = false, again = false;
+  let ended = false, running = false, again = false, unwritable = false;
   let live: ServedFor | undefined, refusedBy: ServedFor | undefined;
 
   /** The app's state while it is the live data of the server and person this queue belongs to. */
@@ -57,35 +57,43 @@ export function sendSavedQueue({ getState, subscribe, dispatch }: Pick<StoreSour
     dispatch(message.room ? { type: "sendGroup", groupId: message.ownerId, ...send } satisfies Action : { type: "send", typed: true, botId: message.ownerId, ...send } satisfies Action);
   });
 
+  /** False when this device could not write the change. */
+  const change = async (id: string, to: (message: QueuedMessage) => QueuedMessage | null | undefined) => {
+    const made = await changeQueuedMessage(id, to);
+    if (made === false) unwritable = true;
+    return made;
+  };
+
   const sendNext = async (): Promise<boolean> => {
     if (!ready()) return false;
     const waiting = await readQueue(), state = ready();
     const next = waiting.find((message) => message.state !== "gone");
     if (!state || !next) return false;
     const verdict = queueVerdict(next, state);
-    if (verdict === "arrived") return await changeQueuedMessage(next.id, () => null) !== false;
-    if (verdict === "gone") return await changeQueuedMessage(next.id, inState("gone")) !== false;
+    if (verdict === "arrived") return await change(next.id, () => null) !== false;
+    if (verdict === "gone") return await change(next.id, inState("gone")) !== false;
     if (verdict !== "send") return false;
-    const mine = await changeQueuedMessage(next.id, (message) => (message.state === "failed" || message.state === "gone" ? undefined : { ...message, state: "sending" }));
+    const mine = await change(next.id, (message) => (message.state === "failed" || message.state === "gone" ? undefined : { ...message, state: "sending" }));
     if (!mine) return mine !== false && ready() !== null;
     const now = ready();
-    if (!now) { await changeQueuedMessage(mine.id, inState("waiting")); return false; }
+    if (!now) { await change(mine.id, inState("waiting")); return false; }
     const { error } = await post(mine, now.servedFor);
-    if (error === undefined) return await changeQueuedMessage(mine.id, () => null) !== false;
+    if (error === undefined) return await change(mine.id, () => null) !== false;
     if (error instanceof ApiError && error.body?.code === WAITED_ELSEWHERE) {
       refusedBy = now.servedFor;
-      await changeQueuedMessage(mine.id, inState("waiting"));
-    } else await changeQueuedMessage(mine.id, inState("failed"));
+      await change(mine.id, inState("waiting"));
+    } else await change(mine.id, inState("failed"));
     return false;
   };
 
   const run = async () => {
     if (running) { again = true; return; }
     running = true;
+    unwritable = false;
     do {
       again = false;
       while (await sendNext());
-    } while (again && ready());
+    } while (again && !unwritable && ready());
     running = false;
   };
 

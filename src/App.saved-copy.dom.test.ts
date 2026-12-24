@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setDraft } from "./lib/drafts";
 import type { SavedCopy } from "./lib/saved-copy";
 import { PHONE_LAYOUT } from "./lib/use-media-query";
 import { initialState, type AppState, type Bot } from "./state/store";
@@ -98,7 +99,18 @@ it.each([["opens the chat the person typed in when the live app would open anoth
   state = { ...initialState, connected: true, hydrated: true, bots: [bot("pepper", "p", ["p"]), bot("nova", "phone-thread", threads)], selectedId: "pepper" };
   dispatch.mockClear();
   draw();
-  const switched = expect.objectContaining({ type: "switchTask", botId: "nova", threadId: "main" });
-  if (opens) expect(dispatch).toHaveBeenCalledWith(switched);
-  else expect(dispatch).not.toHaveBeenCalledWith(switched);
+  if (opens) expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "nova", threadId: "main" }));
+  else expect(dispatch.mock.calls.filter(([action]) => action.botId === "nova" || action.threadId === "main" || action.type === "notice")).toEqual([]);
+});
+
+it("opens the chat whose words are from before a reload", () => {
+  setDraft(localStorage, "bot:nova:main", "Half a thought from before");
+  copy = saved;
+  draw();
+  expect(host.querySelector("textarea")!.value).toBe("Half a thought from before");
+  const bot = (id: string, threadId: string) => ({ id, threadId, name: id, title: "", description: "", color: "blue", tasks: [{ threadId, title: id, createdAt: 1 }], modelSelection: { instanceId: "i", model: "m" }, messages: [] }) as unknown as Bot;
+  state = { ...initialState, connected: true, hydrated: true, bots: [bot("pepper", "p"), bot("nova", "main")], selectedId: "pepper" };
+  dispatch.mockClear();
+  draw();
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "revealThread", threadId: "main" }));
 });
