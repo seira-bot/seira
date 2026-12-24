@@ -1054,7 +1054,7 @@ an account of theirs; work a webhook or another outside event started still asks
 private chat, whose question's words stay there): the bot that handed the work on answers it, and with no answer from it the bot goes on with the default it
 named and says so; its card in the bot's conversation shows who picked what, waits on nobody, and still takes the
 person's own answer. What only the person can do is asked for exactly, once, while the rest of the work moves on. On
-"Ask for approval" work handed on that needs the person asks them with a card: a decision with a few set answers through the
+"Ask every time" work handed on that needs the person asks them with a card: a decision with a few set answers through the
 bot's question tool, the bot's own choices as buttons, and anything else as a card with a reply field in place of its
 `NEEDS INPUT:` line (docs/runtime-contract.md). It waits however long they take. Its copy reaches their inbox with the
 same buttons, and the conversation that handed the work on gets no chip about it when that conversation is the inbox

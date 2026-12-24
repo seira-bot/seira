@@ -80,7 +80,7 @@ describe("Full access in bot settings", () => {
 
   it("still warns before Auto on this computer", () => {
     render({ ...base, computer: "local" });
-    choose("Approve for me");
+    choose("Ask when it matters");
     expect(dispatch).not.toHaveBeenCalled();
     expect(dialogs()).toBe(1);
   });
@@ -121,7 +121,8 @@ describe("PermissionsSection parts", () => {
 });
 
 describe("Sending on your behalf", () => {
-  const option = (label: string) => [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+  // The access level menu has a level with the same words, so take the choice that is a toggle.
+  const option = (label: string) => [...host.querySelectorAll("button[aria-pressed]")].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined;
 
   it("asks every time below Full access with no rule, and one click sends without asking", () => {
     render(base);

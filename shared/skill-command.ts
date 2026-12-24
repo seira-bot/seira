@@ -9,7 +9,15 @@ import { isSkillName } from "./skill-md.ts";
 
 /** Commands the app already owns. A skill with one of these names keeps
  * working through the prompt index, but `/name` stays the built-in. */
-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "burst", "todo"];
+export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "burst", "todo", "document", "sheet", "whiteboard"];
+
+const MAKE_COMMANDS: readonly string[] = ["document", "sheet", "whiteboard"];
+
+/** The built-ins of a chat. A bot with no Seira tools can't make a document, sheet or whiteboard, so a skill with one of
+ * those names keeps its command there. */
+export function builtInSlashCommands(agents: boolean): readonly string[] {
+  return agents ? BUILT_IN_SLASH_COMMANDS : BUILT_IN_SLASH_COMMANDS.filter((name) => !MAKE_COMMANDS.includes(name));
+}
 
 export interface SkillCommand {
   name: string;
@@ -21,18 +29,18 @@ const LEADING_COMMAND = /^\/([a-z0-9-]+)(?:[.,;:!?)]+(?=\s|$))?(?:\s+|$)([\s\S]*
 
 /** `/name` or `/name request` where name is one of `skills`; punctuation right after the name (`/name.`) ends it. Anything else,
  * including an engine's own slash command, is ordinary text. */
-export function parseSkillCommand(text: string, skills: Iterable<string>): SkillCommand | null {
+export function parseSkillCommand(text: string, skills: Iterable<string>, builtIns = BUILT_IN_SLASH_COMMANDS): SkillCommand | null {
   const match = LEADING_COMMAND.exec(text.trimStart());
   if (!match) return null;
   const name = match[1]!;
-  if (!isSkillName(name) || BUILT_IN_SLASH_COMMANDS.includes(name)) return null;
+  if (!offersSkillCommand(name, builtIns)) return null;
   for (const skill of skills) if (skill === name) return { name, request: match[2]!.trim() };
   return null;
 }
 
 /** Whether a skill can be offered as `/name` without shadowing a built-in. */
-export function offersSkillCommand(name: string): boolean {
-  return isSkillName(name) && !BUILT_IN_SLASH_COMMANDS.includes(name);
+export function offersSkillCommand(name: string, builtIns = BUILT_IN_SLASH_COMMANDS): boolean {
+  return isSkillName(name) && !builtIns.includes(name);
 }
 
 const hideCode = (code: string): string => code.replace(/[^\n]/g, "\0");
@@ -87,10 +95,10 @@ const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
 
 /** Each `/name` in `text` outside code, in order and once each, never a built-in. A path or link such as "a/b" or
  * "https://x/y" names nothing. */
-export function skillMentions(text: string): string[] {
+export function skillMentions(text: string, builtIns = BUILT_IN_SLASH_COMMANDS): string[] {
   const found = new Set<string>();
   for (const match of blankCode(text).matchAll(SKILL_CALL)) {
-    if (offersSkillCommand(match[1]!)) found.add(match[1]!);
+    if (offersSkillCommand(match[1]!, builtIns)) found.add(match[1]!);
   }
   return [...found];
 }
@@ -101,22 +109,22 @@ export function skillMentions(text: string): string[] {
  * after a note saying who they are from. `ownStart`: whether the start of `text` is the person's own line or the owner's
  * routine; a relayed, outside or bot-written start names no skill.
  */
-export function skillCalls(text: string, typed: string, ownStart = false): string[] {
+export function skillCalls(text: string, typed: string, ownStart = false, builtIns = BUILT_IN_SLASH_COMMANDS): string[] {
   const leading = ownStart ? LEADING_COMMAND.exec(text.trimStart())?.[1] : undefined;
-  return [...new Set([...(leading && offersSkillCommand(leading) ? [leading] : []), ...skillMentions(typed)])];
+  return [...new Set([...(leading && offersSkillCommand(leading, builtIns) ? [leading] : []), ...skillMentions(typed, builtIns)])];
 }
 
 /** What the engine reads for a message that ran skills with `/name`: which SKILL.md to read and follow, then the
  * request. `files` maps each skill the bot has to its SKILL.md; any other `/word` stays plain text. */
-export function skillCommandTurnText(text: string, files: ReadonlyMap<string, string>, typed = "", ownStart = false): string {
-  const names = skillCalls(text, typed, ownStart).filter((name) => files.has(name));
+export function skillCommandTurnText(text: string, files: ReadonlyMap<string, string>, typed = "", ownStart = false, builtIns = BUILT_IN_SLASH_COMMANDS): string {
+  const names = skillCalls(text, typed, ownStart, builtIns).filter((name) => files.has(name));
   if (!names.length) return text;
   const read = (name: string) => JSON.stringify(files.get(name));
   const lead = names.length === 1
     ? `The user ran your ${names[0]} skill with /${names[0]}. Read ${read(names[0]!)} with your file tools and follow it for this turn.`
     : `The user ran ${names.length} of your skills with ${names.map((name) => `/${name}`).join(", ")}. Read ` +
       `${names.map((name) => `${read(name)} for /${name}`).join(", ")} with your file tools and follow each for this turn.`;
-  const leading = names.length === 1 ? parseSkillCommand(text, names) : null;
+  const leading = names.length === 1 ? parseSkillCommand(text, names, builtIns) : null;
   const request = leading ? leading.request : text.trim();
   return request
     ? `${lead} Where ${names.length === 1 ? "the" : "a"} skill says {input}, use the request.\n\nRequest: ${request}`

@@ -4341,7 +4341,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const euid = vi.spyOn(process, "geteuid").mockReturnValue(0);
     try {
       await expect(instance.adapter.sendTurn({ threadId: "t-root-full", text: "go", approvalMode: "full" })).rejects.toMatchObject({
-        message: "Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.",
+        message: "Claude can't use Full access while Seira runs as the administrator account. Choose Ask every time or Ask when it matters for this bot, or run Seira as a normal user.",
         errorKey: "serverError.engine.rootFullAccess", errorCode: "SEI-ENG-207",
       });
       expect(existsSync(dump)).toBe(false);
@@ -4361,7 +4361,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
     expect(recorder.events.some((e) => e.type === "turn.retrying")).toBe(false);
     const error = recorder.events.find((e) => e.type === "runtime.error")!;
-    expect(error.message).toBe("Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.");
+    expect(error.message).toBe("Claude can't use Full access while Seira runs as the administrator account. Choose Ask every time or Ask when it matters for this bot, or run Seira as a normal user.");
   });
 
   it("ends a thread's session: a running turn, the process kept after one, and a turn between two launches", async () => {

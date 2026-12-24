@@ -180,7 +180,7 @@ describe("use an invite", () => {
     expect(JSON.parse(init.body)).toEqual({ invite: INVITE });
     expect(group().textContent).toContain("Linked to Other Seira.");
     expect(group().textContent).toContain("This server cannot reach any bot here.");
-    expect(group().textContent).toContain("Approval limit: Ask for approval");
+    expect(group().textContent).toContain("Approval limit: Ask every time");
     expect(group().querySelector("form")).toBeNull();
   });
 

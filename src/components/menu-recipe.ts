@@ -6,6 +6,9 @@ export const MENU_ITEM_SEPARATOR = "mx-1.5 h-px shrink-0 bg-hairline/50";
 
 export const MENU_HEADING = "px-2 pb-1 pt-2 text-[12px] font-medium leading-4 text-ink-secondary";
 
+/** A key or a typed command shown at the end of a row. */
+export const MENU_KEYCAP = "shrink-0 rounded-md border border-hairline/60 px-1.5 py-0.5 font-sans text-[11px] leading-3.5 text-ink-secondary";
+
 export const MENU_ROW =
   "group flex h-[30px] w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] active:bg-ink/[0.08] disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent touch:h-10";
 

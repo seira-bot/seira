@@ -93,8 +93,8 @@ fake Claude, Codex, Grok and Antigravity providers. Assertions cover:
   checks the selected thread's own provider instead.
 - The updated conversation uses the provider's native Full mode; unrelated
   conversations remain Ask. Delegation never borrows the sender's authority.
-- Auto-accept edits works only for providers that implement that mode.
-- The real composer approval menu exposes Full without a separate shortcut
+- Edit files freely works only for providers that implement that mode.
+- The composer's setup panel exposes Full without a separate shortcut
   or settings link. It opens a scoped warning with Cancel focused. Cancel does
   not send a grant; confirmation changes server state through the private
   channel and updates the composer. The bot default remains Ask, and a

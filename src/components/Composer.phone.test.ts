@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The phone composer: a round + beside one pill, in Simple and Advanced mode. The buttons Advanced shows in a row
-// (attach, approval level, where the bot works, Finish together) are entries of that +, and the call button is inverse.
+// (attach, the modes, approval level, where the bot works) are entries of that +, and the call button is inverse.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -108,21 +108,33 @@ describe("the phone composer", () => {
     fixture.advanced = true;
     render({ bot });
     expect(container.querySelector('button[aria-label="Attach a file"]')).toBeNull();
-    expect(container.querySelector('[aria-label^="Ask for approval for"]')).toBeNull();
-    expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
+    expect(container.querySelector('[aria-label^="Ask every time for"]')).toBeNull();
+    expect(container.querySelector("[data-composer-setup]")).toBeNull();
     expect(fixture.call).toMatchObject({ inverse: true });
     openPlus();
     const keys = [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
-    expect(keys).toEqual(expect.arrayContaining(["attach", "teach", "place", "approval", "call:turns", "call:live"]));
-    expect(item("place")?.textContent).toContain("Works on");
+    expect(keys).toEqual(["attach", "document", "sheet", "whiteboard", "goal", "learn", "setup"]);
+    expect(item("setup")?.textContent).toContain("How Atlas works in this chat");
+    click(item("setup"));
+    expect(document.body.querySelector('[data-setup-panel] [data-setup-option="access:ask"]')).not.toBeNull();
+  });
+
+  it("closes the sheet on the scrim's click, so the same tap presses nothing under it", () => {
+    render({ bot });
+    openPlus();
+    const scrim = document.body.querySelector<HTMLElement>("[data-menu-scrim]")!;
+    flushSync(() => scrim.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    expect(document.body.querySelector("[data-menu-scrim]")).toBe(scrim);
+    click(scrim);
+    expect(document.body.querySelector("[data-menu-scrim]")).toBeNull();
   });
 
   it("keeps Advanced mode's buttons in a row on a wider screen", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: !query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
     fixture.advanced = true;
     render({ bot });
-    expect(container.querySelector('button[aria-label="Attach a file"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="place-chip"]')).not.toBeNull();
+    expect(plus()).not.toBeNull();
+    expect(container.querySelector("[data-composer-setup]")).not.toBeNull();
     expect(fixture.call?.inverse).toBe(false);
   });
 });

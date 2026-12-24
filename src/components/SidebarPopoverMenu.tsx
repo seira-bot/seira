@@ -198,7 +198,10 @@ export function SidebarPopoverMenu({
   onOpenChange,
   renderTrigger,
   width,
+  sheet: asSheet = false,
 }: {
+  /** a sheet across the bottom of a phone, over a dimmed page */
+  sheet?: boolean;
   /** a fixed width (the account menu's 272) in place of the content's */
   width?: number;
   placement?: "above" | "below";
@@ -275,9 +278,11 @@ export function SidebarPopoverMenu({
     if (refocus) triggerRef.current?.focus();
   }, []);
 
+  // The scrim closes on its own click: gone at pointerdown, it would let the same tap press what is under it.
+  const scrimRef = useRef<HTMLDivElement>(null);
   const insideRef = useRef({
     contains: (target: unknown) =>
-      [rootRef.current, menuRef.current, subRef.current].some((node) => node?.contains(target as Node)),
+      [rootRef.current, menuRef.current, subRef.current, scrimRef.current].some((node) => node?.contains(target as Node)),
   });
   usePopoverDismiss(open, insideRef, () => close(anchored));
 
@@ -392,6 +397,7 @@ export function SidebarPopoverMenu({
   // The account menu (a fixed width) is dense: rows on a 32 px pitch with 4 px padding (§6.13).
   const dense = width !== undefined;
   const sheetClass = cn(MENU_SHEET, "overflow-hidden", dense && "gap-0 p-1");
+  const bottom = { position: "fixed", left: 0, right: 0, bottom: 0, maxHeight: "85dvh" } as const;
 
   const sheet = motion.shown && (
     <div
@@ -404,14 +410,16 @@ export function SidebarPopoverMenu({
       onKeyDown={(event) => onMenuKey(event, false)}
       onPointerMove={(event) => intent.move({ x: event.clientX, y: event.clientY }, Boolean(submenu && subRowRef.current?.contains(event.target as Node)))}
       onPointerLeave={() => intent.leaveMenu()}
-      style={anchored ? { position: "fixed", left: position?.left ?? 0, top: position?.top ?? 0, minWidth: width ? undefined : MENU_MIN_WIDTH, width: width ? `min(${position?.fit ?? width}px, calc(100vw - var(--rail-beside, 0px) - ${EDGE_MARGIN * 2}px))` : "max-content", maxWidth: width ? undefined : `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: position ? undefined : "hidden" } : undefined}
+      style={asSheet ? bottom : anchored ? { position: "fixed", left: position?.left ?? 0, top: position?.top ?? 0, minWidth: width ? undefined : MENU_MIN_WIDTH, width: width ? `min(${position?.fit ?? width}px, calc(100vw - var(--rail-beside, 0px) - ${EDGE_MARGIN * 2}px))` : "max-content", maxWidth: width ? undefined : `min(${MENU_MAX_WIDTH}px, calc(100vw - ${EDGE_MARGIN * 2}px))`, maxHeight: `calc(100vh - ${EDGE_MARGIN * 2}px)`, visibility: position ? undefined : "hidden" } : undefined}
       className={cn(
         sheetClass,
         anchored ? "z-[60] overflow-y-auto" : "absolute z-40",
+        asSheet && "rounded-t-[20px] rounded-b-none px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 [&_[role=menuitem]]:min-h-11",
         placement === "below" && "top-full right-0 mt-1 w-72 max-w-[calc(100vw-2rem)]",
-        motion.className,
+        asSheet ? motion.closing ? "hidden" : "animate-sheet-up" : motion.className,
       )}
     >
+      {asSheet && <span aria-hidden="true" className="mx-auto mb-1 h-1 w-9 shrink-0 rounded-full bg-ink/15" />}
       <MenuRows
         items={items}
         dense={dense}
@@ -503,7 +511,7 @@ export function SidebarPopoverMenu({
       </button>
 
       {anchored
-        ? typeof document !== "undefined" && sheet ? createPortal(<>{sheet}{subSheet}</>, document.body) : null
+        ? typeof document !== "undefined" && sheet ? createPortal(<>{asSheet && open && <div ref={scrimRef} aria-hidden="true" data-menu-scrim onClick={() => close(true)} className="fixed inset-0 z-[59] animate-fade-in bg-black/40" />}{sheet}{subSheet}</>, document.body) : null
         : <>{sheet}{typeof document !== "undefined" && subSheet ? createPortal(subSheet, document.body) : null}</>}
     </div>
   );

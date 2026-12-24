@@ -1,26 +1,30 @@
-import { blankCode, offersSkillCommand } from "../../shared/skill-command";
+import { blankCode, builtInSlashCommands, offersSkillCommand } from "../../shared/skill-command";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "todo";
+export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "todo" | "document" | "sheet" | "whiteboard";
 
 export type ComposerSlashCommand =
-  | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
-  | { kind: "skill"; id: string; label: `/${string}`; description: string };
+  | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; title: string; description: string }
+  | { kind: "skill"; id: string; label: `/${string}`; title: string; description: string };
 
 export interface SlashSkill {
   name: string;
   description: string;
 }
 
-export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlashCommand[] {
+/** A skill's name as words: weekly-price-check reads "Weekly price check". */
+const skillTitle = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replace(/-+/g, " ");
+
+export function skillSlashCommands(skills: readonly SlashSkill[], agents = true): ComposerSlashCommand[] {
+  const builtIns = builtInSlashCommands(agents);
   return skills
-    .filter((skill) => offersSkillCommand(skill.name))
+    .filter((skill) => offersSkillCommand(skill.name, builtIns))
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((skill) => ({ kind: "skill", id: skill.name, label: `/${skill.name}`, description: skill.description }));
+    .map((skill) => ({ kind: "skill", id: skill.name, label: `/${skill.name}`, title: skillTitle(skill.name), description: skill.description }));
 }
 
 export function slashCommandMatches(command: ComposerSlashCommand, query: string): boolean {
   const needle = query.toLowerCase();
-  return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle);
+  return !needle || command.id.startsWith(needle) || command.title.toLowerCase().includes(needle) || command.description.toLowerCase().includes(needle);
 }
 
 export interface ComposerSlashTrigger {
@@ -44,9 +48,9 @@ export function goalTextFromComposer(text: string): string | null {
   return match ? (match[1] ?? "").trimStart() : null;
 }
 
-/** The text a picked built-in leaves in the composer; /goal only flips the composer's mode. */
+/** The text a picked built-in leaves in the composer; one with a mode only turns that on. */
 export function builtInCommandText(id: ComposerSlashCommandId): string {
-  return id === "goal" ? "" : `/${id} `;
+  return id === "burst" || id === "setup" || id === "todo" ? `/${id} ` : "";
 }
 
 export function replaceComposerSlashTrigger(

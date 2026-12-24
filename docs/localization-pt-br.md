@@ -212,7 +212,7 @@ the whole catalog in the same change.
 | AI | IA | Feminine: “a IA”, “as IAs”, “IA local”. Never `AI`, even if a draft tool keeps it. |
 | API key | chave de API | Not “API key”. |
 | app, apps | app, apps | Masculine. Not `aplicativo`. “Connected apps” → “Apps conectados”. |
-| approval, approve | aprovação, aprovar | “Ask for approval” → “Pedir aprovação”; “approval level” → “nível de aprovação”. |
+| approval, approve | aprovação, aprovar | “Ask every time” → “Perguntar sempre”; “approval level” → “nível de aprovação”. |
 | Auto (mode) | Auto | Chip and room mode. “Automatic” in full → “Automático”. |
 | automation | automação | Plural `automações`. Distinct from routine. |
 | backup | backup | Masculine. “Restore” → “restaurar”. Not “cópia de segurança”. |

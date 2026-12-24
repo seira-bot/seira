@@ -1890,7 +1890,7 @@ describe("ACP turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
   });
 
-  it("maps Auto-accept edits to Grok's native acceptEdits", async () => {
+  it("maps Edit files freely to Grok's native acceptEdits", async () => {
     await create(GrokAgentDriver);
     const dump = join(scratch, "grok-edits.json");
     process.env.FAKE_ACP_DUMP = dump;

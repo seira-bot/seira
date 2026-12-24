@@ -25,6 +25,11 @@ describe("dataContextFor", () => {
     expect(dataContextFor(text, view, recipient)).toBeUndefined();
   });
 
+  it("sends it with a command that makes something from it", () => {
+    for (const text of ["/sheet put these results in a table", "/document", " /Whiteboard draw it"]) expect(dataContextFor(text, view, recipient)).toEqual({ cardId: "c_1" });
+    expect(dataContextFor("/sheets x", view, recipient)).toBeUndefined();
+  });
+
   it("still sends it when command syntax is only mentioned later", () => {
     for (const text of ["Does /setup change this query?", `The old request said: ${SAVE_RUN_AS_SKILL_LINE}`]) {
       expect(dataContextFor(text, view, recipient)).toEqual({ cardId: "c_1" });
