@@ -13,6 +13,7 @@ type Json = Record<string, unknown>;
 interface Rule { action: string; resource: string; effect: string }
 
 const AGENT_KEYS = ["mode", "agent", "agents"] as const;
+const BUILT_IN_AGENTS = ["build", "plan", "general", "explore"];
 const AGENT_FOLDERS = ["agent", "agents", "mode", "modes"];
 
 const object = (value: unknown): Json | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Json : undefined;
@@ -106,11 +107,17 @@ function looserAgents(env: Env, globalDir: string, content: Json): string[] {
       }
     }
   };
+  const readFile = (path: string, mayTurnOff = true) => {
+    const found = text(path), config = parseJsonc(found);
+    // OpenCode fills in variables before it reads the file, so it may read one that this driver cannot.
+    if (config === undefined && found.trim()) for (const name of BUILT_IN_AGENTS) note(name, { permission: "unreadable" }, false);
+    read(config, mayTurnOff);
+  };
   const home = join(userHome(env), ".opencode");
   for (const folder of new Set([globalDir, home, ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : [])])) {
     // OpenCode may leave the home folder out together with the project's, so nothing there turns an agent off.
     const mayTurnOff = folder !== home;
-    for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) read(parseJsonc(text(join(folder, name))), mayTurnOff);
+    for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) readFile(join(folder, name), mayTurnOff);
     for (const top of AGENT_FOLDERS) {
       for (const file of promptFiles(join(folder, top))) {
         const found = agentFile(text(join(folder, top, file)), file.slice(0, -".md".length));
@@ -120,7 +127,7 @@ function looserAgents(env: Env, globalDir: string, content: Json): string[] {
       }
     }
   }
-  if (env.OPENCODE_CONFIG) read(parseJsonc(text(env.OPENCODE_CONFIG)));
+  if (env.OPENCODE_CONFIG) readFile(env.OPENCODE_CONFIG);
   read(content);
   return [...names];
 }

@@ -2,7 +2,7 @@
 export function parseJsonc(text: string): unknown {
   let plain = "";
   let inString = false;
-  for (let index = 0; index < text.length; index += 1) {
+  for (let index = text.startsWith("\uFEFF") ? 1 : 0; index < text.length; index += 1) {
     const character = text[index]!;
     if (inString) {
       plain += character;

@@ -137,6 +137,7 @@ describe("OpenCode 2's folder rules", () => {
     ["Windows line endings", `\uFEFF---\r\nname: build\r\n${rules}\r\n---\r\nHi`, ["build"]],
     ["a header that is not YAML", `---\nname: build\ndescription: a: b: [\n${rules}\n---\nHi`, ["build", "x"]],
     ["rules, but is off", `---\ndisable: true\n${rules}\n---\nHi`, []],
+    ["a list of settings as its name", `---\nname: {a: b}\n${rules}\n---\nHi`, ["x"]],
     ["Windows line endings and its name last", `---\r\n${rules}\r\nname: build\r\n---\r\nHi`, ["build"]],
     ["a YAML merge", "---\n<<: {permission: {edit: allow}}\n---\nHi", ["x"]],
     ["rules in the new form, and off in the old one", "---\ndisable: true\npermissions:\n  - {action: edit, resource: '*', effect: allow}\n---\nHi", ["x"]],
@@ -156,6 +157,7 @@ describe("OpenCode 2's folder rules", () => {
     ["allows a tool that changes files", { tools: { patch: true } }, true],
     ["allows everything", { permission: "allow" }, true],
     ["allows by a pattern", { permission: { "e*": "allow" } }, true],
+    ["has rules that are not a list", { permissions: "allow" }, true],
     ["is off under the key of the other form", { disabled: true, permission: "allow" }, true],
   ])("repeats the rules only for an agent that could allow more: one that %s", (_what, agent, repeated) => {
     put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: agent } }));
@@ -166,6 +168,20 @@ describe("OpenCode 2's folder rules", () => {
     put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: open } }));
     put(join(root, ".opencode", "opencode.json"), JSON.stringify({ agent: { build: { disable: true } } }));
     expect(Object.keys(configure().config.agents)).toEqual(["build"]);
+  });
+
+  it("reads a file with a byte-order mark, and counts one that it cannot read as rules for the built-in agents", () => {
+    put(join(globalDir, "opencode.json"), `\uFEFF${JSON.stringify({ agent: { mine: open } })}`);
+    expect(Object.keys(configure().config.agents)).toEqual(["mine"]);
+    put(join(globalDir, "opencode.json"), '{"agent":{"build":{"steps":{env:NUM},"permission":"allow"}}}');
+    expect(Object.keys(configure().config.agents)).toEqual(["build", "plan", "general", "explore"]);
+    put(join(globalDir, "opencode.json"), "\n");
+    expect(configure().config.agents).toBeUndefined();
+  });
+
+  it("measures the rules in bytes", () => {
+    const folders: TurnFolders = { limited: true, grants: Array.from({ length: 20 }, (_, index) => ({ path: join(root, `${"\u65e5".repeat(400)}${index}`), write: false })) };
+    expect(() => configure({}, { folders })).toThrow("fewer read-only folders");
   });
 
   it("says so when the rules do not fit in one variable", () => {
