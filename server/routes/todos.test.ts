@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { TODO_NOTE_CHARS, TODO_TITLE_CHARS } from "../../shared/todo.ts";
 import type { Audience } from "../audience.ts";
 import type { ThreadOwner, VisibleSet } from "../bot-visibility.ts";
 import { createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "../host/todos-host.ts";
@@ -41,17 +42,75 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
     withPerson: (auth, work) => { gated.push(auth.kind); return work(); },
     ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}),
   });
-  const call = async (method: string, path: string, body: unknown = {}) => {
+  const call = async (method: string, path: string, body: unknown = {}, from: { auth?: RequestAuth; headers?: Record<string, string> } = {}) => {
     const sent: { status?: number; body?: any } = {};
     const out = await route({
-      req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method,
-      auth: { kind: "loopback", scopes: ["client"] } as RequestAuth, readBody: (async () => body) as RouteContext["readBody"],
+      req: { headers: from.headers ?? {} } as unknown as IncomingMessage, res: {} as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method,
+      auth: from.auth ?? { kind: "loopback", scopes: ["client"] } as RequestAuth, readBody: (async () => body) as RouteContext["readBody"],
       json: ((_res: ServerResponse, status: number, payload: unknown) => { sent.status = status; sent.body = payload; }) as RouteContext["json"],
     });
     return { out, ...sent };
   };
   return { call, store, gated, started };
 }
+
+const PHONES: Array<[string, { auth?: RequestAuth; headers?: Record<string, string> }]> = [
+  ["through the desktop app", { auth: { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" } as RequestAuth }],
+  ["through a standalone server's companion", { headers: { "x-seira-companion": "1", "x-seira-companion-device": "phone-1" } }],
+  ["paired with the server directly", { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { pairedDevice: true } } as unknown as RequestAuth }],
+];
+
+describe.each(PHONES)("adding a todo from a phone %s", (_name, phone) => {
+  const plain = { title: "Buy stamps", botId: "atlas" };
+
+  it("adds one todo with a title, a note and a bot", async () => {
+    const { call, store } = setup();
+    const added = await call("POST", "/api/todos", { todos: [{ ...plain, note: "Ten of them" }] }, phone);
+    expect(added).toMatchObject({ status: 200, body: { todos: [{ ...plain, note: "Ten of them", status: "queued", start: { kind: "free" } }] } });
+    expect((await call("POST", "/api/todos", { todos: [plain] }, phone)).status).toBe(200);
+    expect(store.live()).toHaveLength(2);
+  });
+
+  it("refuses every other field and shape, and adds nothing (security)", async () => {
+    const { call, store, gated } = setup();
+    const extra = (field: string) => JSON.parse(`{"todos":[{"title":"Buy stamps","botId":"atlas",${field}}]}`) as unknown;
+    const bodies: unknown[] = [
+      ...[
+        `"repeat":{"time":"09:00","weekdays":[]}`, `"repeat":null`, `"start":{"kind":"free"}`, `"start":{"kind":"at","at":1}`, `"start":{"kind":"after","todoId":"t1"}`,
+        `"afterIndex":0`, `"source":{"threadId":"chat1"}`, `"source":null`, `"status":"done"`, `"madeBy":{"kind":"bot","botId":"scout"}`, `"person":{"key":"p_owner"}`,
+        `"audience":"team"`, `"routineId":"r1"`, `"threadId":"chat1"`, `"beforeId":null`, `"anything":1`, `"__proto__":{"repeat":{"time":"09:00","weekdays":[]}}`,
+        `"start":{"kind":"free"},"start":{"kind":"at","at":1}`, `"note":null`, `"note":["x"]`, `"botId":null`, `"botId":""`, `"botId":["atlas"]`, `"title":7`,
+      ].map(extra),
+      { todos: [{ title: "No bot" }] }, { todos: [{ botId: "atlas" }] },
+      { todos: [] }, { todos: [plain, plain] }, { todos: plain }, { todos: { 0: plain, length: 1 } }, { todos: [null] }, { todos: ["Buy stamps"] }, { todos: [[plain]] },
+      { todos: [plain], repeat: { time: "09:00", weekdays: [] } }, plain, [plain], [{ todos: [plain] }], {}, null, "Buy stamps", 1, true,
+    ];
+    for (const body of bodies) {
+      expect(await call("POST", "/api/todos", body, phone), JSON.stringify(body)).toMatchObject({ status: 400, body: { error: expect.stringContaining("From a phone") } });
+    }
+    expect(store.live()).toEqual([]);
+    expect(gated).toEqual([]);
+  });
+
+  it("keeps the limits on the title and the note", async () => {
+    const { call, store } = setup();
+    for (const draft of [{ ...plain, title: "  " }, { ...plain, title: "x".repeat(TODO_TITLE_CHARS + 1) }, { ...plain, note: "x".repeat(TODO_NOTE_CHARS + 1) }]) {
+      expect((await call("POST", "/api/todos", { todos: [draft] }, phone)).status).toBe(400);
+    }
+    expect(store.live()).toEqual([]);
+  });
+
+  it("refuses a bot the person cannot see or may only view, and a member of a shared desktop (security)", async () => {
+    for (const [options, status] of [[{ hiddenBots: ["atlas"] }, 400], [{ level: "view" }, 403], [{ memberRefusal: "Ask the owner." }, 403]] as const) {
+      const { call, store } = setup({ ...options, hiddenBots: "hiddenBots" in options ? [...options.hiddenBots] : [] });
+      expect((await call("POST", "/api/todos", { todos: [plain] }, phone)).status).toBe(status);
+      expect(store.live()).toEqual([]);
+    }
+    const hidden = await setup({ hiddenBots: ["atlas"] }).call("POST", "/api/todos", { todos: [plain] }, phone);
+    const missing = await setup().call("POST", "/api/todos", { todos: [{ ...plain, botId: "nobody" }] }, phone);
+    expect(hidden.body).toEqual(missing.body);
+  });
+});
 
 describe("todo routes", () => {
   it("shows a member of a shared desktop no todo, and refuses them every add, change, start and picker choice (security)", async () => {

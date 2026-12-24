@@ -120,6 +120,7 @@ describe("what the app may do", () => {
     ["GET", "/api/board"],
     ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
+    ["POST", "/api/todos"],
     ["GET", "/api/whiteboards"],
     ["GET", "/api/whiteboards/board_1"],
     ["GET", "/api/whiteboards/board_1/changes"],
@@ -203,6 +204,18 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
     expect(ask("POST", "/api/board/move/extra")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
+  });
+
+  it("lets a paired phone add a todo, and gives every other todo request no route", () => {
+    expect(ask("POST", "/api/todos", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/todos"], ["PUT", "/api/todos"], ["PATCH", "/api/todos"], ["DELETE", "/api/todos"], ["post", "/api/todos"],
+      ["PATCH", "/api/todos/t1"], ["DELETE", "/api/todos/t1"], ["GET", "/api/todos/t1"], ["POST", "/api/todos/t1"],
+      ["POST", "/api/todos/t1/start"], ["POST", "/api/todos/t1/restore"], ["PUT", "/api/todos/picker"], ["POST", "/api/todos/picker"],
+      ["POST", "/api/todos/"], ["POST", "//api/todos"], ["POST", "/api/todos%2F"], ["POST", "/api/todos/../todos/t1/start"], ["POST", "/api/todos\n"],
+    ] as const) {
+      expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
   });
 
   it.each(["context", "start-fresh"])("allows only a paired POST to a bot's %s route", (action) => {

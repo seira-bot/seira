@@ -211,6 +211,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/board$/ },
   // A move can start a todo or put a finished one back in its queue, as the same person can on the computer.
   { method: "POST", path: /^\/api\/board\/(?:close|move)$/ },
+  // Adds one todo for one bot. The harness refuses a repeat, a start condition, a source message and any other field from
+  // a phone. The list, a change, a delete, a start, a restore and the bot picker stay closed.
+  { method: "POST", path: /^\/api\/todos$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
   { method: "GET", path: /^\/api\/whiteboards$/ },
   { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },

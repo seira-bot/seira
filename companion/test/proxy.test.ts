@@ -318,6 +318,38 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect((await device("PATCH", `/api/groups/not-a-room`, { body: { unread: false } })).status).toBe(404);
   });
 
+  it("lets a device add one plain todo, and reaches no other todo route", async () => {
+    const botId = (await device("GET", "/api/bots")).body.bots[0].id as string;
+    const todos = async () => ((await (await fetch(`${HARNESS}/api/todos`)).json()) as { todos: Array<{ id: string; title: string }> }).todos;
+    const tomorrow = Date.now() + 86_400_000;
+    const plain = { title: "Buy stamps", note: "Ten of them", botId };
+    expect((await device("POST", "/api/todos", { token: null, body: { todos: [plain] } })).status).toBe(401);
+    for (const draft of [
+      { ...plain, repeat: { time: "09:00", weekdays: [] } }, { ...plain, start: { kind: "at", at: tomorrow } },
+      { ...plain, source: { threadId: "t" } }, { ...plain, surprise: true }, { ...plain, botId: "nobody" },
+    ]) {
+      expect((await device("POST", "/api/todos?from=phone", { body: { todos: [draft] } })).status, JSON.stringify(draft)).toBe(400);
+    }
+    expect((await device("POST", "/api/todos", { body: { todos: [plain, plain] } })).status).toBe(400);
+    expect(await todos()).toEqual([]);
+
+    const added = await device("POST", "/api/todos", { body: { todos: [plain] } });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    const id = added.body.todos[0].id as string;
+    expect(await todos()).toHaveLength(1);
+    const { cards } = (await device("GET", "/api/board")).body as { cards: Array<{ id: string }> };
+    expect(cards.find((card) => card.id === `todo:${id}`)).toMatchObject({ kind: "todo", title: "Buy stamps", botId });
+
+    for (const [method, path, body] of [
+      ["GET", "/api/todos", undefined], ["PATCH", `/api/todos/${id}`, { title: "Other" }], ["DELETE", `/api/todos/${id}`, undefined],
+      ["POST", `/api/todos/${id}/start`, {}], ["POST", `/api/todos/${id}/restore`, {}], ["PUT", "/api/todos/picker", { botId }],
+    ] as const) {
+      expect(await device(method, path, { body }), `${method} ${path}`).toMatchObject({ status: 404, body: { error: `no route: ${method} ${path}` } });
+    }
+    expect((await todos()).map((todo) => todo.title)).toEqual(["Buy stamps"]);
+    expect((await fetch(`${HARNESS}/api/todos/${id}`, { method: "DELETE" })).status).toBe(200);
+  });
+
   it("lets a device answer an approval, and manage its own chats", async () => {
     // The harness's own "no such pending request" proves the route arrived.
     const { body } = await device("GET", "/api/bots");
