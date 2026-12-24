@@ -71,7 +71,7 @@ describe("transcriptLookups", () => {
 
   it("keeps Retry on a failed turn when the line that the goal is done follows it", () => {
     const failed = msg("failed", { kind: "activity", tool: { name: "error: The engine went away", ok: false } });
-    const done = msg("done", { kind: "activity", tool: { name: "Done: Launch it", ok: true }, goalDone: { goalId: "g", parts: 2 } });
+    const done = msg("done", { kind: "activity", tool: { name: "Done: Launch it", ok: true }, goalDone: { goalId: "g" } });
     expect(transcriptLookups([failed, done], [failed, done]).retryableId).toBe("failed");
   });
 

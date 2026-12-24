@@ -11,7 +11,10 @@ const row = (id: string, over: Partial<HandoffView> = {}): HandoffView => ({
 const part = (id: string, at: number, over: Partial<HandoffView> = {}): HandoffView =>
   row(id, { rootId: "r", parentId: "r", threadId: `t-${id}`, botId: "scout", asked: undefined, status: "completed", result: `Result ${id}`, lastProgressAt: at, ...over });
 
-function world(rows: HandoffView[], over: Partial<GoalDoneDeps> = {}, store: object = {}) {
+/** A line of the lead bot in the conversation, at `at`. */
+const says = (at: number, over: Partial<Message> = {}): Message => ({ id: `s${at}`, at, role: "bot", kind: "text", text: "All set.", ...over }) as Message;
+
+function world(rows: HandoffView[], over: Partial<GoalDoneDeps> = {}, store: object = {}, said: Message[] = []) {
   const lines: Message[] = [];
   const unread: string[] = [];
   const logged: string[] = [];
@@ -19,9 +22,9 @@ function world(rows: HandoffView[], over: Partial<GoalDoneDeps> = {}, store: obj
   const deps = {
     goal: () => state.rows, goalRun: () => undefined, withheld: () => false, language: () => "en", fromRoutine: () => false, log: (line: string) => { logged.push(line); },
     store: {
-      appendMessage: (threadId: string, message: object) => { const saved = { id: `m${lines.length}`, at: 100, ...message } as Message; expect(threadId).toBe("chat"); lines.push(saved); return saved; },
+      appendMessage: (threadId: string, message: object) => { const saved = { id: `m${lines.length}`, at: 55 + lines.length * 10, ...message } as Message; expect(threadId).toBe("chat"); lines.push(saved); return saved; },
       bot: (id: string) => ({ id, name: id === "scout" ? "Scout" : "Lead", color: "blue" }),
-      group: () => null, messagesFor: () => lines,
+      group: () => null, messagesFor: () => [...said, ...lines],
       taskByThread: (_bot: string, threadId: string) => ({ threadId, title: `Title ${threadId}` }),
       groupTaskByThread: (_group: string, threadId: string) => ({ threadId }),
       patchTask: (_bot: string, threadId: string) => { unread.push(threadId); }, markGroupThreadUnread: (_group: string, threadId: string) => { unread.push(threadId); },
@@ -38,7 +41,7 @@ describe("the line that a goal is done", () => {
     const { end, lines, unread } = world([row("r"), part("a", 20), part("b", 30), part("c", 10)]);
     expect(end()).toEqual(["Done: Plan the launch"]);
     expect(end()).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ role: "bot", kind: "activity", threadRef: { botId: "scout", threadId: "t-b", title: "Title t-b" }, goalDone: { goalId: "r", parts: 3 } });
+    expect(lines[0]).toMatchObject({ role: "bot", kind: "activity", threadRef: { botId: "scout", threadId: "t-b", title: "Title t-b" }, goalDone: { goalId: "r" } });
     expect(lines[0]).not.toHaveProperty("from");
     expect(unread).toEqual(["chat"]);
   });
@@ -52,15 +55,33 @@ describe("the line that a goal is done", () => {
     ["the lead bot has not had its last turn", [row("r", { status: "waiting" }), part("a", 20), part("b", 30)]],
     ["there is one hand-off", [row("r"), part("a", 20)]],
     ["the second hand-off is only a notice", [row("r"), part("a", 20), part("b", 30, { mode: "notify" })]],
-    ["the lead bot ended the goal itself", [row("r", { status: "completed", result: "All set.", lastProgressAt: 40 }), part("a", 20), part("b", 30)]],
     ["no person asked for it", [row("r", { origin: { kind: "outside" } }), part("a", 20), part("b", 30)]],
   ])("does not come when %s", (_why, rows) => {
     expect(world(rows).end()).toEqual([]);
   });
 
-  it("comes when the lead bot said nothing at the end, or spoke before the last part was done", () => {
-    expect(world([row("r", { status: "completed" }), part("a", 20), part("b", 30)]).end()).toHaveLength(1);
-    expect(world([row("r", { status: "completed", result: "Asked them.", lastProgressAt: 25 }), part("a", 20), part("b", 30)]).end()).toHaveLength(1);
+  describe("when the last turn of the lead bot completed", () => {
+    const rows = [row("r", { status: "completed", result: "The bot finished without a text reply", lastProgressAt: 40 }), part("a", 20), part("b", 30)];
+    const end = (...said: Message[]) => world(rows, {}, {}, said).end();
+    it("does not come when the person reads its answer", () => {
+      expect(end(says(35))).toEqual([]);
+      expect(end(says(30))).toEqual([]);
+      expect(end(says(35, { kind: "widget", text: undefined }))).toEqual([]);
+    });
+    it("comes when the turn left nothing to read, whatever the server took as its result", () => {
+      expect(end()).toHaveLength(1);
+      expect(end(says(35, { text: " " }))).toHaveLength(1);
+      expect(end(says(35, { kind: "activity", text: undefined, tool: { name: "Read" } }))).toHaveLength(1);
+      expect(end(says(35, { role: "user" }))).toHaveLength(1);
+      expect(end(says(35, { from: { botId: "scout", name: "Scout", color: "blue" } }))).toHaveLength(1);
+    });
+    it("comes when the lead bot spoke before the last part was done", () => {
+      expect(end(says(25))).toHaveLength(1);
+    });
+  });
+
+  it("comes when the last turn failed after some words", () => {
+    expect(world([row("r"), part("a", 20), part("b", 30)], {}, {}, [says(35)]).end()).toHaveLength(1);
   });
 
   it("comes again for a goal that opened again, when that part is done", () => {
@@ -137,7 +158,7 @@ describe("the line that a goal is done", () => {
     it("counts the parts of every turn, and links the group chat that holds the result", () => {
       const { end, lines, unread } = world(rows, run("completed"));
       expect(end()).toEqual(["Done: Ship it"]);
-      expect(lines[0]).toMatchObject({ goalDone: { goalId: "run", parts: 2 }, comm: { groupId: "other", threadId: "t-b", withBotId: "scout" } });
+      expect(lines[0]).toMatchObject({ goalDone: { goalId: "run" }, comm: { groupId: "other", threadId: "t-b", withBotId: "scout" } });
       expect(unread).toEqual(["chat"]);
     });
     it.each(["working", "blocked", "failed", "stopped", "limit-reached"])("stays out while the run is %s", (status) => {
@@ -146,15 +167,19 @@ describe("the line that a goal is done", () => {
     it("stays out of a goal that a routine started", () => {
       expect(world(rows, { ...run("completed"), fromRoutine: (id) => id === "run" }).end()).toEqual([]);
     });
+    const by = (botId: string) => [says(35, { from: { botId, name: botId, color: "blue" } })];
     it("comes when another bot of the group chat, or a failed turn of the lead bot, was last", () => {
-      expect(world([...rows, step("r3", { botId: "scout", lastProgressAt: 40 })], run("completed")).end()).toHaveLength(1);
-      expect(world([...rows, step("r3", { status: "failed", lastProgressAt: 40 })], run("completed")).end()).toHaveLength(1);
+      expect(world([...rows, step("r3", { botId: "scout", lastProgressAt: 40 })], run("completed"), {}, by("scout")).end()).toHaveLength(1);
+      expect(world([...rows, step("r3", { lastProgressAt: 40 })], run("completed"), {}, by("scout")).end()).toHaveLength(1);
+      expect(world([...rows, step("r3", { status: "failed", lastProgressAt: 40 })], run("completed"), {}, by("lead")).end()).toHaveLength(1);
     });
     it("takes the lead bot of the run, not the bot of the first turn", () => {
-      expect(world([...rows.map((one) => (one.id === "r" ? { ...one, botId: "scout" } : one)), step("r3", { lastProgressAt: 40 })], run("completed")).end()).toEqual([]);
+      expect(world([...rows.map((one) => (one.id === "r" ? { ...one, botId: "scout" } : one)), step("r3", { lastProgressAt: 40 })], run("completed"), {}, by("lead")).end()).toEqual([]);
     });
-    it("stays out when the lead bot spoke last", () => {
-      expect(world([...rows, step("r3", { lastProgressAt: 40 })], run("completed")).end()).toEqual([]);
+    it("stays out when the lead bot spoke last, also only on the card of the goal", () => {
+      expect(world([...rows, step("r3", { lastProgressAt: 40 })], run("completed"), {}, by("lead")).end()).toEqual([]);
+      expect(world([...rows, step("r3", { lastProgressAt: 40, result: '<seira-goal>{"status":"completed","detail":"Shipped."}</seira-goal>' })], run("completed")).end()).toEqual([]);
+      expect(world([...rows, step("r3", { lastProgressAt: 40, result: "settled" })], run("completed")).end()).toHaveLength(1);
     });
   });
 });

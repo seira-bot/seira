@@ -3,6 +3,7 @@
 import { redactSecretsInText } from "../shared/redact.ts";
 import { handoffCards, plainTitle, type HandoffRow } from "./board.ts";
 import type { HandoffView } from "./coordinator.ts";
+import { GROUP_GOAL_CONTROL_OPEN } from "./group-goal-run.ts";
 import { serverLine } from "./server-lines.ts";
 import type { Message, Store } from "./store.ts";
 import { continuedThread } from "./thread-membership.ts";
@@ -22,6 +23,8 @@ export interface GoalDoneDeps {
 
 const TERMINAL: ReadonlySet<HandoffRow["status"]> = new Set(["completed", "failed", "cancelled"]);
 const everything = { thread: () => true, bot: () => true };
+/** What a person reads as an answer: tool steps, notices and cards about a wait are not one. */
+const ANSWER_KINDS: ReadonlySet<Message["kind"]> = new Set(["text", "widget", "app"]);
 const endedAt = (row: HandoffView): number => row.lastProgressAt ?? row.createdAt;
 
 export function createGoalDone(deps: GoalDoneDeps) {
@@ -64,14 +67,18 @@ export function createGoalDone(deps: GoalDoneDeps) {
     const parts = rows.filter((row) => shown.has(`handoff:${row.id}`));
     const lastDone = Math.max(...parts.map(endedAt));
     const lead = run?.coordinatorBotId ?? root.botId;
-    if ([...roots.values()].some((one) => one.botId === lead && one.status === "completed" && one.result.trim() && endedAt(one) >= lastDone)) return;
+    const { threadId, groupId, botId } = root;
+    const messages = store.messagesFor(threadId);
+    // A turn without words still has a result: the server fills it in. So only what the conversation shows counts, and the
+    // end that the lead bot wrote on the goal's own card.
+    const answered = messages.some((row) => row.role === "bot" && row.at >= lastDone && ANSWER_KINDS.has(row.kind) && (row.kind !== "text" || row.text?.trim())
+      && (row.from ? row.from.botId === lead : !groupId));
+    if ([...roots.values()].some((one) => one.botId === lead && one.status === "completed" && endedAt(one) >= lastDone && (answered || one.result.includes(GROUP_GOAL_CONTROL_OPEN)))) return;
 
     const goalId = root.goalRunId ?? rootId;
-    const { threadId, groupId, botId } = root;
     if (groupId ? !store.groupTaskByThread(groupId, threadId) : !store.taskByThread(botId, threadId)) return;
-    // A part that started later makes the count higher, so the goal that opened again gets one more line.
-    const messages = store.messagesFor(threadId);
-    if (messages.some((row) => row.goalDone?.goalId === goalId && row.goalDone.parts >= parts.length)) return;
+    // A part that was done after the line opened the goal again, so that gets one more line.
+    if (messages.some((row) => row.goalDone?.goalId === goalId && row.at >= lastDone)) return;
 
     const language = deps.language(threadId);
     const title = plainTitle(redactSecretsInText(run?.goal ?? root.asked ?? ""));
@@ -79,7 +86,7 @@ export function createGoalDone(deps: GoalDoneDeps) {
     const result = resultOf(parts, roots);
     const linked = result.threadRef !== undefined || result.comm !== undefined;
     const threadRootId = continuedThread(messages, root.requestThread);
-    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: linked ? words : `notice: ${words}`, ok: true }, goalDone: { goalId, parts: parts.length }, ...(threadRootId ? { threadRootId } : {}), ...result });
+    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: linked ? words : `notice: ${words}`, ok: true }, goalDone: { goalId }, ...(threadRootId ? { threadRootId } : {}), ...result });
     if (groupId) store.markGroupThreadUnread(groupId, threadId, true);
     else store.patchTask(botId, threadId, { unread: true });
   }
