@@ -7,6 +7,7 @@ import type { WhatsAppNumberStatus } from "../../shared/whatsapp-number-status.t
 import { chatId } from "./agent-tools.ts";
 import { createWhatsAppNumbers, type WhatsAppNumbersDeps } from "./numbers.ts";
 import { openNumbersConfig, type WaNumber } from "./numbers-config.ts";
+import { ruleIds } from "./rules.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const run of cleanup.splice(0)) run(); });
@@ -65,12 +66,32 @@ it("gives the rules in their order without a chat address, and marks those that 
   expect(numbers.list()[0]!.rules[3]!.id).toBe(rules[1]!.id);
 });
 
+it("names a chat by the address that it has now, and looks each address up once", () => {
+  const phone = "1555010001@s.whatsapp.net", lid = "900000000000001@lid", other = "1555010002@s.whatsapp.net";
+  const chatOf = vi.fn((_id: string, chat: string) => (chat === phone ? lid : chat));
+  const { numbers } = setup([
+    number("n1", { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "chosen", chats: [phone, lid, other] }], rules: [{ holder: "b1", from: [phone, lid] }, { holder: "b1", from: [other, phone] }] }),
+  ], { chats: { chatOf } });
+  const [record] = numbers.list();
+  expect(record!.holders[0]!.chosen).toEqual([chatId("n1", lid), chatId("n1", other)]);
+  expect(record!.rules.map(({ chats }) => chats)).toEqual([[chatId("n1", lid)], [chatId("n1", other), chatId("n1", lid)]]);
+  expect(chatOf).toHaveBeenCalledTimes(3);
+  expect(numbers.has("n1")).toBe(true);
+  expect(chatOf).toHaveBeenCalledTimes(3);
+});
+
+it("gives the same rule of two numbers two ids", () => {
+  const rules = [{ holder: "b1", from: ["1555010001@s.whatsapp.net"] }];
+  expect(ruleIds({ id: "n1", rules })).not.toEqual(ruleIds({ id: "n2", rules }));
+});
+
 it("removes a number once, and does not show it while its removal still runs", () => {
   const { numbers, remove } = setup([number("n1"), number("n2")]);
   expect(numbers.remove("n9")).toBe("no_number");
   expect(numbers.remove("n1")).toBe("removed");
   expect(numbers.list().map(({ id }) => id)).toEqual(["n2"]);
   expect(numbers.remove("n1")).toBe("no_number");
+  expect([numbers.has("n1"), numbers.has("n2"), numbers.has("n9")]).toEqual([false, true, false]);
   expect(remove.mock.calls).toEqual([["n1"]]);
 });
 

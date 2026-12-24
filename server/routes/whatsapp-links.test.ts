@@ -41,6 +41,7 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
   };
   const numbers = {
     list: vi.fn(() => []),
+    has: vi.fn(() => true),
     remove: vi.fn(() => "removed" as const),
     ...overNumbers,
   };

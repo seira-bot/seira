@@ -110,16 +110,17 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   const { held, hidden, failed } = useSyncExternalStore(subscribe, currentRemovals, currentRemovals);
   /** Only the newest read may change the list. */
   const newest = useRef(0);
+  const reading = useRef<Promise<void>>(Promise.resolve());
 
-  const read = useCallback(async (background: boolean, quiet = false) => {
+  const load = useCallback(async (background: boolean, quiet: boolean): Promise<void> => {
     const mine = (newest.current += 1);
     try {
       const answer = await api<{ numbers: WhatsAppNumberRecord[] }>(NUMBERS, { background, timeoutMs: TIMEOUT_MS });
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return reading.current;
       setRecords(answer.numbers);
       setProblem((current) => (current?.kind === "list" ? null : current));
     } catch (error) {
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return reading.current;
       if (quiet) {
         if (refused(error)) setRecords(null);
         return;
@@ -128,6 +129,9 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       setProblem((current) => current ?? { kind: "list" });
     }
   }, []);
+
+  /** Ends when the list has this answer or a newer one, so a caller never goes on with an older list. */
+  const read = useCallback((background: boolean, quiet = false): Promise<void> => (reading.current = load(background, quiet)), [load]);
 
   useEffect(() => {
     if (!open) return undefined;

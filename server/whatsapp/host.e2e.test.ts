@@ -189,6 +189,20 @@ describe("start and stop", () => {
     expect(starts.count).toBe(2);
   });
 
+  it("writes down when a number was last connected as it stops", async () => {
+    const { host, clock, answered, look } = setup({ emit: [event("A1")] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    await eventually(() => host.connection("n1")).toMatchObject({ lastSeenAt: NOW });
+    expect(host.connection("n9")).toBe("no_number");
+    clock.now = NOW + 60_000;
+    const stopped = host.stop();
+    clock.now = NOW + 120_000;
+    await stopped;
+    expect(look((chats) => chats.delivery.lastSeen("n1"))).toBe(NOW + 60_000);
+    expect(host.connection("n1")).toBe("not_running");
+  });
+
   it("does not start again after it was closed", async () => {
     const { host, starts, answered } = setup({ emit: [event("A1")] });
     host.start();

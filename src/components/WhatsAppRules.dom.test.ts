@@ -30,6 +30,7 @@ const NUMBER: WhatsAppNumberView = {
 let host: HTMLDivElement;
 let root: Root;
 let connection: object | null;
+let listed: string[];
 /** What the server has, and how it answers the next changes. */
 let answer: (change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>;
 const setRule = vi.fn<(id: string, change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>>();
@@ -74,11 +75,12 @@ beforeEach(() => {
   setLocale("en");
   advanced.on = true;
   answer = async () => null;
+  listed = [CHAT];
   setRule.mockReset();
   connection = { lastSeenAt: Date.UTC(2026, 0, 5, 12), storageBytes: 3 * 1024 * 1024 };
   vi.stubGlobal("fetch", async (input: string) => {
     if (input.includes("/connection")) return connection === null ? new Response("{}", { status: 409 }) : Response.json(connection);
-    return Response.json({ chats: [{ id: CHAT, kind: "direct", phoneEnd: "0001", at: 0, unread: 0, waiting: false, private: false }], more: false });
+    return Response.json({ chats: listed.map((id) => ({ id, kind: "direct", phoneEnd: "0001", at: 0, unread: 0, waiting: false, private: false })), more: false });
   });
   host = document.createElement("div");
   document.body.append(host);
@@ -121,6 +123,11 @@ describe("who answers first", () => {
 
   it("moves a rule with the keyboard: the focus stays on the button, also at the end of the list", async () => {
     await show();
+    // A browser takes the focus from an element that moves in the page. The test page does not.
+    const list = host.querySelector("ol")!, insert = list.insertBefore.bind(list), append = list.appendChild.bind(list);
+    const leave = (node: Node) => { if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); };
+    list.insertBefore = ((node: Node, before: Node | null) => { leave(node); return insert(node, before); }) as typeof list.insertBefore;
+    list.appendChild = ((node: Node) => { leave(node); return append(node); }) as typeof list.appendChild;
     const down = button("Move rule 1 down")!;
     down.focus();
     await click(document.activeElement);
@@ -198,6 +205,24 @@ describe("who answers first", () => {
     await click(button("Save"));
     expect(setRule.mock.calls).toEqual([["n1", { action: "change", rule: "r1", holder: "b1", chats: [GONE_CHAT] }]]);
     expect(document.activeElement).toBe(host.querySelector("[data-whatsapp-rule='r1-changed'] [data-whatsapp-rule-row]"));
+  });
+
+  it("reads the chats again after one was refused, drops what is not there, and lets the person save", async () => {
+    const old = "c_00000000000000000005";
+    listed = [old];
+    await show();
+    await click(host.querySelector("[data-whatsapp-rule-row='0']"));
+    await click(host.querySelector("input[type=checkbox]"));
+    expect(text()).toContain("Chosen chats · 3");
+    listed = [CHAT];
+    answer = async () => "no_chat";
+    await click(button("Save"));
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("Choose the chats again.");
+    expect(text()).toContain("Chosen chats · 2");
+    answer = async () => null;
+    await click(button("Save"));
+    expect(setRule.mock.calls.map(([, change]) => "chats" in change && change.chats)).toEqual([[CHAT, GONE_CHAT, old], [CHAT, GONE_CHAT]]);
+    expect(host.querySelector("[data-whatsapp-rule-sheet]")).toBeNull();
   });
 
   it("asks for another one when the bot of the rule is gone, and removes such a rule", async () => {

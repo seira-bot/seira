@@ -272,24 +272,26 @@ export interface WhatsAppChatChoices {
   chats: readonly WhatsAppChatView[] | null;
   more: boolean;
   failed: boolean;
+  /** The `round` that the list is from. */
+  round: number;
   showMore: () => void;
 }
 
-/** The chats of one number to choose from. Read once: a list that moves is hard to choose from. */
-export function useWhatsAppChatChoices(numberId: string, { bots, number }: WhatsAppNames): WhatsAppChatChoices {
-  const [page, setPage] = useState<WhatsAppChatPage | null>(null);
+/** The chats of one number to choose from. Read once for each `round`: a list that moves is hard to choose from. */
+export function useWhatsAppChatChoices(numberId: string, { bots, number }: WhatsAppNames, round = 0): WhatsAppChatChoices {
+  const [page, setPage] = useState<(WhatsAppChatPage & { round: number }) | null>(null);
   const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState(WHATSAPP_PAGE);
   useEffect(() => {
     const stop = new AbortController();
     setFailed(false);
     api<WhatsAppChatPage>(`/api/whatsapp/numbers/${numberId}/chats?filter=all&limit=${limit}`, { signal: stop.signal, timeoutMs: TIMEOUT_MS }).then(
-      (answer) => { if (!stop.signal.aborted) setPage(answer); },
+      (answer) => { if (!stop.signal.aborted) setPage({ ...answer, round }); },
       () => { if (!stop.signal.aborted) setFailed(true); },
     );
     return () => stop.abort();
-  }, [numberId, limit]);
+  }, [numberId, limit, round]);
   const chats = useMemo(() => page && page.chats.map((record) => whatsappChatView(record, numberId, { bots, number })), [page, numberId, bots, number]);
   const showMore = useCallback(() => setLimit((now) => Math.min(now * 2, WHATSAPP_PAGE_MAX)), []);
-  return { chats, more: page?.more === true && limit < WHATSAPP_PAGE_MAX, failed, showMore };
+  return { chats, more: page?.more === true && limit < WHATSAPP_PAGE_MAX, failed, round: page?.round ?? 0, showMore };
 }

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -78,8 +78,11 @@ it("keeps nothing of a removed number", () => {
 });
 
 it("counts the chats and the cached files, and leaves out a size that it cannot read", () => {
-  const { dir, connections } = setup();
+  const { dir, chats, connections } = setup();
   const before = connections.details("n1").storageBytes!;
+  const sizes = ["", "-wal", "-shm"].map((end) => statSync(`${chats.file}${end}`).size);
+  expect(Math.min(...sizes)).toBeGreaterThan(0);
+  expect(before).toBe(sizes.reduce((sum, size) => sum + size, 0));
   writeFileSync(join(dir, "media", "a".repeat(64)), "12345");
   appendFileSync(join(dir, "numbers.json"), "not counted");
   expect(connections.details("n1").storageBytes).toBe(before + 5);

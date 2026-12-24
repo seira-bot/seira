@@ -156,6 +156,7 @@ export function WhatsAppRuleSheet({ number, rule, people, onSave, onBack }: {
   const [by, setBy] = useState<"chats" | "mentions">(rule?.mentions ? "mentions" : "chats");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(rule?.chats));
   const [typed, setTyped] = useState(rule?.mentions?.join(", ") ?? "");
+  const [refused, setRefused] = useState(0);
   const [problem, setProblem] = useState<WhatsAppRuleProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -168,6 +169,7 @@ export function WhatsAppRuleSheet({ number, rule, people, onSave, onBack }: {
     };
   }, []);
 
+  const saved = rule && number.rules.find(({ id }) => id === rule.id)?.chats;
   const holder = options.find(({ id }) => id === picked);
   const names = whatsappRuleNames(typed.split(","));
   const namesFit = names.length <= WHATSAPP_MAX_RULE_NAMES && names.every((name) => name.length <= WHATSAPP_MAX_RULE_NAME_CHARS);
@@ -178,6 +180,7 @@ export function WhatsAppRuleSheet({ number, rule, people, onSave, onBack }: {
     const result = await onSave(change);
     if (!mounted.current) return;
     setBusy(false);
+    if (result === "no_chat") setRefused((times) => times + 1);
     if (result === null) onBack();
     else setProblem(result);
   };
@@ -221,7 +224,7 @@ export function WhatsAppRuleSheet({ number, rule, people, onSave, onBack }: {
             ))}
           </fieldset>
           {by === "chats" ? (
-            <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} max={WHATSAPP_MAX_RULE_CHATS} onChange={setChosen} />
+            <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} saved={saved} refused={refused} max={WHATSAPP_MAX_RULE_CHATS} onChange={setChosen} />
           ) : (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="whatsapp-rule-names" className={labelClass}>{t("apps.whatsapp.rule.names")}</label>

@@ -50,7 +50,7 @@ export interface WhatsAppNumberSettingsDeps {
   numbers: Pick<NumbersConfigStore, "read" | "write">;
   removals: Pick<NumberRemovals, "pending">;
   chats: Pick<ChatStore, "makePrivate" | "endPrivate" | "clearRemovedText" | "hasRemovedText" | "usesMedia" | "mediaDir" | "chatOf" | "chatsOf" | "inbox">;
-  inbox: Pick<WhatsAppInbox, "chatOf">;
+  inbox: Pick<WhatsAppInbox, "chatOf" | "chatsOf">;
   /** The bots that are on this server. */
   runningTurns(): ReadonlyMap<string, number>;
   departments(): Departments;
@@ -116,13 +116,18 @@ export function openWhatsAppNumberSettings({ numbers, removals, chats, inbox, ru
 
   /** The addresses of the chats that the person chose, or undefined when one of them is not there. */
   function chosen(number: WaNumber, ids: readonly string[], before: readonly string[]): string[] | undefined {
-    // A chat without a message is not in the list, but a holder can have it already.
-    const had = new Map(before.map((address) => [chatId(number.id, chats.chatOf(number.id, address)), address]));
+    // What was there stays as it was written: a chat without a message is not in the list, and a phone number can be
+    // the one of another person by now. The person can also have the id from before the chat got its other address.
+    const had = new Map<string, Set<string>>();
+    for (const address of before) {
+      for (const id of [chatId(number.id, chats.chatOf(number.id, address)), chatId(number.id, address)]) had.set(id, (had.get(id) ?? new Set()).add(address));
+    }
+    const listed = inbox.chatsOf(number.id, ids.filter((id) => !had.has(id)));
     const addresses = new Set<string>();
     for (const id of ids) {
-      const address = inbox.chatOf(number.id, id) ?? had.get(id);
-      if (address === undefined) return undefined;
-      addresses.add(address);
+      const found = had.get(id) ?? (listed.has(id) ? [listed.get(id)!] : []);
+      for (const address of found) addresses.add(address);
+      if (!had.has(id) && !listed.has(id)) return undefined;
     }
     return [...addresses];
   }

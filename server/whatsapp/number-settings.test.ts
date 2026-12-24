@@ -232,6 +232,50 @@ describe("who answers first", () => {
     expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["late"] })).toBe("no_number");
   });
 
+  it("knows the same rule in another order of its chats or names", () => {
+    const { settings, say, idOf } = setup({ holders });
+    say(ANN);
+    say(BEN);
+    const ann = idOf("0001"), ben = idOf("0002");
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: [ann, ben] })).toBe("saved");
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: [ben, ann] })).toBe("taken");
+    expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["Ana", "Ben"] })).toBe("saved");
+    expect(settings.rule("n1", { action: "add", holder: "b1", mentions: ["Ben", "Ana"] })).toBe("taken");
+  });
+
+  it("saves a rule that was open while its chat got another address", () => {
+    const { settings, number, say, idOf } = setup({ holders, rules: [{ holder: "b1", from: [ANN] }] });
+    say(ANN);
+    const id = idOf("0001");
+    say(ANN_LID, { sender_alt: ANN });
+    expect(idOf("0001")).not.toBe(id);
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats: [id] })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b2", from: [ANN] }]);
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: [id] })).toBe("no_chat");
+  });
+
+  it("keeps the person of a rule when their phone number went to somebody else", () => {
+    const { settings, number, say, idOf } = setup({ holders, rules: [{ holder: "b1", from: [ANN, ANN_LID] }] });
+    say(ANN_LID, { sender_alt: ANN });
+    vi.setSystemTime(NOW + 60 * DAY);
+    say(BEN_LID, { sender_alt: ANN });
+    say(BEN);
+    const chats = [chatId("n1", BEN_LID), chatId("n1", ANN_LID), idOf("0002")];
+    expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats })).toBe("saved");
+    expect(number().rules).toEqual([{ holder: "b2", from: [ANN, ANN_LID, BEN] }]);
+  });
+
+  it("reads the list of chats once for all chosen chats", () => {
+    const { settings, chats, say, idOf } = setup({ holders });
+    say(ANN);
+    say(BEN);
+    const ids = [idOf("0001"), idOf("0002")];
+    const read = vi.spyOn(chats.inbox, "chats");
+    expect(settings.rule("n1", { action: "add", holder: "b1", chats: ids })).toBe("saved");
+    expect(settings.holder("n1", add({ action: "change", scope: "chosen", chats: ids }))).toBe("saved");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps a chat of a rule that has no message yet", () => {
     const { settings, number } = setup({ holders, rules: [{ holder: "b1", from: [ANN_LID] }] });
     expect(settings.rule("n1", { action: "change", rule: ruleIds(number())[0]!, holder: "b2", chats: [chatId("n1", ANN_LID)] })).toBe("saved");

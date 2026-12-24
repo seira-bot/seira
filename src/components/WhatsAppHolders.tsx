@@ -67,6 +67,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
   const [scope, setScope] = useState<WhatsAppChatScope>(holder?.scope ?? "all");
   const [pick, setPick] = useState<WhatsAppPick>(holder?.pick ?? "free");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(holder?.chosen));
+  const [refused, setRefused] = useState(0);
   const [problem, setProblem] = useState<WhatsAppHolderProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -88,6 +89,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
     const result = await onSave(change);
     if (!mounted.current) return;
     setBusy(false);
+    if (result === "no_chat") setRefused((times) => times + 1);
     if (result === null) onBack();
     else setProblem(result);
   };
@@ -169,7 +171,7 @@ function HolderSheet({ number, holder, people, onSave, onBack }: {
               {WHATSAPP_SETUP_SCOPES.map((value) => <option key={value} value={value}>{t(SCOPE_TEXT[value])}</option>)}
             </Select>
           </div>
-          {scope === "chosen" && <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} max={WHATSAPP_MAX_CHOSEN} onChange={setChosen} />}
+          {scope === "chosen" && <ChatChoices numberId={number.id} names={{ bots: people.bots, number: number.name }} chosen={chosen} saved={holder?.chosen} refused={refused} max={WHATSAPP_MAX_CHOSEN} onChange={setChosen} />}
         </>
       )}
 

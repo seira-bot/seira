@@ -222,7 +222,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     settings: () => current?.settings,
     connection(numberId) {
       if (!current) return "not_running";
-      if (!current.numbers.list().some(({ id }) => id === numberId)) return "no_number";
+      if (!current.numbers.has(numberId)) return "no_number";
       return current.connections.details(numberId);
     },
     links: () => current?.links,
@@ -234,7 +234,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     },
     activity(numberId) {
       if (!current) return "not_running";
-      if (!current.numbers.list().some(({ id }) => id === numberId)) return "no_number";
+      if (!current.numbers.has(numberId)) return "no_number";
       return current.chats.outbox.activity(numberId, WHATSAPP_ACTIVITY_LIMIT).map(({ at, event, detail }) => {
         const [bot = "", to = ""] = detail.split(" ");
         return event === "handoff" ? { at, event, bot, to } : { at, event, bot };

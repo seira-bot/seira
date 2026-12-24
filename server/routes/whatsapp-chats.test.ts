@@ -30,6 +30,7 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     read: vi.fn((_number: string, id: string) => (id === ID ? PAGE : undefined)),
     see: vi.fn((_number: string, id: string) => id === ID),
     chatOf: () => undefined,
+    chatsOf: () => new Map<string, string>(),
   };
   const settings = { change: vi.fn(), holder: vi.fn(), rule: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
   const rows: unknown[] = [];

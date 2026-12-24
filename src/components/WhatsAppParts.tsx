@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Loader2, Lock } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -11,9 +11,28 @@ export const iconButton = "inline-flex size-8 shrink-0 items-center justify-cent
 export const labelClass = "text-[13px] font-medium leading-5 text-ink";
 export const hintClass = "text-[12px] leading-4 text-ink-tertiary";
 
-/** The chats of the number with a box each. A chosen chat that is not in the list yet stays chosen. */
-export function ChatChoices({ numberId, names, chosen, max, onChange }: { numberId: string; names: WhatsAppNames; chosen: ReadonlySet<string>; max: number; onChange: (chosen: ReadonlySet<string>) => void }) {
-  const { chats, more, failed, showMore } = useWhatsAppChatChoices(numberId, names);
+/**
+ * The chats of the number with a box each. A chosen chat that is not in the list yet stays chosen. After the server
+ * refused a chat that is not there, the list is read again, and only its chats and the `saved` ones stay chosen.
+ */
+export function ChatChoices({ numberId, names, chosen, saved = [], refused, max, onChange }: {
+  numberId: string;
+  names: WhatsAppNames;
+  chosen: ReadonlySet<string>;
+  /** The chats that the server has for this choice now. */
+  saved?: readonly string[];
+  /** How often the server refused the choice. */
+  refused: number;
+  max: number;
+  onChange: (chosen: ReadonlySet<string>) => void;
+}) {
+  const { chats, more, failed, round, showMore } = useWhatsAppChatChoices(numberId, names, refused);
+  useEffect(() => {
+    if (round === 0 || !chats) return;
+    const there = new Set([...saved, ...chats.map(({ id }) => id)]);
+    onChange(new Set([...chosen].filter((id) => there.has(id))));
+    // Once for each refusal, not for each box that the person ticks later.
+  }, [round]);
   const full = chosen.size >= max;
   return (
     <fieldset className="flex flex-col gap-1.5">

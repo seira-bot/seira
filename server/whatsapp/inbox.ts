@@ -45,6 +45,8 @@ export interface WhatsAppInbox {
   see(numberId: string, id: string, seen: number): boolean;
   /** The address of a chat of the list. Undefined when there is no such chat. */
   chatOf(numberId: string, id: string): string | undefined;
+  /** The address of each of these chats that is in the list, by its id. */
+  chatsOf(numberId: string, ids: readonly string[]): Map<string, string>;
 }
 
 type Listed = InboxRow & { private: boolean };
@@ -185,6 +187,15 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
     chatOf(numberId, id) {
       const number = numberOf(numberId);
       return number && find(number, id)?.chat;
+    },
+    chatsOf(numberId, ids) {
+      const number = numberOf(numberId), wanted = new Set(ids), found = new Map<string, string>();
+      for (const { chat } of number ? rowsOf(number) : []) {
+        if (found.size === wanted.size) break;
+        const id = chatId(numberId, chat);
+        if (wanted.has(id)) found.set(id, chat);
+      }
+      return found;
     },
   };
 }

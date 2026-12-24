@@ -295,6 +295,25 @@ describe("who handles a number", () => {
     expect(controls.numbers![0]!.groups).toBe("never");
   });
 
+  it("ends a change only when the list is from after it, also when a poll took the place of its own read", async () => {
+    await render(true);
+    const reads: (() => void)[] = [];
+    answers.POST = async () => { records = records.map((record) => ({ ...record, dailyLimit: 5 })); return ok(); };
+    answers.GET = () => new Promise((done) => { const now = records; reads.push(() => done(ok({ numbers: now }))); });
+    const done = vi.fn();
+    // The read of the change begins, and then the poll.
+    await act(async () => { void controls.setRule(b, { action: "move", rule: "r1", before: null }).then(done); });
+    await pass(WHATSAPP_NUMBERS_POLL_MS);
+    expect(reads).toHaveLength(2);
+    await act(async () => reads[0]!());
+    expect(done).not.toHaveBeenCalled();
+    expect(controls.numbers![0]!.dailyLimit).toBe(30);
+    await act(async () => reads[1]!());
+    expect(done).toHaveBeenCalledWith(null);
+    expect(controls.numbers![0]!.dailyLimit).toBe(5);
+    delete answers.GET;
+  });
+
   it("sends a holder and says why it was not saved", async () => {
     await render(true);
     const add = { action: "add", kind: "bot", id: "b1", role: "read", scope: "all" } as const, remove = { action: "remove", kind: "bot", id: "b1" } as const;

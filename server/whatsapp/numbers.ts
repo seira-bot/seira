@@ -11,6 +11,8 @@ import { ruleIds } from "./rules.ts";
 /** The linked numbers, as the number page shows them. `number-settings.ts` changes them. */
 export interface WhatsAppNumbers {
   list(): WhatsAppNumberRecord[];
+  /** True for a number of the list, without the work that the list takes. */
+  has(numberId: string): boolean;
   /**
    * Removes a number for good, with its chats and files, and signs its device out (`NumberRemovals.remove`).
    * `failed`: nothing was removed.
@@ -36,20 +38,33 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
     return numbers.read().numbers.filter(({ id }) => !leaving.includes(id));
   };
 
-  const chatIds = (id: string, addresses: readonly string[]): string[] => [...new Set(addresses.map((chat) => chatId(id, chats.chatOf(id, chat))))];
+  type ChatIds = (addresses: readonly string[]) => string[];
 
-  function rulesOf(number: WaNumber): WhatsAppRule[] {
+  /** The ids of the chats of a number. Each address is looked up once, because rules and holders often name the same chats. */
+  function chatIdsOf(id: string): ChatIds {
+    const known = new Map<string, string>();
+    const idOf = (address: string): string => {
+      const found = known.get(address) ?? chatId(id, chats.chatOf(id, address));
+      known.set(address, found);
+      return found;
+    };
+    return (addresses) => [...new Set(addresses.map(idOf))];
+  }
+
+  const has = (numberId: string): boolean => kept().some(({ id }) => id === numberId);
+
+  function rulesOf(number: WaNumber, chatIds: ChatIds): WhatsAppRule[] {
     if (number.rules.length === 0) return [];
     const ids = ruleIds(number), now = { number, runningTurns: runningTurns(), departments: departments() };
     const answers = new Set(number.holders.filter((holder) => answeringBots(holder, now).length > 0).map(({ id }) => id));
     return number.rules.map(({ holder, from, mentions }, index) => ({
-      id: ids[index]!, holder, ...(from === undefined ? { mentions: mentions ?? [] } : { chats: chatIds(number.id, from) }), ...(answers.has(holder) ? {} : { skipped: true as const }),
+      id: ids[index]!, holder, ...(from === undefined ? { mentions: mentions ?? [] } : { chats: chatIds(from) }), ...(answers.has(holder) ? {} : { skipped: true as const }),
     }));
   }
 
   function toRecord(number: WaNumber): WhatsAppNumberRecord {
     const { id, name, holders, groups, privateChats, dailyLimit } = number;
-    const phone = phones.phone(id);
+    const phone = phones.phone(id), chatIds = chatIdsOf(id);
     return {
       id,
       ...(name === undefined ? {} : { name }),
@@ -57,9 +72,9 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
       // The driver does not know a number only while it is signed out because another phone took it.
       status: driver.status(id) ?? { state: "signed_out" },
       holders: holders.map(({ id: holder, kind, role, scope, chats: chosen = [], pick, members }) => ({
-        id: holder, kind, role, scope, ...(scope === "chosen" ? { chosenCount: chosen.length, chosen: chatIds(id, chosen) } : {}), ...(pick === undefined ? {} : { pick }), ...(members === undefined ? {} : { members }),
+        id: holder, kind, role, scope, ...(scope === "chosen" ? { chosenCount: chosen.length, chosen: chatIds(chosen) } : {}), ...(pick === undefined ? {} : { pick }), ...(members === undefined ? {} : { members }),
       })),
-      rules: rulesOf(number),
+      rules: rulesOf(number, chatIds),
       groups,
       privateCount: privateChats.length,
       dailyLimit,
@@ -68,8 +83,9 @@ export function createWhatsAppNumbers({ numbers, chats, driver, removals, phones
 
   return {
     list: () => kept().map(toRecord),
+    has,
     remove(numberId) {
-      if (!kept().some(({ id }) => id === numberId)) return "no_number";
+      if (!has(numberId)) return "no_number";
       try {
         removals.remove(numberId);
       } catch {
