@@ -2,8 +2,8 @@
 // The title is the page's own word, so it reaches the model only inside a records block.
 import { z } from "zod";
 
-import { DOCUMENT_ID_PATTERN, type DocumentSummary } from "../shared/document.ts";
-import { SHEET_ID_PATTERN, type SheetSummary } from "../shared/sheet.ts";
+import { DOCUMENT_BLOCK_ID_PATTERN, DOCUMENT_ID_PATTERN, type DocumentSummary } from "../shared/document.ts";
+import { SHEET_ID_PATTERN, SHEET_TAB_ID_PATTERN, type SheetSummary } from "../shared/sheet.ts";
 import { outlineBoard } from "../shared/whiteboard-outline.ts";
 import { WHITEBOARD_ID_PATTERN, WHITEBOARD_LIMITS, type WhiteboardViewRef } from "../shared/whiteboard.ts";
 import { appRow } from "./chat-apps.ts";
@@ -27,14 +27,16 @@ const boardShape = z.object({
 }).strict();
 
 const documentShape = z.object({
-  document: z.object({ documentId: z.string().regex(DOCUMENT_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
+  document: z.object({ documentId: z.string().regex(DOCUMENT_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    selected: z.array(z.string().regex(DOCUMENT_BLOCK_ID_PATTERN)).max(WHITEBOARD_LIMITS.selectedIds).optional() }).strict(),
 }).strict();
 
 const sheetShape = z.object({
-  sheet: z.object({ sheetId: z.string().regex(SHEET_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
+  sheet: z.object({ sheetId: z.string().regex(SHEET_ID_PATTERN), seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    selected: z.object({ tab: z.string().regex(SHEET_TAB_ID_PATTERN), range: z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,5}(:[A-Z]{1,3}[1-9]\d{0,5})?$/) }).strict().optional() }).strict(),
 }).strict();
 
-export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev }, { whiteboard: { boardId, page, seq, selected? } }, { document: { documentId, seq } } or { sheet: { sheetId, seq } }.";
+export const OPEN_PAGE_BAD = "openPage must name a page in this conversation: { appId, rev }, { whiteboard: { boardId, page, seq, selected? } }, { document: { documentId, seq, selected? } } or { sheet: { sheetId, seq, selected?: { tab, range } } }.";
 export interface OpenDocuments { summary(id: string): DocumentSummary | null }
 export interface OpenSheets { summary(id: string): SheetSummary | null }
 
@@ -48,13 +50,13 @@ const isSheet = (value: unknown): boolean => typeof value === "object" && value 
 function sheetBlock(sheets: OpenSheets | null | undefined, threadId: string, value: unknown): string | null | false {
   const parsed = sheetShape.safeParse(value);
   if (!parsed.success) return false;
-  const { sheetId, seq } = parsed.data.sheet;
+  const { sheetId, seq, selected } = parsed.data.sheet;
   const sheet = sheets?.summary(sheetId);
   if (!sheet || sheet.threadId !== threadId) return null;
   // Security: no seq here, as for a document. The bot gets one only with the cells it reads.
   const stale = sheet.seq === seq ? "" : " It changed after the person last looked.";
   return [
-    `The person had your sheet open beside the chat while writing this message, so "this", "here" or "the sheet" most likely means it. Sheet id "${sheet.id}".${stale} Read it with the sheet tool before you change it.`,
+    `The person had your sheet open beside the chat while writing this message, so "this", "here" or "the sheet" most likely means it. Sheet id "${sheet.id}".${stale}${selected ? ` Selected cells: ${selected.range} on tab id "${selected.tab}"; "this" most likely means them.` : ""} Read it with the sheet tool before you change it.`,
     recordsBlock("the open sheet's title", [clean(sheet.title, 120)]),
   ].join("\n") + "\n\n";
 }
@@ -62,13 +64,13 @@ function sheetBlock(sheets: OpenSheets | null | undefined, threadId: string, val
 function documentBlock(documents: OpenDocuments | null | undefined, threadId: string, value: unknown): string | null | false {
   const parsed = documentShape.safeParse(value);
   if (!parsed.success) return false;
-  const { documentId, seq } = parsed.data.document;
+  const { documentId, seq, selected } = parsed.data.document;
   const doc = documents?.summary(documentId);
   if (!doc || doc.threadId !== threadId) return null;
   // Security: no seq here. The bot gets one only with the content it reads, so its first write can't pass over an edit.
   const stale = doc.seq === seq ? "" : " It changed after the person last looked.";
   return [
-    `The person had your document open beside the chat while writing this message, so "this", "here" or "the document" most likely means it. Document id "${doc.id}".${stale} Read it with the document tool before you change it.`,
+    `The person had your document open beside the chat while writing this message, so "this", "here" or "the document" most likely means it. Document id "${doc.id}".${stale}${selected?.length ? ` Selected blocks: ${[...new Set(selected)].join(", ")}; "this" most likely means them.` : ""} Read it with the document tool before you change it.`,
     recordsBlock("the open document's title", [clean(doc.title, 120)]),
   ].join("\n") + "\n\n";
 }

@@ -39,7 +39,7 @@ export function WhiteboardExportMenu({ boardId, page, title, elements, selected,
       triggerClassName="flex shrink-0"
       triggerTitle={t("whiteboard.export")}
       renderTrigger={() => (
-        <span className="ui-button ui-button-sm"><Download size={16} aria-hidden />{t("whiteboard.export")}</span>
+        <span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("whiteboard.export")}</span></span>
       )}
     />
   );

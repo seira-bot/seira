@@ -4,6 +4,7 @@ import {
 } from "./whiteboard-geometry.ts";
 import { newRouteBudget, ObstacleIndex, routeArrow, segmentCrossesBox } from "./whiteboard-route.ts";
 import type { RouteBudget } from "./whiteboard-route.ts";
+import { shapeTextBox } from "./whiteboard-shape.ts";
 import type { WhiteboardBox, WhiteboardElement, WhiteboardIssue } from "./whiteboard.ts";
 
 const DEFAULT_LIMIT = 5;
@@ -19,11 +20,12 @@ function overflow(el: WhiteboardElement): WhiteboardIssue | null {
   if (el.type !== "sticky" && el.type !== "shape") return null;
   const text = el.text ?? "";
   if (text === "") return null;
-  const size = el.type === "shape" ? el.size ?? "m" : "m";
-  const inner = Math.max(el.w - 2 * WHITEBOARD_PADDING, 1);
+  const size = el.size ?? "m";
+  const box = el.type === "shape" ? shapeTextBox(el.kind, el) : el;
+  const inner = Math.max(box.w - 2 * WHITEBOARD_PADDING, 1);
   const lines = textLines(text, size, inner);
   const need = lines.length * WHITEBOARD_TEXT_PX[size] * WHITEBOARD_LINE_HEIGHT + 2 * WHITEBOARD_PADDING;
-  const tall = need / Math.max(el.h, 1);
+  const tall = need / Math.max(box.h, 1);
   const broken = text.split(/\s+/).some((word) => textWidth(word, WHITEBOARD_TEXT_PX[size]) > inner * TOLERANCE);
   if (tall <= TOLERANCE && !broken) return null;
   const severity = tall > TOLERANCE ? Math.min(1, (tall - 1) / 2) : 0.2;

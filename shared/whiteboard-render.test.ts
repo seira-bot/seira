@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { WHITEBOARD_PALETTE } from "./whiteboard-palette.ts";
+import { hintOnFill, WHITEBOARD_PALETTE } from "./whiteboard-palette.ts";
 import { renderBoardSvg } from "./whiteboard-render.ts";
 import { newRouteBudget, ROUTE_BUDGET } from "./whiteboard-route.ts";
 import { WHITEBOARD_LIMITS } from "./whiteboard.ts";
@@ -111,7 +111,7 @@ describe("renderBoardSvg: elements", () => {
   it("draws every shape kind", () => {
     const kinds: Array<[WhiteboardShapeKind, string]> = [
       ["rect", "<rect"], ["rounded", 'rx="16"'], ["ellipse", "<ellipse"], ["diamond", "<polygon"], ["pill", 'rx="40"'],
-      ["database", "<path"], ["cloud", "<path"], ["hexagon", "<polygon"],
+      ["database", "<path"], ["cloud", "<path"], ["hexagon", "<polygon"], ["triangle", "<polygon"],
     ];
     for (const [kind, marker] of kinds) {
       const svg = renderBoardSvg([{ ...base, id: "s", type: "shape", kind, x: 0, y: 0, w: 200, h: 80, text: "Label", fill: "blue" }]);
@@ -129,10 +129,10 @@ describe("renderBoardSvg: elements", () => {
     expect(svg).toContain(WHITEBOARD_PALETTE.light.inks.purple);
   });
 
-  it("draws the hint in the muted colour when the text is empty", () => {
+  it("draws the hint in a faded colour when the text is empty", () => {
     const svg = renderBoardSvg([sticky("a", 0, 0, "", "a", { hint: "Goal" })]);
     expect(svg).toContain(">Goal</tspan>");
-    expect(svg).toContain(`fill="${WHITEBOARD_PALETTE.light.muted}"`);
+    expect(svg).toContain(`fill="${hintOnFill("yellow", "light")}"`);
     expect(renderBoardSvg([sticky("a", 0, 0, "Real", "a", { hint: "Goal" })])).not.toContain("Goal");
   });
 

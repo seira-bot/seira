@@ -33,6 +33,11 @@ describe("outlineBoard: header and lines", () => {
     expect(text.split("\n")[1]).toBe('a sticky @10,20 100x80 yellow "Hello" locked hint "idea"');
   });
 
+  it("names a text size other than medium", () => {
+    expect(outlineBoard(board, [sticky("a", 0, 0, "Hi", { size: "l" })]).text).toContain("size=l");
+    expect(outlineBoard(board, [sticky("a", 0, 0, "Hi", { size: "m" })]).text).not.toContain("size=");
+  });
+
   it("writes the kind of a shape, arrow ends, label, and a table", () => {
     const shape: WhiteboardElement = { ...base, id: "sh", type: "shape", kind: "database", x: 0, y: 200, w: 50, h: 50, fill: "blue", text: "DB" };
     const arrow: WhiteboardArrow = { ...base, id: "ar", type: "arrow", from: { id: "a", side: "right" }, to: { id: "sh", side: "left" }, label: "reads" };

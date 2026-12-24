@@ -1,16 +1,35 @@
-import { elementBounds, SpatialGrid } from "../../../shared/whiteboard-geometry";
+import { elementBounds, SpatialGrid, textHeight, WHITEBOARD_PADDING } from "../../../shared/whiteboard-geometry";
 import type { WhiteboardPoint } from "../../../shared/whiteboard-geometry";
+import { textOnFill } from "../../../shared/whiteboard-palette";
+import { shapeTextBox } from "../../../shared/whiteboard-shape";
 import { keysBetween } from "../../../shared/whiteboard-order";
 import { randomUuid } from "@/lib/random-uuid";
 import type {
-  WhiteboardBox, WhiteboardBrand, WhiteboardElement, WhiteboardElementInput, WhiteboardFillColor, WhiteboardInkColor, WhiteboardSide,
+  WhiteboardBox, WhiteboardBrand, WhiteboardElement, WhiteboardElementInput, WhiteboardFillColor, WhiteboardInk, WhiteboardInkColor, WhiteboardShapeKind, WhiteboardSide, WhiteboardTextSize,
 } from "../../../shared/whiteboard";
 
 export type ToolId = "select" | "hand" | "sticky" | "shape" | "arrow" | "text" | "pen" | "frame" | "image" | "eraser";
 export type ElementMap = ReadonlyMap<string, WhiteboardElement>;
 
 export const MIN_SIZE = 24;
-export const PEN_WIDTH = 4;
+export const PEN_WIDTHS = [2, 4, 8] as const;
+
+/** The shapes a person can pick, in the order of the picker, with the size a click makes. */
+export const SHAPE_CHOICES = [
+  { kind: "rounded", w: 180, h: 100 },
+  { kind: "ellipse", w: 150, h: 150 },
+  { kind: "diamond", w: 190, h: 140 },
+  { kind: "database", w: 140, h: 130 },
+  { kind: "cloud", w: 210, h: 140 },
+] as const satisfies ReadonlyArray<{ kind: WhiteboardShapeKind; w: number; h: number }>;
+export type ShapeChoice = (typeof SHAPE_CHOICES)[number]["kind"];
+
+export interface ToolOptions {
+  shape: ShapeChoice;
+  ink: WhiteboardInk;
+  width: number;
+}
+export const DEFAULT_OPTIONS: ToolOptions = { shape: "rounded", ink: "ink", width: 4 };
 export const KEY_STEP = 8;
 export const KEY_STEP_FAR = 40;
 
@@ -47,6 +66,19 @@ export function inkCss(color: WhiteboardInkColor | undefined, brand?: Whiteboard
   const key = color ?? "ink";
   if (key.startsWith("brand:")) return brandHex(key, brand) ?? "var(--wb-ink-ink)";
   return `var(--wb-ink-${key})`;
+}
+
+/** The colour of text on a fill. The palette fills are light in both themes, so their text stays dark in both. */
+export function textOnCss(color: WhiteboardFillColor | undefined, brand?: WhiteboardBrand): string {
+  const key = color ?? "white";
+  if (!key.startsWith("brand:")) return key === "white" ? "var(--wb-ink-ink)" : "var(--wb-on-fill)";
+  if (brandHex(key, brand) === null) return "var(--wb-ink-ink)";
+  return textOnFill(key as WhiteboardFillColor, "light", brand);
+}
+
+/** A hint on a fill: its text faded toward the fill, kept at 4.5:1 or more on every palette fill. */
+export function hintOnCss(color: WhiteboardFillColor | undefined, brand?: WhiteboardBrand): string {
+  return `color-mix(in srgb, ${textOnCss(color, brand)} 75%, ${fillCss(color, brand)})`;
 }
 
 export function boxContains(outer: WhiteboardBox, inner: WhiteboardBox): boolean {
@@ -113,15 +145,15 @@ export function isCreateTool(tool: ToolId): tool is CreateTool {
 }
 
 /** The element a create tool makes. `box` is the area the person dragged; without it the element is centred on `at`. */
-export function newElement(tool: CreateTool, at: WhiteboardPoint, box?: WhiteboardBox): WhiteboardElementInput {
-  const size = DEFAULT_SIZE[tool];
+export function newElement(tool: CreateTool, at: WhiteboardPoint, box?: WhiteboardBox, kind: ShapeChoice = "rounded"): WhiteboardElementInput {
+  const size = tool === "shape" ? SHAPE_CHOICES.find((one) => one.kind === kind)! : DEFAULT_SIZE[tool];
   const w = box && box.w >= MIN_SIZE ? Math.round(box.w) : size.w;
   const h = box && box.h >= MIN_SIZE ? Math.round(box.h) : size.h;
   const x = Math.round(box && box.w >= MIN_SIZE && box.h >= MIN_SIZE ? box.x : at.x - w / 2);
   const y = Math.round(box && box.w >= MIN_SIZE && box.h >= MIN_SIZE ? box.y : tool === "text" ? at.y : at.y - h / 2);
   switch (tool) {
     case "sticky": return { type: "sticky", x, y, w, h, text: "", color: "yellow" };
-    case "shape": return { type: "shape", kind: "rounded", x, y, w, h, text: "", fill: "white" };
+    case "shape": return { type: "shape", kind, x, y, w, h, text: "", fill: "white" };
     case "text": return { type: "text", x: Math.round(box && box.w >= MIN_SIZE ? box.x : at.x - w / 2), y, w, text: "", size: "m" };
     case "frame": return { type: "frame", x, y, w, h, title: "" };
   }
@@ -139,6 +171,15 @@ export function textOfElement(el: WhiteboardElement): string {
   const field = textField(el);
   if (field === null) return "";
   return (el as unknown as Record<string, string | undefined>)[field] ?? "";
+}
+
+/** What it takes to give an element another text size: the size, and more height when its text no longer fits. */
+export function resizeText(el: WhiteboardElement, size: WhiteboardTextSize): Record<string, unknown> {
+  if (el.type !== "sticky" && el.type !== "shape") return { size };
+  const inner = el.type === "shape" ? shapeTextBox(el.kind, el) : el;
+  const text = el.text || el.hint || "";
+  const need = text === "" ? 0 : textHeight(text, size, Math.max(inner.w - 2 * WHITEBOARD_PADDING, 1)) + 2 * WHITEBOARD_PADDING;
+  return { size, ...(need > inner.h ? { h: Math.ceil((need * el.h) / inner.h) } : {}) };
 }
 
 /** An element an arrow can start or end on. */

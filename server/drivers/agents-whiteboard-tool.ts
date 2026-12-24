@@ -11,8 +11,9 @@ const L = WHITEBOARD_LIMITS;
 export const WHITEBOARD_TOOL_DEFINITION = {
   name: "whiteboard",
   description:
-    "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. "
+    "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. rename: a new title. "
     + `Batch every change into ONE write, up to ${L.opsPerWrite} ops. ops: {op:"add",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:"update",id,set:{...}} (null removes a field), {op:"delete",id}. `
+    + "Colours: sticky color and shape fill are yellow, peach, pink, green, blue, purple or white; text, arrow and stroke color are ink, red, blue, green or purple. shape kind: rounded, rect, ellipse, diamond (a choice), database, cloud, hexagon. size on shape and text: s, m, l, xl. "
     + "Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. "
     + "Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. "
     + "Read first before you change a board that a person changed. The result lists layout problems: fix them.",
@@ -20,9 +21,9 @@ export const WHITEBOARD_TOOL_DEFINITION = {
     type: "object",
     additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["list", "create", "claim", "read", "write"] },
-      board_id: { type: "string", description: "claim, read, write: from list or create." },
-      title: { type: "string", maxLength: 480, description: "create: shown on the card." },
+      action: { type: "string", enum: ["list", "create", "claim", "read", "write", "rename"] },
+      board_id: { type: "string", description: "claim, read, write, rename: from list or create." },
+      title: { type: "string", maxLength: 480, description: "create, rename: what the board is about, in 2 to 6 words. Shown on the card and above the board." },
       page: { type: "string", description: "Page id. Default: the first page." },
       area: { type: "object", additionalProperties: false, properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } }, required: ["x", "y", "w", "h"], description: "claim: the area you work in." },
       ids: { type: "array", maxItems: L.readIds, items: { type: "string" }, description: `claim: elements you work on. read: full elements of these ids, up to ${L.readIds}.` },
@@ -35,7 +36,7 @@ export const WHITEBOARD_TOOL_DEFINITION = {
   },
 };
 
-const ACTIONS: ReadonlySet<string> = new Set(["list", "create", "claim", "read", "write"]);
+const ACTIONS: ReadonlySet<string> = new Set(["list", "create", "claim", "read", "write", "rename"]);
 
 function problemText(body: Json): string {
   const refused = Array.isArray(body.refused) ? (body.refused as Array<{ index?: unknown; id?: unknown; code?: unknown; message?: unknown }>) : [];
@@ -58,6 +59,7 @@ function describe(action: string, body: Json): string {
     const board = body.whiteboard as { id: string; pages: Array<{ id: string }> };
     return `Created the whiteboard ${board.id} (page ${board.pages[0]?.id}). It is empty. Call whiteboard action=write with board_id ${board.id}.`;
   }
+  if (action === "rename") return `The whiteboard is now called ${JSON.stringify((body.whiteboard as { title: string }).title)}.`;
   if (action === "claim") return `Claimed on page ${String(body.page)}. It lasts ${String(body.expiresInSeconds)} seconds and ends with your turn; a write renews it.`;
   if (action === "read") {
     if (Array.isArray(body.elements)) return JSON.stringify({ page: body.page, elements: body.elements });
@@ -72,7 +74,7 @@ function describe(action: string, body: Json): string {
 
 export async function callWhiteboardTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const action = typeof args.action === "string" ? args.action : "";
-  if (!ACTIONS.has(action)) return { text: "whiteboard action is list, create, claim, read or write.", isError: true };
+  if (!ACTIONS.has(action)) return { text: "whiteboard action is list, create, claim, read, write or rename.", isError: true };
   const { board_id: boardId, ...rest } = args;
   const { ok, status, body } = await context.client.apiResponse("/api/internal/whiteboard", {
     method: "POST",

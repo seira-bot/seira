@@ -8,25 +8,32 @@ export type WhiteboardTheme = "light" | "dark";
 export interface WhiteboardThemePalette {
   fills: Record<WhiteboardFill, string>;
   inks: Record<WhiteboardInk, string>;
+  /** Text on a coloured fill. The fills are light in both themes, so this is dark in both. */
+  onFill: string;
   muted: string;
   background: string;
 }
 
+const COLOURED = { yellow: "#fbe38e", peach: "#fbd0a6", pink: "#f9c9d6", green: "#bfe8c8", blue: "#bcdcfb", purple: "#dccdf8" } as const;
+
 export const WHITEBOARD_PALETTE: Record<WhiteboardTheme, WhiteboardThemePalette> = {
   light: {
-    fills: { yellow: "#fff1a8", peach: "#ffd9b8", pink: "#ffd1dc", green: "#cdefc4", blue: "#cfe3ff", purple: "#e3d4fa", white: "#ffffff" },
+    fills: { ...COLOURED, white: "#ffffff" },
     inks: { ink: "#1b1b1d", red: "#c62828", blue: "#1565c0", green: "#2e7d32", purple: "#6a1b9a" },
+    onFill: "#1b1b1d",
     muted: "#6b6b70",
     background: "#fafaf8",
   },
   dark: {
-    fills: { yellow: "#5e4f14", peach: "#613c1f", pink: "#632b3e", green: "#2f4f2b", blue: "#284467", purple: "#483664", white: "#2a2a2e" },
+    fills: { ...COLOURED, white: "#2a2a2e" },
     inks: { ink: "#f2f2f2", red: "#ff8a80", blue: "#82b1ff", green: "#81c784", purple: "#ce93d8" },
+    onFill: "#1b1b1d",
     muted: "#a0a0a8",
     background: "#1b1b1d",
   },
 };
 
+const LIGHT_TEXT = "#ffffff";
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 function brandValue(color: string, brand: WhiteboardBrand | undefined): string | null {
@@ -66,6 +73,24 @@ function channel(hex: string, offset: number): number {
 
 export function luminance(hex: string): number {
   return 0.2126 * channel(hex, 1) + 0.7152 * channel(hex, 3) + 0.0722 * channel(hex, 5);
+}
+
+/** The colour of text on a fill: the theme's ink on white, dark ink on a palette colour, and whichever reads better on a brand colour. */
+export function textOnFill(c: WhiteboardFillColor | undefined, theme: WhiteboardTheme, brand?: WhiteboardBrand): string {
+  const { inks, onFill } = WHITEBOARD_PALETTE[theme];
+  const key = c ?? "white";
+  if (key === "white" || fillColor(key, theme, brand) === WHITEBOARD_PALETTE[theme].fills.white) return inks.ink;
+  if (!key.startsWith("brand:")) return onFill;
+  const fill = fillColor(key, theme, brand);
+  return contrastRatio(onFill, fill) >= contrastRatio(LIGHT_TEXT, fill) ? onFill : LIGHT_TEXT;
+}
+
+/** A hint on a fill: its text colour faded a quarter toward the fill. */
+export function hintOnFill(c: WhiteboardFillColor | undefined, theme: WhiteboardTheme, brand?: WhiteboardBrand): string {
+  const text = textOnFill(c, theme, brand);
+  const fill = fillColor(c, theme, brand);
+  const part = (at: number) => Math.round(Number.parseInt(text.slice(at, at + 2), 16) * 0.75 + Number.parseInt(fill.slice(at, at + 2), 16) * 0.25).toString(16).padStart(2, "0");
+  return `#${part(1)}${part(3)}${part(5)}`;
 }
 
 /** The WCAG contrast ratio of two `#rrggbb` colours. */

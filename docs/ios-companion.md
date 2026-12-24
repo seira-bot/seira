@@ -534,6 +534,16 @@ node scripts/capture-companion-fixtures.mjs --out <empty folder>
 
 The command also writes `task-suggestions.json`.
 
+The workflow answers need scripted bot replies, so they have their own run:
+
+```bash
+node scripts/capture-companion-fixtures.mjs --workflows-only --out <empty folder>
+```
+
+It writes the workflow list (empty and with one workflow), one workflow, a run with a failed step, the answers to "run
+again", the run that then completes, and the run history. CI runs it in the job `phone fixtures` and keeps the files as
+an artifact (`docs/ci.md`).
+
 ## Phone apps as bot tools
 
 The phone registers the apps it allows with `PUT /api/phones/self`. Behind the sidecar it is identified by the companion header; on a Cloud home it uses its own session. It long-polls `GET /api/phones/self/jobs` (20 s), leases a job with `POST /api/phones/self/jobs/:id/lease`, and answers with `POST /api/phones/self/jobs/:id/result`, sending `{ ok: true, result }` or `{ ok: false, error, code }`. Results over 256 KB are refused as `too_large`. The SSE frame `{ kind: "device.job", phone, id }` tells an open app to poll now.

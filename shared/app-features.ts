@@ -82,6 +82,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Track this",
     place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
     does: "Marks a thread as work, with a line in the chat; a bot's thread gets a card on the Board. Don't track, there or in the menu, takes the mark away; Rename names the work. When a bot closed the thread, the line says Done, with Open result.",
+    releaseNotes: ["trackThread"],
   },
   {
     id: "panel-thread-keys",
@@ -192,7 +193,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows when each one runs by Day, Week or Month; drag a coming card to move it.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["sleepWhenIdle"],
+    releaseNotes: ["manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -207,7 +208,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whiteboard",
     name: "Whiteboard",
     place: "The + button of the message box, then Whiteboard (Advanced mode: the whiteboard button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
-    does: "A shared drawing board of one chat: stickies, shapes, arrows, text, pen lines, frames, images and tables. The person and the bot draw on it together. Each bot change shows as a card in the chat with Undo.",
+    does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
     releaseNotes: ["nativeWhiteboard"],
   },
@@ -217,7 +218,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat in blocks (text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as .docx or Markdown. Bot changes show as cards with Undo; a person's newer edit is never overwritten.",
     tools: ["document"],
-    releaseNotes: ["documentsEverywhere", "documents"],
+    releaseNotes: ["documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -226,6 +227,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
+  },
+  {
+    id: "page-beside-chat",
+    name: "Page beside the chat",
+    place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
+    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, and for documents and sheets Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
+  },
+  {
+    id: "page-changes",
+    name: "Keep or Undo on a page",
+    place: "a bar at the foot of the open document, sheet or whiteboard, after a bot changed it",
+    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name above the message box means the next message is about it; its X leaves it out.",
   },
   {
     id: "waits",
@@ -261,6 +274,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Named @ groups",
     place: "@ groups in a group chat's settings",
     does: "A person names some of the chat's bots, such as Reviewers, and @Reviewers then reaches them. A group belongs to one chat. It can't take the name of a bot there, a department or a built-in tag.",
+    releaseNotes: ["roomGroups"],
   },
   {
     id: "emoji-menu",
@@ -323,7 +337,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
     does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. A Done line in the chat says when all of it is done. Work from a linked server names it.",
-    releaseNotes: ["linkedServerName"],
+    releaseNotes: ["manyThreads", "boardGoals", "handoffWaits", "linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
   {
@@ -543,12 +557,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
     does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops or writes to tasks, follows up on done ones, and brings in or discards changed files. Not in groups or automations.",
     tools: ["propose_helpers"],
+    releaseNotes: ["helperTasks", "helperFollow"],
   },
   {
     id: "helper-models",
     name: "Models for helper tasks",
     place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel)",
     does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
+    releaseNotes: ["helperTasks"],
   },
   {
     id: "machine-budget",
@@ -747,7 +763,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot. The hand-offs of one goal are one card with a row each. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start, stop or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -755,7 +771,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "bug-reports",
@@ -770,7 +786,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Move from another AI",
     place: "Settings → Import & export → Bring things in → Move from another AI",
     does: "Brings the persona, memories, skills, tools, routines and chats of ChatGPT, Claude.ai, Claude Code, Hermes or OpenClaw into Seira. Hermes on another computer makes one file from copied steps. The person reviews it first.",
-    releaseNotes: ["aiImport", "hermesExport"],
+    releaseNotes: ["importReasons", "aiImport", "hermesExport"],
   },
   {
     id: "backups",

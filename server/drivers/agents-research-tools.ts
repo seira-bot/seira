@@ -30,7 +30,9 @@ export async function callResearchTool(name: string, args: Json, context: ToolCa
     if (typeof value !== "string" || !value.trim()) return { text: `x_search ${member === "x_search" ? "search" : String(action)} needs ${needed}.`, isError: true };
   }
   const { ok, body } = await context.client.apiResponse(`/api/internal/${RESEARCH_ROUTES[member]}`, { method: "POST", body: JSON.stringify(input) });
-  return ok ? { text: JSON.stringify(body) } : { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
+  if (ok) return { text: JSON.stringify(body) };
+  const said = String(body.error ?? "Research failed. Try again shortly.");
+  return { text: typeof body.errorCode === "string" ? `${said} (${body.errorCode})` : said, isError: true };
 }
 
 export const RESEARCH_TOOL_DEFINITIONS = [
