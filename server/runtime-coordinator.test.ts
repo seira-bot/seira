@@ -2045,3 +2045,11 @@ describe("a teammate that cannot start", () => {
     expect(w.host.reports.filter(report => report.child.id === "gen-1")).toHaveLength(1);
   });
 });
+
+it("keeps the first words of the message that a turn answers, apart from its brief", () => {
+  const w = world();
+  const asked = (id: string, text: string) => { begun(w, chief, id, "Instructions around it", { asked: text }); return w.coordinator.node(id); };
+  expect(asked("gen-1", '<attached-image path="/data/ab.png" name="ab.png" />\nCompare the prices')).toMatchObject({ text: "Instructions around it", asked: "Compare the prices" });
+  expect(asked("gen-2", "x".repeat(900))?.asked).toHaveLength(500);
+  expect(asked("gen-3", '<attached-image path="/data/ab.png" name="ab.png" />')).not.toHaveProperty("asked");
+});

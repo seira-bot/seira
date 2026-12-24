@@ -340,7 +340,7 @@ describe("needs you", () => {
 describe("failed work in needs you", () => {
   type Handoff = ReturnType<NonNullable<TodaySources["handoffs"]>>[number];
   const handoff = (botId: string, threadId: string, extra: Partial<Handoff> = {}): Handoff => ({
-    id: "h1", parentId: "h0", botId, threadId, text: "Draft the launch post\nUse the pricing page.", createdAt: at(10), startedAt: at(10, 5),
+    id: "h1", rootId: "h0", parentId: "h0", botId, threadId, text: "Draft the launch post\nUse the pricing page.", createdAt: at(10), startedAt: at(10, 5),
     status: "failed", result: "", outcomeDetail: "The pricing page did not load", mode: "work", ...extra,
   });
   const failedRun = (botId: string, threadId: string, extra: Partial<Run> = {}): Run => ({

@@ -5,8 +5,9 @@
 export type BoardColumn = "todo" | "working" | "needs-you" | "done";
 
 /** handoff: one bot handed work to another. thread: a conversation tracked as work, or one that waits on the person.
- * routine: one run of an automation that failed or waits on the person. todo: a todo (shared/todo.ts). */
-export type BoardCardKind = "handoff" | "thread" | "routine" | "todo";
+ * routine: one run of an automation that failed or waits on the person. todo: a todo (shared/todo.ts). goal: the parent of the hand-offs
+ * of one goal, only in a view that was asked for with goals. */
+export type BoardCardKind = "handoff" | "thread" | "routine" | "todo" | "goal";
 
 /** queued: waits for its bot. running: its bot works on it. waiting-teammate: it waits on another bot.
  * needs-input: its bot asked the person a question. waiting-on-you: a conversation waits on the person.
@@ -21,14 +22,16 @@ export type BoardCardState =
 export type BoardTodoGroup = "open" | "next" | "scheduled";
 
 export interface BoardCard {
-  /** Stable across reads: `handoff:<assignment id>`, `thread:<thread id>`, `routine:<run id>` or `todo:<todo id>`. */
+  /** Stable across reads: `handoff:<assignment id>`, `thread:<thread id>`, `routine:<run id>`, `todo:<todo id>` or
+   * `goal:<goal run id, or the id of the turn that the hand-offs started from>`. */
   id: string;
   kind: BoardCardKind;
   column: BoardColumn;
   state: BoardCardState;
   /** Plain text, at most BOARD_TITLE_CHARS. Empty when the conversation has no title yet. */
   title: string;
-  /** The bot that does the work. Empty for an open todo. */
+  /** The bot that does the work, or that leads the goal. Empty for an open todo, and for a goal whose bot the viewer may
+   * not see. */
   botId: string;
   /** The todo's id, for a todo card; the full todo comes from GET /api/todos. */
   todoId?: string;
@@ -53,7 +56,12 @@ export interface BoardCard {
   result?: string;
   /** A tracked conversation in Working whose bot does nothing now. Its state is still `running`, for an older app. */
   idle?: true;
-  /** The bot's newest words since the person last wrote, for a conversation. Plain text, at most BOARD_STATUS_CHARS. */
+  /** The goal card that this card is a part of. The app shows it there, not as a card of its own. */
+  parentCardId?: string;
+  /** On a goal card: how many of its hand-offs are done, of those that the viewer may see. */
+  children?: { done: number; total: number };
+  /** The bot's newest words since the person last wrote, for a conversation; for a goal, the question or the failure of
+   * the part that needs the person, else the words of its conversation. Plain text, at most BOARD_STATUS_CHARS. */
   statusLine?: string;
   /** Who moved the card to Done, when the state is closed that way. */
   closedBy?: { kind: "person"; name: string } | { kind: "bot"; botId: string };
