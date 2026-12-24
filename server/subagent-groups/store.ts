@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
+import type { SubagentGroupChangesState, SubagentGroupChangesView } from "../../shared/subagent-group.ts";
 import { canonicalJson } from "../../shared/package-format.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import type { Outcome, Status } from "../runtime/types.ts";
@@ -17,6 +18,9 @@ export type GroupTaskStatus = Extract<Status, "queued" | "running" | "completed"
 const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled", "skipped"] as const satisfies readonly GroupTaskStatus[];
 const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "model_not_allowed", "interrupted", "expired", "stopped"] as const satisfies readonly (Outcome | "model_not_allowed")[];
 
+/** What became of the files a task changed. "gone": nobody decided in time, or they are not here any more. */
+const CHANGES_STATES = ["kept", "not_kept", "no_room", "ignored", "undoing", "brought", "discarded", "gone"] as const satisfies readonly SubagentGroupChangesState[];
+
 export interface GroupTask {
   plan: PlannedTask;
   status: GroupTaskStatus;
@@ -25,6 +29,8 @@ export interface GroupTask {
   skippedFor?: string;
   /** What the run said, or why it failed. */
   text?: string;
+  /** Only of a completed task that changed files. */
+  changes?: Omit<SubagentGroupChangesView, "list" | "until" | "cut">;
   /** Times it was started. A restart runs a cut reader once more. */
   starts: number;
   startedAt?: number;
@@ -76,6 +82,7 @@ const planSchema = taskSchema.omit({ models: true }).extend({
 }).strict();
 
 const at = z.number().finite();
+const named = z.object({ files: z.number().int().positive(), paths: z.array(z.string()) }).strict();
 const groupSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -94,6 +101,10 @@ const groupSchema = z.object({
     outcome: z.enum(TASK_OUTCOMES).optional(),
     skippedFor: z.string().optional(),
     text: z.string().optional(),
+    changes: z.object({
+      state: z.enum(CHANGES_STATES), files: z.number().int().positive(), ignored: z.number().int().positive().optional(),
+      skipped: named.optional(), left: named.optional(),
+    }).strict().optional(),
     starts: z.number().int().nonnegative(),
     startedAt: at.optional(),
     deadlineAt: at.optional(),
@@ -127,6 +138,8 @@ export interface GroupStore {
   openIds(): string[];
   /** Groups that run or wait for the person's approval. */
   stoppableIds(): string[];
+  /** Groups with a task whose changes wait for the person. */
+  keptIds(): string[];
   /** Every group, oldest first. */
   ids(): string[];
   /** The chat's thread, for a group that cannot be read too. */
@@ -140,17 +153,21 @@ export interface GroupStore {
   prune(before: number): number;
 }
 
+/** A damaged row is not JSON, and SQLite fails the whole query on one. json_each has a column "json" of its own. */
+const HAS_KEPT = `CASE WHEN json_valid(subagent_groups.json) THEN EXISTS (SELECT 1 FROM json_each(subagent_groups.json, '$.tasks') AS task WHERE json_extract(task.value, '$.changes.state') = 'kept') ELSE 0 END`;
+
 export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T): GroupStore {
   const rows = {
     get: db.prepare("SELECT phase, json FROM subagent_groups WHERE id = ?"),
     open: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('running', 'done') ORDER BY created_at, rowid"),
     stoppable: db.prepare("SELECT id FROM subagent_groups WHERE phase IN ('proposed', 'running') ORDER BY created_at, rowid"),
+    kept: db.prepare(`SELECT id FROM subagent_groups WHERE ${HAS_KEPT} ORDER BY created_at, rowid`),
     all: db.prepare("SELECT id FROM subagent_groups ORDER BY created_at, rowid"),
     thread: db.prepare("SELECT thread_id FROM subagent_groups WHERE id = ?"),
     insert: db.prepare("INSERT INTO subagent_groups (id, thread_id, phase, created_at, json) VALUES (?, ?, ?, ?, ?)"),
     update: db.prepare("UPDATE subagent_groups SET phase = ?, json = ? WHERE id = ?"),
     close: db.prepare("UPDATE subagent_groups SET phase = 'withdrawn' WHERE id = ?"),
-    prune: db.prepare("DELETE FROM subagent_groups WHERE phase IN ('proposed', 'withdrawn', 'delivered') AND created_at < ?"),
+    prune: db.prepare(`DELETE FROM subagent_groups WHERE phase IN ('proposed', 'withdrawn', 'delivered') AND created_at < ? AND NOT (phase = 'delivered' AND ${HAS_KEPT})`),
   };
   const get = (id: string): SubagentGroup | "unreadable" | undefined => {
     const row = rows.get.get(id) as { phase: string; json: string } | undefined;
@@ -168,6 +185,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
     get,
     openIds: () => rows.open.all().map((row) => String(row.id)),
     stoppableIds: () => rows.stoppable.all().map((row) => String(row.id)),
+    keptIds: () => rows.kept.all().map((row) => String(row.id)),
     ids: () => rows.all.all().map((row) => String(row.id)),
     threadOf: (id) => (rows.thread.get(id) as { thread_id: string } | undefined)?.thread_id,
     insert(group) {
@@ -187,7 +205,7 @@ export function groupStore(db: DatabaseSync, transaction: <T>(run: () => T) => T
 
 export const ended = (task: GroupTask): boolean => task.status !== "queued" && task.status !== "running";
 
-export function endTask(task: GroupTask, now: number, status: Exclude<GroupTaskStatus, "queued" | "running">, more: Pick<GroupTask, "outcome" | "text" | "skippedFor">): void {
+export function endTask(task: GroupTask, now: number, status: Exclude<GroupTaskStatus, "queued" | "running">, more: Pick<GroupTask, "outcome" | "text" | "skippedFor" | "changes">): void {
   Object.assign(task, { status, finishedAt: now }, more);
 }
 
@@ -216,6 +234,8 @@ export function stopRestoredGroups(db: DatabaseSync, now: number): void {
       return true;
     });
   }
+  // The changed files are in no backup.
+  for (const id of store.keptIds()) store.change(id, (group) => { for (const { changes } of group.tasks) if (changes?.state === "kept") changes.state = "gone"; return true; });
   // Left are rows this version cannot read. A later one might: a phase that is not the one in the JSON stops it there too.
   db.exec("UPDATE subagent_groups SET phase = 'withdrawn' WHERE phase NOT IN ('withdrawn', 'done', 'delivered')");
 }

@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 
+import type { SubagentGroupChangesView } from "../../shared/subagent-group.ts";
 import { settingsPlaceById } from "../app-settings/places.ts";
+import type { GroupDecision } from "../host/subagent-group-changes.ts";
 import type { ProposeResult } from "../host/subagent-groups-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SubagentGroup } from "../subagent-groups/store.ts";
@@ -19,21 +21,21 @@ async function ask(route: RouteHandler, method: string, path: string, body?: unk
 }
 const never = () => { throw new Error("must not be asked"); };
 const card = (over: Partial<SubagentGroupActionDeps["groups"]> = {}, deps: Partial<SubagentGroupActionDeps> = {}) =>
-  createSubagentGroupActionRoutes({ threadOf: (id) => (id === ID ? "t" : undefined), sees: () => true, ...deps, groups: { get: () => group, may: () => ({ approve: true, stop: true }), approve: never, stopGroup: never, ...over } });
+  createSubagentGroupActionRoutes({ threadOf: (id) => (id === ID ? "t" : undefined), sees: () => true, ...deps, groups: { get: () => group, may: () => ({ approve: true, stop: true, changes: false }), approve: never, stopGroup: never, changes: () => new Map(), decide: never, ...over } });
 const at = `/api/subagent-groups/${ID}`;
 
 it("shows the plan with the digest an approval names, and neither whose approval it was nor what the provider reaches", async () => {
   const approved = { ...group, phase: "delivered", approvedAt: 6, approvedBy: "p_secret", tasks: [{ ...group.tasks[0]!, status: "completed", text: "Found." }] } as SubagentGroup;
   const answer = await ask(card({ get: () => approved }), "GET", at);
   expect(answer).toEqual({ status: 200, body: {
-    id: ID, botId: "b", threadId: "t", phase: "done", digest: "d", limits: group.limits, createdAt: 5, approvedAt: 6, may: { approve: true, stop: true },
+    id: ID, botId: "b", threadId: "t", phase: "done", digest: "d", limits: group.limits, createdAt: 5, approvedAt: 6, may: { approve: true, stop: true, changes: false },
     tasks: [{ id: "a", title: "Look", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: plan.selection, approvalMode: "ask", skipped: [{ model: "x", reason: "signed_out" }], status: "completed", text: "Found." }],
   } });
   expect(JSON.stringify(answer)).not.toMatch(new RegExp(`p_secret|${BINDING.endpoint}|${BINDING.account}`));
 });
 
 it("is not there for someone who does not see the chat, nor when they lose it while the body arrives", async () => {
-  for (const [method, path] of [["GET", at], ["POST", `${at}/approve`], ["POST", `${at}/stop`]] as const) expect(await ask(card({ get: never }, { sees: () => false }), method, path, { digest: "d" })).toMatchObject({ status: 404 });
+  for (const [method, path] of [["GET", at], ["POST", `${at}/approve`], ["POST", `${at}/stop`], ["POST", `${at}/bring`], ["POST", `${at}/discard`]] as const) expect(await ask(card({ get: never }, { sees: () => false }), method, path, { digest: "d" })).toMatchObject({ status: 404 });
   expect(await ask(card(), "GET", at.replace("8", "9"))).toMatchObject({ status: 404 });
   let sees = true;
   const leaves = card({ approve: async () => { sees = false; return { ok: false, reason: "plan_changed" }; } }, { sees: () => sees });
@@ -42,7 +44,7 @@ it("is not there for someone who does not see the chat, nor when they lose it wh
 
 it("passes on every other path, the models among them, and refuses other methods", async () => {
   for (const path of ["/api/subagent-groups/models", "/api/subagent-groups", `${at}/run`, `${at}/approve/x`]) expect(await ask(card(), "GET", path)).toBe(PASS);
-  for (const [method, path] of [["POST", at], ["GET", `${at}/approve`], ["DELETE", at], ["GET", `${at}/stop`]] as const) expect(await ask(card(), method, path)).toMatchObject({ status: 405 });
+  for (const [method, path] of [["POST", at], ["GET", `${at}/approve`], ["DELETE", at], ["GET", `${at}/stop`], ["GET", `${at}/bring`], ["PUT", `${at}/discard`]] as const) expect(await ask(card(), method, path)).toMatchObject({ status: 405 });
 });
 
 it("hands over the digest, the task and the request itself, and asks nothing for a body that names neither", async () => {
@@ -54,7 +56,7 @@ it("hands over the digest, the task and the request itself, and asks nothing for
 });
 
 it("refuses the token of a bot's turn on the server's own computer before anything is asked", async () => {
-  for (const [action, body] of [["approve", { digest: "d" }], ["stop", {}]] as const) expect(await ask(card(), "POST", `${at}/${action}`, body, { authorization: "Bearer turn-token" })).toMatchObject({ status: 403, body: { reason: "not_yours" } });
+  for (const [action, body] of [["approve", { digest: "d" }], ["stop", {}], ["bring", { taskId: "a" }], ["discard", { taskId: "a" }]] as const) expect(await ask(card(), "POST", `${at}/${action}`, body, { authorization: "Bearer turn-token" })).toMatchObject({ status: 403, body: { reason: "not_yours" } });
 });
 
 it("says why an approval or a stop is refused", async () => {
@@ -67,6 +69,22 @@ it("says why an approval or a stop is refused", async () => {
   expect(await ask(card({ stopGroup: () => ({ ok: false, reason: "not_yours" }) }), "POST", `${at}/stop`)).toMatchObject({ status: 403, body: { error: expect.stringContaining("or an admin") } });
   expect(await ask(card({ stopGroup: () => ({ ok: false, reason: "over" }) }), "POST", `${at}/stop`)).toMatchObject({ status: 409, body: { reason: "over" } });
   expect(await ask(card({ get: () => "unreadable" }), "GET", at)).toMatchObject({ status: 409, body: { reason: "unreadable" } });
+});
+
+it("shows the changed files of a task, and hands over which task and what to do with them", async () => {
+  const kept: SubagentGroupChangesView = { state: "kept", files: 1, until: 9, list: [{ path: "a.txt", change: "changed" }] }, asked: unknown[] = [];
+  const route = card({ changes: () => new Map([["a", kept]]), decide: async (...args) => { asked.push(args); return { ok: true }; } });
+  expect(await ask(route, "GET", at)).toMatchObject({ status: 200, body: { tasks: [{ id: "a", changes: kept }] } });
+  for (const action of ["bring", "discard"]) expect(await ask(route, "POST", `${at}/${action}`, { taskId: "a" })).toMatchObject({ status: 200, body: { id: ID } });
+  expect(asked).toEqual([[ID, "a", "bring", auth], [ID, "a", "discard", auth]]);
+  for (const body of [{}, undefined, { taskId: "" }, { taskId: "a", files: ["b"] }]) expect(await ask(card(), "POST", `${at}/bring`, body)).toMatchObject({ status: 400 });
+});
+
+it("names the files of a conflict, and says why changes were not brought in", async () => {
+  const answer = (result: GroupDecision) => ask(card({ decide: async () => result }), "POST", `${at}/bring`, { taskId: "a" });
+  expect(await answer({ ok: false, reason: "conflict", files: ["a.txt"] })).toMatchObject({ status: 409, body: { reason: "conflict", files: ["a.txt"] } });
+  expect(await answer({ ok: false, reason: "not_yours" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("bring in or discard") } });
+  for (const [reason, status] of [["running", 409], ["no_changes", 409], ["no_writes", 409], ["folder_changed", 409], ["held", 409], ["failed", 500], ["unknown", 404]] as const) expect(await answer({ ok: false, reason })).toMatchObject({ status });
 });
 
 const proposal = (over: Partial<GroupProposalDeps> = {}) => createGroupProposalRoutes({ requireActive: () => {}, refusal: () => null, readBody: async () => ({ tasks: [] }), propose: async () => ({ ok: true, group }), ...over });

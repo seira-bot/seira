@@ -551,6 +551,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/storage/tmp/clear
 /api/subagent-groups/:id
 /api/subagent-groups/:id/approve
+/api/subagent-groups/:id/bring
+/api/subagent-groups/:id/discard
 /api/subagent-groups/:id/stop
 /api/subagent-groups/models
 /api/sync

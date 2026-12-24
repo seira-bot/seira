@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import type { SubagentGroupView } from "../../shared/subagent-group.ts";
+import type { SubagentGroupChangesView, SubagentGroupView } from "../../shared/subagent-group.ts";
 import { placePath } from "../app-settings/places.ts";
+import type { GroupDecision } from "../host/subagent-group-changes.ts";
 import type { GroupApproval, GroupStop, ProposeResult, SubagentGroupsHost } from "../host/subagent-groups-host.ts";
 import { shownPhase } from "../host/subagent-group-line.ts";
 import { bearerToken, type RequestAuth } from "../request-auth.ts";
@@ -10,9 +11,10 @@ import type { SubagentGroup } from "../subagent-groups/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const approvalSchema = z.object({ digest: z.string().min(1).max(200) }).strict();
+const changesSchema = z.object({ taskId: z.string().min(1).max(100) }).strict();
 const stopSchema = z.object({ taskId: z.string().min(1).max(100).optional() }).strict();
 
-const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop, { ok: false }>["reason"], "unknown">, [status: number, error: string]> = {
+const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop | GroupDecision, { ok: false }>["reason"], "unknown">, [status: number, error: string]> = {
   not_yours: [403, "Only the person whose chat this is can approve these helper tasks."],
   unreadable: [409, "This version of Seira can't read this group of helper tasks."],
   plan_changed: [409, "This is not the plan that waits for your approval. Look at it again."],
@@ -20,10 +22,18 @@ const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop, { ok: false }>[
   held: [409, "Nothing can start now. Try again later."],
   provider_changed: [409, "An AI provider now uses another account or address than in this plan. Ask the bot to propose it again."],
   over: [409, "There is nothing left to stop."],
+  running: [409, "Helper tasks still run. Decide on the changes once all of them are over."],
+  no_changes: [409, "These changes are not kept any more."],
+  no_writes: [409, "Files can't be changed from this chat now."],
+  folder_changed: [409, "This chat works in another folder now, so nothing was changed."],
+  conflict: [409, "These files changed in the folder since the copy was made, so nothing was changed."],
+  partly: [500, "The changes could not be brought in or discarded, because these files could not be put back as they were. Seira keeps the earlier versions."],
+  failed: [500, "The changes could not be brought in. They are still kept."],
 };
+const NOT_YOURS_TO_DECIDE = "Only the person who approved these helper tasks can bring in or discard their changes.";
 const NOT_YOURS_TO_STOP = "Only the person who approved these helper tasks, or an admin, can stop them.";
 
-export function groupView(group: SubagentGroup, may: SubagentGroupView["may"]): SubagentGroupView {
+export function groupView(group: SubagentGroup, may: SubagentGroupView["may"], changes: ReadonlyMap<string, SubagentGroupChangesView> = new Map()): SubagentGroupView {
   const { id, chat, digest, limits, createdAt, approvedAt, deadlineAt, finishedAt } = group;
   return {
     id, ...chat, phase: shownPhase(group), digest, limits, createdAt,
@@ -32,27 +42,27 @@ export function groupView(group: SubagentGroup, may: SubagentGroupView["may"]): 
       id: plan.id, title: plan.title, instructions: plan.instructions, job: plan.job, access: plan.access, writes: plan.writes, after: plan.after,
       selection: plan.selection, approvalMode: plan.approvalMode,
       skipped: plan.skipped.map(({ choice, reason }) => ({ ...(choice.provider === undefined ? {} : { provider: choice.provider }), model: choice.model, reason })),
-      status, ...(outcome === undefined ? {} : { outcome }), ...(skippedFor === undefined ? {} : { skippedFor }), ...(text === undefined ? {} : { text }),
+      status, ...(outcome === undefined ? {} : { outcome }), ...(skippedFor === undefined ? {} : { skippedFor }), ...(text === undefined ? {} : { text }), ...(changes.has(plan.id) ? { changes: changes.get(plan.id)! } : {}),
     })),
     may,
   };
 }
 
 export interface SubagentGroupActionDeps {
-  groups: Pick<SubagentGroupsHost, "get" | "may" | "approve" | "stopGroup">;
+  groups: Pick<SubagentGroupsHost, "get" | "may" | "approve" | "stopGroup" | "changes" | "decide">;
   /** The chat of a group, also of one that cannot be read. */
   threadOf(id: string): string | undefined;
   /** Whether this person may see the chat this group belongs to. False once the chat is gone. */
   sees(auth: RequestAuth, threadId: string): boolean;
 }
 
-/** GET /api/subagent-groups/:id, and POST its `approve` and `stop`. Security invariant: who may do either is asked of the
+/** GET /api/subagent-groups/:id, and POST its `approve`, `stop`, `bring` and `discard`. Security invariant: who may do each is asked of the
  * host with the request itself, so no script's token or local service gets past it, and the token of a bot's turn is refused here. */
 export function createSubagentGroupActionRoutes({ groups, threadOf, sees }: SubagentGroupActionDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
-    const match = /^\/api\/subagent-groups\/([\da-f-]{36})(?:\/(approve|stop))?$/.exec(path);
+    const match = /^\/api\/subagent-groups\/([\da-f-]{36})(?:\/(approve|stop|bring|discard))?$/.exec(path);
     if (!match) return PASS;
-    const id = match[1]!, action = match[2] as "approve" | "stop" | undefined;
+    const id = match[1]!, action = match[2] as "approve" | "stop" | "bring" | "discard" | undefined;
     const gone = () => json(res, 404, { error: "Those helper tasks are gone." });
     const hidden = () => { const threadId = threadOf(id); return threadId === undefined || !sees(auth, threadId); };
     if (hidden()) return gone();
@@ -60,17 +70,21 @@ export function createSubagentGroupActionRoutes({ groups, threadOf, sees }: Suba
     const answer = (status = 200) => {
       const group = groups.get(id);
       if (!group) return gone();
-      return group === "unreadable" ? json(res, REFUSED.unreadable[0], { error: REFUSED.unreadable[1], reason: "unreadable" }) : json(res, status, groupView(group, groups.may(group, auth)));
+      return group === "unreadable" ? json(res, REFUSED.unreadable[0], { error: REFUSED.unreadable[1], reason: "unreadable" }) : json(res, status, groupView(group, groups.may(group, auth), groups.changes(group)));
     };
     if (!action) return answer();
     // On loopback only a program sends a token, and the ones that hold one are the bots' tools.
     if (auth.kind === "loopback" && bearerToken(req.headers.authorization) !== undefined) return json(res, 403, { error: "Only a person can do this, in Seira.", reason: "not_yours" });
     const body = await readBody(req);
-    let result: GroupApproval | GroupStop;
+    let result: GroupApproval | GroupStop | GroupDecision;
     if (action === "approve") {
       const parsed = approvalSchema.safeParse(body);
       if (!parsed.success) return json(res, 400, { error: "send { digest } of the plan that is approved" });
       result = await groups.approve(id, parsed.data.digest, auth);
+    } else if (action === "bring" || action === "discard") {
+      const parsed = changesSchema.safeParse(body);
+      if (!parsed.success) return json(res, 400, { error: "send { taskId } of the task whose changes are meant" });
+      result = await groups.decide(id, parsed.data.taskId, action, auth);
     } else {
       const parsed = stopSchema.safeParse(body ?? {});
       if (!parsed.success) return json(res, 400, { error: "send { taskId } to stop one task, or {} to stop them all" });
@@ -80,7 +94,7 @@ export function createSubagentGroupActionRoutes({ groups, threadOf, sees }: Suba
     // They may have lost the chat while the body or a provider's answer arrived.
     if (result.reason === "unknown" || hidden()) return gone();
     const [status, error] = REFUSED[result.reason];
-    return json(res, status, { error: action === "stop" && result.reason === "not_yours" ? NOT_YOURS_TO_STOP : error, reason: result.reason, ...("tasks" in result ? { tasks: result.tasks } : {}) });
+    return json(res, status, { error: result.reason !== "not_yours" || action === "approve" ? error : action === "stop" ? NOT_YOURS_TO_STOP : NOT_YOURS_TO_DECIDE, reason: result.reason, ...("tasks" in result ? { tasks: result.tasks } : {}), ...("files" in result ? { files: result.files } : {}) });
   };
 }
 

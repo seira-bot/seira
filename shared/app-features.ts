@@ -322,7 +322,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "handoffs",
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
-    does: "A bot can hand work to another bot, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server shows \"from\" and that server's name.",
+    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server names it.",
     releaseNotes: ["linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
@@ -541,7 +541,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "helper-tasks",
     name: "Helper tasks",
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
-    does: "A bot splits a job into 1 to 5 tasks, each on a model the person allowed in helper-models. The card shows the plan. Only the person approves it, stops a task or stops all. The results come as one message. Not in groups or automations.",
+    does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops tasks, and brings changed files into the folder or discards them. Results are one message. Not in groups or automations.",
     tools: ["propose_helpers"],
   },
   {
