@@ -1,5 +1,5 @@
 // The links on the real host, supervisor and pipes, with the fake program: codes on time, cancel, expiry and a stop.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,9 +38,11 @@ function setup(args: string[], dataDir = mkdtempSync(join(tmpdir(), "seira-wa-li
   cleanup.push(() => host.stop());
   host.start();
   const read = (id: string) => host.links()!.read(ME, id);
+  // The program polls for this file, and an empty one means the number's own phone: it must appear with its address.
+  const linked = (address = "") => { writeFileSync(`${phone}.new`, address); renameSync(`${phone}.new`, phone); };
   const received = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type).filter((type) => type !== "numbers") : []);
   const file = (name: string) => { try { return JSON.parse(readFileSync(join(dataDir, "wa", name), "utf8")) as { numbers: { id: string }[] | string[] }; } catch { return { numbers: [] }; } };
-  return { host, dataDir, logged, read, received, linked: (address = "") => writeFileSync(phone, address), session: (linked: object) => writeFileSync(session, JSON.stringify(linked)), phoneAway: () => rmSync(phone), numbers: () => file("numbers.json").numbers, removals: () => file("removals.json").numbers };
+  return { host, dataDir, logged, read, received, linked, session: (linked: object) => writeFileSync(session, JSON.stringify(linked)), phoneAway: () => rmSync(phone), numbers: () => file("numbers.json").numbers, removals: () => file("removals.json").numbers };
 }
 
 function begun(started: ReturnType<WhatsAppLinks["start"]> | undefined): string {

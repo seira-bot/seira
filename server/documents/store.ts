@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
+import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS documents (
@@ -24,11 +25,26 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_thread ON documents(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at);
+CREATE TABLE IF NOT EXISTS document_writes (
+  write_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  document_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kept TEXT NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS document_writes_run ON document_writes(run_id);
+CREATE INDEX IF NOT EXISTS document_writes_document ON document_writes(document_id, seq);
 `;
 
 export type DocumentWrite =
-  | { ok: true; state: DocumentState; seen: number | null; added: string[]; changed: string[]; removed: string[] }
+  | { ok: true; state: DocumentState; seen: number | null; writeId: string | null; added: string[]; changed: string[]; removed: string[] }
   | { ok: false; code: "document_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
+
+export type DocumentUndo =
+  | { ok: true; state: DocumentState; restored: number; skipped: number; changed: boolean }
+  | { ok: false; code: "document_not_found" | "already_undone" | "document_too_big" };
 
 /** One write, newest last: [seq, author kind, author id]. */
 type Writer = [number, DocumentAuthor["kind"], string];
@@ -58,7 +74,17 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     insert: db.prepare("INSERT INTO documents (id, thread_id, title, seq, next_b, block_count, blocks, creator, created_at, updated_at) VALUES (?, ?, ?, 0, 1, 0, '[]', ?, ?, ?)"),
     update: db.prepare("UPDATE documents SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM documents WHERE id = ?"),
+    dropWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ?"),
     dropThread: db.prepare("DELETE FROM documents WHERE thread_id = ?"),
+    dropThreadWrites: db.prepare("DELETE FROM document_writes WHERE document_id IN (SELECT id FROM documents WHERE thread_id = ?)"),
+    putWrite: db.prepare("INSERT INTO document_writes (write_id, run_id, document_id, seq, kept, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
+    run: db.prepare("SELECT document_id, kept, undone FROM document_writes WHERE run_id = ? ORDER BY seq DESC"),
+    runDocument: db.prepare("SELECT document_id FROM document_writes WHERE run_id = ? LIMIT 1"),
+    joinRun: db.prepare("UPDATE document_writes SET run_id = ? WHERE write_id = ? AND undone = 0 AND EXISTS (SELECT 1 FROM document_writes AS first WHERE first.run_id = ? AND first.undone = 0 AND first.document_id = document_writes.document_id)"),
+    markUndone: db.prepare("UPDATE document_writes SET undone = 1 WHERE run_id = ?"),
+    open: db.prepare("SELECT write_id, kept FROM document_writes WHERE document_id = ? AND undone = 0"),
+    keep: db.prepare("UPDATE document_writes SET kept = ? WHERE write_id = ?"),
+    pruneWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ? AND run_id NOT IN (SELECT run_id FROM document_writes WHERE document_id = ? AND seq > ?)"),
   };
 
   const summaryOf = (row: Record<string, unknown>): DocumentSummary => ({
@@ -76,6 +102,14 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
       db.exec("ROLLBACK");
       throw error;
     }
+  };
+  /** Saves the blocks and title as change `seq` of the document, and forgets the writes that are too old to take back. */
+  const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }): DocumentState => {
+    const id = row.id as string, seq = (row.seq as number) + 1;
+    const writers = [...(JSON.parse(row.writers as string) as Writer[]), [seq, author.kind, author.id]].slice(-WRITERS_KEPT);
+    q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, JSON.stringify(writers), now(), id, row.seq as number);
+    if (seq > L.keptChanges) q.pruneWrites.run(id, id, seq - L.keptChanges);
+    return stateOf(q.get.get(id) as Record<string, unknown>);
   };
   const title = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, L.title) || "Untitled document";
 
@@ -115,30 +149,78 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
         const author = input.author;
         const writers = JSON.parse(row.writers as string) as Writer[];
         const renamed = input.title === undefined ? null : title(input.title);
-        const titleBy = JSON.parse(row.title_by as string) as DocumentAuthor | null;
-        if (renamed !== null && renamed !== row.title && (row.title_seq as number) > base && titleBy && !same(titleBy, author)) {
+        const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
+        if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {
           return refuse({ index: -1, code: "document_changed", message: "Someone else renamed this document after your last read. Read it again." });
         }
         let nextB = row.next_b as number;
-        const applied = applyDocumentOps(JSON.parse(row.blocks as string) as DocumentBlock[], input.ops, { author, seq, base, newId: () => `b${(nextB++).toString(36)}` });
+        const before = JSON.parse(row.blocks as string) as DocumentBlock[];
+        const applied = applyDocumentOps(before, input.ops, { author, seq, base, newId: () => `b${(nextB++).toString(36)}` });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
-        const titleChanged = renamed !== null && renamed !== row.title;
-        q.update.run(
-          titleChanged ? renamed : (row.title as string), titleChanged ? seq : (row.title_seq as number), titleChanged ? JSON.stringify(author) : (row.title_by as string),
-          seq, nextB, applied.blocks.length, JSON.stringify(applied.blocks), JSON.stringify([...writers, [seq, author.kind, author.id]].slice(-WRITERS_KEPT)), now(), id, current,
-        );
+        const titleChanged = renamed !== null && renamed !== titled.title;
+        const state = save(row, author, { title: titleChanged ? { title: renamed, seq, by: author } : titled, nextB, blocks: JSON.stringify(applied.blocks), blockCount: applied.blocks.length });
+        let writeId: string | null = null;
+        if (author.kind === "bot") {
+          writeId = `dw_${randomBytes(12).toString("hex")}`;
+          const kept = keepWrite({ seq, before, ops: input.ops, added: applied.added, changed: applied.changed, removed: applied.removed, title: titleChanged ? titled : null });
+          q.putWrite.run(writeId, writeId, id, seq, JSON.stringify(kept), now());
+        }
         // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
         // its next write is still checked against the change it never read.
         const oldest = writers[0]?.[0] ?? 1;
         const othersWrote = (base + 1 < oldest && current > base) || writers.some(([at, kind, who]) => at > base && (kind !== author.kind || who !== author.id));
-        return { ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: input.base === null ? null : othersWrote ? input.base : seq, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
+        return { ok: true, state, seen: input.base === null ? null : othersWrote ? input.base : seq, writeId, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
+      });
+    },
+    /** Counts a bot's write with the run of writes named by `runId`, so one undo takes all of them back. False when that
+     * run was undone, is too old or belongs to another document: the write then stays a run of its own. */
+    joinRun(writeId: string, runId: string): boolean {
+      return q.joinRun.run(runId, writeId, runId).changes > 0;
+    },
+    /** The document a run of bot writes changed, for as long as the run can be taken back or was undone. */
+    writtenDocument(runId: string): DocumentSummary | null {
+      const written = q.runDocument.get(runId) as { document_id: string } | undefined;
+      const row = written && (q.get.get(written.document_id) as Record<string, unknown> | undefined);
+      return row ? summaryOf(row) : null;
+    },
+    /** Takes a run of bot writes back, as one change by `author`. What anyone changed after the bot stays. */
+    undo(runId: string, author: DocumentAuthor): DocumentUndo {
+      return transaction(() => {
+        const writes = q.run.all(runId) as Array<{ document_id: string; kept: string; undone: number }>;
+        const row = writes[0] && (q.get.get(writes[0].document_id) as Record<string, unknown> | undefined);
+        if (!row) return { ok: false, code: "document_not_found" } as const;
+        if (writes.some((write) => write.undone === 1)) return { ok: false, code: "already_undone" } as const;
+        const seq = (row.seq as number) + 1;
+        const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
+        const back = takeBack({ blocks: JSON.parse(row.blocks as string) as DocumentBlock[], title: titled }, writes.map((write) => JSON.parse(write.kept) as KeptWrite), L.blocks);
+        const restored = back.restored.size + (back.titleRestored ? 1 : 0);
+        if (restored === 0) {
+          q.markUndone.run(runId);
+          return { ok: true, state: stateOf(row), restored, skipped: back.skipped, changed: false } as const;
+        }
+        const blocks = JSON.stringify(back.blocks.map((block) => (back.restored.has(block.id) ? { ...block, seq, by: author } : block)));
+        if (blocks.length > L.bytes) return { ok: false, code: "document_too_big" } as const;
+        q.markUndone.run(runId);
+        const state = save(row, author, { title: back.titleRestored ? { title: back.title.title, seq, by: author } : titled, nextB: row.next_b as number, blocks, blockCount: back.blocks.length });
+        const were = new Map(back.blocks.filter((block) => back.restored.has(block.id)).map((block) => [block.id, block.seq]));
+        for (const { write_id: writeId, kept } of q.open.all(state.id) as Array<{ write_id: string; kept: string }>) {
+          const write = JSON.parse(kept) as KeptWrite;
+          if (followUndo(write, were, back.titleRestored ? back.title.seq : null, seq)) q.keep.run(JSON.stringify(write), writeId);
+        }
+        return { ok: true, state, restored, skipped: back.skipped, changed: true } as const;
       });
     },
     remove(id: string): boolean {
-      return q.remove.run(id).changes > 0;
+      return transaction(() => {
+        q.dropWrites.run(id);
+        return q.remove.run(id).changes > 0;
+      });
     },
     dropThread(threadId: string): void {
-      q.dropThread.run(threadId);
+      transaction(() => {
+        q.dropThreadWrites.run(threadId);
+        q.dropThread.run(threadId);
+      });
     },
     close(): void {
       db.close();

@@ -111,6 +111,7 @@ function teamData(root: string): void {
     for (const [threadId, text] of [["main", "team plan"], ["bob-chat", "Bob plan secret"]] as const) {
       const doc = documents.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
       documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
+      documents.write(doc.id, { ops: [{ op: "delete", id: "b1" }], author: { kind: "bot", id: "bot" }, base: 1 });
     }
   } finally { documents.close(); }
   const sheets = openSheetStore(root);
@@ -282,6 +283,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(textOf(join(team.data, "whiteboards.db")).toLowerCase()).not.toContain("secret");
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
+    expect(table(join(team.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(1);
     expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
     expect(textOf(join(team.data, "workflows.db")).toLowerCase()).not.toContain("secret");
@@ -295,6 +297,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(join(home.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["bob-chat", "bobs-inbox", "main", "outside-thread", "room-thread"]);
     expect(table(join(home.data, "workflows.db"), "SELECT run_id AS id FROM workflow_runs").map((row) => row.id).sort()).toEqual(["run-bobs-own", "run-bot", "run-mixed"]);
     expect(table(join(home.data, "whiteboards.db"), "SELECT thread_id AS id FROM boards").map((row) => row.id).sort()).toEqual(["bob-chat", "main"]);
+    expect(table(join(home.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(2);
     expect(table(join(home.data, "whiteboards.db"), "SELECT json FROM elements").map((row) => String(row.json)).join(" ")).toContain("Bob board secret");
   }, 60_000);
 });
