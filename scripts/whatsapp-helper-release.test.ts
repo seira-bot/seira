@@ -90,7 +90,7 @@ describe("the release of the WhatsApp program", () => {
   it("publishes nothing when an SBOM is missing, damaged, or about another build", async () => {
     const hub = github();
     const file = join(folder, sbomFor("win32-x64"));
-    for (const text of ["", "null", "{}", sbomOf("win32-arm64", "0.1.0"), sbomOf("win32-x64", "0.1.1")]) {
+    for (const text of ["", "null", "{}", sbomOf("win32-arm64", "0.1.0"), sbomOf("win32-x64", "0.1.1"), sbomOf("win32-x64", "0.1.0").replace("[{}]", "[]")]) {
       writeFileSync(file, text);
       await expect(publishWith(hub), text).rejects.toThrow(/seira-wa-win32-x64\.cdx\.json is not/);
     }

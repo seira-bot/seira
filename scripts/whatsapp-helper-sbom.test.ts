@@ -51,6 +51,7 @@ describe("the licence rules of the WhatsApp program", () => {
       [`${base}[[licenses.clarify]]\nname = "a"\nexpression = "MIT"\n`, /does not know licenses\.clarify/],
       [`${base}[[licenses.exceptions]]\nname = "a"\nallow = ["ISC"]\n`, /one exact version/],
       [`${base}[[licenses.exceptions]]\nname = "a"\nversion = "1.0.0"\nallow = ["ISC"]\n`, /one exact version/],
+      [`${base}[[licenses.exceptions]]\nname = "a"\nversion = "=1.0.0"\nallow = ["ISC"]\nreason = "b"\n`, /the rule reason/],
       [`${base}[licenses]\n`, /twice/],
       [`${base}allow = ["ISC"]\n`, /cannot read the line/],
       [`${base}licenses.allow = ["ISC"]\n`, /cannot read the line/],
@@ -84,7 +85,7 @@ describe("a licence expression", () => {
   });
 
   it("is refused when it is not a whole expression", () => {
-    for (const text of ["", "MIT OR", "OR MIT", "MIT Apache-2.0", "(MIT", "MIT)", "MIT or ISC", "MIT WITH", "MIT, ISC", "()"]) {
+    for (const text of ["", "MIT OR", "OR MIT", "MIT Apache-2.0", "(MIT", "MIT)", "(MIT GPL-3.0-only", "MIT or ISC", "MIT WITH", "MIT, ISC", "()"]) {
       expect(() => accepts(text, "MIT", "ISC", "Apache-2.0"), text).toThrow(/not an SPDX expression/);
     }
   });
@@ -123,6 +124,16 @@ describe("the SBOM of one build", () => {
     const unknown = cargo();
     unknown.metadata.packages.splice(1, 1);
     expect(() => make(unknown)).toThrow(/lists log \S+ 0 times/);
+    // One of two packages with the same name and version could hide the licence of the other.
+    const twice = cargo();
+    twice.metadata.packages.push({ ...twice.metadata.packages[2]!, id: "other", license: "GPL-3.0-only" });
+    expect(() => make(twice)).toThrow(/lists client 0\.8\.0 2 times/);
+    const short = cargo();
+    short.metadata.packages[2]!.source = "git+https://github.com/example/client#aaaaaaaa";
+    expect(() => make(short)).toThrow(/client 0\.8\.0 comes from an unknown source/);
+    const elsewhere = cargo();
+    elsewhere.metadata.resolve.root = "log";
+    expect(() => make(elsewhere)).toThrow(/not at the program/);
   });
 
   it("stops when it cannot read the tree", () => {
@@ -134,21 +145,34 @@ describe.skipIf(process.platform === "win32")("the SBOM command", () => {
   let folder: string;
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "seira-wa-sbom-"));
-    writeFileSync(join(folder, "cargo"), '#!/bin/sh\ncat "$ANSWERS/$1"\n', { mode: 0o755 });
+    writeFileSync(join(folder, "cargo"), '#!/bin/sh\necho "$RUSTFLAGS|$*" >> "$ANSWERS/calls"\ncat "$ANSWERS/$1"\n', { mode: 0o755 });
   });
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-  const run = (license: string | null) => {
+  const run = (license: string | null, target = "linux-x64") => {
     const { tree, metadata } = cargo(license);
     writeFileSync(join(folder, "tree"), tree);
     writeFileSync(join(folder, "metadata"), JSON.stringify(metadata));
     const script = fileURLToPath(new URL("whatsapp-helper-sbom.mjs", import.meta.url));
-    const result = spawnSync(process.execPath, [script, "linux-x64", join(folder, "out")], { encoding: "utf8", env: { ...process.env, ANSWERS: folder, PATH: `${folder}${delimiter}${process.env.PATH}` } });
-    return { ...result, written: existsSync(join(folder, "out", "seira-wa-linux-x64.cdx.json")) };
+    const result = spawnSync(process.execPath, [script, target, join(folder, "out")], { encoding: "utf8", env: { ...process.env, RUSTFLAGS: "--cfg own", ANSWERS: folder, PATH: `${folder}${delimiter}${process.env.PATH}` } });
+    return { ...result, written: existsSync(join(folder, "out", `seira-wa-${target}.cdx.json`)) };
   };
 
   it("writes the file when every licence is accepted", () => {
     expect(run("MIT")).toMatchObject({ status: 0, stderr: "", written: true });
+  });
+
+  it("asks Cargo for the packages of the release build of the target", () => {
+    for (const [target, triple] of [["linux-x64", "x86_64-unknown-linux-gnu"], ["win32-arm64", "aarch64-pc-windows-msvc"]] as const) {
+      rmSync(join(folder, "calls"), { force: true });
+      expect(run("MIT", target)).toMatchObject({ status: 0, written: true });
+      const calls = readFileSync(join(folder, "calls"), "utf8").trim().split("\n");
+      expect(calls.map((call) => call.split("|")[1])).toEqual([
+        `metadata --format-version 1 --locked --features client --filter-platform ${triple}`,
+        `tree --locked --features client --target ${triple} --edges normal,build --prefix depth --format {p} --charset ascii`,
+      ]);
+      expect(calls.join()).not.toContain("--cfg own");
+    }
   });
 
   it("fails and writes nothing for a refused licence and for a missing one", () => {
