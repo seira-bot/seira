@@ -157,6 +157,7 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
       // Before the first request, so the server never hears the name of a site that will not be copied.
       const checked = await worker.ask({ ask: "check", listing, sites });
       if (!checked.ok) return checked;
+      if (closed) return problem("closed");
       let ticket;
       try { ticket = await post(origin, `${ROUTE}/ticket`, { ...target, sites }); }
       catch (error) { return failure(error, "unreachable"); }

@@ -180,7 +180,7 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
   });
 
   it("gives up on a server that never answers, or answers too much", async () => {
-    for (const [answer, problem] of [[() => true, "unreachable"], [(_at, _req, res) => (res.end(JSON.stringify({ ticket: "x".repeat(2_000_000) })), true), "badAnswer"]]) {
+    for (const [answer, problem] of [[() => true, "unreachable"], [(_at, _req, res) => (res.end(JSON.stringify({ ticket: "t", publicKey: "k", session: "s", more: "x".repeat(2_000_000) })), true), "badAnswer"]]) {
       const remote = await remoteServer({ answer });
       const copy = computer({ origin: remote.origin, fetch: fetchWith(remote.ca), sendTimeoutMs: 1_000 }).siteCopy.open("vps");
       const listed = await copy.sites("chrome:Default");
@@ -234,6 +234,17 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
     const copy = siteCopy.open("vps");
     const listed = await copy.sites("chrome:Default");
     expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "unconfirmed" });
+  });
+
+  it("asks the server nothing when the person leaves during the check", async () => {
+    const remote = await remoteServer(), fetch = fetchWith(remote.ca);
+    const { siteCopy, children } = computer({ origin: remote.origin, fetch });
+    const copy = siteCopy.open("vps");
+    const listed = await copy.sites("chrome:Default");
+    const ask = children[0].postMessage;
+    children[0].postMessage = (message) => { ask(message); if (message.ask === "check") copy.close(); };
+    expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "closed" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("ends a reader that does not answer", async () => {
