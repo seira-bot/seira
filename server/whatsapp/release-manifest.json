@@ -1,6 +1,47 @@
 {
   "format": 1,
-  "version": null,
-  "builds": {},
+  "version": "0.1.0",
+  "builds": {
+    "linux-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-linux-x64",
+      "sha256": "019669c5cfec993a4edb8bd5a379d0cdbd470f356a0194fda45c1d8be81176a4",
+      "bytes": 19452288
+    },
+    "linux-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-linux-arm64",
+      "sha256": "0a15e91f9cb38db11ca9a5be60921ee020ad50843e6a3a0a2bff2b1a7059ecc9",
+      "bytes": 17110760
+    },
+    "linux-x64-musl": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-linux-x64-musl",
+      "sha256": "866862ef0ce257c5c0c357e6799d1516150f7bfae5d054827438e81ede5fefd5",
+      "bytes": 19350592
+    },
+    "linux-arm64-musl": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-linux-arm64-musl",
+      "sha256": "79feb84cb64df698c810c479804f935e7c542f6e9759b15a701fedcd6a9089c6",
+      "bytes": 16811104
+    },
+    "darwin-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-darwin-x64",
+      "sha256": "a21220e1b9583b97b9125737afc83c4f167e5d68d93193b5b48d35cd6126e3fd",
+      "bytes": 18203312
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-darwin-arm64",
+      "sha256": "c2f31a8c1a3e44d4134c29bb270cc114c0b99b141c81b00c45f08fa08c2d1aac",
+      "bytes": 16929792
+    },
+    "win32-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-win32-x64.exe",
+      "sha256": "d7430bd14487172594bd82600c2600580056c934adee693ebf4bb1a18bcad1d7",
+      "bytes": 23201280
+    },
+    "win32-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.0/seira-wa-win32-arm64.exe",
+      "sha256": "f4f6dd9d3675231f1c670fb5f595afcaa4b3acef9727b27d7c19c0d395da6cb2",
+      "bytes": 19441664
+    }
+  },
   "previous": {}
 }

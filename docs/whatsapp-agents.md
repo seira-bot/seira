@@ -17,6 +17,16 @@ departments of the number. Each one has a role, the chats that it takes, and for
 a department the way that Seira picks a bot. The tab also says when bots answer in
 groups and how many new chats a bot may start in a day.
 
+In Advanced, the tab also has **Who answers first**, a list of rules. A rule picks a bot
+or a department for chosen chats, or for a message that has one of its names. The first
+rule that matches counts, and you can move a rule up or down. A bot that answered in a
+chat in the last 24 hours keeps that chat. When no rule matches, the last rule in the
+list decides. Without rules, the first bot or department of the number that can take
+the chat answers. A rule never gives a bot more than its role and its chats allow.
+Below the rules, **Connection** shows as what the number is linked, when it was last
+connected, and how much storage the chats and files of all your numbers take. A detail
+that Seira does not know is left out.
+
 To keep a chat private, open it in the **Chats** tab and choose **Keep private**.
 Seira deletes the messages and files that it saved from the chat, and no bot can
 open it. What a bot already read or wrote in its own conversation stays there, and

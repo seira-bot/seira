@@ -1484,12 +1484,14 @@ on the Admin, which checks the subscription and the monthly caps on every reques
   `server/extractor/fixtures/extract-relay.json`.
 
   Any decision job added later uses only a key of the person's own (Jev,
-  Workers AI or OpenRouter) until the relay accepts it too. For decisions the
-  relay speaks Jev's API only: included decisions are Jev's. The provider
+  Workers AI, OpenRouter or a Gemini key saved for speech or images) until the
+  relay accepts it too. For decisions the relay speaks Jev's API only: included
+  decisions are Jev's. The provider
   picked in **Settings › AI › Routing and extraction** decides first when its
   key is usable; **Included with your Cloud plan** is one of the choices.
   Without a usable pick, an own Jev or Workers AI key comes before the
-  included decisions, and an OpenRouter key comes after them.
+  included decisions, and an OpenRouter key and then a saved Gemini key come
+  after them.
 - **Included decisions are on until switched off.** While the decision model
   runs on the included token, its master switch counts as on unless the person
   switched it off in **Settings › AI › Routing and extraction**; an explicit off

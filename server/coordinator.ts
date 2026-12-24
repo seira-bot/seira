@@ -166,6 +166,9 @@ export interface CoordinatorHost {
   run(node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult>;
   report(child: HandoffView, parent?: HandoffView): void;
   changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>): void;
+  /** Work under each of these roots, or the root itself, just ended. Called more than once for the same end, and again after
+   * a restart that cut the first call. */
+  ended?(rootIds: ReadonlySet<string>): void;
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
@@ -215,6 +218,9 @@ export interface Coordinator {
   inThread(threadId: string, filter?: { open?: boolean; since?: number }): HandoffView[];
   active(): HandoffView[];
   children(id: string): HandoffView[];
+  /** Every row of the goal that this root is a part of: the root, or the roots of all turns of its goal run, and all that
+   * was handed out under them. */
+  goal(rootId: string): HandoffView[];
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };

@@ -304,6 +304,20 @@ describe("start and stop", () => {
     expect(starts.count).toBe(2);
   });
 
+  it("writes down when a number was last connected as it stops", async () => {
+    const { host, clock, answered, look } = setup({ emit: [event("A1")] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    await eventually(() => host.connection("n1")).toMatchObject({ lastSeenAt: NOW });
+    expect(host.connection("n9")).toBe("no_number");
+    clock.now = NOW + 60_000;
+    const stopped = host.stop();
+    clock.now = NOW + 120_000;
+    await stopped;
+    expect(look((chats) => chats.delivery.lastSeen("n1"))).toBe(NOW + 60_000);
+    expect(host.connection("n1")).toBe("not_running");
+  });
+
   it("does not start again after it was closed", async () => {
     const { host, starts, answered } = setup({ emit: [event("A1")] });
     host.start();
@@ -489,6 +503,33 @@ describe("one turn for a new message", () => {
     expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
     await host.stop();
     expect(host.settings()).toBeUndefined();
+  });
+
+  it("follows a changed order of the rules for the next message, and passes over a bot that may only read", async () => {
+    const both = { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })), rules: [{ holder: "b1", mentions: ["lamp"] }, { holder: "b2", mentions: ["words"] }] };
+    const chat = (end: string) => ({ chat: `155501000${end}@s.whatsapp.net`, sender: `155501000${end}@s.whatsapp.net`, text: "words about a lamp" });
+    const { host, turns, answered, push, busy } = setup({ number: both, emit: [event("P1", chat("1"))] });
+    const next = async (id: string, end: string) => {
+      await host.stop();
+      push(event(id, chat(end)));
+      host.start();
+      await answered(id).toEqual(["stored"]);
+      await eventually(() => busy.size).toBe(0);
+    };
+    host.start();
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1"]);
+    const [first, second] = host.numbers()!.list()[0]!.rules;
+    expect(host.settings()!.rule("n1", { action: "move", rule: second!.id, before: first!.id })).toBe("saved");
+    await next("P2", "2");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2"]);
+    expect(host.settings()!.holder("n1", { action: "change", kind: "bot", id: "b2", role: "read", scope: "all" })).toBe("saved");
+    expect(host.numbers()!.list()[0]!.rules.map(({ skipped }) => skipped)).toEqual([true, undefined]);
+    await next("P3", "3");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2", "b1"]);
+    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number) });
+    expect(host.connection("n9")).toBe("no_number");
+    await host.stop();
+    expect(host.connection("n1")).toBe("not_running");
   });
 
   it("finds a mention of the number in a group only by the addresses that the program reports", async () => {

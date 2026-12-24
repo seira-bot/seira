@@ -127,7 +127,7 @@ function plainLine(text: string, limit: number): string {
 }
 export const plainTitle = (text: string): string => plainLine(text, BOARD_TITLE_CHARS);
 
-function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
+export function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
   const byId = new Map(rows.map((row) => [row.id, row]));
   const cards: BoardCard[] = [];

@@ -29,6 +29,21 @@ export interface WhatsAppHolder {
   members?: readonly string[];
 }
 
+/**
+ * One rule of Who answers first. It takes a chat by `chats`, or a message by the names in `mentions`, never both.
+ * The id comes from what the rule says, so it is a new one after each change of the rule.
+ */
+export interface WhatsAppRule {
+  id: string;
+  /** The id of the holder that gets the chat. */
+  holder: string;
+  /** The ids of the chats, as the chat list has them. */
+  chats?: readonly string[];
+  mentions?: readonly string[];
+  /** No bot of the holder can answer chats now, so the rule does nothing. */
+  skipped?: true;
+}
+
 /** One linked number as the server gives it. The names of the holders are not in it: a bot or a department can get another one. */
 export interface WhatsAppNumberRecord extends Omit<WhatsAppNumberView, "name" | "phone" | "holders"> {
   /** Missing until the person gave one. */
@@ -46,6 +61,8 @@ export interface WhatsAppNumberView {
   phone: string;
   status: WhatsAppNumberStatus;
   holders: readonly WhatsAppHolder[];
+  /** In their order. When none takes a chat, the holder of the last one gets it. */
+  rules: readonly WhatsAppRule[];
   groups: WhatsAppGroupsMode;
   /** Chats that bots never open. */
   privateCount: number;

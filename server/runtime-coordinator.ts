@@ -272,6 +272,18 @@ export class RuntimeCoordinator implements Coordinator {
     return this.store.children(id).map(child => view(child, parent));
   }
 
+  goal(rootId: string): HandoffView[] {
+    this.ready();
+    const root = this.store.get(rootId);
+    if (!root) return [];
+    const { threadId } = root.assignee.destination;
+    const roots = root.goalRunId === undefined ? [root]
+      : this.store.all({ assigneeThreadId: threadId }).filter(a => !a.parentId && a.goalRunId === root.goalRunId);
+    const rows = roots.flatMap(one => this.store.all({ rootId: one.id }));
+    const byId = new Map(rows.map(row => [row.id, row]));
+    return rows.map(row => view(row, row.parentId ? byId.get(row.parentId) : undefined));
+  }
+
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options: HandoffOptions = {}): { node: HandoffView; duplicate: boolean } {
     this.ready();
@@ -672,6 +684,8 @@ export class RuntimeCoordinator implements Coordinator {
           if (groupId) groups.add(groupId); else threads.add(row.assignee.destination.threadId);
         }
         host.changed(groups, threads);
+        const ended = new Set(rows.filter(isTerminal).map(row => row.rootId));
+        if (ended.size > 0) host.ended?.(ended);
       },
       names: (a, parent) => host.names(view(a, parent), parent && this.project(parent)),
       outward: a => host.outward ? host.outward(this.project(a)) : [],

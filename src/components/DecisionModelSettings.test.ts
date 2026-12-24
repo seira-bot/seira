@@ -342,6 +342,14 @@ describe("DecisionModelSettings", () => {
       expect(view.test.props.disabled).toBe(false);
     });
 
+    it("names the plan, and also the person's key that gets the jobs the plan does not take", () => {
+      expect(render().html).toContain("Decisions: your Cloud plan · Extraction");
+      fixture.config = status({ configured: true, included: true, besidePlan: "gemini", enabled: true }, {});
+      expect(render().html).toContain("Decisions: your Cloud plan and your Gemini key · Extraction");
+      setLocale("pt-br");
+      expect(helpersStatusLine(fixture.config)).toContain("Decisões: seu plano do Cloud e sua chave do Gemini · Extração");
+    });
+
     it("Test checks the included decisions, and says what a refusal from the plan means", async () => {
       fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 210 });
       click(render().test);

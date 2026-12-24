@@ -234,7 +234,7 @@ describe("the WhatsApp card on the install routes", () => {
   it("opens the page with the numbers of the server, and links a signed out one again", async () => {
     view = { phase: "installed" };
     await open();
-    numbers = [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }];
+    numbers = [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }];
     await click("Numbers");
     expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/api/whatsapp/numbers" });
     const press = (find: string) => act(async () => { [...document.body.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent!.includes(find))!.click(); });
