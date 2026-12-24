@@ -3,11 +3,14 @@ import type { BoardClosure } from "./board-closed.ts";
 import type { RoutineRunRef } from "./bot-visibility.ts";
 import type { Routine } from "./routines.ts";
 import type { Todo } from "../shared/todo.ts";
+import { isClientCancellation } from "../shared/client-cancel.ts";
+import type { Message } from "./store.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
 import { upcomingRunsOf } from "./routine-due.ts";
 import { runWaitsOnPerson } from "./routine-person-wait.ts";
 import {
-  BOARD_COMING_UP_MAX, BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS,
+  BOARD_COMING_UP_MAX, BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS,
+  BOARD_STATUS_CHARS, BOARD_TITLE_CHARS,
   type BoardCard, type BoardColumn, type BoardComingUp, type BoardRunNow, type BoardView,
 } from "../shared/board.ts";
 
@@ -39,6 +42,8 @@ interface ThreadRow {
   routineRunId?: string;
   archivedAt?: number;
   closedBy?: { at: number };
+  tracked?: true;
+  waitingForTeammates?: boolean;
 }
 
 interface RunRow extends RoutineRunRef {
@@ -63,6 +68,8 @@ export interface BoardSources {
   threads: ReadonlyArray<{ botId: string; task: ThreadRow }>;
   runs(from: number): readonly RunRow[];
   closed?: (cardId: string) => BoardClosure | undefined;
+  /** The bot's newest words in a conversation. Asked only for the conversation cards that the view shows. */
+  progress?: (threadId: string) => string | undefined;
   /** The todos and the bot picker (null: nobody hands out open todos, so they wait for the person). */
   todos?: () => { todos: ReadonlyArray<Todo & { audience?: Audience }>; picker: string | null };
   /** The routines, for Coming up. Absent: the view has no Coming up. */
@@ -86,6 +93,8 @@ export interface BoardViewer {
 
 const BRIEF_CHARS = 2000;
 const TEXT_CHARS = 500;
+/** What a bot does in a conversation while its work goes on: a turn, or a pause until the computer is free. */
+const BUSY: ReadonlySet<string> = new Set(["working", "no-signal", "parked.computer"]);
 const COLUMNS: readonly BoardColumn[] = ["todo", "working", "needs-you", "done"];
 
 function plain(text: string, limit: number): string {
@@ -93,10 +102,11 @@ function plain(text: string, limit: number): string {
   return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
-function plainTitle(text: string): string {
+function plainLine(text: string, limit: number): string {
   const first = text.split("\n").map((line) => line.replace(/^[\s#>]+/, "").trim()).find((line) => line !== "") ?? "";
-  return plain(first, BOARD_TITLE_CHARS);
+  return plain(first, limit);
 }
+const plainTitle = (text: string): string => plainLine(text, BOARD_TITLE_CHARS);
 
 function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
@@ -127,16 +137,38 @@ function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "th
   return cards;
 }
 
-function threadCards(sources: BoardSources["threads"], taken: ReadonlySet<string>, viewer: BoardViewer): BoardCard[] {
+/** How many of a conversation's newest rows `latestProgress` needs. */
+export const PROGRESS_ROWS = 40;
+
+/** The bot's newest words since the person last wrote, on the branch that the conversation shows. */
+export function latestProgress(tail: { messages: readonly Message[]; activeLeafId: string | null }): string | undefined {
+  const byId = new Map(tail.messages.map((row) => [row.id, row]));
+  for (let row = byId.get(tail.activeLeafId ?? ""); row; row = byId.get(row.parentId ?? "")) {
+    if (row.aside) continue;
+    if (row.role === "user") return undefined;
+    if (row.kind !== "text" || !row.text || isClientCancellation(row.text)) continue;
+    const words = plainLine(row.text.replace(/<!--[\s\S]*?-->/g, ""), BOARD_STATUS_CHARS);
+    if (words) return words;
+  }
+  return undefined;
+}
+
+/** A tracked conversation is a card until it rests in Done. One that is not tracked is a card only while it waits on the
+ * person, so that the Board's number stays the Inbox's. */
+function threadCards(sources: BoardSources["threads"], taken: ReadonlySet<string>, viewer: BoardViewer, now: number): BoardCard[] {
   const cards: BoardCard[] = [];
   for (const { botId, task } of sources) {
     if (taken.has(task.threadId) || task.routineRunId || task.archivedAt !== undefined) continue;
     if (!viewer.thread(task.threadId)) continue;
     const updatedAt = task.updatedAt ?? task.createdAt;
     const base = { id: `thread:${task.threadId}`, kind: "thread" as const, title: plainTitle(task.title), botId, threadId: task.threadId, createdAt: task.createdAt };
-    if (task.activity === "working") cards.push({ ...base, column: "working", state: "running", updatedAt });
-    else if (task.activity === "waiting-on-you") cards.push({ ...base, column: "needs-you", state: "waiting-on-you", updatedAt });
+    if (task.activity === "waiting-on-you") cards.push({ ...base, column: "needs-you", state: "waiting-on-you", updatedAt });
+    else if (task.tracked !== true) continue;
+    else if (task.activity && BUSY.has(task.activity)) cards.push({ ...base, column: "working", state: "running", updatedAt });
+    else if (task.waitingForTeammates) cards.push({ ...base, column: "working", state: "waiting-teammate", updatedAt });
     else if (task.closedBy) cards.push({ ...base, column: "done", state: "closed", updatedAt: task.closedBy.at });
+    else if (now - updatedAt >= BOARD_IDLE_DONE_MS) cards.push({ ...base, column: "done", state: "completed", updatedAt: updatedAt + BOARD_IDLE_DONE_MS });
+    else cards.push({ ...base, column: "working", state: "running", idle: true, updatedAt });
   }
   return cards;
 }
@@ -223,11 +255,13 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
 }
 
 function withClosure(card: BoardCard, closed: BoardSources["closed"]): BoardCard {
-  if (card.column !== "needs-you") return card;
+  // A conversation closed by hand stays in Done when its bot goes idle; only a newer message brings it back.
+  if (card.column !== "needs-you" && !card.idle) return card;
   const closure = closed?.(card.id);
   if (!closure || closure.at < card.updatedAt) return card;
   const moved: BoardCard = { ...card, column: "done", state: "closed", updatedAt: closure.at, closedBy: closure.by };
   delete moved.question;
+  delete moved.idle;
   if (closure.reason) moved.closedReason = closure.reason;
   return moved;
 }
@@ -286,7 +320,7 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
   const todos = sources.todos ? todoCards(sources.todos, viewer, now, routineRan) : [];
   for (const card of todos) if (card.threadId) taken.add(card.threadId);
   const cutoff = now - BOARD_DONE_WINDOW_MS;
-  const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer, waiting)]
+  const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer, now), ...runCards(runs, viewer, waiting)]
     .map((card) => withClosure(card, sources.closed))
     .concat(todos)
     .filter((card) => (card.column !== "done" && card.state !== "failed") || card.updatedAt >= cutoff);
@@ -299,7 +333,8 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
     for (const card of column === "done" ? inColumn.slice(0, BOARD_DONE_MAX) : inColumn) {
       if (seen.has(card.id)) continue;
       seen.add(card.id);
-      cards.push(card);
+      const statusLine = card.kind === "thread" && card.threadId ? sources.progress?.(card.threadId) : undefined;
+      cards.push(statusLine ? { ...card, statusLine } : card);
     }
   }
   return { cards, runsNow: runsNow(runs, viewer), ...(sources.routines ? comingUp(sources.routines(), runs, viewer, now) : {}) };

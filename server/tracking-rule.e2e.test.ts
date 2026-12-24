@@ -44,6 +44,9 @@ it("marks real hand-offs, deadlines and goals, and leaves a consult and plain qu
   await expect.poll(() => marks(work), { timeout: 15_000 }).toEqual(["tracked"]);
   const child = readHandoffs(fixture.info.dataDir).filter((node: any) => node.parentId && node.botId === mate.id).map((node: any) => node.threadId);
   for (const threadId of new Set(child)) expect(await marks(threadId as string)).toEqual([]);
+  const cardOf = async (threadId: string) => (await api("GET", "/api/board")).cards.find((card: any) => card.id === `thread:${threadId}`);
+  await expect.poll(() => cardOf(work), { timeout: 30_000 }).toMatchObject({ column: "working", idle: true, botId: lead.id, statusLine: "Have it" });
+  expect(await cardOf(advice)).toBeUndefined();
 
   const dated = await newThread(mate.id);
   await api("POST", `/api/bots/${mate.id}/messages`, { text: "What is due by Friday?", threadId: dated });

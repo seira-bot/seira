@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_TITLE_CHARS } from "../shared/board.ts";
+import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS, BOARD_STATUS_CHARS, BOARD_TITLE_CHARS } from "../shared/board.ts";
 import type { BoardClosure } from "./board-closed.ts";
-import { boardView, botMayClose, type BoardSources, type BoardViewer, waitingCards } from "./board.ts";
+import { boardView, botMayClose, type BoardSources, type BoardViewer, latestProgress, waitingCards } from "./board.ts";
+import type { Message } from "./store.ts";
 import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
 
@@ -16,7 +17,7 @@ const handoff = (over: Partial<Handoff> & { id: string }): Handoff => ({
   parentId: "root", threadId: `t-${over.id}`, botId: "scout", text: "Find the numbers", createdAt: NOW - 5 * HOUR,
   status: "running", result: "", mode: "work", ...over,
 });
-const thread = (over: Partial<Thread> & { threadId: string }): Thread => ({ title: "Chat", createdAt: NOW - 9 * HOUR, ...over });
+const thread = (over: Partial<Thread> & { threadId: string }): Thread => ({ title: "Chat", createdAt: NOW - 9 * HOUR, tracked: true, ...over });
 const run = (over: Partial<Run> & { id: string }): Run => ({
   routineId: "r1", routineName: "Daily digest", botId: "atlas", status: "queued", scheduledFor: NOW - HOUR, ...over,
 });
@@ -85,13 +86,75 @@ describe("conversation cards", () => {
       thread({ threadId: "w", activity: "working", updatedAt: NOW - 1 }),
       thread({ threadId: "y", activity: "waiting-on-you", updatedAt: NOW - 2 }),
       thread({ threadId: "c", closedBy: { at: NOW - 3 } }),
-      thread({ threadId: "i", activity: "idle" }),
+      thread({ threadId: "t", activity: "idle", waitingForTeammates: true, updatedAt: NOW - 4 }),
+      thread({ threadId: "i", activity: "idle", updatedAt: NOW - 5 }),
     ) });
     expect(cards.map((c) => [c.id, c.column, c.state, c.updatedAt])).toEqual([
       ["thread:w", "working", "running", NOW - 1],
+      ["thread:t", "working", "waiting-teammate", NOW - 4],
+      ["thread:i", "working", "running", NOW - 5],
       ["thread:y", "needs-you", "waiting-on-you", NOW - 2],
       ["thread:c", "done", "closed", NOW - 3],
     ]);
+  });
+
+  it("leaves out a conversation that is not tracked, unless it waits on the person", () => {
+    const plain = (over: Partial<Thread> & { threadId: string }) => thread({ tracked: undefined, updatedAt: NOW - HOUR, ...over });
+    const view = boardView({ handoffs: () => [], runs: () => [], threads: threads(
+      plain({ threadId: "w", activity: "working" }), plain({ threadId: "i", activity: "idle" }), plain({ threadId: "t", waitingForTeammates: true }),
+      plain({ threadId: "c", closedBy: { at: NOW - HOUR } }), plain({ threadId: "o", updatedAt: NOW - BOARD_IDLE_DONE_MS }),
+      plain({ threadId: "y", activity: "waiting-on-you" }), thread({ threadId: "z", activity: "waiting-on-you", updatedAt: NOW - 2 * HOUR }),
+    ) }, everyone, NOW);
+    expect(view.cards.map((c) => [c.id, c.column])).toEqual([["thread:y", "needs-you"], ["thread:z", "needs-you"]]);
+    expect(waitingCards(view)).toHaveLength(2);
+  });
+
+  it("keeps a turn without a signal and one that waits for the computer in Working, however old", () => {
+    for (const activity of ["working", "no-signal", "parked.computer"]) {
+      const [card] = board({ threads: threads(thread({ threadId: "w", activity, updatedAt: NOW - 5 * BOARD_IDLE_DONE_MS })) });
+      expect(card, activity).toMatchObject({ column: "working", state: "running" });
+      expect(card, activity).not.toHaveProperty("idle");
+    }
+  });
+
+  it("marks a conversation with nothing going on as idle, and moves it to Done after three days", () => {
+    const at = (updatedAt: number, over: Partial<Thread> = {}) => board({ threads: threads(thread({ threadId: "i", updatedAt, ...over })) })[0];
+    expect(at(NOW - BOARD_IDLE_DONE_MS + 1)).toMatchObject({ column: "working", idle: true });
+    const done = at(NOW - BOARD_IDLE_DONE_MS);
+    expect(done).toMatchObject({ column: "done", state: "completed", updatedAt: NOW });
+    expect(done).not.toHaveProperty("idle");
+    expect(at(NOW - BOARD_IDLE_DONE_MS, { waitingForTeammates: true })).toMatchObject({ column: "working", state: "waiting-teammate" });
+    expect(at(NOW - BOARD_IDLE_DONE_MS, { activity: "waiting-on-you" })).toMatchObject({ column: "needs-you" });
+  });
+
+  it("brings a card back to Working with a new message, and drops it seven days after it went to Done", () => {
+    const at = (updatedAt: number) => board({ threads: threads(thread({ threadId: "i", updatedAt })) }).map((c) => c.column);
+    expect(at(NOW - 2 * BOARD_IDLE_DONE_MS)).toEqual(["done"]);
+    expect(at(NOW)).toEqual(["working"]);
+    expect(at(NOW - BOARD_IDLE_DONE_MS - BOARD_DONE_WINDOW_MS)).toEqual(["done"]);
+    expect(at(NOW - BOARD_IDLE_DONE_MS - BOARD_DONE_WINDOW_MS - 1)).toEqual([]);
+  });
+
+  it("keeps a conversation that was closed by hand in Done when its bot goes idle, until a newer message", () => {
+    const at = (updatedAt: number, over: Partial<Thread> = {}) => boardView({
+      handoffs: () => [], runs: () => [], threads: threads(thread({ threadId: "i", updatedAt, ...over })),
+      closed: () => ({ at: NOW - HOUR, by: { kind: "person", name: "Ada" } }),
+    }, everyone, NOW).cards[0];
+    expect(at(NOW - 2 * HOUR)).toMatchObject({ column: "done", state: "closed", closedBy: { kind: "person", name: "Ada" } });
+    expect(at(NOW - 2 * HOUR)).not.toHaveProperty("idle");
+    expect(at(NOW - 2 * HOUR, { activity: "working" })).toMatchObject({ column: "working" });
+    expect(at(NOW - 1)).toMatchObject({ column: "working", idle: true });
+  });
+
+  it("asks for the newest words only for the conversations it shows", () => {
+    const asked: string[] = [];
+    const cards = boardView({
+      handoffs: () => [handoff({ id: "h" })], runs: () => [], progress: (id) => { asked.push(id); return id === "a" ? "Comparing prices" : undefined; },
+      threads: threads(thread({ threadId: "a", activity: "working" }), thread({ threadId: "b", updatedAt: NOW - HOUR }), thread({ threadId: "x", tracked: undefined }), thread({ threadId: "hid" })),
+    }, { ...everyone, thread: (id) => id !== "hid" }, NOW).cards;
+    expect(asked.sort()).toEqual(["a", "b"]);
+    expect(cards.find((c) => c.id === "thread:a")).toMatchObject({ statusLine: "Comparing prices" });
+    expect(cards.filter((c) => "statusLine" in c)).toHaveLength(1);
   });
 
   it("uses the creation time when a conversation has no newer message and allows an empty title", () => {
@@ -109,6 +172,31 @@ describe("conversation cards", () => {
       ),
     });
     expect(cards.map((c) => c.id).sort()).toEqual(["handoff:a", "thread:ok"]);
+  });
+});
+
+describe("the newest words of a bot", () => {
+  const rows = (...list: Partial<Message>[]) => {
+    const messages = list.map((row, index) => ({ id: `m${index}`, parentId: index ? `m${index - 1}` : null, role: "bot", kind: "text", at: index, ...row }) as Message);
+    return { messages, activeLeafId: messages.at(-1)?.id ?? null };
+  };
+
+  it("takes the first line of the newest text, past steps and side questions", () => {
+    expect(latestProgress(rows({ role: "user", text: "Go" }, { text: "Old" }, { text: "\n## Comparing **3** pages\nmore" }, { kind: "activity" }, { role: "user", text: "why?", aside: true })))
+      .toBe("Comparing 3 pages");
+    expect(latestProgress(rows({ text: "x".repeat(500) }))).toHaveLength(BOARD_STATUS_CHARS);
+    expect(latestProgress(rows({ text: "<!--seira-citation hidden-->Sent" }))).toBe("Sent");
+  });
+
+  it("has none before the bot answers what the person wrote last, and none in an empty conversation", () => {
+    expect(latestProgress(rows({ text: "Old answer" }, { role: "user", text: "Next one" }, { kind: "activity" }))).toBeUndefined();
+    expect(latestProgress(rows())).toBeUndefined();
+  });
+
+  it("reads the branch that the conversation shows, also when its start is not in the rows", () => {
+    const { messages } = rows({ text: "Kept", parentId: "older" }, { text: "Other branch", parentId: "older" });
+    expect(latestProgress({ messages, activeLeafId: "m0" })).toBe("Kept");
+    expect(latestProgress({ messages, activeLeafId: "gone" })).toBeUndefined();
   });
 });
 
