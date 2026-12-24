@@ -511,6 +511,19 @@ describe("the Board page", () => {
         expect($("[role=alert]")).toBeNull();
       });
 
+      it("changes another card while the Board is still read after the first change", async () => {
+        await show([goal("needs-you", 0, 2), ...["b", "c"].map((id) => part(id, { ...blocked, waitsFor: [] }))]);
+        let answered = () => {};
+        server.boardWait = new Promise<void>((resolve) => { answered = resolve; });
+        for (const id of ["b", "c"]) {
+          await openPart(id);
+          await click(buttonNamed("Start it anyway"));
+        }
+        expect(posts().map((call) => call.body!.cardId)).toEqual(["handoff:b", "handoff:c"]);
+        server.boardWait = null;
+        await act(async () => { answered(); });
+      });
+
       it("offers no choice to someone who only views the bot", async () => {
         const scout = BOTS[1] as { yourAccess?: string };
         scout.yourAccess = "view";

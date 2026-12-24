@@ -14,7 +14,7 @@ export function useBoardActions() {
   const [moved, setMoved] = useState<LocaleKey | null>(null);
   const [moveFailed, setMoveFailed] = useState<string | null>(null);
   const reread = useRef(0);
-  const changing = useRef(false);
+  const changing = useRef(new Set<string>());
   useEffect(() => () => window.clearTimeout(reread.current), []);
 
   const openConversation = useCallback((card: Pick<BoardCard, "botId" | "threadId">) => {
@@ -33,8 +33,8 @@ export function useBoardActions() {
   }, [dispatch]);
 
   const change = useCallback(async (path: string, body: { cardId: string; column?: BoardColumn }, done: LocaleKey) => {
-    if (changing.current) return false;
-    changing.current = true;
+    if (changing.current.has(body.cardId)) return false;
+    changing.current.add(body.cardId);
     setMoveFailed(null);
     try {
       try {
@@ -48,7 +48,7 @@ export function useBoardActions() {
       await loadBoard({ background: true });
       return true;
     } finally {
-      changing.current = false;
+      changing.current.delete(body.cardId);
     }
   }, []);
   const moveToDone = useCallback((card: BoardCard) => change("/api/board/close", { cardId: card.id }, "board.movedToDone"), [change]);
