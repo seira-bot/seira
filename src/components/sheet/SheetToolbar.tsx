@@ -1,10 +1,11 @@
-import { AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowUpDown, ArrowUpZA, Ban, Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, PaintBucket, Pin, Redo2, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowUpDown, ArrowUpZA, Ban, Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, PaintBucket, Pin, Redo2, Sigma, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { SHEET_FILLS, type SheetFormat, type SheetStyle, type SheetStylePatch } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
+import type { FunctionName } from "./formula-hint";
 import { FILL_KEYS, fillColor, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
 
 const Divider = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-hairline/60" />;
@@ -32,6 +33,8 @@ export interface SheetToolbarProps {
   /** What stays in view, and up to where the selection could keep it. */
   held: { rows: number; columns: number };
   onHold(held: { rows?: number; columns?: number }): void;
+  /** Starts a formula with this function in the active cell. */
+  onFunction(name: FunctionName): void;
   /** The Filter tool. */
   filter: ReactNode;
   onFormat(format: SheetFormat | null): void;
@@ -42,7 +45,7 @@ export interface SheetToolbarProps {
 
 /** The tools for the selected cells, always in view above the grid. A number format belongs to the whole column; bold, fill
  * and alignment to the cells. */
-export function SheetToolbar({ format, style, align, history, onSort, held, onHold, filter, onFormat, onDecimals, onStyle }: SheetToolbarProps) {
+export function SheetToolbar({ format, style, align, history, onSort, held, onHold, onFunction, filter, onFormat, onDecimals, onStyle }: SheetToolbarProps) {
   const choice = FORMAT_CHOICES.find((one) => sameFormat(format, one.format));
   const label = choice ? t(choice.key) : format?.currency ?? t("sheet.column.format");
   const fewer = withDecimals(format, -1), more = withDecimals(format, 1);
@@ -64,6 +67,8 @@ export function SheetToolbar({ format, style, align, history, onSort, held, onHo
     { key: "column", label: t("sheet.hold.firstColumn"), checked: held.columns === 1, onSelect: () => onHold({ columns: held.columns === 1 ? 0 : 1 }) },
     { key: "none", label: t("sheet.hold.none"), disabled: !held.rows && !held.columns, separatorBefore: true, onSelect: () => onHold({ rows: 0, columns: 0 }) },
   ];
+  const functions: InlineMenuItem[] = ([["SUM", "sheet.function.sum"], ["AVERAGE", "sheet.function.average"], ["COUNT", "sheet.function.count"], ["MIN", "sheet.function.min"], ["MAX", "sheet.function.max"]] as const)
+    .map(([name, key]) => ({ key: name, label: t(key), onSelect: () => onFunction(name) }));
   const AlignIcon = ALIGN_ICONS[align];
   return (
     <div role="toolbar" aria-label={t("sheet.toolbar")} data-sheet-toolbar className="flex flex-wrap items-center gap-0.5 border-b border-hairline/40 px-2 py-1">
@@ -82,6 +87,8 @@ export function SheetToolbar({ format, style, align, history, onSort, held, onHo
       <InlineMenu items={sorts} label={t("sheet.sort")} trigger={<span className="ui-icon-button"><ArrowUpDown size={16} aria-hidden /></span>} />
       {filter}
       <InlineMenu items={holds} label={t("sheet.hold")} trigger={<span className={cn("ui-icon-button", (held.rows > 0 || held.columns > 0) && "bg-ink/[0.08] text-ink")}><Pin size={16} aria-hidden /></span>} />
+      <Divider />
+      <InlineMenu items={functions} label={t("sheet.function")} trigger={<span className="ui-icon-button"><Sigma size={16} aria-hidden /></span>} />
     </div>
   );
 }

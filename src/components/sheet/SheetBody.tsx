@@ -1,18 +1,21 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { ListFilter, MoreHorizontal, Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
-import { createEvaluator, isFormula, type CellValue } from "../../../shared/sheet-formula";
+import { createEvaluator, FormulaError, formulaParses, isFormula, type CellValue } from "../../../shared/sheet-formula";
 import { alignsRight, formatCellValue } from "../../../shared/sheet-format";
-import { cellAddress, columnName, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStyle, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
+import { cellAddress, columnName, parseCellAddress, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStyle, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
+import { closed, hintAt, numbersBeside, usedBoxes, type FunctionName } from "./formula-hint";
 import { sortBox } from "./sheet-block";
+import { changedByBot, nextChange, type SheetPlace } from "./sheet-changes";
 import { alignClass, fillColor, fillText, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
 import { boxRange, inBox, summarize } from "./sheet-summary";
 import { SheetFilterMenu } from "./SheetFilterMenu";
+import { CellErrorCard, FormulaHintCard } from "./SheetHints";
 import { SheetToolbar } from "./SheetToolbar";
 import type { SheetEditor } from "./use-sheet-editor";
 import { useSheetFilter } from "./use-sheet-filter";
@@ -22,6 +25,11 @@ const HEAD_H = 28;
 const NUM_W = 48;
 const COL_W = 104;
 const MORE_ROWS = 100;
+/** Room a hint needs below its cell; with less, it goes above. */
+const HINT_H = 200, HINT_W = 288;
+/** Cells looked through for where an error comes from. */
+const SOURCE_CELLS = 2_000;
+const ERROR_TINT = "color-mix(in srgb, var(--color-danger) 14%, transparent)";
 const SELECTED_TINT = "color-mix(in srgb, var(--color-accent) 12%, transparent)";
 /** The rows or columns to draw: those in view, and the first ones that stay there. */
 const withHeld = (held: number) => (range: Range) => {
@@ -44,13 +52,21 @@ export function pastedRows(text: string): string[][] {
   return lines.map((line) => line.split("\t"));
 }
 
+export interface SheetHandle {
+  /** Selects the next (1) or the previous (-1) cell that a bot changed after `since`, in any tab, and brings it into view. */
+  stepChange(direction: 1 | -1): void;
+}
+
 /** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
  * and a formula bar above it, and the tabs and the sum of the selection below. With `since`, the cells a bot changed after
  * that change number are marked. */
-export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
+export function SheetBody({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: {
   sheet: SheetState; editor: SheetEditor; canWrite: boolean; since?: number;
   /** The selected cells, such as "B2:C9" ("B2:B2" for one), and the id of their tab. */
   onSelection?: (selection: { tab: string; range: string }) => void;
+  /** Asks the bot about a cell with an error. */
+  onAsk?: (text: string) => void;
+  ref?: Ref<SheetHandle>;
 }) {
   const [tabId, setTabId] = useState(sheet.tabs[0]!.id);
   const tab = sheet.tabs.find((one) => one.id === tabId) ?? sheet.tabs[0]!;
@@ -63,8 +79,22 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const dragging = useRef(false);
+  const bar = useRef<HTMLInputElement>(null);
+  const [caret, setCaret] = useState(0);
+  const [choice, setChoice] = useState(0);
+  /** The reference last picked with the pointer: the next pick takes its place. */
+  const [picked, setPicked] = useState<{ start: number; end: number } | null>(null);
+  const pointing = useRef<CellPosition | null>(null);
+  const nextCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (nextCaret.current === null) return;
+    const field = document.activeElement === bar.current ? bar.current : input.current;
+    field?.focus();
+    field?.setSelectionRange(nextCaret.current, nextCaret.current);
+    nextCaret.current = null;
+  });
   useEffect(() => {
-    const stop = () => { dragging.current = false; };
+    const stop = () => { dragging.current = false; pointing.current = null; };
     window.addEventListener("pointerup", stop);
     return () => window.removeEventListener("pointerup", stop);
   }, []);
@@ -93,6 +123,7 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     return { text: formatCellValue(value, format, locale), value };
   };
   const filter = useSheetFilter(tab, (at) => shown(at).text, evaluator);
+  const [hiddenError, setHiddenError] = useState<string | null>(null);
   const [filtering, setFiltering] = useState(false);
   const visible = filter.rows;
   const rowAt = (index: number) => visible?.[index] ?? index;
@@ -113,6 +144,8 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
 
   const active = selection.focus;
   const box = bounds(selection);
+  const hideError = hiddenError === cellAddress(active);
+  useEffect(() => setHiddenError(null), [tab.id, active.row, active.col]);
   const hides = useMemo(() => {
     const showing = visible && new Set(visible);
     return (row: number) => Boolean(showing && !showing.has(row));
@@ -138,16 +171,85 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     // In the same key press, so the next letter already goes into the cell.
     flushSync(() => setEditing({ tab: tab.id, at: active, text: text ?? raw(active), base: sheet.seq }));
     input.current?.focus();
+    setCaret((text ?? raw(active)).length);
+    setChoice(0);
+    setPicked(null);
   };
+  const typed = (field: HTMLInputElement) => {
+    const text = field.value;
+    setEditing((was) => (was ? { ...was, text } : { tab: tab.id, at: active, text, base: sheet.seq }));
+    setCaret(field.selectionStart ?? text.length);
+    setChoice(0);
+    setPicked(null);
+  };
+  const moved = (field: HTMLInputElement) => {
+    const at = field.selectionStart ?? 0;
+    setCaret(at);
+    if (picked && at !== picked.end) setPicked(null);
+  };
+  const hint = editing ? hintAt(editing.text, caret) : null;
+  const put = (text: string, start: number, end: number, by: string, at = start + by.length) => {
+    setEditing((was) => was && { ...was, text: text.slice(0, start) + by + text.slice(end) });
+    setCaret(at);
+    setChoice(0);
+    nextCaret.current = at;
+  };
+  const pickFunction = (name: FunctionName) => {
+    if (!editing || !hint) return;
+    setPicked(null);
+    put(editing.text, hint.from, caret, name === "TODAY" ? "TODAY()" : editing.text[caret] === "(" ? name : `${name}(`);
+  };
+  /** Puts the cells from `from` to `to` in the formula at the caret. */
+  const pickCells = (from: CellPosition, to: CellPosition) => {
+    if (!editing) return;
+    const box = bounds({ anchor: from, focus: to }), ref = box.top === box.bottom && box.left === box.right ? cellAddress(from) : boxRange(box);
+    const start = picked?.start ?? caret;
+    setPicked({ start, end: start + ref.length });
+    put(editing.text, start, picked?.end ?? caret, ref);
+  };
+  const startFunction = (name: FunctionName) => {
+    const range = numbersBeside(tab, active) ?? "", text = `=${name}(${range}`;
+    startEdit(text);
+    if (range) setPicked({ start: text.length - range.length, end: text.length });
+  };
+  const nowShows = useMemo(() => {
+    if (!editing || editing.tab !== tab.id || !isFormula(editing.text)) return null;
+    const text = closed(editing.text), address = cellAddress(editing.at);
+    if (!formulaParses(text)) return null;
+    const { value } = createEvaluator(tabs.map((one) => (one.id === tab.id ? { ...one, cells: { ...one.cells, [address]: { v: text, seq: 0, by: one.by } } } : one)));
+    return formatCellValue(value(tab.id, address), tab.formats?.[columnName(editing.at.col)], locale) || null;
+  }, [editing, tabs, tab, locale]);
+  const used = useMemo(() => (editing ? usedBoxes(editing.text, { id: editing.tab }, tab) : []), [editing, tab]);
   const commit = (move?: { row: number; col: number }) => {
     if (!editing) return;
-    const { at, text, base } = editing;
+    const { at, base } = editing, text = closed(editing.text);
     setEditing(null);
     if (editing.tab !== tab.id) return;
     if (text !== raw(at)) send([{ op: "set", tab: tab.id, at: cellAddress(at), values: [[text]] }], base);
     if (move) select({ row: rowBy(at.row, move.row), col: at.col + move.col });
     focusGrid();
   };
+  /** Where the last step went, and whether it still has to be brought into view. */
+  const stepped = useRef<{ place: SheetPlace; shown: boolean } | null>(null);
+  useImperativeHandle(ref, () => ({
+    stepChange(direction) {
+      const last = stepped.current?.place;
+      const place = nextChange(sheet, since, { tab: tab.id, at: active }, direction, !(last?.tab === tab.id && last.at.row === active.row && last.at.col === active.col));
+      if (!place) return;
+      if (editing) commit();
+      stepped.current = { place, shown: false };
+      setTabId(place.tab);
+      setSelection({ anchor: place.at, focus: place.at });
+    },
+  }));
+  // After the tab and its rows are drawn, since the cell may be in another tab or a row that a filter hides.
+  useEffect(() => {
+    const step = stepped.current;
+    if (!step || step.shown || step.place.tab !== tab.id) return;
+    if (hides(step.place.at.row)) return filter.clear();
+    step.shown = true;
+    reveal(step.place.at);
+  });
   const cancel = () => { setEditing(null); focusGrid(); };
   const clearSelection = () => {
     if (!canWrite) return;
@@ -207,6 +309,7 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
       const act = key === "z" ? (event.shiftKey ? editor.redo : editor.undo) : key === "y" ? editor.redo : key === "b" ? () => setStyle({ bold: activeStyle?.bold !== true }) : null;
       if (act) { event.preventDefault(); act(); return; }
     }
+    if (event.key === "Escape" && failure) { event.preventDefault(); setHiddenError(cellAddress(active)); return; }
     const step: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     const move = step[event.key];
     if (move) {
@@ -221,7 +324,14 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
   };
   const onEditKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") { event.preventDefault(); commit({ row: event.shiftKey ? -1 : 1, col: 0 }); }
+    const names = hint?.names ?? [];
+    if (names.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      setChoice((was) => (was + (event.key === "ArrowDown" ? 1 : names.length - 1)) % names.length);
+    } else if (names.length && ((event.key === "Enter" && !event.shiftKey) || (event.key === "Tab" && !event.shiftKey))) {
+      event.preventDefault();
+      pickFunction(names[Math.min(choice, names.length - 1)]!);
+    } else if (event.key === "Enter") { event.preventDefault(); commit({ row: event.shiftKey ? -1 : 1, col: 0 }); }
     else if (event.key === "Tab") { event.preventDefault(); commit({ row: 0, col: event.shiftKey ? -1 : 1 }); }
     else if (event.key === "Escape") { event.preventDefault(); cancel(); }
   };
@@ -315,6 +425,35 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
     return row < heldRows ? scrollTop + start : start;
   };
   const colLeft = (col: number) => (col < heldColumns ? scrollLeft : 0) + left(col);
+  /** Under a cell, or above it when the space below is short, and inside the part of the grid that shows. */
+  const besideCell = (at: CellPosition) => {
+    const top = rowTop(at.row), view = scroll.current;
+    const above = view !== null && view.clientHeight > 0 && top - scrollTop + ROW_H + HINT_H > view.clientHeight && top - scrollTop > HINT_H;
+    const most = view && view.clientWidth > 0 ? scrollLeft + view.clientWidth - HINT_W - 16 : Infinity;
+    return { left: Math.max(scrollLeft + NUM_W, Math.min(colLeft(at.col), most)), top: above ? top - 6 : top + ROW_H + 6, ...(above ? { transform: "translateY(-100%)" } : {}) };
+  };
+  /** Beside a cell, so the cells above and below stay in reach; under it when neither side has room. */
+  const nextToCell = (at: CellPosition) => {
+    const view = scroll.current, left = colLeft(at.col), right = colLeft(at.col + 1), end = view && view.clientWidth > 0 ? scrollLeft + view.clientWidth : Infinity;
+    const side = right + HINT_W + 16 <= end ? right + 6 : left - HINT_W - 6 >= scrollLeft + NUM_W ? left - HINT_W - 6 : null;
+    if (side === null) return besideCell(at);
+    const top = rowTop(at.row), low = view !== null && view.clientHeight > 0 && top - scrollTop + HINT_H > view.clientHeight;
+    return { left: side, top: low ? top + ROW_H : top, ...(low ? { transform: "translateY(-100%)" } : {}) };
+  };
+  const failure = useMemo(() => {
+    const address = cellAddress(active), text = tab.cells[address]?.v ?? "";
+    if (editing || box.top !== box.bottom || box.left !== box.right || !isFormula(text)) return null;
+    const error = evaluator.value(tab.id, address);
+    if (!(error instanceof FormulaError)) return null;
+    let left = SOURCE_CELLS;
+    for (const one of usedBoxes(text, tab, tab)) {
+      for (let row = one.top; row <= one.bottom && left > 0; row++) for (let col = one.left; col <= one.right && left-- > 0; col++) {
+        const cell = cellAddress({ row, col }), value = cell === address ? null : evaluator.value(tab.id, cell);
+        if (value instanceof FormulaError && value.code === error.code) return { error, lost: false, source: cell };
+      }
+    }
+    return { error, lost: error.code === "#REF!" && text.includes("#REF!"), source: null };
+  }, [active, box.top, box.bottom, box.left, box.right, editing, tab, evaluator]);
   const filterMenu = <SheetFilterMenu filter={filter} col={active.col} column={columnName(active.col)} open={filtering} onOpen={setFiltering} />;
   const activeText = editing ? editing.text : raw(active);
 
@@ -323,13 +462,13 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
       {canWrite ? (
         // An open edit is saved before a tool runs, or it would be saved over what the tool did.
         <div onClickCapture={() => commit()}><SheetToolbar format={formatOf(active.col)} style={activeStyle} align={activeStyle?.align ?? (alignsRight(shown(active).value) ? "right" : "left")}
-          history={editor} onSort={sortable ? sortBy : null} held={{ rows: heldRows, columns: heldColumns }} onHold={hold} filter={filterMenu} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
+          history={editor} onSort={sortable ? sortBy : null} held={{ rows: heldRows, columns: heldColumns }} onHold={hold} onFunction={startFunction} filter={filterMenu} onFormat={setFormat} onDecimals={setDecimals} onStyle={setStyle} /></div>
       ) : <div className="flex border-b border-hairline/40 px-2 py-1">{filterMenu}</div>}
       <div className="flex items-center gap-2 border-b border-hairline/40 px-3 py-1.5">
         <span data-sheet-address className="w-14 shrink-0 rounded bg-ink/[0.04] px-2 py-0.5 text-center font-mono text-[12px] text-ink-secondary">{cellAddress(active)}</span>
         <span aria-hidden className="text-[13px] italic text-ink-tertiary">fx</span>
-        <input data-sheet-formula value={activeText} readOnly={!canWrite} aria-label={t("sheet.formulaBar")} dir="auto"
-          onChange={(event) => setEditing((was) => (was ? { ...was, text: event.target.value } : { tab: tab.id, at: active, text: event.target.value, base: sheet.seq }))}
+        <input ref={bar} data-sheet-formula value={activeText} readOnly={!canWrite} aria-label={t("sheet.formulaBar")} dir="auto"
+          onChange={(event) => typed(event.target)} onSelect={(event) => moved(event.currentTarget)}
           onKeyDown={onEditKey}
           className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 font-mono text-[13px] text-ink outline-none focus:bg-ink/[0.04]" />
       </div>
@@ -343,14 +482,18 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
             const heldRow = at.row < heldRows, heldCol = at.col < heldColumns;
             const { text, value } = shown(at);
             const inside = inBox(box, at), style = tab.styles?.[cellAddress(at)], cell = tab.cells[cellAddress(at)];
-            const marked = since !== undefined && cell !== undefined && cell.seq > since && cell.by.kind === "bot";
+            const marked = changedByBot(cell, since);
             const isActive = at.row === active.row && col.index === active.col;
-            const layers = [inside && !isActive ? SELECTED_TINT : null, fillColor(style?.fill)].filter((color) => color != null).map((color) => `linear-gradient(${color},${color})`);
+            const tinted = editing ? used.some((one) => inBox(one, at)) : inside && !isActive;
+            const layers = [tinted ? SELECTED_TINT : null, value instanceof FormulaError ? ERROR_TINT : null, fillColor(style?.fill)].filter((color) => color != null).map((color) => `linear-gradient(${color},${color})`);
             return (
               <div key={`${row.index}:${col.index}`} id={`sheet-cell-${cellAddress(at)}`} role="gridcell" aria-selected={inside}
                 data-cell={cellAddress(at)} data-changed={marked || undefined}
-                onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
-                onPointerEnter={() => { if (dragging.current) select(at, true); }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  if (editing && (hint?.takesCell || picked)) { event.preventDefault(); pointing.current = at; pickCells(at, at); return; }
+                  if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
+                onPointerEnter={() => { if (pointing.current) { if (editing) pickCells(pointing.current, at); } else if (dragging.current) select(at, true); }}
                 onDoubleClick={() => startEdit()}
                 style={{ top: heldRow ? scrollTop + row.start : row.start, left: heldCol ? scrollLeft + col.start : col.start, width: col.size, height: row.size,
                   backgroundImage: layers.length ? layers.join(",") : undefined, color: fillText(style?.fill) }}
@@ -365,9 +508,16 @@ export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
           }))}
           {editing && (
             <input ref={input} value={editing.text} dir="auto" aria-label={t("sheet.editCell", { cell: cellAddress(editing.at) })}
-              onChange={(event) => setEditing({ ...editing, text: event.target.value })} onKeyDown={onEditKey} onBlur={() => commit()}
+              onChange={(event) => typed(event.target)} onSelect={(event) => moved(event.currentTarget)} onKeyDown={onEditKey} onBlur={() => commit()}
               style={{ top: rowTop(editing.at.row), left: colLeft(editing.at.col), width: Math.max(widthOf(editing.at.col), 160), height: ROW_H }}
-              className="absolute z-[4] bg-panel px-1.5 text-[13px] text-ink shadow-md outline outline-2 -outline-offset-1 outline-accent" />
+              className="absolute z-[4] bg-panel px-1.5 text-[13px] text-ink shadow-[inset_0_0_0_2px_var(--color-accent)] outline-none" />
+          )}
+          {editing && hint && isFormula(`${editing.text} `) && <FormulaHintCard hint={hint} choice={choice} now={nowShows} style={besideCell(editing.at)} onPick={pickFunction} />}
+          {failure && !hideError && (
+            <CellErrorCard error={failure.error} lost={failure.lost} source={failure.source} style={nextToCell(active)}
+              onUndo={canWrite && failure.lost && editor.undoesDelete ? editor.undo : undefined} onEdit={canWrite ? () => startEdit() : undefined}
+              onGoTo={(cell) => { select(parseCellAddress(cell)!); focusGrid(); }}
+              onAsk={canWrite && onAsk ? () => onAsk(t("sheet.error.askText", { cell: cellAddress(active), title: sheet.title, code: failure.error.code })) : undefined} />
           )}
           <div className="absolute start-0 z-[7] flex" style={{ top: scrollTop, height: HEAD_H, width: cols.getTotalSize() }}>
             <div className="absolute start-0 top-0 z-[2] border-b border-e border-hairline/40 bg-raised" style={{ left: scrollLeft, width: NUM_W, height: HEAD_H }} />

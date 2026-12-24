@@ -176,6 +176,8 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
     redo,
     canUndo: undos.current.length > 0,
     canRedo: redos.current.length > 0,
+    /** Undo would bring back a deleted row, column or tab. */
+    undoesDelete: undos.current.at(-1)?.ops.some((op) => op.op === "insert_rows" || op.op === "insert_columns" || op.op === "add_tab") ?? false,
     /** What a cell shows while its write is out: the typed text, or undefined. */
     pendingValue: (tabId: string, address: string): string | undefined => pending.current.get(`${tabId}!${address}`)?.v,
     /** Goes up when a typed value starts or stops waiting, so computed values are made again. */

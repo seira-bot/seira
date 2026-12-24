@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { SheetState, SheetTab } from "../../../shared/sheet";
+import type { SheetHandle } from "./SheetBody";
 import type { SheetEditor } from "./use-sheet-editor";
 
 vi.mock("@tanstack/react-virtual", () => ({
@@ -135,4 +136,20 @@ it("marks the cells a bot changed after the given change, and says which cells a
   act(() => { host.querySelector('[data-cell="B2"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })); });
   act(() => { host.querySelector('[data-cell="C3"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, shiftKey: true })); });
   expect(onSelection.mock.calls.map(([one]) => one)).toEqual([{ tab: "t1", range: "A1:A1" }, { tab: "t1", range: "B2:B2" }, { tab: "t1", range: "B2:C3" }]);
+});
+
+it("steps through the cells a bot changed, in every tab, and round again", () => {
+  const bot = { kind: "bot", id: "scout" } as const, onSelection = vi.fn(), ref = createRef<SheetHandle>();
+  const wrote = (v: string) => ({ v, seq: 6, by: bot });
+  const tabs: SheetTab[] = [
+    { ...tab("t1", "Sheet1"), rows: 900, cells: { A1: wrote("x"), B700: wrote("y"), A700: wrote("z"), C3: { v: "mine", seq: 6, by }, D3: { v: "old", seq: 4, by: bot } } },
+    tab("t2", "Costs"), { ...tab("t3", "Rates"), cells: { B2: wrote("r") } },
+  ];
+  const render = (since?: number) => act(() => root.render(createElement(SheetBody, { sheet: sheet(6, tabs), editor, canWrite: true, since, onSelection, ref })));
+  const step = (direction: 1 | -1) => { act(() => ref.current!.stepChange(direction)); const { tab: at, range } = onSelection.mock.lastCall![0]; return `${at}!${range}`; };
+  render(5);
+  expect([step(1), step(1), step(1), step(1), step(1)]).toEqual(["t1!A1:A1", "t1!A700:A700", "t1!B700:B700", "t3!B2:B2", "t1!A1:A1"]);
+  expect([step(-1), step(-1)]).toEqual(["t3!B2:B2", "t1!B700:B700"]);
+  render(6);
+  expect(step(1)).toBe("t1!B700:B700");
 });

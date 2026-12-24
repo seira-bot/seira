@@ -42,7 +42,17 @@ When a bot changes the sheet while it is open, the changed cells get a green out
 
 A cell that starts with `=` is a formula, such as `=SUM(B2:B10)`, `=B2*C2` or `=IF(D2>100, "high", "ok")`. A formula can point to another tab: `=Costs!B4` or `='Q1 plan'!A1:A5`.
 
+While you type a formula, a card under the cell helps:
+
+- It lists the functions that start with the letters you typed. Pick one with the arrow keys and **Tab** or **Enter**, or click it.
+- Inside a function, it shows what the function needs, with the part you are at in color, and the result so far next to **Now**.
+- Click a cell or drag over cells to put them in the formula. The cells that the formula uses are tinted.
+- **Function** (Σ) above the cells starts a **Sum**, **Average**, **Count numbers**, **Smallest** or **Largest** with the numbers above the cell, or else the ones before it.
+- Closing brackets at the end are added when you save.
+
 When you insert or delete rows and columns, or rename or delete a tab, the formulas that point there follow. A formula that loses its cells shows `#REF!`.
+
+A cell with an error, such as `#REF!` or `#DIV/0!`, is red. Select it to read what went wrong in plain words, with a way out: **Edit formula**, **Go to** the cell that the error comes from, or **Undo the delete** right after you deleted a row, column or tab that the formula used. **Escape** hides the card.
 
 These functions are there: SUM, PRODUCT, AVERAGE, MIN, MAX, MEDIAN, COUNT, COUNTA, COUNTBLANK, ROUND, ROUNDUP, ROUNDDOWN, INT, ABS, SQRT, POWER, MOD, IF, IFERROR, AND, OR, NOT, CONCAT, CONCATENATE, TEXTJOIN, LEN, UPPER, LOWER, TRIM, LEFT, RIGHT, MID, SUBSTITUTE, SUMIF, COUNTIF, AVERAGEIF, VLOOKUP, HLOOKUP, INDEX, MATCH, TODAY, DATE, YEAR, MONTH, DAY, ISBLANK, ISNUMBER, ISTEXT and ISERROR.
 
