@@ -111,7 +111,7 @@ import { RoomHeader } from "./RoomHeader";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { advancedRoomHeader, simpleRoomHeader } from "@/lib/room-panel";
 import { AdvancedRoomHeader } from "./AdvancedRoomHeader";
-import { roomDepartments } from "../../shared/room-mentions";
+import { roomTagPeers } from "@/lib/mention-groups";
 
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
@@ -157,7 +157,7 @@ function RoomTextMessage({
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const tts = state.config?.macAppStore ? undefined : state.config?.tts;
   const localVoice = !state.config?.macAppStore && localSystemVoiceActive();
-  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(group.dm ? [] : roomDepartments(members).map(({ name }) => ({ name }))), ...teammates.peers], [group.dm, members, teammates]);
+  const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...roomTagPeers(group, members), ...teammates.peers], [group.dm, group.mentionGroups, members, teammates]);
   const pin = roomPin(group, m, dispatch);
   const threadable = !group.dm && canReplyInThread(m);
   const openThread = () => replyInThread(dispatch, group.threadId, m);

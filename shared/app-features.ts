@@ -252,9 +252,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "mention-menu",
     name: "The @ list",
     place: "the chat box: type @",
-    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room or @all tags every bot, @Operations a department; over five bots, it asks first. A notice names skipped bots. In a direct chat, tag an app to use it.",
-    mentionRows: ["agent", "app", "mcp", "person", "team", "channel", "devs"],
+    does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room tags every bot, @Operations a department, a named group its bots; over five, it asks first. A notice names skipped bots. In a direct chat, tag an app.",
+    mentionRows: ["agent", "app", "mcp", "person", "team", "group", "channel", "devs"],
     releaseNotes: ["appsInChat", "departmentMention", "groupMentionSkips", "groupTagAsk"],
+  },
+  {
+    id: "mention-groups",
+    name: "Named @ groups",
+    place: "@ groups in a group chat's settings",
+    does: "A person names some of the chat's bots, such as Reviewers, and @Reviewers then reaches them. A group belongs to one chat. It can't take the name of a bot there, a department or a built-in tag.",
   },
   {
     id: "emoji-menu",
@@ -653,7 +659,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "mention-group-chips",
     name: "Group mention count chips",
-    place: "Group chat composer and sent messages when tagging @room, @all, @everyone, or @<Department>",
+    place: "Group chat composer and sent messages when tagging @room, @all, @everyone, @<Department>, or a named group",
     does: "Shows a chip with the number of members a group mention reaches. Hovering or focusing the chip lists each member.",
     releaseNotes: ["groupMentionSkips"],
   },

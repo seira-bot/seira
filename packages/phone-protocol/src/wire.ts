@@ -880,7 +880,7 @@ export interface WireGroup {
   working: boolean;
   /** A direct-message channel's turn limit (minutes without progress). Null on the wire means the global group limit. Channel conversations store theirs on each task. */
   turnTimeoutMinutes?: number | null;
-  /** Turns each member who answers a person's message takes, in order, before the room waits again; absent = 1. The last of several is marked final. */ turnsPerMember?: number;
+  /** Turns each member who answers a person's message takes, in order, before the room waits again; absent = 1. The last of several is marked final. */ turnsPerMember?: number; /** Named groups of this room's bots, each reached with @ and its name. */ mentionGroups?: RoomMentionGroup[];
   /** Members the person stopped in this room ("stop @Bot"), by bot id. A
    * held member gets no turn until it is @mentioned again or resumed. */
   holds?: Record<string, RoomHold>;
@@ -901,7 +901,7 @@ export interface RoomQueueEntry {
   /** Who a queued member waits on: the member running now, else the one speaking (or the one ahead). `busyIn`: where it runs now outside this room, another room's thread (`groupId` set) or a thread of its own; it starts here when that finishes. */
   waitingForBotId?: string; busyIn?: { groupId?: string; threadId: string };
   assignmentId?: string;
-}
+} /** A named group of a room's bots. A bot that leaves the room leaves the group, so one can be empty. */ export interface RoomMentionGroup { name: string; memberIds: string[] }
 
 /** One member's hold in a room: when the person stopped it, and whether the
  * room has already said so (the held line is written once per hold). */

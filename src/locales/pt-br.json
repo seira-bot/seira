@@ -15033,5 +15033,22 @@
   "server.document.started": "Comecei o documento “{title}”.",
   "server.document.updated": "Atualizei o documento “{title}”: {added} adicionados, {changed} alterados, {removed} removidos.",
   "server.sheet.started": "Comecei a planilha “{title}”.",
-  "server.sheet.updated": "Atualizei a planilha “{title}”: {cells} células alteradas."
+  "server.sheet.updated": "Atualizei a planilha “{title}”: {cells} células alteradas.",
+  "composer.mention.group": "Grupo",
+  "onboarding.tour.groups": "Em um chat em grupo, Grupos de @ nas configurações permite dar um nome a alguns dos bots, como Revisores, e falar com todos com um só @.",
+  "room.groups.title": "Grupos de @",
+  "room.groups.intro": "Dê um nome a um grupo de bots deste chat, como Revisores. Digite @Revisores em uma mensagem para falar com todos eles.",
+  "room.groups.new": "Novo grupo",
+  "room.groups.name": "Nome do grupo",
+  "room.groups.namePlaceholder": "Nome, como Revisores",
+  "room.groups.members": "Bots deste grupo",
+  "room.groups.noBots": "Ainda sem bots, por isso não aparece na lista do @",
+  "room.groups.delete": "Excluir grupo",
+  "room.groups.full": "Um chat pode ter no máximo {max} grupos.",
+  "room.groups.problem.long": "Use no máximo {max} caracteres.",
+  "room.groups.problem.at": "Não use o sinal @.",
+  "room.groups.problem.reserved": "Esse nome já tem um significado depois do @. Escolha outro.",
+  "room.groups.problem.department": "Um departamento tem esse nome. Escolha outro.",
+  "room.groups.problem.member": "Um bot deste chat tem esse nome. Escolha outro.",
+  "room.groups.problem.taken": "Este chat já tem um grupo com esse nome."
 }

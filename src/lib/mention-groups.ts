@@ -1,5 +1,6 @@
 import { isMentionBoundary, isMentionNameContinuation } from "../../shared/mention-boundary";
 import { departmentTags, roomDepartments, roomTagAt } from "../../shared/room-mentions";
+import type { Bot, Group } from "@/state/store";
 import type { EveryoneTags, MentionPeer } from "./mentions";
 
 export interface MentionGroupChip {
@@ -11,7 +12,7 @@ export interface MentionGroupChip {
 
 export type GroupMentionPeer = MentionPeer & { id?: string; section?: string };
 
-/** Resolve group mentions (`@room`, `@all`, `@everyone`, `@<Department>`) in `text` to their reached member count and names. */
+/** Resolve group mentions (`@room`, `@all`, `@everyone`, `@<Department>`, a named group) in `text` to their reached member count and names. */
 export function resolveMentionGroupChips(
   text: string,
   peers: readonly GroupMentionPeer[],
@@ -20,10 +21,12 @@ export function resolveMentionGroupChips(
   if (!everyone || !text.includes("@")) return [];
   const hasIds = peers.some((peer) => peer.id !== undefined);
   const activeBots = peers.filter((peer) =>
-    !peer.hidden && !peer.person && peer.name.trim() && (!hasIds || peer.id !== undefined),
+    !peer.hidden && !peer.person && !peer.groupMemberIds && peer.name.trim() && (!hasIds || peer.id !== undefined),
   );
   const botNames = activeBots.map((peer) => peer.name);
-  const departments = everyone === "room" ? roomDepartments(activeBots) : [];
+  const departments = everyone === "room"
+    ? roomDepartments(activeBots, peers.flatMap(({ name, groupMemberIds }) => groupMemberIds ? [{ name, memberIds: [...groupMemberIds] }] : []))
+    : [];
   const wholeNames = everyone === "room"
     ? [...botNames, ...departments.map(({ name }) => name)]
     : botNames;
@@ -74,6 +77,12 @@ export function resolveMentionGroupChips(
     }
   }
   return chips;
+}
+
+/** The names that a room's group tags add to those a message marks: its departments and its named groups. */
+export function roomTagPeers(group: Pick<Group, "dm" | "mentionGroups">, members: readonly Bot[]): MentionPeer[] {
+  if (group.dm) return [];
+  return roomDepartments(members, group.mentionGroups).map((tag) => tag.custom ? { name: tag.name, groupMemberIds: tag.members.map(({ id }) => id) } : { name: tag.name });
 }
 
 export function formatMentionGroupMembers(chip: MentionGroupChip): string {
