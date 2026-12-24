@@ -15302,5 +15302,16 @@
   "page.showChat": "Mostrar conversa",
   "page.close": "Fechar página",
   "page.start.ask": "Pedir",
-  "page.askAbout": "Na página “{title}”: {text}"
+  "page.askAbout": "Na página “{title}”: {text}",
+  "page.change.label": "O que {bot} alterou",
+  "page.change.one": "{bot} alterou 1 lugar",
+  "page.change.many": "{bot} alterou {count} lugares",
+  "page.change.previous": "Alteração anterior",
+  "page.change.next": "Próxima alteração",
+  "page.change.keep": "Manter",
+  "page.change.undoFailed": "Não foi possível desfazer. Tente de novo.",
+  "page.chip.title": "Sua mensagem é sobre “{title}”",
+  "page.chip.remove": "Deixar “{title}” fora desta mensagem",
+  "page.chip.item": "1 item selecionado",
+  "page.chip.items": "{count} itens selecionados"
 }

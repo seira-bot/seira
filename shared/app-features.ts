@@ -234,6 +234,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs at the top.",
   },
   {
+    id: "page-changes",
+    name: "Keep or Undo on a page",
+    place: "a bar at the foot of the open document, sheet or whiteboard, after a bot changed it",
+    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them, Undo takes them back. The page's name above the message box means the next message is about it; its X leaves the page out of that message.",
+  },
+  {
     id: "waits",
     name: "Waits",
     place: "in the chat where the bot set the wait",

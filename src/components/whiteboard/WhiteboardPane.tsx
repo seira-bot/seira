@@ -3,11 +3,13 @@ import { Bot, List, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { BotAvatar } from "@/components/Avatar";
 import { dismissWhiteboardNote, retryWhiteboard, showWhiteboardPage, useWhiteboard } from "@/state/whiteboards";
 import { useStore } from "@/state/store";
 import { PageBar } from "../page/PageBar";
+import { PageChangeBar } from "../page/PageChangeBar";
+import { usePageChanges } from "../page/use-page-changes";
 import { WhiteboardCanvas } from "./WhiteboardCanvas";
 import { WhiteboardEmpty } from "./WhiteboardEmpty";
 import { WhiteboardExportMenu } from "./WhiteboardExportMenu";
@@ -46,11 +48,17 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
     if (!ready) return;
     openPage(threadId, { whiteboard: { boardId, page: view.page, seq: view.seq, ...(selectedKey === "" ? {} : { selected: selectedKey.split("|") }) } });
   }, [ready, threadId, boardId, view.page, view.seq, selectedKey]);
+  const shownTitle = ready ? view.summary?.title : undefined;
+  const selection = selected.length ? t(selected.length === 1 ? "page.chip.item" : "page.chip.items", { count: selected.length }) : undefined;
+  useEffect(() => {
+    if (shownTitle !== undefined) describePage(threadId, { kind: "whiteboard", title: shownTitle, ...(selection ? { selection } : {}) });
+  }, [threadId, shownTitle, selection]);
   useEffect(() => () => closePage(threadId, boardId), [threadId, boardId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.whiteboard?.boardId !== boardId) onClose();
   }), [threadId, boardId, onClose]);
 
+  const changes = usePageChanges(threadId, "whiteboard", boardId, ready ? view.seq : undefined);
   const bots = state.bots ?? [];
   const botName = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? t("whiteboard.someBot");
   const avatar = (botId: string, size: number) => {
@@ -137,6 +145,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           )}
         </div>
       )}
+      {ready && <PageChangeBar changes={changes} canUndo={!readOnly} className="bottom-20" />}
     </div>
   );
 }

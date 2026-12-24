@@ -15302,5 +15302,16 @@
   "page.showChat": "Show chat",
   "page.close": "Close page",
   "page.start.ask": "Ask",
-  "page.askAbout": "On the page “{title}”: {text}"
+  "page.askAbout": "On the page “{title}”: {text}",
+  "page.change.label": "What {bot} changed",
+  "page.change.one": "{bot} changed 1 place",
+  "page.change.many": "{bot} changed {count} places",
+  "page.change.previous": "Previous change",
+  "page.change.next": "Next change",
+  "page.change.keep": "Keep",
+  "page.change.undoFailed": "It couldn't be undone. Try again.",
+  "page.chip.title": "Your message is about “{title}”",
+  "page.chip.remove": "Leave “{title}” out of this message",
+  "page.chip.item": "1 item selected",
+  "page.chip.items": "{count} items selected"
 }

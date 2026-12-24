@@ -1,12 +1,14 @@
 import { Download, X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { DOCUMENT_LIMITS } from "../../../shared/document";
 import { t } from "@/lib/i18n";
-import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useDocument } from "@/state/documents";
 import { DocumentBody } from "./DocumentBody";
 import { PageBar } from "../page/PageBar";
+import { PageChangeBar } from "../page/PageChangeBar";
+import { usePageChanges } from "../page/use-page-changes";
 import { InlineMenu } from "./InlineMenu";
 import { useDocumentEditor } from "./use-document-editor";
 
@@ -19,11 +21,15 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   useEffect(() => {
     if (doc) openPage(threadId, { document: { documentId, seq: doc.seq } });
   }, [threadId, documentId, doc?.seq]);
+  const shownTitle = doc?.title;
+  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "document", title: shownTitle }); }, [threadId, shownTitle]);
   useEffect(() => () => closePage(threadId, documentId), [threadId, documentId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.document?.documentId !== documentId) onClose();
   }), [threadId, documentId, onClose]);
 
+  const body = useRef<HTMLDivElement>(null);
+  const changes = usePageChanges(threadId, "document", documentId, doc?.seq);
   const title = doc?.title ?? t("document.title");
   const rename = (next: string) => { if (doc) void editor.rename(next, doc.seq); };
 
@@ -35,7 +41,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   };
 
   return (
-    <div role="region" aria-label={title} data-page-pane={documentId} data-document-pane
+    <div ref={body} role="region" aria-label={title} data-page-pane={documentId} data-document-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="document" id={documentId} title={title} maxTitle={DOCUMENT_LIMITS.title} onClose={onClose}
         {...(doc ? { saving: editor.saving } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
@@ -67,6 +73,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
           <DocumentBody doc={doc} editor={editor} canWrite={canWrite} />
         </div>
       )}
+      {doc && <PageChangeBar changes={changes} body={body} canUndo={canWrite} />}
     </div>
   );
 }

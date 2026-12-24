@@ -1,12 +1,14 @@
 import { Download, X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { SHEET_LIMITS } from "../../../shared/sheet";
 import { t } from "@/lib/i18n";
-import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useSheet } from "@/state/sheets";
 import { InlineMenu } from "../document/InlineMenu";
 import { PageBar } from "../page/PageBar";
+import { PageChangeBar } from "../page/PageChangeBar";
+import { usePageChanges } from "../page/use-page-changes";
 import { SheetBody } from "./SheetBody";
 import { useSheetEditor } from "./use-sheet-editor";
 
@@ -19,11 +21,15 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
   useEffect(() => {
     if (sheet) openPage(threadId, { sheet: { sheetId, seq: sheet.seq } });
   }, [threadId, sheetId, sheet?.seq]);
+  const shownTitle = sheet?.title;
+  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "sheet", title: shownTitle }); }, [threadId, shownTitle]);
   useEffect(() => () => closePage(threadId, sheetId), [threadId, sheetId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.sheet?.sheetId !== sheetId) onClose();
   }), [threadId, sheetId, onClose]);
 
+  const body = useRef<HTMLDivElement>(null);
+  const changes = usePageChanges(threadId, "sheet", sheetId, sheet?.seq);
   const title = sheet?.title ?? t("sheet.title");
   const rename = (next: string) => { if (sheet) void editor.send([], { title: next, base: sheet.seq }); };
   const base = `/api/sheets/${encodeURIComponent(sheetId)}`;
@@ -35,7 +41,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
   };
 
   return (
-    <div role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
+    <div ref={body} role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
         {...(sheet ? { saving: editor.saving } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
@@ -63,6 +69,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
       )}
       {view.status === "gone" && <div role="status" className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-ink-secondary">{t("sheet.gone")}</div>}
       {sheet && <SheetBody sheet={sheet} editor={editor} canWrite={canWrite} />}
+      {sheet && <PageChangeBar changes={changes} body={body} canUndo={canWrite} />}
     </div>
   );
 }

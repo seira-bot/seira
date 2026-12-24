@@ -1,0 +1,81 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { keepPage, usePageKept } from "@/lib/page-kept";
+import { api, ApiError } from "@/state/api";
+import type { Message } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
+import type { PageKind } from "./PageBar";
+
+/** A bot's change to a page, from its card in the chat. Without `writeId` it can't be taken back. */
+interface PageChange { messageId: string; seq: number; places: number; botId?: string; writeId?: string }
+
+export interface PageChanges {
+  /** Changes after this number are new to the person: the page marks what a bot changed since. */
+  since: number;
+  /** What bots changed and the person has not kept yet, newest last. */
+  changes: readonly PageChange[];
+  places: number;
+  botId?: string;
+  busy: boolean;
+  failed: boolean;
+  keep(): void;
+  /** Absent when a change has no way back. */
+  undo?: () => void;
+}
+
+interface AnyCard { seq: number; writeId?: string; undone?: unknown; added?: number; changed?: number; removed?: number; cells?: number; shape?: number }
+
+function cardOf(message: Message, kind: PageKind, id: string): AnyCard | null {
+  if (kind === "document") return message.documentCard?.documentId === id ? message.documentCard : null;
+  if (kind === "sheet") return message.sheetCard?.sheetId === id ? message.sheetCard : null;
+  return message.whiteboardCard?.boardId === id ? message.whiteboardCard : null;
+}
+
+export function changesSince(messages: readonly Message[], kind: PageKind, id: string, since: number): PageChange[] {
+  return messages.flatMap((message) => {
+    const card = cardOf(message, kind, id);
+    if (!card || card.seq <= since || card.undone) return [];
+    const places = (card.added ?? 0) + (card.changed ?? 0) + (card.removed ?? 0) + (card.cells ?? 0) + (card.shape ?? 0);
+    return places ? [{ messageId: message.id, seq: card.seq, places, ...(message.from?.botId ? { botId: message.from.botId } : {}), ...(card.writeId ? { writeId: card.writeId } : {}) }] : [];
+  });
+}
+
+const NONE: readonly Message[] = [];
+const PATHS: Record<PageKind, string> = { document: "documents", sheet: "sheets", whiteboard: "whiteboards" };
+
+/** What bots changed on an open page since the person last kept it. `seq`: the page's change number, once it is open. */
+export function usePageChanges(threadId: string, kind: PageKind, id: string, seq: number | undefined): PageChanges {
+  const messages = useStoreSelector((state) => [...(state.bots ?? []), ...(state.groups ?? [])].find((one) => one.threadId === threadId)?.messages ?? NONE);
+  const owner = useStoreSelector((state) => state.bots?.find((one) => one.threadId === threadId)?.id);
+  const kept = usePageKept(id);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { if (seq !== undefined && kept === undefined) keepPage(id, seq); }, [id, seq, kept]);
+  const since = kept ?? seq ?? Number.MAX_SAFE_INTEGER;
+  const changes = useMemo(() => changesSince(messages, kind, id, since), [messages, kind, id, since]);
+  const last = changes.at(-1);
+  useEffect(() => setFailed(false), [last?.messageId]);
+
+  const undo = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      // Newest first, so each one finds the page as its change left it.
+      for (const change of [...changes].reverse()) {
+        await api(`/api/${PATHS[kind]}/writes/${encodeURIComponent(change.writeId!)}/undo`, { method: "POST" }).catch((error: unknown) => {
+          if (!(error instanceof ApiError && error.body?.code === "already_undone")) throw error;
+        });
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return {
+    since, changes, places: changes.reduce((sum, change) => sum + change.places, 0), busy, failed,
+    ...(last?.botId ?? owner ? { botId: last?.botId ?? owner } : {}),
+    keep: () => { if (last) keepPage(id, last.seq); },
+    ...(changes.length && changes.every((change) => change.writeId) ? { undo: () => void undo() } : {}),
+  };
+}
