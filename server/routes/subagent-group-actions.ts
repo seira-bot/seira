@@ -27,6 +27,7 @@ const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop | GroupDecision,
   no_writes: [409, "Files can't be changed from this chat now."],
   folder_changed: [409, "This chat works in another folder now, so nothing was changed."],
   conflict: [409, "These files changed in the folder since the copy was made, so nothing was changed."],
+  partly: [500, "The changes could not be brought in or discarded, because these files could not be put back as they were. Seira keeps the earlier versions."],
   failed: [500, "The changes could not be brought in. They are still kept."],
 };
 const NOT_YOURS_TO_DECIDE = "Only the person who approved these helper tasks can bring in or discard their changes.";

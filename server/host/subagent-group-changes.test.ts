@@ -1,5 +1,5 @@
 // From the end of a task that changed files to the person's decision, on a host with real files and a real database.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -220,12 +220,14 @@ describe.skipIf(process.platform !== "linux")("the file changes of a group", () 
 
   it("wait while the chat is in the Trash, and can be brought in once it is back", async () => {
     boot();
-    const at = chat(), id = await waiting(at);
+    const at = chat(), id = await waiting(at), other = await waiting();
     world.store.trashTasks(at.botId, [at.threadId]);
     crash();
+    rmSync(join(FILES, other), { recursive: true });
     boot();
-    await expect.poll(() => readdirSync(join(FILES, id)), { timeout: 10_000 }).toEqual(["kept"]);
-    expect(states(id)).toEqual(["kept"]);
+    // The look that finds this one also came past the other.
+    await expect.poll(() => states(other), { timeout: 10_000 }).toEqual(["gone"]);
+    expect([states(id), kept(id)]).toEqual([["kept"], true]);
     world.store.restoreTask(at.botId, at.threadId);
     expect(await decide(id)).toEqual({ ok: true });
   });
@@ -259,6 +261,124 @@ describe.skipIf(process.platform !== "linux")("the file changes of a group", () 
     expect(world.host.may(group(id), asked(ADA)).changes).toBe(false);
     held = false;
     expect([text(), states(id)]).toEqual(["a\n", ["kept"]]);
+  });
+
+  it("stay on a server that is held, also past their time", async () => {
+    boot();
+    const id = await waiting();
+    now += 8 * DAY;
+    crash();
+    let held = true, looks = 0;
+    boot({ held: () => { looks += 1; return held; } });
+    // The start asks once, and the first look again.
+    await expect.poll(() => looks, { timeout: 10_000 }).toBeGreaterThan(1);
+    expect([states(id), kept(id)]).toEqual([["kept"], true]);
+    held = false;
+    crash();
+    boot();
+    await expect.poll(() => [states(id), kept(id)], { timeout: 10_000 }).toEqual([["gone"], false]);
+  });
+
+  it("go away alone when their list is damaged, and stay when it can't be read now", async () => {
+    boot();
+    const id = await running(chat(), "a", "b");
+    for (const task of ["a", "b"]) await writes(id, task);
+    await over(id);
+    const unread = await waiting();
+    crash();
+    const list = (group: string, task: string) => join(FILES, group, "kept", task, "manifest.json");
+    writeFileSync(list(id, "b"), "{");
+    const was = readFileSync(list(unread, "a"));
+    rmSync(list(unread, "a"));
+    mkdirSync(list(unread, "a"));
+    boot();
+    await expect.poll(() => [states(id), kept(id, "b")], { timeout: 10_000 }).toEqual([["kept", "gone"], false]);
+    expect([kept(id), states(unread), kept(unread)]).toEqual([true, ["kept"], true]);
+    expect(world.host.changes(group(unread)).get("a")).toEqual({ state: "kept", files: 1, until: expect.any(Number) });
+    expect(await decide(unread)).toEqual({ ok: false, reason: "failed" });
+    rmSync(list(unread, "a"), { recursive: true });
+    writeFileSync(list(unread, "a"), was);
+    expect(await decide(unread)).toEqual({ ok: true });
+  });
+
+  it("are called brought in once they are, also when that could not be stored, and whatever is pressed next", async () => {
+    boot();
+    const ids = [await waiting(), await waiting()];
+    vi.spyOn(world.runtime.groups, "change").mockImplementation(() => { throw new Error("the disk is full"); });
+    expect(await decide(ids[0]!)).toEqual({ ok: true });
+    expect(await decide(ids[1]!), "the same change is there already").toEqual({ ok: true });
+    expect([text(), states(ids[0]!), world.log.join().includes("the disk is full")]).toEqual(["a by the task\n", ["kept"], true]);
+    expect(world.host.changes(group(ids[0]!)).get("a")).toEqual({ state: "brought", files: 1 });
+    vi.restoreAllMocks();
+    expect(await decide(ids[0]!, "discard")).toEqual({ ok: true });
+    expect([text(), states(ids[0]!), kept(ids[0]!)]).toEqual(["a by the task\n", ["brought"], false]);
+    crash();
+    boot();
+    await expect.poll(() => [states(ids[1]!), kept(ids[1]!)], { timeout: 10_000 }).toEqual([["brought"], false]);
+  });
+
+  it("name the files that were not brought in once the others are", async () => {
+    boot();
+    const id = await waiting(), list = join(FILES, id, "kept", "a", "manifest.json"), stored = JSON.parse(readFileSync(list, "utf8"));
+    stored.blocked = Array.from({ length: 25 }, (_, index) => ({ path: `link-${index + 10}`, change: "added", reason: "link" }));
+    writeFileSync(list, JSON.stringify(stored));
+    expect(await decide(id)).toEqual({ ok: true });
+    expect(world.host.changes(group(id)).get("a")).toEqual({ state: "brought", files: 1, skipped: { files: 25, paths: stored.blocked.slice(0, 20).map(({ path }: { path: string }) => path) } });
+  });
+
+  describe("that a crash cut", () => {
+    /** What a crash leaves right after it wrote the task's version. */
+    function cut(id: string): void {
+      const place = join(FILES, id, "kept", "a"), [{ path, before, after }] = JSON.parse(readFileSync(join(place, "manifest.json"), "utf8")).changes;
+      mkdirSync(join(place, "undo"));
+      writeFileSync(join(place, "undo", "0"), "a\n");
+      writeFileSync(join(place, "undo", "journal.json"), JSON.stringify({ version: 1, folder, made: [], steps: [{ path, before, after, saved: "0", temp: ".seira-x.tmp", mode: 0o644, uid: 0, gid: 0 }] }));
+      writeFileSync(join(folder, "a.txt"), "a by the task\n");
+    }
+
+    it("are undone at the next start, and wait again", async () => {
+      boot();
+      const id = await waiting();
+      crash();
+      cut(id);
+      boot();
+      await expect.poll(text, { timeout: 10_000 }).toBe("a\n");
+      expect(states(id)).toEqual(["kept"]);
+      expect(await decide(id)).toEqual({ ok: true });
+      expect(text()).toBe("a by the task\n");
+    });
+
+    it("say so on the card, and a decision first puts the files back", async () => {
+      boot();
+      const id = await waiting();
+      cut(id);
+      expect(world.host.changes(group(id)).get("a")).toMatchObject({ state: "kept", cut: true });
+      expect(await decide(id, "discard")).toEqual({ ok: true });
+      expect([text(), states(id), kept(id)]).toEqual(["a\n", ["discarded"], false]);
+    });
+
+    it("are not called discarded or brought in while a file can't be put back", async () => {
+      boot();
+      const id = await waiting();
+      cut(id);
+      renameSync(folder, `${folder}-away`);
+      for (const action of ["bring", "discard"] as const) expect(await decide(id, action)).toEqual({ ok: false, reason: "partly", files: ["a.txt"] });
+      expect([states(id), kept(id)]).toEqual([["kept"], true]);
+      renameSync(`${folder}-away`, folder);
+      expect(await decide(id, "discard")).toEqual({ ok: true });
+      expect(text()).toBe("a\n");
+    });
+
+    it.each<[string, (id: string) => unknown, string]>([["discards them", (id) => decide(id, "discard"), "discarded"], ["is gone", () => world.host.approverLeft(ADA), "discarded"]])("leave a file that the person changed since, name it and keep its old version when the person %s", async (_what, act, state) => {
+      boot();
+      const id = await waiting();
+      cut(id);
+      writeFileSync(join(folder, "a.txt"), "newer\n");
+      await act(id);
+      await expect.poll(() => world.host.changes(group(id)).get("a"), { timeout: 10_000 }).toEqual({ state, files: 1, left: { files: 1, paths: ["a.txt"] } });
+      const [name] = readdirSync(join(FILES, "saved"));
+      expect([text(), readFileSync(join(FILES, "saved", name!, "a.txt"), "utf8")]).toEqual(["newer\n", "a\n"]);
+    });
   });
 
   it("keep their group past the 30 days of the others, are not in a restored one, and are found past a damaged group", async () => {

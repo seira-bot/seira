@@ -192,6 +192,7 @@ describe("running a task that changes files", () => {
     expect(one.turns).toHaveLength(1);
     expect(one.turns[0]).toMatchObject({ ...opened, approvalMode: "full", sessionReset: true, system: expect.stringContaining('["api"]') });
     expect(one.turns[0]!.system).toContain("decides whether to bring them into their folder, so say in your last message what you changed");
+    for (const words of [".mcp.json", ".gitignore covers are left out"]) expect(one.turns[0]!.system).toContain(words);
     expect(one.turns[0]!.system).toContain("more than 1000 files or 100 MB are not kept");
     expect(one.turns[0]).not.toHaveProperty("guestConfined");
   });

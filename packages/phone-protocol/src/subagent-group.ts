@@ -17,17 +17,30 @@ export interface SubagentGroupField {
   subagentGroupReport?: string;
 }
 
-/** `kept`: they wait for the person. `gone`: nobody decided in time. `not_kept`: there were too many of them. */
-export type SubagentGroupChangesState = "kept" | "brought" | "discarded" | "gone" | "not_kept";
+/** `kept`: they wait for the person. `gone`: nobody decided in time. `not_kept`: there were too many of them. `no_room`:
+ * other changes that wait took all the room. `ignored`: git ignores all that the task made. */
+export type SubagentGroupChangesState = "kept" | "brought" | "discarded" | "gone" | "not_kept" | "no_room" | "ignored";
+
+/** How many files, and the paths of the first of them. */
+export interface SubagentGroupNamedFiles { files: number; paths: string[] }
 
 /** The files that a task changed in its copy of the chat's folder. */
 export interface SubagentGroupChangesView {
   state: SubagentGroupChangesState;
   /** How many files it changed. */
   files: number;
-  /** While they are kept. A path with `blocked` is never written: a link, a file of git, a name that is not safe on every
-   * computer, or a file and a folder that took each other's place. */
-  list?: Array<{ path: string; change: "added" | "changed" | "removed"; blocked?: "link" | "git" | "name" | "replaced" }>;
+  /** Files and folders that git ignores, and that were left out. */
+  ignored?: number;
+  /** Once the changes are in the folder: the files that were not brought in. */
+  skipped?: SubagentGroupNamedFiles;
+  /** Files that a try to bring the changes in replaced, and that were not put back as they were. */
+  left?: SubagentGroupNamedFiles;
+  /** While they are kept: a try was cut, so some of the changes may be in the folder. */
+  cut?: true;
+  /** While they are kept. A path with `blocked` is never written: a link, a file of git, a place where an AI engine finds
+   * programs and instructions, a name that is not safe on every computer, or a file and a folder that took each other's
+   * place. `runs`: the task made it a program. */
+  list?: Array<{ path: string; change: "added" | "changed" | "removed"; blocked?: "link" | "git" | "engine" | "name" | "replaced"; runs?: true }>;
   /** When they are removed, once every task ended. */
   until?: number;
 }

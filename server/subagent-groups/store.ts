@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
-import type { SubagentGroupChangesState } from "../../shared/subagent-group.ts";
+import type { SubagentGroupChangesState, SubagentGroupChangesView } from "../../shared/subagent-group.ts";
 import { canonicalJson } from "../../shared/package-format.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import type { Outcome, Status } from "../runtime/types.ts";
@@ -19,7 +19,7 @@ const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled", 
 const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "model_not_allowed", "interrupted", "expired", "stopped"] as const satisfies readonly (Outcome | "model_not_allowed")[];
 
 /** What became of the files a task changed. "gone": nobody decided in time, or they are not here any more. */
-const CHANGES_STATES = ["kept", "not_kept", "brought", "discarded", "gone"] as const satisfies readonly SubagentGroupChangesState[];
+const CHANGES_STATES = ["kept", "not_kept", "no_room", "ignored", "brought", "discarded", "gone"] as const satisfies readonly SubagentGroupChangesState[];
 
 export interface GroupTask {
   plan: PlannedTask;
@@ -30,7 +30,7 @@ export interface GroupTask {
   /** What the run said, or why it failed. */
   text?: string;
   /** Only of a completed task that changed files. */
-  changes?: { state: SubagentGroupChangesState; files: number };
+  changes?: Omit<SubagentGroupChangesView, "list" | "until" | "cut">;
   /** Times it was started. A restart runs a cut reader once more. */
   starts: number;
   startedAt?: number;
@@ -82,6 +82,7 @@ const planSchema = taskSchema.omit({ models: true }).extend({
 }).strict();
 
 const at = z.number().finite();
+const named = z.object({ files: z.number().int().positive(), paths: z.array(z.string()) }).strict();
 const groupSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -100,7 +101,10 @@ const groupSchema = z.object({
     outcome: z.enum(TASK_OUTCOMES).optional(),
     skippedFor: z.string().optional(),
     text: z.string().optional(),
-    changes: z.object({ state: z.enum(CHANGES_STATES), files: z.number().int().positive() }).strict().optional(),
+    changes: z.object({
+      state: z.enum(CHANGES_STATES), files: z.number().int().positive(), ignored: z.number().int().positive().optional(),
+      skipped: named.optional(), left: named.optional(),
+    }).strict().optional(),
     starts: z.number().int().nonnegative(),
     startedAt: at.optional(),
     deadlineAt: at.optional(),

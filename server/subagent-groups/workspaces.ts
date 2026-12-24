@@ -83,14 +83,19 @@ export interface GroupWorkspaces {
   openEmpty(groupId: string, taskId: string): Promise<OpenWorkspace>;
   /** Removes one task's folder. Its stored output stays. */
   discard(groupId: string, taskId: string): Promise<void>;
-  /** The files that a task changed, or null when its changes are not kept any more. */
+  /** The files that a task changed, or null when its changes are not kept any more. Throws when they can't be read now. */
   changesOf(groupId: string, taskId: string): KeptChange[] | null;
   /** Writes a task's kept changes into the person's folder, all of them or none. `folder` is the chat's folder now, and
    * `still` is asked right before the first file is replaced. Security invariant: only the person's own action may call
    * this, with the task as it was approved. */
   bring(groupId: string, task: WriterTask, folder: string, still: () => boolean): Promise<BringResult>;
-  /** Removes a task's kept changes. */
-  dropChanges(groupId: string, taskId: string): Promise<void>;
+  /** What the last `bring` left: "brought" once every file is in the folder, "cut" when some of them may be. */
+  standOf(groupId: string, taskId: string): "brought" | "cut" | null;
+  /** Undoes a `bring` that was cut, which has to come before the next one. `left`: files that stay, as they are not what
+   * the task wrote any more. `failed`: files that can't be put back now, so it is not undone yet. */
+  putBack(groupId: string, taskId: string): Promise<{ left: string[]; failed: string[] }>;
+  /** Removes a task's kept changes, after it undid a `bring` that was cut. Returns the files that it could not put back. */
+  dropChanges(groupId: string, taskId: string): Promise<string[]>;
   /** Removes everything stored for a group. */
   remove(groupId: string): Promise<void>;
   /** Removes everything stored for the groups that are there now, but for `keep`. Of a group in `changes`, what the named
@@ -490,11 +495,9 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
   }
 
   const trim = (groupId: string, taskIds: readonly string[]) => inTurn(groupId, async () => {
-    try { removeTree(join(workspacesDir, part(groupId))); } finally { kept.trim(groupId, taskIds); }
+    try { removeTree(join(workspacesDir, part(groupId))); } finally { await kept.trim(groupId, taskIds); }
   });
-  const remove = (groupId: string) => inTurn(groupId, async () => {
-    try { removeTree(join(workspacesDir, part(groupId))); } finally { removeTree(storeOf(groupId)); }
-  });
+  const remove = (groupId: string) => trim(groupId, []);
 
   /** The groups that have files here. Security invariant: a folder that is a link, or another user's, is never emptied, and
    * a name that no group can have is not ours to remove. */
@@ -560,18 +563,20 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       const state = frozen(groupId);
       forget(groupId, state, task.id);
       const cwd = realpathSync(workspaceOf(groupId, task.id));
-      const { tree, leftOut } = await withIndex(groupId, async (index) => {
+      const { tree, leftOut, ignored } = await withIndex(groupId, async (index) => {
         await git(groupId, ["read-tree", state.base], { tree: cwd, index });
         const known = new Set(nul((await git(groupId, ["ls-files", "-z"], { tree: cwd, index })).out));
         const unused = untouched(cwd, task);
         const listed = await listFiles(groupId, cwd, { index });
-        return store(groupId, cwd, { ...listed, paths: listed.paths.filter((path) => known.has(path) || !unused.has(path)) });
+        // The copy holds nothing that git ignores, so the task made these. A folder counts once.
+        const ignored = nul((await git(groupId, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { tree: cwd, index })).out).filter((path) => !unused.has(path)).length;
+        return { ...await store(groupId, cwd, { ...listed, paths: listed.paths.filter((path) => known.has(path) || !unused.has(path)) }), ignored };
       });
       if (leftOut.length) throw new WorkspaceRefusal("cannot_keep", "The task made something that cannot be copied (a nested repository, a link out of the folder, or an unreadable file)", leftOut.map(({ path }) => path));
       const raw = await diff(groupId, state.base, tree), changed = raw.map(({ path }) => path);
       const outside = changed.filter((path) => !inScope(task, path) || state.leftOut.some((left) => covers(left.path, path) || covers(path, left.path)));
       if (outside.length) throw new WorkspaceRefusal("outside_scope", "The task changed files it was not allowed to change", outside);
-      const changes = await kept.keep(groupId, task.id, state.folder, raw, blobs(groupId));
+      const changes = await kept.keep(groupId, task.id, state.folder, raw, ignored, blobs(groupId));
       state.outputs[task.id] = { tree, changed };
       save(groupId, state);
       return { revision: tree, changed, ...(changes ? { changes } : {}) };
@@ -629,12 +634,14 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
       writerOnly(task);
       return kept.bring(groupId, task, into, still);
     }),
+    standOf: kept.standOf,
+    putBack: (groupId, taskId) => inTurn(groupId, () => kept.putBack(groupId, taskId)),
     dropChanges: (groupId, taskId) => inTurn(groupId, async () => kept.drop(groupId, taskId)),
     remove,
     async removeOthers(keep, changes = new Map()) {
       const open = new Set(keep);
       const over = new Set([workspacesDir, storeDir].flatMap(groupsIn).filter((id) => !open.has(id)));
-      const ends = await Promise.allSettled([...over].map((id) => { const tasks = changes.get(id); return tasks?.length ? trim(id, tasks) : remove(id); }));
+      const ends = await Promise.allSettled([...over].map((id) => { const tasks = changes.get(id); return trim(id, tasks ?? []); }));
       const failed = ends.find((end) => end.status === "rejected");
       if (failed) throw failed.reason;
     },

@@ -10,11 +10,11 @@ import { settingsOpenAction, settingsPlaceTarget } from "@/lib/ui-place-open";
 import type { LocaleKey } from "@/locales";
 import { knownInstances } from "@/state/known-instances";
 import { api, ApiError, useStore, type InstanceInfo, type Message } from "@/state/store";
-import { HelperTaskChanges } from "@/components/HelperTaskChanges";
+import { HelperTaskChanges, type FilesTrouble } from "@/components/HelperTaskChanges";
 import type { SubagentGroupField, SubagentGroupPhase, SubagentGroupTaskStatus, SubagentGroupTaskView, SubagentGroupView } from "../../shared/subagent-group";
 
 type Line = NonNullable<SubagentGroupField["subagentGroup"]>;
-type Trouble = { text: string; tasks?: ReadonlySet<string>; /** Only a new proposal can go on. */ final?: true; /** The files of one task that changed in the folder meanwhile. */ conflict?: { taskId: string; files: readonly string[] } };
+type Trouble = { text: string; tasks?: ReadonlySet<string>; /** Only a new proposal can go on. */ final?: true; /** The files of one task that stood in the way. */ files?: FilesTrouble & { taskId: string } };
 type Action = "approve" | "stop" | "bring" | "discard";
 
 const BUTTON = "ui-button ui-button-md touch:min-h-10";
@@ -65,7 +65,7 @@ function troubleOf(failure: unknown, action: Action, taskId: string | undefined)
   const body = failure instanceof ApiError ? failure.body : undefined;
   if (failure instanceof ApiError && failure.status === 404) return { text: t("helperTasks.gone"), final: true };
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  if (reason === "conflict" && taskId !== undefined && Array.isArray(body?.files)) return { text: "", conflict: { taskId, files: body.files.filter((file) => typeof file === "string") } };
+  if ((reason === "conflict" || reason === "partly") && taskId !== undefined && Array.isArray(body?.files)) return { text: "", files: { taskId, reason, files: body.files.filter((file) => typeof file === "string") } };
   const key = action !== "approve" && reason === "not_yours" ? (action === "stop" ? "helperTasks.error.notYoursToStop" : "helperTasks.error.notYoursToDecide") : Object.hasOwn(REFUSED, reason) ? REFUSED[reason]! : "helperTasks.error.action";
   if (reason !== "provider_changed") return { text: t(key) };
   const tasks = Array.isArray(body?.tasks) ? body.tasks as Array<{ taskId?: unknown }> : [];
@@ -168,7 +168,7 @@ export function HelperTasksCard({ threadId, message }: { threadId?: string; mess
           {view.tasks.map((task) => (
             <TaskRow key={task.id} task={task} all={view.tasks} proposed={phase === "proposed" || phase === "withdrawn"} instances={knownInstances(state)} changed={trouble?.tasks?.has(task.id) === true}
               onStop={phase === "running" && mayStop && !ended(task.status) ? () => { void press("stop", { taskId: task.id }); } : undefined} busy={busy}
-              conflicts={trouble?.conflict?.taskId === task.id ? trouble.conflict.files : undefined}
+              trouble={trouble?.files?.taskId === task.id ? trouble.files : undefined}
               onDecide={!elsewhere && phase === "done" && view.may.changes === true ? (action) => { void press(action, { taskId: task.id }); } : undefined} />
           ))}
         </ul>
@@ -226,10 +226,10 @@ function whyText({ status, outcome, skippedFor, text }: SubagentGroupTaskView, t
   return text ?? null;
 }
 
-function TaskRow({ task, all, proposed, instances, changed, busy, onStop, conflicts, onDecide }: {
+function TaskRow({ task, all, proposed, instances, changed, busy, onStop, trouble, onDecide }: {
   task: SubagentGroupTaskView; all: readonly SubagentGroupTaskView[]; /** Nothing of it ran yet, so its row has no state. */ proposed: boolean;
   instances: readonly InstanceInfo[]; changed: boolean; busy: boolean; onStop?: () => void;
-  conflicts?: readonly string[]; onDecide?: (action: "bring" | "discard") => void;
+  trouble?: FilesTrouble; onDecide?: (action: "bring" | "discard") => void;
 }) {
   const [open, setOpen] = useState(false);
   const textId = useId();
@@ -262,7 +262,7 @@ function TaskRow({ task, all, proposed, instances, changed, busy, onStop, confli
         <div id={textId} hidden={!open}>
           {open && <p dir="auto" tabIndex={0} className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink">{task.instructions}</p>}
         </div>
-        {task.changes && <HelperTaskChanges title={task.title} changes={task.changes} conflicts={conflicts} busy={busy} onDecide={onDecide} />}
+        {task.changes && <HelperTaskChanges title={task.title} changes={task.changes} trouble={trouble} busy={busy} onDecide={onDecide} />}
       </div>
       {onStop && <button type="button" disabled={busy} aria-label={t("helperTasks.stopNamed", { task: task.title })} onClick={onStop} className="ui-button ui-button-sm shrink-0 touch:min-h-10">{t("helperTasks.stop")}</button>}
     </li>

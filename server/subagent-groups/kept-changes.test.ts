@@ -56,7 +56,10 @@ it.each<[string, ReturnType<typeof blockedPath>]>([
   ["api/a.txt", null], [".env.example", null], ["a/github.md", null],
   [".git/config", "git"], ["api/.GIT/hooks/x", "git"], [".gitattributes", "git"], ["api/.GitModules", "git"], ["\uff0egit/config", "git"], [".github/workflows/x.yml", "git"],
   ["../a", "name"], ["a/../b", "name"], ["/etc/passwd", "name"], ["a//b", "name"], ["", "name"], [".", "name"], ["a/", "name"], ["a\\b", "name"], ["GIT~1/config", "name"], ["a\u202eb", "name"], [".g\u200cit/config", "name"], ["a. ", "name"], ["nul.txt", "name"],
-  [".seira-secrets/key", "name"],
+  [".seira-secrets/key", "name"], [".g\u0131tattributes", "name"],
+  [".mcp.json", "engine"], ["api/.MCP.json", "engine"], [".claude/settings.json", "engine"], [".claude/settings.team.json", "engine"], ["api/.Claude/hooks/x.sh", "engine"], [".claude/skills/a/SKILL.md", "engine"], [".agents/skills/a/SKILL.md", "engine"],
+  ["\uff0eclaude/settings.json", "engine"], [".codex/config.toml", "engine"], [".gem\u0131ni/settings.json", "engine"], ["opencode.json", "engine"], [".claude", "engine"],
+  ["AGENTS.md", null], ["CLAUDE.md", null], ["claude/settings.json", null], [".vscode/settings.json", null], ["package.json", null], [".claude.md", null],
 ])("says of %j that it is blocked: %s", (path, reason) => { expect(blockedPath(path)).toBe(reason); });
 
 // No other system has a box that a task may change files in.
@@ -74,7 +77,7 @@ describe.skipIf(process.platform !== "linux")("the changes that a task leaves", 
     expect(await changed(task, everything)).toEqual({ state: "kept", files: 5 });
     expect(workspaces.changesOf(GROUP, "one")).toEqual([
       { path: "api/a.txt", change: "changed" }, { path: "api/new/deep/n.txt", change: "added" }, { path: "api/old/b.txt", change: "removed" },
-      { path: "api/run.sh", change: "changed" }, { path: "api/tool", change: "added" },
+      { path: "api/run.sh", change: "changed", runs: true }, { path: "api/tool", change: "added", runs: true },
     ]);
     chmodSync(join(folder, "api/a.txt"), 0o640);
     chmodSync(join(folder, "api/run.sh"), 0o600);
@@ -229,6 +232,16 @@ describe.skipIf(process.platform !== "linux")("the changes that a task leaves", 
     expect(tree()).toEqual(before);
   });
 
+  it("leave out what git ignores, and say how much of it there was", async () => {
+    writeFileSync(join(folder, ".gitignore"), "*.log\nout/\n");
+    const all = writer("one", ".");
+    const ignored = (cwd: string) => { put(cwd, "result.log", "x\n"); put(cwd, "out/page.html", "x\n"); put(cwd, "out/more/page.html", "x\n"); };
+    expect(await changed(all, (cwd) => { ignored(cwd); put(cwd, "n.md", "x\n"); })).toEqual({ state: "kept", files: 1, ignored: 2 });
+    expect(workspaces.changesOf(GROUP, "one")).toEqual([{ path: "n.md", change: "added" }]);
+    expect(await changed(all, ignored)).toEqual({ state: "ignored", files: 2 });
+    expect(workspaces.changesOf(GROUP, "one")).toBeNull();
+  });
+
   it("are not kept above the limits: files or bytes of a task, or room on this server", async () => {
     const grow = (cwd: string) => writeFileSync(join(cwd, "notes.md"), "x".repeat(94));
     const notes = writer("one", "notes.md");
@@ -243,7 +256,7 @@ describe.skipIf(process.platform !== "linux")("the changes that a task leaves", 
       expect(workspaces.changesOf(GROUP, "one") === null).toBe(state === "not_kept");
     }
     const other = randomUUID();
-    for (const [total, state] of [[199, "not_kept"], [200, "kept"]] as const) {
+    for (const [total, state] of [[199, "no_room"], [200, "kept"]] as const) {
       workspaces = make({ keptLimits: { total } });
       expect(await changed(notes, grow, other)).toEqual({ state, files: 1 });
     }

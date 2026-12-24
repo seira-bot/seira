@@ -11,14 +11,15 @@ const KEEP_MS = KEEP_CHANGES_DAYS * 24 * 60 * 60_000;
 
 export type ChangesAction = "bring" | "discard";
 /** "no_changes": nothing waits there any more. "no_writes": files may not be changed from this chat now. "conflict": the
- * named files are not as they were when the copy was made, and nothing was written. */
+ * named files are not as they were when the copy was made, and nothing was written. "partly": the named files are still
+ * changed, as they could not be put back; the next decision tries that again. */
 export type GroupDecision = { ok: true }
   | { ok: false; reason: "unknown" | "unreadable" | "not_yours" | "held" | "running" | "no_changes" | "no_writes" | "folder_changed" | "failed" }
-  | { ok: false; reason: "conflict"; files: string[] };
+  | { ok: false; reason: "conflict" | "partly"; files: string[] };
 
 export interface GroupChangesDeps {
   groups: Pick<GroupStore, "get" | "change" | "keptIds">;
-  workspaces: Pick<GroupWorkspaces, "changesOf" | "bring" | "dropChanges">;
+  workspaces: Pick<GroupWorkspaces, "changesOf" | "bring" | "standOf" | "putBack" | "dropChanges">;
   approver(auth: RequestAuth, group: Pick<SubagentGroup, "id" | "chat">): string | null;
   standing(chat: SubagentGroup["chat"], person: string): Pick<GroupAuthority, "mayWrite"> | null;
   /** Whether the chat is there, or in the Trash. */
@@ -31,6 +32,10 @@ export interface GroupChangesDeps {
   now(): number;
   log(line: string): void;
 }
+
+/** So that a group's row stays small. */
+const NAMED = 20;
+const named = (paths: readonly string[]) => (paths.length ? { files: paths.length, paths: paths.slice(0, NAMED) } : undefined);
 
 const isOver = ({ phase }: SubagentGroup) => phase === "done" || phase === "delivered";
 const waiting = ({ changes }: GroupTask) => changes?.state === "kept";
@@ -46,30 +51,63 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
     return next;
   }
 
-  /** Stored first: files that could not be removed are removed with the group's other files, at the latest after a restart. */
+  /** Tasks whose changes are on their way into the folder now. */
+  const underWay = new Set<string>();
+
+  /** What a task's row says once its changes are in the folder. */
+  function asBrought(id: string, task: GroupTask): NonNullable<GroupTask["changes"]> {
+    let skipped: ReturnType<typeof named>;
+    try { skipped = named((workspaces.changesOf(id, task.plan.id) ?? []).flatMap(({ path, blocked }) => (blocked ? [path] : []))); } catch (error) { log(`the list of ${task.plan.id} in group ${id} was not read: ${String(error)}`); }
+    return { ...task.changes!, state: "brought", ...(skipped ? { skipped } : {}) };
+  }
+
+  function remember(id: string, taskId: string, paths: readonly string[]): void {
+    const left = named(paths);
+    if (!left) return;
+    try {
+      const group = groups.change(id, (current) => { const task = current.tasks.find(({ plan }) => plan.id === taskId); if (task?.changes) task.changes = { ...task.changes, left }; return Boolean(task?.changes); });
+      if (group) changed(group);
+    } catch (error) { log(`files of ${taskId} in group ${id} that were not put back were not stored: ${String(error)}`); }
+  }
+
+  /** Undoes a try that was cut. Returns the files that can't be put back now. */
+  async function putBack(id: string, taskId: string): Promise<string[]> {
+    const { left, failed } = await workspaces.putBack(id, taskId);
+    remember(id, taskId, left);
+    return failed;
+  }
+
+  /** Whatever the caller says, changes that are in the folder are "brought". Stored first: files that could not be
+   * removed are removed with the group's other files, at the latest after a restart. */
   async function settle(id: string, state: "brought" | "discarded" | "gone", which: (task: GroupTask) => boolean): Promise<void> {
     const ids: string[] = [];
     const group = groups.change(id, (current) => {
       for (const task of current.tasks) {
         if (!waiting(task) || !which(task)) continue;
-        task.changes = { ...task.changes!, state };
+        task.changes = state === "brought" || workspaces.standOf(id, task.plan.id) === "brought" ? asBrought(id, task) : { ...task.changes!, state };
         ids.push(task.plan.id);
       }
       return ids.length > 0;
     });
     if (!group) return;
     try { changed(group); } catch (error) { log(`the line of group ${id} was not changed: ${String(error)}`); }
-    for (const taskId of ids) await workspaces.dropChanges(id, taskId).catch((error: unknown) => log(`the changes of ${taskId} in group ${id} were not removed: ${String(error)}`));
+    for (const taskId of ids) {
+      try { remember(id, taskId, await workspaces.dropChanges(id, taskId)); } catch (error) { log(`the changes of ${taskId} in group ${id} were not removed: ${String(error)}`); }
+    }
   }
 
   const read = (id: string) => { const group = groups.get(id); return group && group !== "unreadable" ? group : undefined; };
   const kept = () => groups.keptIds().flatMap((id) => read(id) ?? []);
   /** Never throws: nothing that ends a chat or a person's access may fail because of this. */
-  function drop(state: "discarded" | "gone", of: (group: SubagentGroup) => boolean): void {
+  function each(job: (group: SubagentGroup) => void): void {
     try {
-      for (const group of kept()) if (of(group)) void settle(group.id, state, () => true).catch((error: unknown) => log(`the changes of group ${group.id} were not dropped: ${String(error)}`));
+      for (const group of kept()) try { job(group); } catch (error) { log(`the kept changes of group ${group.id} were not checked: ${String(error)}`); }
     } catch (error) { log(`kept changes were not checked: ${String(error)}`); }
   }
+  const end = (id: string, state: "brought" | "discarded" | "gone", which: (task: GroupTask) => boolean) =>
+    void settle(id, state, which).catch((error: unknown) => log(`the changes of group ${id} were not dropped: ${String(error)}`));
+  const drop = (state: "discarded" | "gone", of: (group: SubagentGroup) => boolean) => each((group) => { if (of(group)) end(group.id, state, () => true); });
+  let started = false;
 
   /** Security invariant: the person who approved the group, and who still may approve one in this chat. */
   const isTheirs = (auth: RequestAuth, group: SubagentGroup) => group.approvedBy !== undefined && approver(auth, group) === group.approvedBy;
@@ -91,43 +129,85 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
     decide: (id: string, taskId: string, action: ChangesAction, auth: RequestAuth): Promise<GroupDecision> => inTurn(id, async () => {
       const asked = refusal(id, taskId, action, auth);
       if ("ok" in asked) return asked;
-      const only = (task: GroupTask) => task.plan.id === taskId;
-      if (action === "discard") { await settle(id, "discarded", only); return { ok: true }; }
-      const { group: { chat }, task: { plan } } = asked;
+      const only = (task: GroupTask) => task.plan.id === taskId, partly = (files: string[]): GroupDecision => ({ ok: false, reason: "partly", files });
+      if (action === "discard") {
+        const failed = await putBack(id, taskId);
+        if (failed.length) return partly(failed);
+        await settle(id, "discarded", only);
+        return { ok: true };
+      }
+      const { group: { chat }, task: { plan } } = asked, key = `${id}/${taskId}`;
       let refused: Extract<GroupDecision, { ok: false }> | undefined;
+      underWay.add(key);
       try {
+        const failed = await putBack(id, taskId);
+        if (failed.length) return partly(failed);
         // Many files take a while to read, and the person can lose the chat meanwhile.
         const result = await workspaces.bring(id, plan, folder(chat), () => {
           const again = refusal(id, taskId, action, auth);
           if ("ok" in again) refused = again;
           return !refused;
         });
-        if (!result.ok && result.reason === "stopped") return refused ?? { ok: false, reason: "no_changes" };
-        if (!result.ok && result.reason === "gone") { await settle(id, "gone", only); return { ok: false, reason: "no_changes" }; }
-        if (!result.ok) return result.reason === "conflict" ? { ok: false, reason: "conflict", files: result.files } : { ok: false, reason: "folder_changed" };
-        await settle(id, "brought", only);
-        return { ok: true };
+        if (!result.ok) {
+          if (result.reason === "stopped") return refused ?? { ok: false, reason: "no_changes" };
+          if (result.reason === "partly") log(`files of ${taskId} in group ${id} were not put back: ${String(result.cause ?? "one of them changed")}`);
+          if ("files" in result) return { ok: false, reason: result.reason, files: result.files };
+          if (result.reason === "folder_changed") return { ok: false, reason: "folder_changed" };
+          await settle(id, "gone", only);
+          return { ok: false, reason: "no_changes" };
+        }
       } catch (error) {
         log(`the changes of ${taskId} in group ${id} were not brought in: ${String(error)}`);
         return { ok: false, reason: "failed" };
-      }
+      } finally { underWay.delete(key); }
+      // They are in the folder, whether or not that can be stored now. The next look stores it.
+      await settle(id, "brought", only).catch((error: unknown) => log(`that the changes of ${taskId} in group ${id} were brought in was not stored: ${String(error)}`));
+      return { ok: true };
     }),
 
     may: (group: SubagentGroup, auth: RequestAuth): boolean => isOver(group) && group.tasks.some(waiting) && now() < until(group) && !held() && isTheirs(auth, group),
 
     /** What the card shows of each task's changes. */
     view(group: SubagentGroup): Map<string, SubagentGroupChangesView> {
-      return new Map(group.tasks.flatMap(({ plan, changes }): Array<[string, SubagentGroupChangesView]> => {
+      return new Map(group.tasks.flatMap((task): Array<[string, SubagentGroupChangesView]> => {
+        const { plan, changes } = task;
         if (!changes) return [];
         if (changes.state !== "kept") return [[plan.id, changes]];
-        const list = isOver(group) && now() >= until(group) ? null : workspaces.changesOf(group.id, plan.id);
-        return [[plan.id, list ? { ...changes, list, ...(isOver(group) ? { until: until(group) } : {}) } : { ...changes, state: "gone" }]];
+        const ends = isOver(group) ? { until: until(group) } : {};
+        try {
+          const stand = workspaces.standOf(group.id, plan.id);
+          if (stand === "brought") return [[plan.id, asBrought(group.id, task)]];
+          const list = isOver(group) && now() >= until(group) ? null : workspaces.changesOf(group.id, plan.id);
+          if (!list) return [[plan.id, { ...changes, state: "gone" }]];
+          return [[plan.id, { ...changes, list, ...ends, ...(stand === "cut" && !underWay.has(`${group.id}/${plan.id}`) ? { cut: true } : {}) }]];
+        } catch (error) {
+          log(`the list of ${plan.id} in group ${group.id} was not read: ${String(error)}`);
+          return [[plan.id, { ...changes, ...ends }]];
+        }
       }));
     },
 
     drop,
-    /** Ends what nobody can decide on any more: too old, its chat deleted, or its files not here. */
-    sweep: () => drop("gone", (group) => isOver(group) && (now() >= until(group) || !hasChat(group.chat) || group.tasks.some((task) => waiting(task) && workspaces.changesOf(group.id, task.plan.id) === null))),
+    /** Ends what nobody can decide on any more: too old, its chat deleted, or its files not here. The first look after a
+     * start also undoes what a crash cut. */
+    sweep(): void {
+      const first = !started;
+      started = true;
+      each((group) => {
+        const { id } = group;
+        if (!isOver(group)) return;
+        if (now() >= until(group) || !hasChat(group.chat)) return end(id, "gone", () => true);
+        for (const { plan } of group.tasks.filter(waiting)) {
+          const only = (task: GroupTask) => task.plan.id === plan.id;
+          try {
+            const stand = workspaces.standOf(id, plan.id);
+            if (stand === "brought") end(id, "brought", only);
+            else if (workspaces.changesOf(id, plan.id) === null) end(id, "gone", only);
+            else if (first && stand === "cut") void inTurn(id, () => putBack(id, plan.id)).catch((error: unknown) => log(`the changes of ${plan.id} in group ${id} were not undone: ${String(error)}`));
+          } catch (error) { log(`the list of ${plan.id} in group ${id} was not read: ${String(error)}`); }
+        }
+      });
+    },
     /** The tasks of each group that is over whose changes wait. */
     waiting: (): Map<string, string[]> => new Map(kept().map((group) => [group.id, group.tasks.filter(waiting).map(({ plan }) => plan.id)])),
   };
