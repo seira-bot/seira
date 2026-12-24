@@ -30,6 +30,7 @@ export function SidebarPhoneBar({ query, onQuery, onOpened, panel = false }: { q
     }]),
     {
       key: "automations",
+      tourId: "nav-automations",
       label: t("sidebar.nav.automations"),
       icon: <Zap size={18} />,
       active: state.activeView === "routines",
@@ -52,6 +53,7 @@ export function SidebarPhoneBar({ query, onQuery, onOpened, panel = false }: { q
     }] : []),
     {
       key: "published-apps",
+      tourId: "nav-estates",
       label: t("sidebar.nav.publishedApps"),
       icon: <Landmark size={18} />,
       active: state.activeView === "published-apps",
@@ -59,6 +61,7 @@ export function SidebarPhoneBar({ query, onQuery, onOpened, panel = false }: { q
     },
     ...(state.config?.macAppStore ? [] : [{
       key: "apps",
+      tourId: "nav-apps",
       label: t("sidebar.nav.apps"),
       icon: <Puzzle size={18} />,
       active: state.pluginsOpen,
@@ -71,6 +74,7 @@ export function SidebarPhoneBar({ query, onQuery, onOpened, panel = false }: { q
       ariaLabel={t("sidebar.tools")}
       triggerClassName="shrink-0 rounded-full"
       triggerTitle={t("sidebar.tools")}
+      triggerTour="tools"
       renderTrigger={({ open }) => (
         <span className={`relative flex size-11 items-center justify-center rounded-full border border-hairline text-ink ${open ? "bg-raised" : "bg-card"}`}>
           <LayoutGrid size={19} aria-hidden="true" />

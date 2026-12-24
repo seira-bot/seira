@@ -14,7 +14,8 @@ type Rect = { x: number; y: number; w: number; h: number };
 /** `tour` reads the `data-tour` anchors, `ui` the `data-ui` ones of the UI map. */
 export type SpotlightAttr = "tour" | "ui";
 
-function measure(anchor: string, attr: SpotlightAttr): Rect | null {
+/** The target's box, or null when it is not drawn or lies outside the window. */
+export function spotlightRect(anchor: string, attr: SpotlightAttr = "tour"): Rect | null {
   const all = Array.from(
     document.querySelectorAll<HTMLElement>(`[data-${attr}="${anchor}"]`),
   ).filter((el) => el.getClientRects().length > 0);
@@ -77,7 +78,7 @@ export function Spotlight({
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() =>
-        setRect((prev) => measure(anchor, attr) ?? prev),
+        setRect((prev) => spotlightRect(anchor, attr) ?? prev),
       );
     };
     update();
@@ -93,12 +94,17 @@ export function Spotlight({
     });
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
+    // A sliding pane moves its controls without changing the document.
+    document.addEventListener("transitionend", update, true);
+    document.addEventListener("animationend", update, true);
     return () => {
       cancelAnimationFrame(frame);
       ro?.disconnect();
       mo.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
+      document.removeEventListener("transitionend", update, true);
+      document.removeEventListener("animationend", update, true);
     };
   }, [anchor, attr]);
 
@@ -141,7 +147,9 @@ export function Spotlight({
     below =
       placement === "below"
         ? roomBelow >= 140 || roomAbove < roomBelow
-        : roomAbove < 140 && roomBelow > roomAbove;
+        : placement === "right"
+          ? roomBelow > roomAbove
+          : roomAbove < 140 && roomBelow > roomAbove;
     if (roomBelow < 140 && roomAbove < 140) {
       below = true;
       transform = `translate3d(${Math.max(12, Math.min(rect.x + rect.w - cardWidth - GAP * 2, viewportW - cardWidth - 12))}px, ${Math.max(12, rect.y + GAP * 2)}px, 0)`;

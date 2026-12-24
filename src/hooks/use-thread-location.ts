@@ -65,6 +65,7 @@ export function useThreadLocation(
   const paneRef = useRef(pane);
   paneRef.current = pane;
   const openChat = useCallback(() => setPane("chat"), []);
+  const openOwners = useCallback(() => setPane("owners"), []);
   const [address, setAddress] = useState<ReturnType<typeof readAddress> | null>(readAddress);
   const [bounds, setBounds] = useState(readBounds);
   const boundsRef = useRef(bounds);
@@ -170,10 +171,10 @@ export function useThreadLocation(
     : undefined;
   const visiblePane: Pane = narrow && pane === "threads" && !threadOwner ? "owners" : pane;
   return useMemo(() => ({
-    pane: visiblePane, threadOwner, openChat,
+    pane: visiblePane, threadOwner, openChat, openOwners,
     canGoBack,
     canGoForward,
     back: () => traverse("back"),
     forward: () => traverse("forward"),
-  }), [canGoBack, canGoForward, traverse, visiblePane, threadOwner, openChat]);
+  }), [canGoBack, canGoForward, traverse, visiblePane, threadOwner, openChat, openOwners]);
 }
