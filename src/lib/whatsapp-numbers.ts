@@ -45,6 +45,7 @@ function change(next: Partial<Removals>): void {
   removals = { ...removals, ...next };
   for (const listener of listeners) listener();
 }
+const currentRemovals = () => removals;
 const without = (id: string): ReadonlySet<string> => new Set([...removals.hidden].filter((other) => other !== id));
 
 async function send(id: string, name: string): Promise<void> {
@@ -83,7 +84,7 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   const [problem, setProblem] = useState<WhatsAppNumbersProblem | null>(null);
   /** Names that the person typed and that no list has yet. */
   const [typedNames, setTypedNames] = useState<Readonly<Record<string, string>>>({});
-  const { held, hidden, failed } = useSyncExternalStore(subscribe, () => removals);
+  const { held, hidden, failed } = useSyncExternalStore(subscribe, currentRemovals, currentRemovals);
   /** Only the newest read may change the list. */
   const newest = useRef(0);
 
