@@ -17,6 +17,8 @@ export const DOCUMENT_LIMITS = {
   opsPerWrite: 200,
   /** Blocks one read shows in full. */
   readBlocks: 400,
+  /** A bot's change can be taken back until the document has changed this many times since. */
+  keptChanges: 5_000,
   /** Documents in one conversation. */
   perThread: 100,
   tableRows: 200,
