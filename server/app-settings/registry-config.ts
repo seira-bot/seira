@@ -108,11 +108,11 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       says: ({ enabled }) => (enabled ? "Work a usage limit cuts off continues by itself once the limit resets" : "Work a usage limit cuts off waits for you; what already waits for a reset by itself is removed"),
     }),
     section({
-      id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Cloudflare Workers AI, Jev, OpenRouter, the Cloud plan's included one or the person's custom endpoint). Its keys and addresses are set only by the person.", where: "routing",
+      id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms, sorts the inbox and notices which chats are work to track (Cloudflare Workers AI, Jev, OpenRouter, the Cloud plan's included one or the person's custom endpoint). Its keys and addresses are set only by the person.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: each address is where a saved key goes, so only the person sets it.
       value: nonEmpty(withoutKeys(F.decider.unwrap().omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true, baseUrl: true, openrouterBaseUrl: true, workersAiBaseUrl: true }).strict())),
-      allowed: '{"enabled"?,"provider"?:"jev"|"workersai"|"openrouter"|"custom"|"included"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?,"inboxSort"?},"workersAiAccountId"?}',
+      allowed: '{"enabled"?,"provider"?:"jev"|"workersai"|"openrouter"|"custom"|"included"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?,"inboxSort"?,"threadTracking"?},"workersAiAccountId"?}',
       current: () => cfg().decider ?? {}, patch: (decider) => ({ decider }),
       says: (decider) => `Decision and extraction: ${fields(decider)}. Decisions send conversation text to the chosen provider, off this computer`,
       confirm: (decider) => newProvider(cfg().decider?.provider, decider.provider),
