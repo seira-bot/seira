@@ -7,6 +7,7 @@ import type { Bot } from "@/state/store";
 import { BotAvatar } from "../Avatar";
 import { closerName } from "./board-model";
 import { cardEdge, stateLine } from "./BoardCardButton";
+import { isBlockedPart, notDoneLine, waitLine } from "./wait-line";
 
 const SHOWN_PARTS = 4;
 
@@ -17,10 +18,10 @@ const dotOf = (part: BoardCard): string => {
   return part.column === "working" && !part.idle ? "bg-ink-secondary" : "border border-ink-tertiary";
 };
 
-function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: readonly Bot[]; selected: boolean; onOpen: () => void }) {
+function PartRow({ part, cards, bots, selected, onOpen }: { part: BoardCard; cards: readonly BoardCard[]; bots: readonly Bot[]; selected: boolean; onOpen: () => void }) {
   const bot = bots.find((one) => one.id === part.botId);
-  const state = part.state === "queued" ? t("board.group.next") : stateLine(part, bot, closerName(part, bots));
-  const words = part.question ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
+  const state = waitLine(part, cards)?.text ?? (part.state === "queued" ? t("board.group.next") : stateLine(part, bot, closerName(part, bots)));
+  const words = (isBlockedPart(part) ? notDoneLine(part, cards) : part.question) ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
   return (
     <li>
       <button type="button" data-board-card={part.id} aria-current={selected || undefined} onClick={onOpen}
@@ -40,9 +41,11 @@ function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: read
 }
 
 /** One goal with its parts as rows. Each row opens the panel of its part; the goal itself has no action. */
-export function GoalCard({ card, parts, bots, openId, unfolded, onOpen, onToggle }: {
+export function GoalCard({ card, parts, cards, bots, openId, unfolded, onOpen, onToggle }: {
   card: BoardCard;
   parts: readonly BoardCard[];
+  /** Every card of the Board, to name the work that a part waits for. */
+  cards: readonly BoardCard[];
   bots: readonly Bot[];
   openId: string | null;
   unfolded: boolean;
@@ -68,7 +71,7 @@ export function GoalCard({ card, parts, bots, openId, unfolded, onOpen, onToggle
       </div>
       <ul id={list} aria-labelledby={title} className="flex flex-col">
         {(unfolded ? parts : short).map((part) => (
-          <PartRow key={part.id} part={part} bots={bots} selected={part.id === openId} onOpen={() => onOpen(part)} />
+          <PartRow key={part.id} part={part} cards={cards} bots={bots} selected={part.id === openId} onOpen={() => onOpen(part)} />
         ))}
       </ul>
       {hidden > 0 && (

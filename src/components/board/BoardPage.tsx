@@ -29,6 +29,7 @@ import { COLUMNS, allDone, cardsIn, closerName, doneTodayIn, isOpenTodo, isTodoC
 import { readBoardViewMode, writeBoardViewMode, type BoardViewMode } from "./board-view-mode";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine, todoMap } from "./todo-line";
+import { waitLine } from "./wait-line";
 import { useBoardActions } from "./use-board-actions";
 
 export const BOARD_NARROW = "(max-width: 760px)";
@@ -89,15 +90,21 @@ export function BoardPage() {
   }, [actions.moved, actions.clearMoved]);
 
   const openCard = (card: BoardCard) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(card.id); };
+  /** When the control that had the focus is gone, the focus goes to the card, else to its goal. */
+  const focusLost = (cardId: string, goal: string | undefined) => requestAnimationFrame(() => {
+    if (document.activeElement !== document.body) return;
+    const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+    (find(`[data-board-card="${CSS.escape(cardId)}"]`) ?? (goal ? find(`[data-board-goal="${CSS.escape(goal)}"] button`) : null))?.focus();
+  });
   const closePanel = () => {
     const goal = open?.parentCardId;
     setOpenId(null);
     opener.current?.focus();
-    requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return;
-      const find = (selector: string) => document.querySelector<HTMLElement>(selector);
-      (find(`[data-board-card="${CSS.escape(openId ?? "")}"]`) ?? (goal ? find(`[data-board-goal="${CSS.escape(goal)}"] button`) : null))?.focus();
-    });
+    focusLost(openId ?? "", goal);
+  };
+  const closePart = async (card: BoardCard) => {
+    // The closed part leaves the Board, and its panel with it.
+    if (await actions.closePart(card)) focusLost(card.id, card.parentCardId);
   };
   const toggleGoal = (goalId: string) => setUnfolded((before) => {
     const next = new Set(before);
@@ -166,8 +173,8 @@ export function BoardPage() {
   ) : (
     <div id="board-tabpanel" role={narrow ? "tabpanel" : undefined} aria-labelledby={narrow ? `board-tab-${tab}` : undefined} className="flex min-h-0 flex-1 gap-4 px-4 sm:px-6">
       {columns.map((column) => (
-        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(top, column.id)} parts={parts} unfolded={unfolded} onToggleGoal={toggleGoal} bots={state.bots} openId={openId} onOpen={openCard}
-          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} note={column.id === "needs-you" ? doneNote : undefined} />
+        <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(top, column.id)} allCards={board.cards} parts={parts} unfolded={unfolded} onToggleGoal={toggleGoal} bots={state.bots} openId={openId} onOpen={openCard}
+          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : waitLine(card, board.cards)} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} note={column.id === "needs-you" ? doneNote : undefined} />
       ))}
     </div>
   );
@@ -190,7 +197,7 @@ export function BoardPage() {
           </div>
         </ToolPageActions>
       </ToolPageHeader>
-      <p role="status" aria-live="polite" className="px-4 text-[13px] text-ink-secondary empty:hidden sm:px-6">{actions.stopped ? t("board.stopped") : actions.moved ? t("board.movedToDone") : ""}</p>
+      <p role="status" aria-live="polite" className="px-4 text-[13px] text-ink-secondary empty:hidden sm:px-6">{actions.stopped ? t("board.stopped") : actions.moved ? t(actions.moved) : ""}</p>
       {board.loaded && board.comingUp && !(narrow && open) && (
         <ComingUpStrip comingUp={board.comingUp} more={board.comingUpMore} runsNow={board.runsNow} bots={state.bots} onOpenRun={actions.openConversation} />
       )}
@@ -203,7 +210,8 @@ export function BoardPage() {
         )}
         {open && !openTodo && (
           <BoardPanel card={open} bot={botOf(open)} closer={closerName(open, state.bots)} moveFailed={actions.moveFailed === open.id} onClose={closePanel}
-            onOpen={() => actions.openConversation(open)} onStop={() => actions.stop(open)} onMove={() => void actions.moveToDone(open)} />
+            onOpen={() => actions.openConversation(open)} onStop={() => actions.stop(open)} onMove={() => void actions.moveToDone(open)}
+            cards={board.cards} onStart={() => void actions.startPart(open)} onClosePart={() => void closePart(open)} />
         )}
       </div>
     </ToolPage>
