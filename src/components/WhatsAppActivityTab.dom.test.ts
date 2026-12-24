@@ -118,3 +118,17 @@ it("shows nothing of the number before", async () => {
   expect(paths.at(-1)).toBe("/api/whatsapp/numbers/n2/activity");
   expect(rows()).toEqual([]);
 });
+
+it("drops a read that ends after its number left the screen, also one that fails", async () => {
+  const ends: ((response: Response) => void)[] = [];
+  answer = () => new Promise<Response>((resolve) => { ends.push(resolve); });
+  await show();
+  await show("n2");
+  await act(async () => ends[0]!(new Response("{}", { status: 500 })));
+  expect(host.querySelector("[role=alert]")).toBeNull();
+  expect(host.querySelector("[role=status]")).not.toBeNull();
+  await act(async () => root.render(null));
+  await act(async () => ends[1]!(lines([])()));
+  await pass(WHATSAPP_ACTIVITY_POLL_MS * 3);
+  expect(paths).toHaveLength(2);
+});

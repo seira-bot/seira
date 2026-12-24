@@ -337,6 +337,7 @@ describe("the Chats tab of a number", () => {
     expect(tab("Activity")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Activity"));
     expect(body().querySelector("[role=tabpanel]")?.getAttribute("aria-labelledby")).toBe(tab("Activity")?.id);
+    expect(body().querySelector("[role=tabpanel]")?.textContent).toContain("Nothing yet.");
     await press(tab("Activity"), "ArrowRight");
     expect(document.activeElement).toBe(tab("Chats"));
     await press(tab("Chats"), "ArrowLeft");

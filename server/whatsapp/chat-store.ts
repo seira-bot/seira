@@ -304,7 +304,7 @@ const SCHEMA = `
     event TEXT NOT NULL,
     detail TEXT
   );
-  CREATE INDEX IF NOT EXISTS wa_log_number ON wa_log (number_id);
+  CREATE INDEX IF NOT EXISTS wa_log_number ON wa_log (number_id) WHERE event IN ('sent', 'unsent', 'handoff');
 `;
 
 /** The server of a JID, after the `@`. */
