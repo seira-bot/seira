@@ -51,9 +51,9 @@ describe("inboxEntries", () => {
   it("folds the groups of one community into one folder at the place of its newest chat", () => {
     const entries = inboxEntries(
       [
-        chat("a", { kind: "group", community: "Square", at: 9, unread: 1 }),
+        chat("a", { kind: "group", community: { id: "k-Square", name: "Square" }, at: 9, unread: 1 }),
         chat("solo", { at: 5 }),
-        chat("b", { kind: "group", community: "Square", at: 2, unread: 2, waiting: true }),
+        chat("b", { kind: "group", community: { id: "k-Square", name: "Square" }, at: 2, unread: 2, waiting: true }),
       ],
       "all",
     );
@@ -65,7 +65,7 @@ describe("inboxEntries", () => {
   });
 
   it("leaves out a folder with no matching chat and keeps a channel out of a folder", () => {
-    const chats = [chat("g", { kind: "group", community: "Square" }), chat("c", { kind: "channel", community: "Square" })];
+    const chats = [chat("g", { kind: "group", community: { id: "k-Square", name: "Square" } }), chat("c", { kind: "channel", community: { id: "k-Square", name: "Square" } })];
     expect(inboxEntries(chats, "waiting")).toEqual([]);
     const channels = inboxEntries(chats, "channels");
     expect(channels).toHaveLength(1);

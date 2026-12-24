@@ -7,6 +7,11 @@ Use WhatsApp on your phone to chat with one Seira bot. Each connection links
 one WhatsApp agent to one bot. Your messages appear in the bot's **WhatsApp**
 conversation in Seira.
 
+This is not the same as a WhatsApp number that you link to Seira. In the
+settings of a bot, the **WhatsApp Agents** row is the feature of this guide. A
+row that says **WhatsApp number** shows a number that you linked in Apps and that
+the bot handles. It opens the page of that number.
+
 ## Who can use the preview
 
 You need access to WhatsApp Agents in your WhatsApp account. You must create

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { numberViews, renamedNumber, whatsappPhoneOf, whatsappStatusLine, type WhatsAppNumberRecord } from "./whatsapp-numbers";
+import { numbersOfBot, numberViews, renamedNumber, whatsappPhoneOf, whatsappStatusLine, type WhatsAppNumberRecord, type WhatsAppNumberView } from "./whatsapp-numbers";
 
 const clock = (epochMs: number) => `at ${epochMs}`;
 
@@ -43,6 +43,34 @@ describe("numberViews", () => {
   it("names each holder, also one that is not there any more", () => {
     const holders = [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "read", scope: "all" }, { id: "Care", kind: "department", role: "send", scope: "new" }] as const;
     expect(numberViews([{ ...record, holders }], [{ id: "b1", name: "Kiri" }], "WhatsApp", "Gone")[0]!.holders.map(({ name }) => name)).toEqual(["Kiri", "Gone", "Care"]);
+  });
+});
+
+describe("numbersOfBot", () => {
+  const number = (id: string, holders: WhatsAppNumberView["holders"]): WhatsAppNumberView => ({ id, name: id.toUpperCase(), phone: "", status: { state: "connected" }, holders, groups: "mentioned", privateCount: 0, dailyLimit: 30 });
+  const care = { id: "Care", name: "Care", kind: "department", role: "answers", scope: "all", members: ["b1", "b2"] } as const;
+  const own = { id: "b1", name: "Kiri", kind: "bot", role: "read", scope: "all" } as const;
+
+  it("gives each number of the bot with its role", () => {
+    expect(numbersOfBot([number("n1", [own]), number("n2", []), number("n3", [{ ...own, role: "send" }])], { id: "b1" })).toEqual([
+      { id: "n1", name: "N1", role: "read" }, { id: "n3", name: "N3", role: "send" },
+    ]);
+  });
+
+  it("names the department, and lets the bot's own role win over it", () => {
+    expect(numbersOfBot([number("n1", [care])], { id: "b2", section: " Care " })).toEqual([{ id: "n1", name: "N1", role: "answers", department: "Care" }]);
+    expect(numbersOfBot([number("n1", [care, own])], { id: "b1", section: "Care" })).toEqual([{ id: "n1", name: "N1", role: "read" }]);
+  });
+
+  it("leaves out a bot that left the department, one that joined it later, and one that moved to another server", () => {
+    const numbers = [number("n1", [care])];
+    expect(numbersOfBot(numbers, { id: "b2" })).toEqual([]);
+    expect(numbersOfBot(numbers, { id: "b3", section: "Care" })).toEqual([]);
+    expect(numbersOfBot(numbers, { id: "b2", section: "Care", movedTo: {} })).toEqual([]);
+  });
+
+  it("does not take a bot for a department with the same id", () => {
+    expect(numbersOfBot([number("n1", [{ ...care, id: "b3" }])], { id: "b3" })).toEqual([]);
   });
 });
 

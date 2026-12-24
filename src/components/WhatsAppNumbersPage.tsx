@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, X } from "lucide-re
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats-fixture";
+import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats";
 import type { WhatsAppNumbersControls, WhatsAppNumbersProblem } from "@/lib/whatsapp-numbers";
 import { WhatsAppActivityTab } from "./WhatsAppActivityTab";
 import { WhatsAppChatsTab } from "./WhatsAppChats";
@@ -258,10 +258,9 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
       <div id="whatsapp-tab-panel" role="tabpanel" aria-labelledby={`whatsapp-tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {tab === "chats" ? (
           <WhatsAppChatsTab
-            chats={controls.chats.filter((chat) => chat.numberId === number.id)}
-            messages={controls.messages}
+            numberId={number.id}
+            controls={controls}
             handlers={number.holders.filter((holder) => holder.role === "answers").map(({ id, name, kind }) => ({ id, name, kind }))}
-            actions={controls}
           />
         ) : tab === "activity" ? (
           <WhatsAppActivityTab numberId={number.id} botName={controls.botName} />
@@ -345,8 +344,10 @@ const PROBLEM_TEXT = {
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
-export function WhatsAppNumbersPage({ open, controls, notice, suspended = false, onLink, onClose }: {
+export function WhatsAppNumbersPage({ open, first, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
+  /** The id of the number that the page opens on. Without it, the page opens on the list. */
+  first?: string;
   controls: WhatsAppPageControls;
   /** What stands above the list of numbers. */
   notice?: ReactNode;
@@ -373,10 +374,6 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
   }, [gone]);
 
   useEffect(() => {
-    if (!open) setSelected(null);
-  }, [open]);
-
-  useEffect(() => {
     const wanted = returnFocus.current;
     if (selected !== null || !wanted) return;
     returnFocus.current = null;
@@ -393,6 +390,11 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
       if (opener?.isConnected) opener.focus();
     };
   }, [open]);
+
+  // After the effect above, which must see the opener before the number takes the focus.
+  useEffect(() => {
+    setSelected(open ? first ?? null : null);
+  }, [open, first]);
 
   useEffect(() => {
     if (!open || suspended) return undefined;

@@ -9,11 +9,14 @@ import { afterEach, expect, it } from "vitest";
 import type { WhatsAppLinkView } from "../../shared/whatsapp-link.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 import { createWhatsAppHost, type WhatsAppHost } from "./host.ts";
+import { type ChatStore, openChatStore } from "./chat-store.ts";
 import type { WhatsAppLinks } from "./links.ts";
+import { openNumbersConfig, type WaHolder } from "./numbers-config.ts";
 import { createWhatsAppSupervisor } from "./supervisor.ts";
 
 const fake = fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.url));
 const SELF = "15550100505@s.whatsapp.net";
+const ANN = "1555010001@s.whatsapp.net";
 const ME = "me";
 
 const cleanup: (() => unknown)[] = [];
@@ -127,7 +130,7 @@ async function linkOne({ host, read, linked, phoneAway }: ReturnType<typeof setu
 const codes = `--link-codes=${JSON.stringify([["qr-one", 60]])}`;
 const listed = (host: WhatsAppHost, wanted: object[]) => expect.poll(() => host.numbers()!.list(), { timeout: hostTimeout(5_000), interval: 20 }).toMatchObject(wanted);
 
-it("shows a number that was signed out while the server was off, and links it again with its bot", async () => {
+it("AC-22: shows a number that was signed out while the server was off, and links it again with its bots, rules and chat owners", async () => {
   const context = setup([codes]);
   const { host, read, linked, session, received } = context;
   const number = await linkOne(context);
@@ -137,6 +140,15 @@ it("shows a number that was signed out while the server was off, and links it ag
   await listed(host, [{ id: number, status: { state: "connected" } }]);
 
   await host.stop();
+  const wa = join(context.dataDir, "wa"), config = openNumbersConfig(wa);
+  const holders: WaHolder[] = [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }];
+  const kept = { holders, rules: [{ holder: "b2", mentions: ["invoice"] }, { holder: "b1", from: [ANN] }], groups: "never" as const, privateChats: ["1555010003@s.whatsapp.net"], dailyLimit: 7 };
+  config.write({ numbers: [{ id: number, name: "Shop", ...kept }] });
+  const inStore = <T>(read: (chats: ChatStore) => T): T => { const chats = openChatStore({ dir: wa }); try { return read(chats); } finally { chats.close(); } };
+  inStore((chats) => {
+    chats.store(number, { chat: ANN, id: "A1", sender: ANN, from_me: false, at: Date.now(), kind: "text", text: "hello" }, "history");
+    chats.delivery.setOwner(number, ANN, "b2", Date.now());
+  });
   session({});
   host.start();
   await listed(host, [{ id: number, phone: "+15550100505", status: { state: "signed_out" } }]);
@@ -154,8 +166,11 @@ it("shows a number that was signed out while the server was off, and links it ag
   await until(() => read(again), { phase: "code" });
   linked();
   await until(() => read(again), { phase: "linked", number });
-  await listed(host, [{ id: number, name: "Shop", status: { state: "connected" }, holders: [{ id: "b1" }] }]);
+  await listed(host, [{ id: number, name: "Shop", status: { state: "connected" }, holders: [{ id: "b1" }, { id: "b2" }] }]);
   expect(context.logged).toEqual(["a number was linked with another phone, so it is signed out"]);
+  await host.stop();
+  expect(config.number(number)).toMatchObject(kept);
+  expect(inStore((chats) => ({ owner: chats.delivery.chat(number, ANN).owner?.bot, messages: chats.messages(number, ANN).map(({ id }) => id) }))).toEqual({ owner: "b2", messages: ["A1"] });
 }, hostTimeout(40_000));
 
 it("does not link one phone twice", async () => {
@@ -170,7 +185,7 @@ it("does not link one phone twice", async () => {
   expect(context.numbers()).toHaveLength(1);
 }, hostTimeout(20_000));
 
-it("AC-26: removes a number with its record and its rows, and signs its device out", async () => {
+it("AC-43: removes a number with its record and its rows, and signs its device out", async () => {
   const context = setup([codes]);
   const { host, dataDir, received } = context;
   const gone = await linkOne(context), kept = await linkOne(context, "15550100506@s.whatsapp.net");

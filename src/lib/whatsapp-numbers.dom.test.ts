@@ -23,11 +23,11 @@ let answers: Partial<Record<"GET" | "PATCH" | "DELETE", () => Promise<Answer>>>;
 let round = 0;
 let a = "", b = "", c = "";
 
-function Probe({ open }: { open: boolean }) {
-  controls = useWhatsAppNumbers(open, BOTS);
+function Probe({ open, glance }: { open: boolean; glance?: boolean }) {
+  controls = useWhatsAppNumbers(open, BOTS, glance);
   return null;
 }
-const render = (open: boolean) => act(async () => { root.render(createElement(Probe, { open })); });
+const render = (open: boolean, glance = false) => act(async () => { root.render(createElement(Probe, { open, glance })); });
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const sent = (method: string) => requests.filter((request) => request.method === method);
 const ids = () => controls.numbers?.map(({ id }) => id);
@@ -88,6 +88,39 @@ describe("the list", () => {
     await render(false);
     await pass(10_000);
     expect(requests).toHaveLength(1);
+  });
+
+  it("reads once at a glance, and again when the window gets the focus", async () => {
+    await render(false, true);
+    await pass(10_000);
+    expect(requests).toHaveLength(1);
+    expect(ids()).toEqual([a, b, c]);
+    records = records.slice(1);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(requests).toHaveLength(2);
+    expect(ids()).toEqual([b, c]);
+  });
+
+  it("does not read at a glance while the page is open or after it is gone", async () => {
+    await render(true, true);
+    expect(sent("GET")).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(sent("GET")).toHaveLength(1);
+    await render(false, true);
+    const before = sent("GET").length;
+    await render(false, false);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(sent("GET")).toHaveLength(before);
+  });
+
+  it("shows no problem at a glance: a failed read keeps the list, and a refused one leaves none", async () => {
+    await render(false, true);
+    answers.GET = async () => ({ status: 500, body: {} });
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(ids()).toEqual([a, b, c]);
+    answers.GET = async () => ({ status: 404, body: { code: "not_available" } });
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(controls).toMatchObject({ numbers: null, problem: null });
   });
 
   it("names each number and each holder", async () => {
@@ -165,7 +198,8 @@ describe("rename", () => {
 });
 
 describe("remove (AC-27)", () => {
-  it("takes the number off the page at once, and tells the server only after the Undo time", async () => {
+  it("takes the number off the page at once, and tells the server only after the Undo time of 10 seconds", async () => {
+    expect(UNDO_MS).toBe(10_000);
     await render(true);
     await act(async () => controls.remove(a));
     expect(ids()).toEqual([b, c]);

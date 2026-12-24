@@ -745,7 +745,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot. Coming up lists routines running now or in the next 24 hours. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop, finish or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot, with a thread's latest words. Coming up: routines now or in the next 24 h. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
@@ -861,6 +861,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["whatsappKeepsAssignments"],
   },
   {
+    id: "whatsapp-bot-number",
+    name: "WhatsApp number of a bot",
+    place: "Bot settings → the row with the name of the number (shown only while the WhatsApp preview is on). In Advanced, open Bot settings → Access.",
+    does: "Each linked number that the bot handles has a row that says WhatsApp number and the bot's role: Answers chats, Can send or Can read. It also names the department that gives the number. The row opens the page of that number.",
+  },
+  {
     id: "whatsapp-activity",
     name: "WhatsApp activity",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
@@ -870,13 +876,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-chats",
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
-    does: "Lists the chats of one number with the chips All, Waiting for you, Groups and Channels. Each row shows who handles the chat and a lock when it is private. A community is one folder. Open a chat to read its messages.",
+    does: "Lists the chats of one number, with the chips All, Waiting for you, Groups and Channels. A row shows who handles the chat, what is unread, and a lock when it is private. A community is one folder. New messages show by themselves.",
   },
   {
     id: "whatsapp-chat-actions",
-    name: "WhatsApp chat actions",
+    name: "Quiet bots in a WhatsApp chat",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "After the person writes from the phone, a banner says bots stay quiet for 30 minutes, with Let bots answer now and Hand to…. Unsend removes a bot message for everyone, after a question.",
+    does: "After the person writes from the phone, a banner in the chat says until when bots stay quiet there. That is 30 minutes after the last message from the phone.",
   },
   {
     id: "whatsapp-bot-tools",

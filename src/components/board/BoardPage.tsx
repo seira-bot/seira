@@ -25,7 +25,7 @@ import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./n
 import { PickerMenu } from "./PickerMenu";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { TodoPanel } from "./TodoPanel";
-import { COLUMNS, cardsIn, closerName, isOpenTodo, isTodoCard, needsYouTotal, visibleCards } from "./board-model";
+import { COLUMNS, allDone, cardsIn, closerName, doneTodayIn, isOpenTodo, isTodoCard, needsYouTotal, visibleCards } from "./board-model";
 import { readBoardViewMode, writeBoardViewMode, type BoardViewMode } from "./board-view-mode";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine, todoMap } from "./todo-line";
@@ -102,6 +102,15 @@ export function BoardPage() {
   const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, cardsIn(cards, column.id).length])) as Record<BoardColumnId, number>;
   if (needs) counts["needs-you"] = needsYouTotal(needs, filter);
   const empty = board.loaded && cards.length === 0 && !adding;
+  const finished = doneTodayIn(cards).length;
+  const doneNote = allDone(cards, board.cards, needs) && (
+    <div data-board-all-done="" className="px-2 py-6 text-center">
+      <SeiraCharacter state="happy" size={64} className="mx-auto mb-2" />
+      <p className="text-balance text-[13px] text-ink-secondary">
+        {finished === 0 ? t("board.allDone.none") : t(finished === 1 ? "board.allDone.one" : "board.allDone.other", { count: finished })}
+      </p>
+    </div>
+  );
   const newTodoButton = (
     <button type="button" data-ui={ui("board.new-todo")} aria-expanded={Boolean(adding)} onClick={() => startAdding()} className="ui-button ui-button-primary ui-button-pill">
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.newTodo")}
@@ -141,7 +150,7 @@ export function BoardPage() {
     <div id="board-tabpanel" role={narrow ? "tabpanel" : undefined} aria-labelledby={narrow ? `board-tab-${tab}` : undefined} className="flex min-h-0 flex-1 gap-4 px-4 sm:px-6">
       {columns.map((column) => (
         <BoardColumn key={column.id} id={column.id} label={column.label} cards={cardsIn(cards, column.id)} bots={state.bots} openId={openId} onOpen={openCard}
-          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} />
+          lineOf={(card) => card.kind === "todo" ? todoLine(card, lineCtx) : null} actionOf={chooseBot} top={column.id === "todo" ? form ?? addRow : undefined} note={column.id === "needs-you" ? doneNote : undefined} />
       ))}
     </div>
   );

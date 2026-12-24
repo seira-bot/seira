@@ -764,6 +764,8 @@ function mutatingPublicRoute(method: string, path: string): boolean {
   if (upper === "GET" && (/^\/api\/webhooks\/[\w-]+\/address$/.test(path) || /^\/api\/(?:bots\/[\w-]+\/)?local-computer$/.test(path))) return true;
   // Hands out what a Grok Bot wrote about the person, from their Downloads folder.
   if (upper === "GET" && path === "/api/setup-import/grok") return true;
+  // Hand out the person's WhatsApp messages, and the code that links a device to their number.
+  if (upper === "GET" && (/^\/api\/whatsapp\/numbers\/[^/]+\/chats(?:\/|$)/.test(path) || /^\/api\/whatsapp\/links(?:\/|$)/.test(path))) return true;
   // Drives a bot's browser: a WebSocket upgrade is a GET, but what it carries is input.
   if (/^\/api\/bots\/[\w-]+\/browser\/stream$/.test(path)) return true;
   // Shows the bots' USB phone: a WebSocket upgrade is a GET that a local process could send without an Origin.

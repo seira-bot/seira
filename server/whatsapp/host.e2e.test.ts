@@ -1,3 +1,4 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +77,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
   const clock = { now: NOW };
   const starts = { count: 0 };
   const cut: string[] = [];
+  const programs: ChildProcess[] = [];
   const host: WhatsAppHost = createWhatsAppHost({
     dataDir,
     enabled: () => true,
@@ -84,7 +86,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
     installer: { state: () => ({ phase: "installed" }), verifiedExecutable: () => process.execPath, install: async () => {}, newerThanStarted: () => false, removeOldBuilds: async () => {} },
     supervise: (options) => {
       starts.count += 1;
-      return createWhatsAppSupervisor({ ...options, args: [fake, "--numbers=n1", `--log=${join(dataDir, "received.jsonl")}`, `--unconfirmed=${join(dataDir, "unconfirmed.json")}`, `--emit=${JSON.stringify(emit)}`, ...args] });
+      return createWhatsAppSupervisor({ ...options, spawn: (...how) => { const program = spawn(...how); programs.push(program); return program; }, args: [fake, "--numbers=n1", `--log=${join(dataDir, "received.jsonl")}`, `--unconfirmed=${join(dataDir, "unconfirmed.json")}`, `--emit=${JSON.stringify(emit)}`, ...args] });
     },
     store: app.store,
     startTurn: async (bot, prompt, options) => {
@@ -127,10 +129,25 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
   const received = () => (existsSync(join(dataDir, "received.jsonl")) ? readFileSync(join(dataDir, "received.jsonl"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; event?: string; outcome?: string }) : []);
   const answered = (id: string) => eventually(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome));
   const push = (...events: unknown[]) => writeFileSync(join(dataDir, "unconfirmed.json"), JSON.stringify(events));
-  return { host, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
+  return { host, programs, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
 }
 
 const settled = () => new Promise((done) => setTimeout(done, 80));
+
+it("gives the person the chats that come in, and none after a stop or when the server may not have them", async () => {
+  let available = true;
+  const { host, answered } = setup({ emit: [event("A1")], available: () => available });
+  host.start();
+  await answered("A1").toEqual(["stored"]);
+  const { chats } = host.inbox()!.list("n1", "all", 50)!;
+  expect(chats).toMatchObject([{ phoneEnd: "0001", last: expect.anything() }]);
+  expect(host.inbox()!.read("n1", chats[0]!.id, 50)!.messages[0]).toMatchObject({ side: "in", text: "words of A1" });
+  available = false;
+  expect(host.inbox()).toBeUndefined();
+  available = true;
+  await host.stop();
+  expect(host.inbox()).toBeUndefined();
+});
 
 describe("start and stop", () => {
   it.each([
@@ -512,6 +529,58 @@ describe("a stop in the middle of a message (AC-29)", () => {
   });
 });
 
+describe("a kill of the program (AC-21)", () => {
+  it.each([
+    ["before it is stored", false],
+    ["after it is stored and before the program hears it", true],
+  ])("while a message arrives, %s: the number reconnects, and the message is stored once and starts one turn", async (_name, first) => {
+    let killed = false;
+    const s = setup({
+      auto: false,
+      emit: [event("A1")],
+      openStore: (options) => {
+        const chats = openChatStore(options);
+        return { ...chats, store: (...args) => {
+          if (killed) return chats.store(...args);
+          killed = true;
+          const result = first ? chats.store(...args) : undefined;
+          s.programs[0]!.kill("SIGKILL");
+          if (!result) throw new Error("not stored");
+          return result;
+        } };
+      },
+    });
+    const state = () => s.host.numbers()!.list()[0]!.status.state;
+    s.host.start();
+    await eventually(() => s.programs[0]?.signalCode).toBe("SIGKILL");
+    await eventually(state).toBe("reconnecting");
+    expect(s.received().some((row) => row.type === "stored")).toBe(false);
+    await s.answered("A1").toEqual([first ? "duplicate" : "stored"]);
+    await eventually(state).toBe("connected");
+    await eventually(() => s.turns.length).toBe(1);
+    await settled();
+    expect(s.turns).toHaveLength(1);
+    expect(s.programs).toHaveLength(2);
+    expect(s.look((chats) => chats.messages("n1", ANN))).toHaveLength(1);
+  });
+
+  it("while an answer leaves: the bot hears that nobody knows if it arrived, and it is not sent again", async () => {
+    const s = setup({ auto: false, emit: [event("A1")], args: ["--send=silent"] });
+    const sends = () => s.received().filter((row) => row.type === "send").length;
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    const answer = s.answer(s.turns[0]!);
+    await eventually(sends).toBe(1);
+    s.programs[0]!.kill("SIGKILL");
+    expect(await answer).toEqual({ ok: false, error: expect.stringContaining("may or may not have arrived") });
+    await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("reconnecting");
+    await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
+    await settled();
+    expect(sends()).toBe(1);
+    expect(s.look((chats) => chats.messages("n1", ANN).filter((message) => message.fromMe))).toMatchObject([{ text: "An answer", by: "b1" }]);
+  });
+});
+
 describe("what a bot does with its tools", () => {
   const quiet = (s: ReturnType<typeof setup>) => s.look((chats) => chats.delivery.chat("n1", ANN).quietUntil);
 
@@ -665,6 +734,20 @@ describe("what a bot does with its tools", () => {
     const rows = s.look((chats) => { const db = new DatabaseSync(chats.file); try { return db.prepare("SELECT event, detail FROM wa_log").all(); } finally { db.close(); } });
     expect(rows.length).toBeGreaterThan(0);
     expect(JSON.stringify([s.logged, rows, answers])).not.toMatch(/words|1555/u);
+  });
+
+  it("writes nothing of an error of the chat store to the log or to the bot (AC-25)", async () => {
+    const s = setup({
+      emit: [event("A1")],
+      auto: false,
+      openStore: (options) => ({ ...openChatStore(options), search: (_number, query) => { throw new Error(`no such column: ${query} of ${ANN}`); } }),
+    });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    const answer = await s.host.tool("whatsapp_read", s.caller(s.turns[0]!), { action: "search", query: "secret-words" });
+    expect(answer).toMatchObject({ ok: false });
+    expect(s.logged).toEqual(["a tool failed"]);
+    expect(JSON.stringify(answer)).not.toMatch(/words|1555/u);
   });
 
   it("answers no tool when it does not run or may not run here any more", async () => {

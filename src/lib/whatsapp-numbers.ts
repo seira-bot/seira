@@ -80,8 +80,14 @@ function undo(): void {
   if (removals.held) change({ held: null, hidden: without(removals.held.id) });
 }
 
-/** The linked numbers as the server has them. It reads them again and again while `open`, so each status is the real one. */
-export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; name: string }[]): WhatsAppNumbersControls {
+const refused = (error: unknown): boolean => error instanceof ApiError && error.status >= 400 && error.status < 500;
+
+/**
+ * The linked numbers as the server has them. It reads them again and again while `open`, so each status is the real one.
+ * With `glance` it also reads them while the page is closed: once, and again when the window gets the focus. A read of
+ * that kind shows no problem, and a server that refuses it leaves no list.
+ */
+export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; name: string }[], glance = false): WhatsAppNumbersControls {
   const [records, setRecords] = useState<readonly WhatsAppNumberRecord[] | null>(null);
   const [problem, setProblem] = useState<WhatsAppNumbersProblem | null>(null);
   /** Names that the person typed and that no list has yet. */
@@ -90,16 +96,21 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   /** Only the newest read may change the list. */
   const newest = useRef(0);
 
-  const read = useCallback(async (background: boolean) => {
+  const read = useCallback(async (background: boolean, quiet = false) => {
     const mine = (newest.current += 1);
     try {
       const answer = await api<{ numbers: WhatsAppNumberRecord[] }>(NUMBERS, { background, timeoutMs: TIMEOUT_MS });
       if (mine !== newest.current) return;
       setRecords(answer.numbers);
       setProblem((current) => (current?.kind === "list" ? null : current));
-    } catch {
+    } catch (error) {
+      if (mine !== newest.current) return;
+      if (quiet) {
+        if (refused(error)) setRecords(null);
+        return;
+      }
       // The list on the screen stays. A person who has none learns why.
-      if (mine === newest.current) setProblem((current) => current ?? { kind: "list" });
+      setProblem((current) => current ?? { kind: "list" });
     }
   }, []);
 
@@ -119,6 +130,14 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       if (removals.failed !== null) change({ failed: null });
     };
   }, [open, read]);
+
+  useEffect(() => {
+    if (open || !glance) return undefined;
+    const look = () => void read(true, true);
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [open, glance, read]);
 
   const numbers = useMemo(() => {
     if (records === null) return null;
