@@ -14968,6 +14968,7 @@
   "whiteboard.shape.rounded": "Box",
   "whiteboard.shape.ellipse": "Circle",
   "whiteboard.shape.diamond": "Choice",
+  "whiteboard.shape.triangle": "Triangle",
   "whiteboard.shape.database": "Storage",
   "whiteboard.shape.cloud": "Cloud",
   "whiteboard.penOptions": "Drawing options",

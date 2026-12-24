@@ -79,15 +79,15 @@ it("lets a person who can edit pick the Image tool", async () => {
   expect(picked).toHaveBeenCalledWith("image");
 });
 
-it("offers five named shapes while Shape is chosen, and reports the one picked", async () => {
+it("offers six named shapes while Shape is chosen, and reports the one picked", async () => {
   expect((await show(false)).buttons).toHaveLength(9);
   expect(host.querySelector("[data-wb-shapes]")).toBeNull();
   const { changed } = await show(false, "shape");
   const shapes = [...host.querySelectorAll<HTMLButtonElement>("[data-wb-shape]")];
-  expect(shapes.map((one) => one.textContent)).toEqual(["Box", "Circle", "Choice", "Storage", "Cloud"]);
+  expect(shapes.map((one) => one.textContent)).toEqual(["Box", "Circle", "Choice", "Triangle", "Storage", "Cloud"]);
   expect(shapes.filter((one) => one.getAttribute("aria-pressed") === "true").map((one) => one.dataset.wbShape)).toEqual(["rounded"]);
   await act(async () => shapes[3]!.click());
-  expect(changed).toHaveBeenCalledWith({ shape: "database" });
+  expect(changed).toHaveBeenCalledWith({ shape: "triangle" });
 });
 
 it("keeps the eraser with the drawing options, and picking a color goes back to drawing", async () => {

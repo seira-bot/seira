@@ -26,7 +26,7 @@ describe("the whiteboard tool definition", () => {
     expect(text).toContain(`ONE write, up to ${WHITEBOARD_LIMITS.opsPerWrite} ops`);
     expect(text).toMatch(/near:\{id,side,gap\} or layout/);
     expect(text).toContain("empty text with a hint");
-    expect(text).toContain("database, cloud");
+    expect(text).toContain("triangle, database, cloud");
     expect(text).toContain("Read first before you change a board that a person changed");
   });
 

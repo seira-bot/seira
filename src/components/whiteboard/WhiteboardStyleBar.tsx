@@ -29,7 +29,7 @@ export function WhiteboardStyleBar({ ref, elements, editing, askName, editor, on
   const askAbout = useAskAboutPage();
   const filled = elements.flatMap((el) => (el.type === "sticky" ? [{ id: el.id, key: "color", value: el.color }] : el.type === "shape" ? [{ id: el.id, key: "fill", value: el.fill ?? "white" }] : []));
   const inked = filled.length > 0 ? [] : elements.flatMap((el) => (el.type === "text" || el.type === "arrow" || el.type === "stroke" ? [{ id: el.id, value: el.color ?? "ink" }] : []));
-  const sized = elements.flatMap((el) => ((el.type === "sticky" && el.size) || el.type === "shape" || el.type === "text" ? [{ el, value: el.size ?? "m" }] : []));
+  const sized = elements.flatMap((el) => (el.type === "sticky" || el.type === "shape" || el.type === "text" ? [{ el, value: el.size ?? "m" }] : []));
   const fill = shared(filled.map((one) => one.value));
   const ink = shared(inked.map((one) => one.value));
   const size = shared(sized.map((one) => one.value));

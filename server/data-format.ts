@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
-import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
+import { writeFileDurably } from "./atomic.ts";
 import { withLogCode } from "./log-code.ts";
 
 /**
@@ -12,10 +12,9 @@ import { withLogCode } from "./log-code.ts";
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  *
- * Format 2: a whiteboard can hold a triangle and a note with a text `size`. While `writes` is 1 no screen offers them and
- * a bot is refused (`tooNew` in whiteboards/validate.ts).
+ * Format 2: a whiteboard can hold a triangle and a note with a text `size`.
  */
-export const DATA_FORMAT = { writes: 1, reads: 2 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 const DATA_FORMAT_CODE = ERROR_CODE_BY_CHECK["data.data-format"].code;
@@ -102,7 +101,7 @@ export function stampDataFormat(
   dataDir: string,
   version: string,
   format: { writes: number; reads: number } = DATA_FORMAT,
-  write: (path: string, text: string) => void = writeFileAtomic,
+  write: (path: string, text: string) => void = writeFileDurably,
 ): void {
   const marker = readDataFormat(dataDir, format.writes);
   if (marker && marker.format > format.reads) throw newerData(dataDir, version, marker);
