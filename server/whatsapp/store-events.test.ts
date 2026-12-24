@@ -48,13 +48,15 @@ function setup(answers: WhatsAppAckResult[] = [], options: { fallback?: WhatsApp
     },
   } as unknown as WhatsAppDriver;
   const progress: { numberId: string; progress: number; last: boolean }[] = [];
+  const imported: { numberId: string; last: boolean }[] = [];
   const detach = attachChatStore(driver, store, {
+    onImported: (numberId, last) => imported.push({ numberId, last }),
     log: (line) => lines.push(line),
     onHistoryProgress: (numberId, value, last) => progress.push({ numberId, progress: value, last }),
     yieldToLoop: async () => {},
   });
   const emit = (event: WhatsAppDriverEvent) => listener?.(event);
-  return { store, answered, lines, progress, emit, detach, listening: () => listener !== undefined };
+  return { store, answered, lines, progress, imported, emit, detach, listening: () => listener !== undefined };
 }
 
 const message = { chat: person, id: "M1", sender: person, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
@@ -277,6 +279,19 @@ describe("a history batch is stored before the engine hears `stored` (AC-32)", (
     emit(historyEvent(["H2"], { tokenName: "good" }));
     await settle(answered, 2);
     expect(answered.map((a) => a.outcome)).toEqual(["failed", "stored"]);
+  });
+
+  it("does not take a last batch that was not stored as the end of the import", async () => {
+    const { store, answered, imported, emit } = setup();
+    vi.spyOn(store, "storeMany").mockImplementationOnce(() => {
+      throw new Error("fixture failure");
+    });
+    emit(historyEvent(["H1"], { last: true }));
+    await settle(answered, 1);
+    expect(imported).toEqual([]);
+    emit(historyEvent(["H1"], { last: true }));
+    await settle(answered, 2);
+    expect(imported).toEqual([{ numberId: "n1", last: true }]);
   });
 
   it("reports progress only for a stored batch", async () => {

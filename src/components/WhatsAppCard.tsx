@@ -6,9 +6,11 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useWhatsAppChatsFixture } from "@/lib/whatsapp-chats-fixture";
+import { useWhatsAppImports } from "@/lib/whatsapp-imports";
 import { useWhatsAppInstall } from "@/lib/whatsapp-install";
 import { useWhatsAppLink, whatsappSetupBots, whatsappSetupDepartments } from "@/lib/whatsapp-link";
 import { useWhatsAppNumbers } from "@/lib/whatsapp-numbers";
+import { WhatsAppImportCards } from "./WhatsAppImportCards";
 import { WhatsAppLinkDialog } from "./WhatsAppLinkDialog";
 import { WhatsAppNumbersPage } from "./WhatsAppNumbersPage";
 import { WHATSAPP_INSTALL_STEPS, whatsappInstallShare, type WhatsAppInstall, type WhatsAppInstallStep } from "../../shared/whatsapp-app";
@@ -178,17 +180,21 @@ export function WhatsAppAppsCard({ onShown, bots, sections }: {
   const [numbersOpen, setNumbersOpen] = useState(false);
   const numbers = useWhatsAppNumbers(numbersOpen, bots);
   const chats = useWhatsAppChatsFixture();
+  const { imports, close: closeImport, refresh: refreshImports } = useWhatsAppImports(state?.phase === "installed");
   if (!state) return null;
+  const importCards = <WhatsAppImportCards imports={imports} onClose={closeImport} />;
   return (
     <>
       <WhatsAppCard state={state} advanced={advanced} onInstall={install} onInstallFromFile={installFromFile} onLink={() => openLink()} onOpenNumbers={() => setNumbersOpen(true)} />
-      <WhatsAppNumbersPage open={numbersOpen} controls={{ ...numbers, ...chats }} suspended={linking} onLink={openLink} onClose={() => setNumbersOpen(false)} />
+      {imports.length > 0 && !numbersOpen && <div className="min-w-0 px-2 @xl:col-span-2">{importCards}</div>}
+      <WhatsAppNumbersPage open={numbersOpen} controls={{ ...numbers, ...chats }} notice={importCards} suspended={linking} onLink={openLink} onClose={() => setNumbersOpen(false)} />
       <WhatsAppLinkDialog
         open={linking}
         link={link}
         onClose={() => setLinking(false)}
         again={again?.name}
         onDone={() => {
+          refreshImports();
           setLinking(false);
           setNumbersOpen(true);
         }}

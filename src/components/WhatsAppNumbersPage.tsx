@@ -337,9 +337,11 @@ const PROBLEM_TEXT = {
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
-export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink, onClose }: {
+export function WhatsAppNumbersPage({ open, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
   controls: WhatsAppPageControls;
+  /** What stands above the list of numbers. */
+  notice?: ReactNode;
   suspended?: boolean;
   /** With a number: links that number again. */
   onLink: (again?: { id: string; name: string }) => void;
@@ -457,7 +459,10 @@ export function WhatsAppNumbersPage({ open, controls, suspended = false, onLink,
             }}
           />
         ) : numbers ? (
-          <NumberList numbers={numbers} onOpen={setSelected} onLink={() => onLink()} />
+          <>
+            {notice}
+            <NumberList numbers={numbers} onOpen={setSelected} onLink={() => onLink()} />
+          </>
         ) : (
           <div data-whatsapp-list="" tabIndex={-1} className="flex flex-1 items-center justify-center py-10 focus:outline-none">
             {!problem && (

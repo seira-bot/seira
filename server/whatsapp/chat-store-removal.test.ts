@@ -199,6 +199,7 @@ describe("removal of a number from the store (AC-43)", () => {
       expect(rewrites()).toBe(2);
       // A link that was cancelled left nothing but the number itself.
       store.delivery.numberSeen("n3");
+      store.imports.begin("n3");
       store.removeNumber("n3");
       store.clearRemovedText();
       expect(rewrites()).toBe(2);

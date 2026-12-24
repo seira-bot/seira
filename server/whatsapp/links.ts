@@ -7,6 +7,7 @@ import type { OwnPhoneCheck, OwnPhones } from "./own-phones.ts";
 import type { WhatsAppDeliveryDeps } from "./deliver.ts";
 import type { DeliveryState } from "./delivery-state.ts";
 import type { WhatsAppDriver, WhatsAppRequest } from "./driver.ts";
+import type { ImportProgress } from "./import-progress.ts";
 import type { NumberRemovals } from "./number-removal.ts";
 import type { NumbersConfigStore, WaHolder } from "./numbers-config.ts";
 
@@ -59,6 +60,7 @@ export interface WhatsAppLinksDeps extends Pick<WhatsAppDeliveryDeps, "runningTu
   removals: Pick<NumberRemovals, "reserve" | "keep" | "remove" | "pending">;
   delivery: Pick<DeliveryState, "numberSeen">;
   phones: Pick<OwnPhones, "phone" | "expect" | "left">;
+  imports: Pick<ImportProgress, "begin">;
   now?: () => number;
   log: (line: string) => void;
 }
@@ -189,6 +191,11 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     } catch {
       log("a new number could not be written down");
       return end(link, "failed");
+    }
+    try {
+      deps.imports.begin(link.number);
+    } catch {
+      log("the progress of an import could not be written down");
     }
     onLinked?.();
   }

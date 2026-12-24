@@ -51,7 +51,7 @@ function setup(over: Partial<WhatsAppLinksDeps> = {}, dir?: string) {
   cleanup.push(() => removals.close());
   const addresses = new Map<string, string[]>(), expected: string[] = [], leaving = new Map<string, Promise<void>>();
   const links = createWhatsAppLinks({
-    driver, numbers, removals, delivery: chats.delivery, phones: { phone: (id) => whatsappPhoneOf(addresses.get(id) ?? []), expect: (id) => void expected.push(id), left: (id) => leaving.get(id) },
+    driver, numbers, removals, delivery: chats.delivery, imports: chats.imports, phones: { phone: (id) => whatsappPhoneOf(addresses.get(id) ?? []), expect: (id) => void expected.push(id), left: (id) => leaving.get(id) },
     runningTurns: () => new Map([["b1", 0], ["b2", 0]]),
     departments: () => new Map([["Care", new Set(["b2", "b1", "gone"])], ["Empty", new Set<string>()]]),
     log, ...over,
@@ -76,7 +76,7 @@ function begun(result: ReturnType<WhatsAppLinks["start"]>): string {
 
 describe("linking a number", () => {
   it("shows each new code, and keeps the linked number with nobody to handle it", async () => {
-    const { links, linkRequests, qr, registered, ids, onDisk, wa, addresses } = setup();
+    const { links, chats, linkRequests, qr, registered, ids, onDisk, wa, addresses } = setup();
     const onLinked = vi.fn();
     const id = begun(links.start(ADA, { method: "qr" }, onLinked));
     const { number } = linkRequests()[0]!.command;
@@ -93,6 +93,7 @@ describe("linking a number", () => {
     qr(number, "qr-two");
     expect(links.read(ADA, id)).toMatchObject({ code: "qr-two", expiresInMs: 20_000 });
     expect(ids()).toEqual([]);
+    expect(chats.imports.list()).toEqual([]);
 
     linkRequests()[0]!.answer({ ok: true });
     await tick();
@@ -100,6 +101,7 @@ describe("linking a number", () => {
     addresses.set(number, ["123456789012345@lid", "15550100505:7@s.whatsapp.net"]);
     expect(links.read(ADA, id)).toEqual({ phase: "linked", number, phone: PHONE });
     expect(onLinked).toHaveBeenCalledOnce();
+    expect(chats.imports.list()).toEqual([{ number, state: "running", messages: 0, chats: 0 }]);
     expect(ids()).toEqual([number]);
     expect(onDisk()).toEqual([]);
     expect(readFileSync(join(wa, "numbers.json"), "utf8")).not.toContain("1555");

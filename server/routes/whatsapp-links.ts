@@ -13,13 +13,25 @@ import type { WhatsAppHost } from "../whatsapp/host.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { WHATSAPP_AGENT_REFUSAL } from "./whatsapp-agent.ts";
 
-export interface WhatsAppLinkRouteDeps {
+export interface WhatsAppOwnerGate {
   /** The preview gate. Off: every path answers as if it did not exist. */
   enabled(): boolean;
   /** A server only one person uses. */
   available(): boolean;
   /** The request comes from that one person. */
   owner(auth: RequestAuth): boolean;
+}
+
+/** Why this request may not reach the linked numbers, or null for the owner. */
+export function ownerRefusal({ enabled, available, owner }: WhatsAppOwnerGate, auth: RequestAuth): { status: number; error: string; code: string } | null {
+  if (!enabled()) return { status: 404, error: "Not found.", code: "not_available" };
+  if (!auth.scopes.includes("admin")) return { status: 403, error: "Only an admin can change WhatsApp.", code: "forbidden" };
+  if (!available()) return { status: 403, error: WHATSAPP_AGENT_REFUSAL, code: "not_available_here" };
+  if (!owner(auth)) return { status: 403, error: "Only the owner of this Seira can change WhatsApp.", code: "forbidden" };
+  return null;
+}
+
+export interface WhatsAppLinkRouteDeps extends WhatsAppOwnerGate {
   /** Who sends the request. Two requests of one person have the same key. */
   person(auth: RequestAuth): string;
   host: Pick<WhatsAppHost, "links" | "numbers">;
@@ -55,7 +67,7 @@ const SETUP_REFUSED = {
   already_set: { status: 409, error: "Somebody handles this number already." },
 } as const;
 
-export function createWhatsAppLinkRoutes({ enabled, available, owner, person, host, record }: WhatsAppLinkRouteDeps): RouteHandler {
+export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: WhatsAppLinkRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const linkId = LINK.exec(path)?.[1];
     const numberId = SETUP.exec(path)?.[1];
@@ -66,10 +78,8 @@ export function createWhatsAppLinkRoutes({ enabled, available, owner, person, ho
       req.resume();
       return void json(res, status, { error, code });
     };
-    if (!enabled()) return refuse(404, "Not found.", "not_available");
-    if (!auth.scopes.includes("admin")) return refuse(403, "Only an admin can change WhatsApp.", "forbidden");
-    if (!available()) return refuse(403, WHATSAPP_AGENT_REFUSAL, "not_available_here");
-    if (!owner(auth)) return refuse(403, "Only the owner of this Seira can change WhatsApp.", "forbidden");
+    const refused = ownerRefusal(gate, auth);
+    if (refused) return refuse(refused.status, refused.error, refused.code);
     const noLink = () => refuse(404, "This link has ended. Start again.", "no_link");
     const notRunning = () => refuse(409, "WhatsApp is not running.", "not_running");
 
