@@ -77,7 +77,7 @@ describe("undo of a sheet change", () => {
   });
 
   it("brings a tab back only under an id this sheet had, and not twice", () => {
-    for (const id of ["t1", "t9", "x1", "__proto__"]) {
+    for (const id of ["t1", "t01", "t0", "t9", "x1", "__proto__"]) {
       expect(store.write(sheet.id, { ops: [{ op: "add_tab", id }], author: ada, base: store.get(sheet.id)!.seq })).toMatchObject({ ok: false, refused: [{ code: "bad_op" }] });
     }
   });
@@ -98,6 +98,22 @@ describe("styles", () => {
     expect(refused({ op: "style", tab: "t1", range: `A1:E${SHEET_LIMITS.rows}`, style: { bold: true } })).toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
     write([{ op: "style", tab: "t1", range: `A1:D${SHEET_LIMITS.rows}`, style: { bold: true } }]);
     expect(refused({ op: "style", tab: "t1", range: "E1", style: { bold: true } })).toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
+  });
+
+  it("counts the styled cells of the whole write, so a batch of large ranges ends at once", () => {
+    const ops = Array.from({ length: 200 }, () => ({ op: "style", tab: "t1", range: `A1:D${SHEET_LIMITS.rows}`, style: { bold: true } }));
+    const started = performance.now();
+    const outcome = store.write(sheet.id, { ops, author: scout, base: store.get(sheet.id)!.seq });
+    expect(outcome).toMatchObject({ ok: false });
+    expect(outcome.ok === false && outcome.code === "refused" ? outcome.refused.map((one) => one.code) : []).toEqual(Array(199).fill("too_big"));
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it("refuses a seen newer than anything in the tab, as for any other change of a tab", () => {
+    write([{ op: "add_tab" }]);
+    const now = store.get(sheet.id)!;
+    expect(now.tabs[0]!.seq).toBeLessThan(now.seq);
+    expect(store.write(sheet.id, { ops: [{ op: "style", tab: "t1", range: "A1", style: { bold: true }, seen: now.seq }], author: scout, base: null })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });
   });
 
   it("does not block a bot's next write to the cells", () => {

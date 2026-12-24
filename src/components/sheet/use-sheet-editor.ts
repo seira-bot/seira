@@ -6,7 +6,16 @@ import { writeSheet } from "@/state/sheets";
 export type SheetNote = "conflict" | "refused" | "failed" | "undo" | null;
 
 /** A change this person can take back: the ops for it, and the sheet's change number they were made at. */
-interface Step { ops: SheetOp[]; base: number }
+interface Step { ops: SheetOp[]; base: number; looks: Record<string, string> }
+/** How the cells look that `ops` would style, by tab and address. A style has no change number, so its value tells. */
+const looksOf = (ops: readonly SheetOp[], sheet: SheetState): Record<string, string> => Object.fromEntries(ops.flatMap((op) => {
+  if (op.op !== "style" || !("cells" in op)) return [];
+  const styles = sheet.tabs.find((one) => one.id === op.tab)?.styles;
+  return Object.keys(op.cells).map((address) => {
+    const { bold, fill, align } = styles?.[address] ?? {};
+    return [`${op.tab}!${address}`, `${bold ?? ""}|${fill ?? ""}|${align ?? ""}`];
+  });
+}));
 type Kind = "edit" | "undo" | "redo";
 const STEPS_KEPT = 100;
 
@@ -21,6 +30,8 @@ const cellsOf = (op: SheetOp): string[] => {
  * server guards against other writers; this also covers the same person in another window. */
 export function stepIsStale(step: Step, sheet: SheetState, own: ReadonlySet<number>): boolean {
   const foreign = (seq: number) => seq > step.base && !own.has(seq);
+  const looks = looksOf(step.ops, sheet);
+  if (Object.entries(step.looks).some(([key, look]) => looks[key] !== undefined && looks[key] !== look)) return true;
   return step.ops.some((op) => {
     const tab = "tab" in op ? sheet.tabs.find((one) => one.id === op.tab) : undefined;
     return Boolean(tab && (foreign(tab.seq) || cellsOf(op).some((address) => foreign(tab.cells[address]?.seq ?? 0))));
@@ -48,7 +59,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
   const [saving, setSaving] = useState(0);
   const [note, setNote] = useState<SheetNote>(null);
 
-  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string } | null): Promise<boolean> => {
+  const run = useCallback((kind: Kind, job: number, take: () => { ops: readonly SheetOp[]; base?: number; title?: string; looks?: Step["looks"] } | null): Promise<boolean> => {
     const work = chain.current.then(async (): Promise<boolean> => {
       const current = latest.current;
       const change = current && take();
@@ -64,7 +75,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
           setNote(kind === "edit" ? (conflict ? "conflict" : "refused") : "undo");
           return false;
         }
-        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq } : null;
+        const back = saved.undo && saved.undo.length > 0 ? { ops: saved.undo, base: saved.sheet.seq, looks: looksOf(saved.undo, saved.sheet) } : null;
         if (kind === "undo") {
           if (back) redos.current.push(back);
         } else {
@@ -76,7 +87,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
         setNote((was) => (was === "failed" || was === "undo" ? null : was));
         return true;
       } catch {
-        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base! });
+        if (kind !== "edit") (kind === "undo" ? undos : redos).current.push({ ops: [...change.ops], base: change.base!, looks: change.looks ?? {} });
         setNote("failed");
         return false;
       } finally {

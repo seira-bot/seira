@@ -97,3 +97,11 @@ it("keeps the step when the connection drops", async () => {
   await back();
   expect(cell("A1")).toBe("");
 });
+
+it("leaves the look of a cell alone that a bot styled since", async () => {
+  await act(async () => { await editor.send([{ op: "style", tab: "t1", range: "B2", style: { bold: true } }]); });
+  store.write(id, { ops: [{ op: "style", tab: "t1", range: "B2", style: { fill: "green" } }], base: store.get(id)!.seq, author: scout });
+  await act(async () => load(store.get(id)!));
+  await back();
+  expect([store.get(id)!.tabs[0]!.styles, editor.note]).toEqual([{ B2: { bold: true, fill: "green" } }, "undo"]);
+});

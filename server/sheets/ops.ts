@@ -102,7 +102,7 @@ export function applySheetOps(
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, styled = 0, written = 0, rewritten = 0, rewrites = 0;
+  let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0;
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -154,7 +154,7 @@ export function applySheetOps(
       return top;
     };
     const seenFits = (addresses: Iterable<string>) => typeof seen !== "number" || seen <= newest(addresses);
-    if (raw.op !== "set" && raw.op !== "clear" && raw.op !== "add_tab" && raw.op !== "style" && !seenFits(Object.keys(tab!.cells))) {
+    if (raw.op !== "set" && raw.op !== "clear" && raw.op !== "add_tab" && !seenFits(Object.keys(tab!.cells))) {
       return refuse("bad_seq", "seen is newer than anything in this tab. Put the newest @seq you read in it.");
     }
     // A change of shape by someone else moves cells, so a write from before it would land in the wrong ones.
@@ -343,9 +343,14 @@ export function applySheetOps(
       }
       case "style": {
         const next = new Map<string, SheetStyle | null>();
+        // Security: counted before the work and for the whole write, so a batch of large ranges can't hold up the server.
+        const spend = (n: number): boolean => (styledCells += n) <= L.styled;
+        const tooMany = `One write styles at most ${L.styled} cells. Choose a smaller range.`;
         if (raw.cells !== undefined) {
           if (!record(raw.cells)) return refuse("bad_op", "cells is an object of addresses and styles.");
-          for (const [address, input] of Object.entries(raw.cells)) {
+          const wanted = Object.entries(raw.cells);
+          if (!spend(wanted.length)) return refuse("too_big", tooMany);
+          for (const [address, input] of wanted) {
             const p = parseCellAddress(address);
             if (!p || p.row >= L.rows || p.col >= L.columns) return refuse("bad_op", "cells is an object of addresses and styles.");
             const style = input === null ? {} : cleanStyle(input);
@@ -356,7 +361,7 @@ export function applySheetOps(
           const range = typeof raw.range === "string" ? parseCellRange(raw.range, tab!.rows) : null;
           if (!range) return refuse("bad_op", "range is A1:C9, one cell such as B2, or whole columns such as B:C.");
           if (range.to.row >= L.rows || range.to.col >= L.columns) return refuse("too_big", `A tab has at most ${L.rows} rows and ${L.columns} columns.`);
-          if ((range.to.row - range.from.row + 1) * (range.to.col - range.from.col + 1) > L.styled) return refuse("too_big", `A sheet styles at most ${L.styled} cells. Choose a smaller range.`);
+          if (!spend((range.to.row - range.from.row + 1) * (range.to.col - range.from.col + 1))) return refuse("too_big", tooMany);
           const patch = raw.style === null ? null : cleanStyle(raw.style);
           if (typeof patch === "string") return refuse("bad_op", patch);
           for (let row = range.from.row; row <= range.to.row; row++) {
@@ -367,12 +372,11 @@ export function applySheetOps(
           }
         }
         if (shapeMoved()) return refuse("sheet_changed", `${CHANGED} Rows or columns of this tab moved.`, tab!.id);
-        const styles = { ...tab!.styles };
+        const styles = (tab!.styles ??= {});
         for (const [address, style] of next) {
           if (style) styles[address] = style;
           else delete styles[address];
         }
-        tab!.styles = styles;
         styled++;
         return;
       }

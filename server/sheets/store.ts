@@ -135,7 +135,10 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         // A cleared cell is kept while the writers log reaches back to it, and while it is among the newest L.cleared.
         const keepClearedSince = writers.length >= WRITERS_KEPT ? writers[0]![0] : 0;
         const before = JSON.parse(row.tabs as string) as SheetTab[];
-        const hadTab = (tabId: string) => SHEET_TAB_ID_PATTERN.test(tabId) && parseInt(tabId.slice(1), 36) < (row.next_t as number);
+        const hadTab = (tabId: string) => {
+          const n = parseInt(tabId.slice(1), 36);
+          return SHEET_TAB_ID_PATTERN.test(tabId) && n > 0 && n < (row.next_t as number) && tabId === `t${n.toString(36)}`;
+        };
         const applied = applySheetOps(before, input.ops, {
           author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}`, keepClearedSince, hadTab,
           ...(input.cellsPerWrite === undefined ? {} : { cellsPerWrite: input.cellsPerWrite }),
