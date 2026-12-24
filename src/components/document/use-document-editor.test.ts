@@ -117,14 +117,16 @@ describe("the document editor", () => {
     let nextId = 10;
     const applied = (doc: DocumentState, ops: DocumentOp[]) => {
       const added: string[] = [];
+      const last = new Map<unknown, string>();
       let blocks = doc.blocks;
       const seq = doc.seq + 1;
       for (const op of ops) {
         if (op.op === "insert") {
           const id = `b${nextId++}`;
           added.push(id);
-          const at = blocks.findIndex((one) => one.id === op.after);
+          const at = blocks.findIndex((one) => one.id === (last.get(op.after) ?? op.after));
           if (at < 0) throw new Error(`no block ${String(op.after)}`);
+          last.set(op.after, id);
           blocks = [...blocks.slice(0, at + 1), { ...op.block, id, seq, by }, ...blocks.slice(at + 1)];
         } else {
           if (!blocks.some((one) => one.id === op.id)) throw new Error(`no block ${op.id}`);
@@ -223,6 +225,41 @@ describe("the document editor", () => {
       await settle();
       expect(writes.at(-1)!.seq).toBe(9);
       expect(lines()).toEqual([["paragraph", "one\ntwo"]]);
+    });
+
+    it("makes new blocks again when someone else changed the block before them", async () => {
+      await open("one");
+      const theirs = () => ({ doc: { ...current, seq: 9, blocks: [block("b1", 9, { text: "one, by Mira", by: bot })] }, added: [], refused: [{ id: "b1", code: "document_changed" }] });
+      slow(theirs);
+      type("!");
+      key("Enter");
+      type("a whole new paragraph");
+      key("Enter");
+      type("and one more");
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      slow();
+      await settle();
+      expect(editor.note).toBe("conflict");
+      expect(field().value).toBe("and one more");
+      type(".");
+      await settle();
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      expect(lines()).toEqual([["paragraph", "one, by Mira"], ["paragraph", "a whole new paragraph"], ["paragraph", "and one more."]]);
+    });
+
+    it("keeps the base of typing that a refused write did not carry", async () => {
+      current = { ...current, blocks: [block("b1", 1, { text: "one" }), block("b5", 1, { text: "five" })] };
+      await show();
+      slow((doc) => ({
+        doc: { ...doc, seq: 9, blocks: [block("b1", 8, { text: "theirs", by: bot }), block("b5", 9, { text: "five, by Mira", by: bot })] },
+        added: [], refused: [{ id: "b1", code: "document_changed" }],
+      }));
+      act(() => { void editor.change([{ op: "update", id: "b1", set: { type: "quote" } }]); });
+      act(() => editor.type("b5", "five mine"));
+      await settle();
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      expect(writes.at(-1)).toEqual({ seq: 3, ops: [{ op: "update", id: "b5", set: { text: "five mine" } }] });
     });
 
     it("joins a new block back before the server knows it", async () => {

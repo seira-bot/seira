@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 
 import type { DocumentBlock, DocumentOp, DocumentState } from "../../../shared/document";
 import { writeDocument } from "@/state/documents";
-import { typingAfterFailure, withChanges, type Draft, type LocalChange } from "./local-changes";
+import { keepTyping, withChanges, type Draft, type LocalChange } from "./local-changes";
 
 export type EditorNote = "conflict" | "refused" | "failed" | null;
 
@@ -42,6 +42,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
     }
   }, [doc]);
 
+  const seen = () => held.current ?? latest.current;
   const toServer = (id: string) => serverIds.current.get(id) ?? id;
   const toLocal = (id: string) => localIds.current.get(id) ?? id;
   const forServer = (op: DocumentOp): DocumentOp => ({
@@ -61,22 +62,32 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
       const typed = [...typing].filter(([id]) => present.has(id)).map(([id, draft]): [string, Draft] => [id, { ...draft }]);
       const ops: DocumentOp[] = [...typed.map(([id, draft]): DocumentOp => ({ op: "update", id, set: { text: draft.text } })), ...(change?.ops ?? [])].map(forServer);
       if (!ops.length && title === undefined) return false;
-      const base = Math.min(current.seq, titleBase ?? current.seq, ...typed.map(([, draft]) => draft.base));
+      const base = Math.min(current.seq, titleBase ?? current.seq, change?.base ?? current.seq, ...typed.map(([, draft]) => draft.base));
       let undone = false;
-      // What the page shows now goes back to typing on the saved blocks.
-      const undo = () => {
+      // What the page shows now goes back to typing on the saved blocks. `next` is the document after a refusal.
+      const undo = (refused: ReadonlySet<string>, next?: DocumentState) => {
         if (!change) return;
         const blocks = current.blocks.map((block) => ({ ...block, id: toLocal(block.id) }));
-        drafts.current = typingAfterFailure(blocks, changes.current, drafts.current);
+        const kept = keepTyping(blocks, changes.current, drafts.current, refused);
+        drafts.current = kept.drafts;
         changes.current = [];
         undone = true;
+        if (!next || !kept.again.length) return;
+        const there = new Set(next.blocks.map((block) => toLocal(block.id)));
+        const after = (id: string) => blocks.slice(0, blocks.findIndex((block) => block.id === id) + 1).findLast((block) => there.has(block.id))?.id ?? null;
+        const again: LocalChange = {
+          base: next.seq, typed: new Map(), added: kept.again.map((one) => one.id),
+          ops: kept.again.map((one) => ({ op: "insert", after: after(one.after), block: one.block })),
+        };
+        changes.current = [again];
+        void sendRef.current(again);
       };
       if (change) held.current = current;
       setSaving((count) => count + 1);
       try {
         const saved = await writeDocument(current.id, base, ops, title);
         latest.current = saved.doc;
-        const refusedIds = new Set((saved.refused ?? []).map((one) => one.id && toLocal(one.id)).filter(Boolean));
+        const refusedIds = new Set((saved.refused ?? []).flatMap((one) => (one.id ? [toLocal(one.id)] : [])));
         let dropped = false;
         if (change && saved.refused === null) {
           changes.current = changes.current.filter((one) => one !== change);
@@ -84,14 +95,15 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
             const real = saved.added[index];
             if (real) { serverIds.current.set(id, real); localIds.current.set(real, id); }
           });
-        } else undo();
+        } else undo(refusedIds, saved.doc);
         replace(saved.doc);
-        for (const id of change ? [...drafts.current.keys()] : typed.map(([one]) => one)) {
+        // Only what this write carried was checked against the newer document.
+        for (const id of new Set([...typed.map(([one]) => one), ...(change?.ops ?? []).flatMap((op) => ("id" in op ? [op.id] : []))])) {
           const now = drafts.current.get(id);
           if (!now) continue;
           if (refusedIds.has(id)) dropped = true;
           if (refusedIds.has(id) || (!change && saved.refused === null && now.text === typed.find(([one]) => one === id)![1].text)) drafts.current.delete(id);
-          else if (saved.refused || typed.some(([one]) => one === id)) now.base = saved.doc.seq;
+          else now.base = saved.doc.seq;
         }
         if (saved.refused) {
           setNote(saved.refused.some((one) => one.code === "document_changed") ? "conflict" : "refused");
@@ -103,7 +115,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
         if (drafts.current.size) schedule();
         return true;
       } catch {
-        undo();
+        undo(new Set());
         setNote("failed");
         return false;
       } finally {
@@ -148,7 +160,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
       if (!current) return;
       const draft = drafts.current.get(id);
       if (draft) draft.text = text;
-      else drafts.current.set(id, { text, base: current.seq });
+      else drafts.current.set(id, { text, base: seen()!.seq });
       redraw((n) => n + 1);
       schedule();
     },
@@ -156,7 +168,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
      * here. Ops carry the text they change themselves, so a refused change leaves the person's typing as it was. */
     change(ops: readonly DocumentOp[]): { added: string[]; saved: Promise<boolean> } {
       const added = ops.filter((op) => op.op === "insert").map(() => `new${++made.current}`);
-      const change: LocalChange = { typed: drafts.current, ops, added };
+      const change: LocalChange = { base: seen()?.seq ?? 0, typed: drafts.current, ops, added };
       drafts.current = new Map();
       changes.current = [...changes.current, change];
       redraw((n) => n + 1);
