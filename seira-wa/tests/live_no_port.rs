@@ -69,6 +69,7 @@ async fn a_connected_number_opens_no_listening_socket() {
     let backend = Arc::new(open(folder.path(), &server).await);
     let engine = Engine::start(backend, Output(sender)).unwrap();
     let served = tokio::spawn(async move { engine.serve(BufReader::new(reader)).await });
+    writeln!(input, "{}", json!({ "type": "numbers", "numbers": ["n1"] })).unwrap();
     let connected = async {
         loop {
             let event: Value = events.recv().await.expect("the helper ended");
