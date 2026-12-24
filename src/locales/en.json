@@ -15308,6 +15308,7 @@
   "page.change.many": "{bot} changed {count} places",
   "page.change.previous": "Previous change",
   "page.change.next": "Next change",
+  "page.change.stayed": "Undone, except where something changed again after {bot}.",
   "page.change.keep": "Keep",
   "page.change.undoFailed": "It couldn't be undone. Try again.",
   "page.chip.title": "Your message is about “{title}”",

@@ -10,7 +10,8 @@ import type { Message } from "@/state/store";
 
 const undone: string[] = [];
 let answer: () => Promise<unknown> = async () => ({});
-vi.mock("@/state/api", () => ({ ApiError: class extends Error {}, api: (url: string) => { undone.push(url); return answer(); } }));
+class ApiError extends Error { constructor(message: string, readonly status: number, readonly body: object) { super(message); } }
+vi.mock("@/state/api", () => ({ ApiError, api: (url: string) => { undone.push(url); return answer(); } }));
 const store: { bots: unknown[]; groups: unknown[] } = { bots: [], groups: [] };
 vi.mock("@/state/store-select", () => ({ useStoreSelector: (pick: (state: typeof store) => unknown) => pick(store) }));
 vi.mock("../Avatar", () => ({ BotAvatar: () => null }));
@@ -68,6 +69,26 @@ describe("what a bot changed on the open page", () => {
     expect(undone).toEqual(["/api/documents/writes/w7/undo", "/api/documents/writes/w3/undo"]);
   });
 
+  it("says so when some places stayed, until the person closes it", async () => {
+    answer = async () => ({ restored: 1, skipped: 1 });
+    await show(1, []);
+    await show(3, [card("m2", 3)]);
+    await click(en["page.undo"]);
+    await show(4, [card("m2", 3, { undone: { restored: 1, skipped: 1 } })]);
+    expect(bar()!.textContent).toContain(en["page.change.stayed"].replace("{bot}", "Archy"));
+    await click(en["common.ok"]);
+    expect(bar()).toBeNull();
+  });
+
+  it("goes on when another window already undid a change", async () => {
+    answer = async () => { if (undone.length === 1) throw new ApiError("gone", 409, { code: "already_undone" }); return {}; };
+    await show(1, []);
+    await show(5, [card("m2", 3), card("m3", 5)]);
+    await click(en["page.undo"]);
+    expect(undone).toHaveLength(2);
+    expect(bar()!.textContent).not.toContain(en["page.change.undoFailed"]);
+  });
+
   it("says so when it can't be undone, and offers no Undo without a way back", async () => {
     answer = async () => { throw new Error("offline"); };
     await show(1, []);
@@ -80,6 +101,17 @@ describe("what a bot changed on the open page", () => {
 });
 
 describe("the open page in the message box", () => {
+  it("forgets the page before, and that it was left out, once another one opens", async () => {
+    openPage("t2", { document: { documentId: "d1", seq: 1 } });
+    describePage("t2", { kind: "document", title: "Brief" });
+    leavePageOut("t2");
+    const next = { appId: "m9", rev: 0 };
+    openPage("t2", next);
+    await act(async () => root.render(createElement(OpenPageChip, { threadId: "t2" })));
+    expect(host.textContent).toBe("");
+    expect(takePage("t2")).toEqual(next);
+  });
+
   it("names the page or the selection, and can be left out of one message", async () => {
     const page = { document: { documentId: "d1", seq: 1 } };
     openPage("t1", page);

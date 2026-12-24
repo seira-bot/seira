@@ -22,7 +22,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
     if (sheet) openPage(threadId, { sheet: { sheetId, seq: sheet.seq } });
   }, [threadId, sheetId, sheet?.seq]);
   const shownTitle = sheet?.title;
-  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "sheet", title: shownTitle }); }, [threadId, shownTitle]);
+  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "sheet", title: shownTitle }); }, [threadId, sheetId, shownTitle]);
   useEffect(() => () => closePage(threadId, sheetId), [threadId, sheetId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.sheet?.sheetId !== sheetId) onClose();
@@ -31,7 +31,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
   const body = useRef<HTMLDivElement>(null);
   const changes = usePageChanges(threadId, "sheet", sheetId, sheet?.seq);
   const title = sheet?.title ?? t("sheet.title");
-  const rename = (next: string) => { if (sheet) void editor.send([], { title: next, base: sheet.seq }); };
+  const rename = (next: string, base: number) => void editor.send([], { title: next, base });
   const base = `/api/sheets/${encodeURIComponent(sheetId)}`;
   const download = (href: string) => {
     const link = document.createElement("a");
@@ -44,7 +44,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
     <div ref={body} role="region" aria-label={title} data-page-pane={sheetId} data-sheet-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
-        {...(sheet ? { saving: editor.saving } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
+        {...(sheet ? { saving: editor.saving, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
         {sheet && (
           <InlineMenu label={t("sheet.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("sheet.download")}</span></span>}

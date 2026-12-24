@@ -44,14 +44,17 @@ export interface PageHistory { undo(): void; redo(): void; canUndo: boolean; can
 
 /** The one bar on top of every page beside the chat: its name, with the chat's other pages behind it, whether it is
  * saved, undo and redo, the page's own buttons (`children`), the whole window, and close. */
-export function PageBar({ threadId, kind, id, title, maxTitle, onRename, onDeleted, saving, history, onClose, children }: {
+export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename, onDeleted, saving, history, onClose, children }: {
   threadId: string;
   kind: PageKind;
   id: string;
   title: string;
   maxTitle?: number;
-  /** Absent: this person can't rename or delete the page. */
-  onRename?: (title: string) => void;
+  /** The page's change number now. */
+  seq?: number;
+  /** Absent: this person can't rename or delete the page. `base` is the change number when the field opened, so a name
+   * that someone else gave the page meanwhile is not replaced unseen. */
+  onRename?: (title: string, base: number) => void;
   onDeleted?: () => void;
   /** true while a change is on its way, false once all are saved; absent before the page is open. */
   saving?: boolean;
@@ -62,7 +65,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, onRename, onDelet
   const { beside, full, setFull } = usePageLayout();
   const { dragProps } = useCaptionChrome();
   const [pages, setPages] = useState<readonly Listed[]>([]);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; from: string; base: number } | null>(null);
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
@@ -73,9 +76,9 @@ export function PageBar({ threadId, kind, id, title, maxTitle, onRename, onDelet
   useEffect(() => { if (renaming) field.current?.select(); }, [renaming]);
 
   const finish = () => {
-    const next = draft?.trim();
+    const next = draft?.text.trim();
     setDraft(null);
-    if (next && next !== title) onRename?.(next);
+    if (draft && next && next !== draft.from) onRename?.(next, draft.base);
   };
   const remove = () => {
     setDeleting(true);
@@ -94,7 +97,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, onRename, onDelet
         onSelect: () => openListed(threadId, { kind, id }, page),
       };
     }),
-    ...(onRename ? [{ key: "rename", label: t("page.rename"), icon: <PencilLine size={16} />, separatorBefore: true, onSelect: () => setDraft(title) }] : []),
+    ...(onRename ? [{ key: "rename", label: t("page.rename"), icon: <PencilLine size={16} />, separatorBefore: true, onSelect: () => setDraft({ text: title, from: title, base: seq }) }] : []),
     ...(onRename ? [{ key: "delete", label: t("page.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => { setDeleteFailed(false); setAsking(true); } }] : []),
   ];
 
@@ -102,7 +105,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, onRename, onDelet
     <div {...dragProps} data-page-bar={kind} className="@container/pagebar border-b border-hairline/40">
       <div className="flex min-h-[52px] items-center gap-1 px-3 py-2">
         {renaming
-          ? <input ref={field} value={draft} dir="auto" {...(maxTitle ? { maxLength: maxTitle } : {})} aria-label={t("page.name")} onChange={(event) => setDraft(event.target.value)} onBlur={finish}
+          ? <input ref={field} value={draft.text} dir="auto" {...(maxTitle ? { maxLength: maxTitle } : {})} aria-label={t("page.name")} onChange={(event) => setDraft({ ...draft, text: event.target.value })} onBlur={finish}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter") event.currentTarget.blur();

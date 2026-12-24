@@ -22,7 +22,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     if (doc) openPage(threadId, { document: { documentId, seq: doc.seq } });
   }, [threadId, documentId, doc?.seq]);
   const shownTitle = doc?.title;
-  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "document", title: shownTitle }); }, [threadId, shownTitle]);
+  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "document", title: shownTitle }); }, [threadId, documentId, shownTitle]);
   useEffect(() => () => closePage(threadId, documentId), [threadId, documentId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.document?.documentId !== documentId) onClose();
@@ -31,7 +31,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   const body = useRef<HTMLDivElement>(null);
   const changes = usePageChanges(threadId, "document", documentId, doc?.seq);
   const title = doc?.title ?? t("document.title");
-  const rename = (next: string) => { if (doc) void editor.rename(next, doc.seq); };
+  const rename = (next: string, base: number) => void editor.rename(next, base);
 
   const download = (kind: "docx" | "markdown") => {
     const link = document.createElement("a");
@@ -44,7 +44,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     <div ref={body} role="region" aria-label={title} data-page-pane={documentId} data-document-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="document" id={documentId} title={title} maxTitle={DOCUMENT_LIMITS.title} onClose={onClose}
-        {...(doc ? { saving: editor.saving } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
+        {...(doc ? { saving: editor.saving, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
         {doc && (
           <InlineMenu label={t("document.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("document.download")}</span></span>}

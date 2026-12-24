@@ -28,7 +28,7 @@ const { PageBar } = await import("./PageBar");
 const renamed = vi.fn(), closed = vi.fn();
 vi.mock("../lazy-screens", () => ({
   DocumentPaneScreen: ({ documentId, threadId }: { documentId: string; threadId: string }) => createElement("div", { "data-page-pane": documentId },
-    createElement(PageBar, { threadId, kind: "document", id: documentId, title: "Brief", saving: false, onRename: renamed, onClose: closed })),
+    createElement(PageBar, { threadId, kind: "document", id: documentId, title: "Brief", seq: 7, saving: false, onRename: renamed, onClose: closed })),
   SheetPaneScreen: ({ sheetId }: { sheetId: string }) => createElement("div", { "data-page-pane": sheetId }, "the sheet"),
   WhiteboardPaneScreen: () => null,
 }));
@@ -133,7 +133,7 @@ describe("a page and its chat", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { field.focus(); field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect(renamed).toHaveBeenCalledWith("Launch brief");
+    expect(renamed).toHaveBeenCalledWith("Launch brief", 7);
     await click(menu);
     await click(en["page.delete"]);
     expect(requests.some((one) => one.method === "DELETE")).toBe(false);

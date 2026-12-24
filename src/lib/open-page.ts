@@ -26,7 +26,13 @@ const chipsChanged = () => { for (const listener of chipListeners) listener(); }
 
 /** One page at a time per chat: opening another tells the first to close. */
 export function openPage(threadId: string, page: OpenPage): void {
+  const was = open.get(threadId);
   open.set(threadId, page);
+  if (was && openPageKey(was) !== openPageKey(page)) {
+    chips.delete(threadId);
+    left.delete(threadId);
+    chipsChanged();
+  }
   for (const listener of listeners) listener();
 }
 

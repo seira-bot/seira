@@ -15308,6 +15308,7 @@
   "page.change.many": "{bot} alterou {count} lugares",
   "page.change.previous": "Alteração anterior",
   "page.change.next": "Próxima alteração",
+  "page.change.stayed": "Desfeito, menos onde algo mudou de novo depois de {bot}.",
   "page.change.keep": "Manter",
   "page.change.undoFailed": "Não foi possível desfazer. Tente de novo.",
   "page.chip.title": "Sua mensagem é sobre “{title}”",

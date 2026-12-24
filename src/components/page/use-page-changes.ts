@@ -18,6 +18,8 @@ export interface PageChanges {
   botId?: string;
   busy: boolean;
   failed: boolean;
+  /** The last Undo left some places alone, because they changed again after the bot. */
+  stayed: boolean;
   keep(): void;
   /** Absent when a change has no way back. */
   undo?: () => void;
@@ -54,28 +56,34 @@ export function usePageChanges(threadId: string, kind: PageKind, id: string, seq
   const since = kept ?? seq ?? Number.MAX_SAFE_INTEGER;
   const changes = useMemo(() => changesSince(messages, kind, id, since), [messages, kind, id, since]);
   const last = changes.at(-1);
-  useEffect(() => setFailed(false), [last?.messageId]);
+  const [stayed, setStayed] = useState(false);
+  const newest = messages.findLast((message) => cardOf(message, kind, id))?.id;
+  useEffect(() => { setFailed(false); setStayed(false); }, [id, newest]);
 
   const undo = async () => {
     setBusy(true);
     setFailed(false);
+    let skipped = 0;
     try {
       // Newest first, so each one finds the page as its change left it.
       for (const change of [...changes].reverse()) {
-        await api(`/api/${PATHS[kind]}/writes/${encodeURIComponent(change.writeId!)}/undo`, { method: "POST" }).catch((error: unknown) => {
+        const answer = await api<{ skipped?: number } | undefined>(`/api/${PATHS[kind]}/writes/${encodeURIComponent(change.writeId!)}/undo`, { method: "POST" }).catch((error: unknown) => {
           if (!(error instanceof ApiError && error.body?.code === "already_undone")) throw error;
+          return undefined;
         });
+        skipped += answer?.skipped ?? 0;
       }
     } catch {
       setFailed(true);
     } finally {
+      setStayed(skipped > 0);
       setBusy(false);
     }
   };
   return {
-    since, changes, places: changes.reduce((sum, change) => sum + change.places, 0), busy, failed,
+    since, changes, places: changes.reduce((sum, change) => sum + change.places, 0), busy, failed, stayed,
     ...(last?.botId ?? owner ? { botId: last?.botId ?? owner } : {}),
-    keep: () => { if (last) keepPage(id, last.seq); },
+    keep: () => { setStayed(false); if (last) keepPage(id, last.seq); },
     ...(changes.length && changes.every((change) => change.writeId) ? { undo: () => void undo() } : {}),
   };
 }
