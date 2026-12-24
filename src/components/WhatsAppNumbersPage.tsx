@@ -4,8 +4,9 @@ import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, X } from "lucide-re
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats-fixture";
+import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats";
 import type { WhatsAppNumbersControls, WhatsAppNumbersProblem } from "@/lib/whatsapp-numbers";
+import { WhatsAppActivityTab } from "./WhatsAppActivityTab";
 import { WhatsAppChatsTab } from "./WhatsAppChats";
 import {
   whatsappStatusLine,
@@ -89,12 +90,17 @@ function PhoneAndStatus({ number }: { number: WhatsAppNumberView }) {
 
 export type WhatsAppPageControls = WhatsAppNumbersControls & WhatsAppChatsControls;
 
-type DetailTab = "chats" | "holders";
-const DETAIL_TABS: readonly DetailTab[] = ["chats", "holders"];
+type DetailTab = "chats" | "holders" | "activity";
+const DETAIL_TABS: readonly DetailTab[] = ["chats", "holders", "activity"];
+const TAB_LABEL = {
+  chats: "apps.whatsapp.numbers.tab.chats",
+  holders: "apps.whatsapp.numbers.holders",
+  activity: "apps.whatsapp.numbers.tab.activity",
+} as const satisfies Record<DetailTab, string>;
 
 function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBack }: {
   number: WhatsAppNumberView;
-  controls: WhatsAppChatsControls;
+  controls: WhatsAppChatsControls & Pick<WhatsAppNumbersControls, "botName">;
   onRename: (typed: string) => void;
   onRemove: () => void;
   onLinkAgain: () => void;
@@ -104,7 +110,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
   const [renaming, setRenaming] = useState(false);
   const [typed, setTyped] = useState(number.name);
   const [tab, setTab] = useState<DetailTab>("chats");
-  const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({ chats: null, holders: null });
+  const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({ chats: null, holders: null, activity: null });
   const menuRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
 
@@ -244,7 +250,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
               tab === item ? "border-ink text-ink" : "border-transparent text-ink-secondary hover:text-ink",
             )}
           >
-            {t(item === "chats" ? "apps.whatsapp.numbers.tab.chats" : "apps.whatsapp.numbers.holders")}
+            {t(TAB_LABEL[item])}
           </button>
         ))}
       </div>
@@ -252,11 +258,12 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
       <div id="whatsapp-tab-panel" role="tabpanel" aria-labelledby={`whatsapp-tab-${tab}`} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {tab === "chats" ? (
           <WhatsAppChatsTab
-            chats={controls.chats.filter((chat) => chat.numberId === number.id)}
-            messages={controls.messages}
+            numberId={number.id}
+            controls={controls}
             handlers={number.holders.filter((holder) => holder.role === "answers").map(({ id, name, kind }) => ({ id, name, kind }))}
-            actions={controls}
           />
+        ) : tab === "activity" ? (
+          <WhatsAppActivityTab numberId={number.id} botName={controls.botName} />
         ) : (
           <>
             <section aria-labelledby="whatsapp-holders-title" className="flex flex-col gap-1">

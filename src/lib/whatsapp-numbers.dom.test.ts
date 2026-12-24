@@ -72,6 +72,12 @@ afterEach(async () => {
 });
 
 describe("the list", () => {
+  it("knows the name of each bot, also of one that is gone", async () => {
+    await render(true);
+    expect(controls.botName("b1")).toBe("Kiri");
+    expect(controls.botName("gone")).toBe("Removed bot");
+  });
+
   it("asks for nothing while the page is closed, and stops reading when it closes", async () => {
     await render(false);
     await pass(10_000);

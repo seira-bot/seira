@@ -7,6 +7,7 @@ import type { WhatsAppDriver } from "./driver.ts";
 import { startExpiryPurge } from "./expiry.ts";
 import type { WhatsAppInstaller } from "./install.ts";
 import type { ImportProgress } from "./import-progress.ts";
+import { createWhatsAppInbox, type WhatsAppInbox } from "./inbox.ts";
 import { recordsOf } from "./access.ts";
 import { createWhatsAppSender } from "./send.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
@@ -15,6 +16,7 @@ import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
 import { type NumbersConfigStore, openNumbersConfig } from "./numbers-config.ts";
 import { createOwnPhones } from "./own-phones.ts";
 import { attachChatStore } from "./store-events.ts";
+import { WHATSAPP_ACTIVITY_LIMIT, type WhatsAppActivityLine } from "../../shared/whatsapp-activity.ts";
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
 import { keepWhatsAppUpdated } from "./update.ts";
@@ -61,12 +63,16 @@ export interface WhatsAppHost {
   handles(bot: string): boolean;
   /** Deletes a message that a bot sent, for everyone. */
   unsend(numberId: string, chat: string, message: string): Promise<UnsendResult>;
+  /** What bots did with a number, the newest first. */
+  activity(numberId: string): WhatsAppActivityLine[] | "no_number" | "not_running";
   /** The linked numbers. Undefined while WhatsApp does not run. */
   numbers(): WhatsAppNumbers | undefined;
   /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
   links(): WhatsAppLinks | undefined;
   /** The imports of older messages. Undefined while WhatsApp does not run. */
   imports(): Pick<ImportProgress, "list" | "close"> | undefined;
+  /** The chats of the numbers, for the person. Undefined while WhatsApp does not run. */
+  inbox(): WhatsAppInbox | undefined;
 }
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
@@ -79,7 +85,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; request: WhatsAppDriver["request"]; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; inbox: WhatsAppInbox; request: WhatsAppDriver["request"]; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -146,6 +152,10 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         runningTurns: deps.runningTurns, departments: deps.departments, log,
       });
       detach.push(() => links.stop());
+      const inbox = createWhatsAppInbox({
+        chats, departments: deps.departments, now: deps.now ?? Date.now,
+        number: (id) => (removals.pending().includes(id) ? undefined : numbers.number(id)),
+      });
       const leaving = new Set(removals.pending());
       for (const { id } of numbers.read().numbers) {
         if (leaving.has(id)) continue;
@@ -154,7 +164,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), request, detach };
+      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), inbox, request, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -199,9 +209,18 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     numbers: () => current?.numbers,
     links: () => current?.links,
     imports: () => current?.chats.imports,
+    inbox: () => (available() ? current?.inbox : undefined),
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";
+    },
+    activity(numberId) {
+      if (!current) return "not_running";
+      if (!current.numbers.list().some(({ id }) => id === numberId)) return "no_number";
+      return current.chats.outbox.activity(numberId, WHATSAPP_ACTIVITY_LIMIT).map(({ at, event, detail }) => {
+        const [bot = "", to = ""] = detail.split(" ");
+        return event === "handoff" ? { at, event, bot, to } : { at, event, bot };
+      });
     },
     async tool(name, caller, args) {
       if (!current) return { ok: false, error: "WhatsApp isn't running now." };

@@ -68,6 +68,52 @@ function setup(over: Partial<PlaceInboxDeps> = {}, dataDir = mkdtempSync(join(tm
   return { inbox, store, said, cards, sent, handed, guests, bots, listeners, ask, dataDir, tick: (ms: number) => { clock += ms; } };
 }
 
+describe("what is unread beside a line", () => {
+  const said = (f: ReturnType<typeof setup>, role: string, text: string) => { f.tick(60_000); f.store.appendMessage("eli-main", { role, text }); };
+  const row = (f: ReturnType<typeof setup>) => f.inbox.view(OWNER).rows[0]!;
+
+  it("tells a bot's message, the rest of that turn, and a new reply after the person answered", () => {
+    const f = setup();
+    f.inbox.message("eli", "eli-main", "The launch moved.");
+    expect(row(f)).toMatchObject({ tab: "info", beside: "nothing" });
+    said(f, "bot", "I told them.");
+    expect(row(f)).toMatchObject({ tab: "info", beside: "more" });
+    said(f, "user", "To which day?");
+    expect(row(f)).toMatchObject({ tab: "done", beside: "nothing" });
+    said(f, "bot", "To Friday.");
+    expect(row(f)).toMatchObject({ tab: "done", beside: "reply" });
+  });
+
+  it("keeps a routine's report as one thing until a question about it is answered, read or not", () => {
+    const f = setup();
+    said(f, "bot", "Weekly report.");
+    f.tick(1);
+    f.inbox.route({ kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Done", body: "Weekly report." } as Notification, { routine: true });
+    expect(row(f)).toMatchObject({ kind: "result", unread: true, beside: "nothing" });
+    f.inbox.markRead(OWNER, row(f).id);
+    expect(row(f)).toMatchObject({ tab: "info", unread: false, beside: "nothing" });
+    said(f, "user", "Which week?");
+    said(f, "bot", "Week 51.");
+    expect(row(f)).toMatchObject({ tab: "info", unread: false, beside: "reply" });
+  });
+});
+
+it("reads only the conversations of the lines it returns", () => {
+  const f = setup();
+  f.store.taskByThread = (_botId, threadId) => ({ threadId, title: threadId });
+  for (let index = 0; index < 230; index++) {
+    f.tick(1);
+    if (index % 2) f.inbox.message("eli", `eli-${index}`, `Report ${index}`);
+    else f.inbox.route({ kind: "done", botId: "eli", botName: "Eli", threadId: `eli-${index}`, title: "Done", body: `Report ${index}` } as Notification, { routine: true });
+  }
+  const read = new Set<string>(), messagesFor = f.store.messagesFor;
+  f.store.messagesFor = (threadId) => { read.add(threadId); return messagesFor(threadId); };
+  const rows = f.inbox.view(OWNER).rows;
+  expect(rows.map((row) => row.text)).toEqual(Array.from({ length: 200 }, (_, index) => `Report ${229 - index}`));
+  expect(rows.every((row) => row.beside === "nothing")).toBe(true);
+  expect([...read].sort()).toEqual(rows.map((row) => row.origin!.threadId).sort());
+});
+
 describe("finished work reaches the inbox once", () => {
   const summary = { kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Done", body: "All three pages are live." } as Notification;
   const routine = { kind: "done", botId: "eli", botName: "Eli", threadId: "eli-main", title: "Done", body: "Weekly report." } as Notification;

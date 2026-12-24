@@ -23,7 +23,7 @@ export const session = (email: string) => ({ kind: "session", scopes: ["client"]
 type Task = { threadId: string; title: string; archivedAt?: number; activity?: string; routineRunId?: string };
 type Bot = Partial<Omit<BotRecord, "tasks">> & { id: string; name: string; threadId: string; tasks: Task[] };
 
-export function teamInbox(options: { team?: boolean; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; hidden?: string[] } = {}) {
+export function teamInbox(options: { team?: boolean; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; hidden?: string[]; readUpTo?: TeamMessagesDeps["inbox"]["readUpTo"] } = {}) {
   const hidden = options.hidden ?? [];
   const dataDir = mkdtempSync(join(tmpdir(), "seira-team-inbox-"));
   const listeners = new Set<(change: StoreChange) => void>();
@@ -122,6 +122,7 @@ export function teamInbox(options: { team?: boolean; representative?: TeamMessag
       changed: (threadId) => { changed.push(threadId); },
       handedFrom: (threadId) => options.handed?.[threadId] ?? null,
       notes: (botId) => ({ reporter: "The Q4 report draft is due on Nov 3.", scout: "Cleo's notes.", "bens-seira": "Notes only Ben sees." })[botId] ?? "",
+      ...(options.readUpTo ? { readUpTo: options.readUpTo } : {}),
       ...(options.representative ? { representative: options.representative } : {}),
     },
   });

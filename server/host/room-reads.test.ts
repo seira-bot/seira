@@ -66,7 +66,7 @@ it("keeps a person's background fork unread after they read the room's main conv
     { threadId: "main", unread: true }, { threadId: "fork", unread: true },
   ] } as WireGroup;
   const rooms = createPersonRooms({ reads, store: () => ({
-    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], botByThread: () => null,
+    activePath: (threadId) => paths.get(threadId) ?? [], messagesFor: (threadId) => paths.get(threadId) ?? [], botByThread: () => null, groupByThread: (threadId) => (paths.has(threadId) ? { id: "room", threadId: "main" } : undefined), taskByThread: () => undefined,
   }), newestMessageId: (threadId) => paths.get(threadId)?.at(-1)?.id,
   shared: () => false, wireBot: () => null, publicGroupState: () => group, broadcast: () => {},
   });
@@ -77,6 +77,7 @@ it("keeps a person's background fork unread after they read the room's main conv
   reads.read("room", "ada", "fork-reply", "fork");
   expect(rooms.groupForPerson(group, "ada").unread).toBe(false);
   expect(rooms.groupForPerson(group, "ben").unread).toBe(true);
+  expect([rooms.readUpTo("ada", "fork"), rooms.readUpTo("ada", "main"), rooms.readUpTo("ben", "main")]).toEqual(["fork-reply", "main-reply", undefined]);
 });
 
 it("reads a bot's shared chat per person, leaves a private chat's one mark alone, and marks unread before the newest reply", () => {
@@ -85,7 +86,7 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   const frames: Array<{ person: string }> = [];
   const rooms = createPersonRooms({
     reads: createRoomReads(dir),
-    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }) }),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, botByThread: () => ({ id: "scout" }), groupByThread: () => undefined, taskByThread: () => ({ lastReadMessageId: "m2" }) }),
     shared: (threadId) => threadId === "main",
     wireBot: (id) => ({ id }),
     newestMessageId: () => "m4",
@@ -99,6 +100,7 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   expect(rooms.personMarkThread!(ada, "main", false)).toBe(true);
   expect(rooms.taskForPerson(main, adaKey)).toEqual({ threadId: "main", unread: false, lastReadMessageId: "m4" });
   expect(rooms.taskForPerson(main, cleoKey).unread).toBe(true);
+  expect([rooms.readUpTo(adaKey, "main"), rooms.readUpTo(cleoKey, "main"), rooms.readUpTo(adaKey, "mine")], "the one mark counts only in a private chat").toEqual(["m4", undefined, "m2"]);
   expect(frames, "told to Ada's streams alone").toEqual([{ person: adaKey }]);
   expect(rooms.personMarkThread!(ada, "main", true)).toBe(true);
   expect(rooms.taskForPerson(main, adaKey)).toEqual({ threadId: "main", unread: true, lastReadMessageId: "m3" });

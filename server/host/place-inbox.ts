@@ -21,6 +21,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Message, Store, StoreChange } from "../store.ts";
 import type { InboxWaits } from "../today.ts";
 import { buildSummary, needsSummary, parseSummary, summaryCandidates, summaryPrompt, SUMMARY_MIN_FORCED, SUMMARY_TIMEOUT_MS } from "./inbox-summary.ts";
+import { besideLine, readLineOf } from "./inbox-beside.ts";
 import { clip, oneLine } from "./text-clip.ts";
 
 export const PLACE_INBOX_FILE = "place-inbox.json";
@@ -148,6 +149,9 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
 
   const titleOf = (botId: string, threadId: string): string => store.groupByThread(threadId)?.name ?? store.taskByThread(botId, threadId)?.title ?? store.bot(botId)?.name ?? "";
 
+  /** The person's own words, not a bot's, a relayed or an API message. */
+  const theirs = (message: Pick<Message, "role" | "peerAsk" | "relayed" | "via">): boolean => message.role === "user" && !message.peerAsk && !message.relayed && message.via !== "api";
+
   /** The person wrote in the conversation after a bot's message reached them: that is their answer. In a room they keep
    * talking to the others, so there only a reply to that very line answers it (or Done in the Inbox). */
   function answeredThere(line: Line): boolean {
@@ -155,7 +159,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     const said = store.messagesFor(line.threadId);
     for (let index = said.length - 1; index >= 0 && said[index]!.at >= line.at; index--) {
       const one = said[index]!;
-      if (one.role === "user" && !one.peerAsk && !one.relayed && one.via !== "api" && (!line.untilReply || one.replyToId === line.id)) return true;
+      if (theirs(one) && (!line.untilReply || one.replyToId === line.id)) return true;
     }
     return false;
   }
@@ -227,11 +231,14 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     text: clip(line.text, ROW_TEXT_MAX), at: line.at, unread: !line.seen, ...(line.kind === "message" ? { replies: true as const } : {}),
     ...(line.decision ? { decision: true as const } : {}),
   });
+  const besideOf = (line: Line) => besideLine(store.messagesFor(line.threadId), line, readLineOf(store, line.botId, line.threadId), theirs);
 
   const summarizerOf = (): string | null => (summarizer ? summarizer.botId : store.bots.find((bot) => bot.defaultBot)?.id ?? null);
 
   function view(auth: RequestAuth): InboxView {
-    const rows = [...askRows(readerOf(auth)), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS);
+    const newest = new Map(lines.filter((line) => lineFor(auth, line)).sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS).map((line) => [line.id, line]));
+    const rows = [...askRows(readerOf(auth)), ...[...newest.values()].map(lineRow)].sort((a, b) => b.at - a.at).slice(0, VIEW_ROWS)
+      .map((row) => { const line = newest.get(row.id); return line ? { ...row, beside: besideOf(line) } : row; });
     const owner = deps.summarize && deps.viewer(auth).kind === "owner";
     const covers = summary && !summary.hidden ? new Set(summary.covers) : null;
     const card = owner && summary && covers && lines.some((line) => covers.has(line.id) && lineTab(line) === "info" && lineFor(auth, line))

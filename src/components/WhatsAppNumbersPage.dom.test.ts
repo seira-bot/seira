@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { useWhatsAppChatsFixture, WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
+import { useWhatsAppChatsFixture, WHATSAPP_CHATS_AT_REST, WHATSAPP_CHATS_FIXTURE, whatsappMessagesFixture } from "@/lib/whatsapp-chats-fixture";
 import { WHATSAPP_NUMBERS_FIXTURE } from "@/lib/whatsapp-numbers-fixture";
 import { APP_FEATURES } from "../../shared/app-features";
 import type { WhatsAppPageControls } from "./WhatsAppNumbersPage";
@@ -25,16 +25,17 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
+const NO_ACTIONS = { letBotsAnswer: () => {}, handTo: () => {}, unsend: () => {} };
 const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
   problem: null,
+  ...WHATSAPP_CHATS_AT_REST,
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
+  actions: NO_ACTIONS,
+  botName: (id) => id,
   rename: () => {},
-  letBotsAnswer: () => {},
-  handTo: () => {},
-  unsend: () => {},
   remove: () => {},
   undoRemove: () => {},
   ...over,
@@ -45,7 +46,7 @@ async function show(c: WhatsAppPageControls, handlers: { onLink?: (again?: { id:
     root.render(createElement(WhatsAppNumbersPage, { open: handlers.open ?? true, controls: c, suspended: handlers.suspended ?? false, onLink: handlers.onLink ?? (() => {}), onClose: handlers.onClose ?? (() => {}) }));
   });
 }
-/** The page with the fake chats of the preview, so a click shows its result. */
+/** The page with made-up chats that change, so a click shows its result. */
 async function showLive() {
   function Live() {
     return createElement(WhatsAppNumbersPage, { open: true, controls: { ...controls(), ...useWhatsAppChatsFixture() }, onLink: () => {}, onClose: () => {} });
@@ -69,6 +70,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("the WhatsApp numbers page", () => {
@@ -321,7 +323,8 @@ describe("the Chats tab of a number", () => {
     expect(text()).toContain("Ines");
   });
 
-  it("moves between the tabs with the arrow keys, Home and End", async () => {
+  it("moves between the three tabs with the arrow keys, Home and End (AC-28)", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ lines: [] }), { status: 200, headers: { "content-type": "application/json" } }));
     await show(controls());
     await openNumber(0);
     const press = async (node: HTMLElement | undefined, key: string) => {
@@ -330,13 +333,23 @@ describe("the Chats tab of a number", () => {
     await press(tab("Chats"), "ArrowRight");
     expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "ArrowRight");
+    expect(tab("Activity")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Activity"));
+    expect(body().querySelector("[role=tabpanel]")?.getAttribute("aria-labelledby")).toBe(tab("Activity")?.id);
+    expect(body().querySelector("[role=tabpanel]")?.textContent).toContain("Nothing yet.");
+    await press(tab("Activity"), "ArrowRight");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "ArrowLeft");
+    expect(document.activeElement).toBe(tab("Activity"));
+    await press(tab("Activity"), "ArrowLeft");
     await press(tab("Who handles it"), "ArrowLeft");
     expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Chats"));
     await press(tab("Chats"), "End");
-    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tab("Who handles it"));
-    await press(tab("Who handles it"), "Home");
+    expect(tab("Activity")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Activity"));
+    await press(tab("Activity"), "Home");
     expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Chats"));
     await press(tab("Chats"), "a");
@@ -420,7 +433,7 @@ describe("the Chats tab of a number", () => {
   it("folds the groups of a community into a folder that opens and closes", async () => {
     await show(controls());
     await openNumber(0);
-    const folder = () => body().querySelector<HTMLElement>("[data-whatsapp-folder='Market square']")!;
+    const folder = () => body().querySelector<HTMLElement>("[data-whatsapp-folder=k1]")!;
     expect(folder().getAttribute("aria-expanded")).toBe("false");
     expect(folder().textContent).toContain("Chats: 2");
     expect(folder().textContent).toContain("Waiting for you");
@@ -544,7 +557,7 @@ describe("a chat where the person wrote from the phone", () => {
 
   it("asks the controls to end the quiet period for this chat only", async () => {
     const letBotsAnswer = vi.fn();
-    await show(controls({ letBotsAnswer }));
+    await show(controls({ actions: { ...NO_ACTIONS, letBotsAnswer } }));
     await openNumber(0);
     await click(chatRow("c2"));
     await click(buttonWith("Let bots answer now"));
@@ -608,7 +621,7 @@ describe("unsending a bot message", () => {
 
   it("asks first and keeps the message when the person cancels", async () => {
     const unsend = vi.fn();
-    await show(controls({ unsend }));
+    await show(controls({ actions: { ...NO_ACTIONS, unsend } }));
     await openNumber(0);
     await click(chatRow("c4"));
     await click(unsendButton(body())[0]);
