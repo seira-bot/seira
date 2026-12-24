@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronUp, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -49,19 +49,9 @@ export function WhatsAppRulesSection({ number, onChange, onOpen }: {
   const [said, setSaid] = useState("");
   /** The moves go out one after another. One that fails takes the later ones back too. */
   const moves = useRef({ last: Promise.resolve(), open: 0, failed: false });
-  const pressed = useRef<{ id: string; by: -1 | 1 } | null>(null);
-  const listRef = useRef<HTMLOListElement>(null);
   const placeOf = (id: string): number => order?.indexOf(id) ?? -1;
   const rules = order === null ? number.rules : [...number.rules].sort((one, other) => (placeOf(one.id) + 1 || Infinity) - (placeOf(other.id) + 1 || Infinity) || 0);
   const last = rules.at(-1);
-
-  // A browser takes the focus from an element that moves in the page.
-  useLayoutEffect(() => {
-    if (pressed.current === null) return;
-    const { id, by } = pressed.current;
-    pressed.current = null;
-    listRef.current?.querySelector<HTMLElement>(`[data-whatsapp-rule="${CSS.escape(id)}"] [data-move="${by}"]`)?.focus();
-  }, [order]);
 
   const move = (index: number, by: -1 | 1) => {
     const to = index + by, rule = rules[index];
@@ -70,7 +60,6 @@ export function WhatsAppRulesSection({ number, onChange, onOpen }: {
     ids.splice(index, 1);
     ids.splice(to, 0, rule.id);
     const before = ids[to + 1] ?? null;
-    pressed.current = { id: rule.id, by };
     setOrder(ids);
     setProblem(null);
     setSaid(t("apps.whatsapp.rule.moved", { position: to + 1, count: ids.length }));
@@ -97,7 +86,7 @@ export function WhatsAppRulesSection({ number, onChange, onOpen }: {
       {rules.length === 0 ? (
         <p className="py-2 text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.rules.empty")}</p>
       ) : (
-        <ol ref={listRef} className="flex flex-col">
+        <ol className="flex flex-col">
           {rules.map((rule, index) => (
             <li key={rule.id} data-whatsapp-rule={rule.id} className="flex items-center gap-1">
               <button
@@ -117,7 +106,6 @@ export function WhatsAppRulesSection({ number, onChange, onOpen }: {
                 <button
                   key={by}
                   type="button"
-                  data-move={by}
                   // Not `disabled`: a button that the person just used keeps the focus at the end of the list.
                   aria-disabled={index + by < 0 || index + by >= rules.length}
                   aria-label={t(by === -1 ? "apps.whatsapp.rule.up" : "apps.whatsapp.rule.down", { position: index + 1 })}
