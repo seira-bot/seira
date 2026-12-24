@@ -104,7 +104,7 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
   const removeText = db.prepare("DELETE FROM wa_message_fts WHERE rowid = ?");
   const addText = db.prepare("INSERT INTO wa_message_fts (rowid, text) VALUES (?, ?)");
   const edit = db.prepare("UPDATE wa_message SET text = ?, edited = 1 WHERE seq = ?");
-  const settle = db.prepare("UPDATE wa_message SET due = NULL WHERE seq = ?");
+  const setDue = db.prepare("UPDATE wa_message SET due = ? WHERE seq = ?");
   const addons = [["wa_reaction", "message_id", "sender"], ["wa_vote", "poll_id", "voter"]].map(([table, message, person]) => ({
     of: db.prepare(`SELECT ${person} AS sender, ${person}_alt AS sender_alt, at, rowid FROM ${table} WHERE number_id = ? AND chat_jid = ? AND ${message} = ?`),
     all: db.prepare(`SELECT rowid, ${message} AS message, ${person} AS sender, ${person}_alt AS sender_alt, at FROM ${table} WHERE number_id = ? AND chat_jid = ?`),
@@ -128,6 +128,7 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
   const moveThreads = db.prepare("UPDATE OR IGNORE wa_thread SET chat_jid = ? WHERE number_id = ? AND chat_jid = ?");
   const removeThreads = db.prepare("DELETE FROM wa_thread WHERE number_id = ? AND chat_jid = ?");
 
+  // Also one that an edit gave a text: the message itself has more, such as its file.
   const isNotice = (row: Row): boolean => row.kind === "unsupported";
 
   return (numberId, from, into) => {
@@ -150,7 +151,9 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
       for (const copy of copies) {
         if (copy === kept) continue;
         // A bot got this copy already. An edit or a notice that was stored alone never went to one.
-        if (copy.due !== 1 && copy.edited !== 1 && isNotice(copy) === isNotice(kept)) settle.run(kept.seq as number);
+        if (copy.due !== 1 && copy.edited !== 1 && isNotice(copy) === isNotice(kept)) setDue.run(null, kept.seq as number);
+        // An old message was never due. A bot still has to get it when it did not get this copy.
+        else if (copy.due === 1 && kept.source === "history") setDue.run(1, kept.seq as number);
         if (typeof copy.media_sha256 === "string") media.push(copy.media_sha256);
         removeText.run(copy.seq as number);
         remove.run(copy.seq as number);

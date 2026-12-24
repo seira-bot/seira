@@ -113,7 +113,7 @@ describe("a direct chat with two addresses", () => {
     expect(delivery.thread(N, PHONE, "bot")).toBe("t1");
     expect(delivery.context(N, LID, due[1]!.seq, 10)).toHaveLength(2);
     expect(delivery.endQuiet(N, LID)).toBe(true);
-    delivery.settle(N, LID, due[1]!.seq);
+    delivery.settle(due);
     expect(delivery.dueChats()).toEqual([]);
   });
 
@@ -206,10 +206,20 @@ describe("two stored chats that prove to be one", () => {
   it.each(BOTH)("do not give a bot the copy of a message that it got under %s", (_name, first, second) => {
     const { store } = setup();
     for (const chat of [PHONE, LID]) store.store(N, theirs(chat, "A"), "live");
-    store.delivery.settle(N, first, store.delivery.due(N, first)[0]!.seq);
+    store.delivery.settle(store.delivery.due(N, first));
     expect(store.delivery.due(N, second)).toHaveLength(1);
     store.store(N, known(PHONE, "B"), "live");
     expect(store.delivery.due(N, PHONE).map(({ message }) => message.id)).toEqual(["B"]);
+  });
+
+  it.each(BOTH)("leave a message due that came under %s while a bot gets the messages of the other chat", (_name, first, second) => {
+    const { store } = setup();
+    store.store(N, theirs(first, "A"), "live");
+    store.store(N, theirs(second, "B"), "live");
+    const got = store.delivery.due(N, second);
+    store.store(N, known(PHONE, "C"), "live");
+    store.delivery.settle(got);
+    expect(store.delivery.due(N, PHONE).map(({ message }) => message.id)).toEqual(["A", "C"]);
   });
 
   it("keep the newest reaction and vote of each person", () => {
@@ -236,5 +246,48 @@ describe("two stored chats that prove to be one", () => {
     expect(again.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "B"]);
     again.store(N, theirs(LID, "A", gone), "live");
     expect(again.messages(N, PHONE).find(({ id }) => id === "A")).toMatchObject({ deleted: true });
+  });
+});
+
+describe("the notice of a message that was unreadable", () => {
+  const notice = (chat: string, more: Partial<WaMessage> = {}) => theirs(chat, "A", { kind: "unsupported", text: undefined, ...more });
+  const texts = (store: ChatStore) => store.delivery.due(N, PHONE).map(({ message }) => message.text);
+  const SOURCES = BOTH.flatMap(([name, first, second]) => (["live", "history"] as const).map((source) => [name, source, first, second] as const));
+
+  it.each(SOURCES)("under %s gives its place to the message under the other address (%s)", (_name, source, first, second) => {
+    const { store } = setup();
+    store.store(N, notice(first), "live");
+    // This message is the first one that names both addresses.
+    expect(store.store(N, known(second, "A"), source).outcome).toBe("stored");
+    expect(store.messages(N, PHONE)).toMatchObject([{ kind: "text", text: "text A" }]);
+    expect(texts(store)).toEqual(["text A"]);
+  });
+
+  it.each(SOURCES)("under %s gives its place when the two chats become one later (%s)", (_name, source, first, second) => {
+    const { store } = setup();
+    store.store(N, notice(first), "live");
+    store.store(N, theirs(second, "A"), source);
+    store.store(N, known(PHONE, "B"), "live");
+    expect(store.messages(N, PHONE).map(({ id, kind }) => [id, kind]).sort()).toEqual([["A", "text"], ["B", "text"]]);
+    expect(texts(store)).toEqual(["text A", "text B"]);
+  });
+
+  it.each(BOTH)("under %s that a bot got does not make an old message due", (_name, first, second) => {
+    const { store } = setup();
+    store.store(N, notice(first), "live");
+    store.delivery.settle(store.delivery.due(N, first));
+    store.store(N, theirs(second, "A"), "history");
+    store.store(N, known(PHONE, "B"), "live");
+    expect(texts(store)).toEqual(["text B"]);
+  });
+
+  it.each(BOTH)("does not replace a message under %s that a bot got", (_name, first, second) => {
+    const { store } = setup();
+    store.store(N, theirs(first, "A"), "live");
+    store.delivery.settle(store.delivery.due(N, first));
+    store.store(N, notice(second), "live");
+    store.store(N, known(PHONE, "B"), "live");
+    expect(store.messages(N, PHONE).find(({ id }) => id === "A")).toMatchObject({ kind: "text", text: "text A" });
+    expect(texts(store)).toEqual(["text B"]);
   });
 });

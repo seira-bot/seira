@@ -54,6 +54,8 @@ pub struct Feed {
     kept: Notify,
     /// The server gets every kept message again, not only the new ones.
     again: AtomicBool,
+    /// What found no place in the store and none in the queue of its session.
+    late: Mutex<Vec<Arc<ClientEvent>>>,
     /// The server hears nothing more from this process.
     ended: AtomicBool,
 }
@@ -75,6 +77,7 @@ impl Feed {
             unconfirmed: Notify::new(),
             kept: Notify::new(),
             again: AtomicBool::new(false),
+            late: Mutex::default(),
             ended: AtomicBool::new(false),
         }
     }
@@ -151,6 +154,35 @@ impl Feed {
         let all = messages.iter().all(|message| keep(message).is_ok());
         self.kept.notify_one();
         all
+    }
+
+    /// Holds an event that the queue of its session has no place for, when the client confirms it although the
+    /// session ends. A session that ends gives only the few events that the client works on.
+    pub fn hold(&self, event: Arc<ClientEvent>) {
+        if matches!(
+            &*event,
+            ClientEvent::UndecryptableMessage(_) | ClientEvent::Messages(_)
+        ) {
+            lock(&self.late).push(event);
+        }
+    }
+
+    /// Writes down what [`Feed::hold`] has, when the store works again.
+    pub fn keep_late(&self) {
+        let mut works = true;
+        // Each try can wait for the store, so the first one that fails is the last one.
+        lock(&self.late).retain(|event| {
+            works = works && self.keep(event);
+            !works
+        });
+    }
+
+    /// Gives the server what the store still did not take.
+    pub async fn report_late(&self, client: &Client) {
+        let late = std::mem::take(&mut *lock(&self.late));
+        for event in late {
+            self.report(client, &event).await;
+        }
     }
 
     /// Makes [`Feed::deliver_kept`] start again with the oldest message.

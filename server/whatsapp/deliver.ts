@@ -119,7 +119,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     if (last === undefined) return;
     const key = `${numberId} ${chat}`;
     const finish = (waiting: boolean): void => {
-      delivery.settle(numberId, chat, last.seq);
+      delivery.settle(due);
       if (waiting) {
         delivery.setWaiting(numberId, chat, true);
         left.add(key);
@@ -167,7 +167,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       if (before >= 0) {
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
         // after that line was in no turn yet.
-        delivery.settle(numberId, chat, Number(rows[before]!.sendId!.slice(LINE_ID.length)));
+        const shown = Number(rows[before]!.sendId!.slice(LINE_ID.length));
+        delivery.settle(due.filter(({ seq }) => seq <= shown));
         delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
         return run();
       }

@@ -1196,6 +1196,85 @@ async fn a_server_that_is_too_slow_gets_everything_after_a_new_connection() {
     helper.shutdown().await;
 }
 
+/// The client confirms a notice also when the session store and the queue have no place for it.
+async fn a_notice_without_a_place_comes_later(store_works_again: bool) {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let refuse = "CREATE TRIGGER full BEFORE INSERT ON seira_kept
+        BEGIN SELECT RAISE(ABORT, 'full'); END";
+    rig.store().batch_execute(refuse).unwrap();
+    for id in ["B1", "B2", "B3", "B4", "B5", "B6"] {
+        rig.server.deliver(channel_post(id));
+    }
+    helper.event("newsletter").await;
+    let fit: Vec<String> = (0..5000).map(|id| format!("R{id}")).collect();
+    for ids in fit.chunks(100) {
+        for id in ids {
+            rig.server.deliver(receipt(id));
+        }
+        rig.confirmed(&ids[99]).await;
+    }
+    let notices: Vec<String> = (0..200).map(|id| format!("U{id}")).collect();
+    for id in &notices {
+        rig.server.deliver(withheld(id, Some("view_once")));
+    }
+    rig.disconnected().await;
+    if store_works_again {
+        rig.store().batch_execute("DROP TRIGGER full").unwrap();
+    }
+
+    let first = notices_until_quiet(&mut helper, PATIENCE).await;
+    let confirmed: Vec<_> = notices
+        .iter()
+        .filter(|id| rig.server.is_confirmed(id))
+        .collect();
+    // What comes now, comes from the helper.
+    rig.server.forget_waiting();
+    let before = rig.server.connections();
+    while rig.server.connections() == before {
+        skip(Duration::from_secs(10)).await;
+        sleep(Duration::from_millis(50)).await;
+    }
+    let second = notices_until_quiet(&mut helper, 4 * SOON).await;
+    assert!(!second.is_empty());
+    for id in confirmed {
+        assert!(
+            first.contains(id) || second.contains(id),
+            "{id} is confirmed and lost"
+        );
+    }
+    helper.shutdown().await;
+}
+
+/// Answers every event, and gives the ids of the messages. It waits for the first event for the time `first`.
+async fn notices_until_quiet(helper: &mut Helper, first: Duration) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let mut limit = first;
+    while let Ok(event) = timeout(limit, helper.wait(|event| event["type"] != "account")).await {
+        match event["type"].as_str().unwrap() {
+            "newsletter" => helper.answer(&event, "stored"),
+            "msg" => {
+                ids.insert(event["message"]["id"].as_str().unwrap().to_owned());
+                helper.answer(&event, "stored");
+            }
+            _ if event["state"] == "disconnected" => limit = 4 * SOON,
+            _ => {}
+        }
+    }
+    ids
+}
+
+#[tokio::test]
+async fn a_notice_without_a_place_comes_from_the_store_when_that_works_again() {
+    a_notice_without_a_place_comes_later(true).await;
+}
+
+#[tokio::test]
+async fn a_notice_without_a_place_comes_on_the_next_connection() {
+    a_notice_without_a_place_comes_later(false).await;
+}
+
 fn now() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     now.unwrap().as_secs()

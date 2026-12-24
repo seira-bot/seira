@@ -117,6 +117,7 @@ impl Keeper {
                 }
                 self.client.send_replace(Current::Refused);
                 let released = session.close().await;
+                self.feed.keep_late();
                 match end {
                     End::Gone => {
                         // The number can be linked again only after its keys are gone.
@@ -274,6 +275,7 @@ async fn report(
     feed: Arc<Feed>,
     mut reports: mpsc::Receiver<Arc<ClientEvent>>,
 ) {
+    feed.report_late(&client).await;
     while let Some(event) = reports.recv().await {
         match &*event {
             // One notice of WhatsApp can hold more than one change.

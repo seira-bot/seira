@@ -571,9 +571,13 @@ impl EventHandler for Forward {
         if self.feed.as_ref().is_some_and(|feed| feed.keep(&event)) {
             return;
         }
-        if !self.queue(event)
-            && let Some(client) = self.client.get().and_then(Weak::upgrade)
-        {
+        if self.queue(Arc::clone(&event)) {
+            return;
+        }
+        if let Some(feed) = &self.feed {
+            feed.hold(event);
+        }
+        if let Some(client) = self.client.get().and_then(Weak::upgrade) {
             client.signal_shutdown_sync();
         }
     }

@@ -42,7 +42,8 @@ export interface DeliveryState {
   dueChats(): { numberId: string; chat: string }[];
   /** The due messages of a chat, oldest first. */
   due(numberId: string, chat: string): DueMessage[];
-  settle(numberId: string, chat: string, upTo: number): void;
+  /** A bot has got these messages, or none will. It names each one: a second chat of the person can join while a turn starts. */
+  settle(due: readonly Pick<DueMessage, "seq">[]): void;
   chat(numberId: string, chat: string): ChatDelivery;
   /** Up to `limit` messages that end with the message `upTo`, oldest first. */
   context(numberId: string, chat: string, upTo: number, limit: number): ContextLine[];
@@ -138,7 +139,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const live = "number_id = ? AND chat_jid = ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?)";
   const dueRows = db.prepare(`SELECT * FROM wa_message WHERE ${live} AND due = 1 ORDER BY seq`);
   const dueChats = db.prepare("SELECT number_id, chat_jid FROM wa_message WHERE due = 1 AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) GROUP BY number_id, chat_jid ORDER BY MIN(seq)");
-  const settle = db.prepare("UPDATE wa_message SET due = NULL WHERE number_id = ? AND chat_jid = ? AND due = 1 AND seq <= ?");
+  const settle = db.prepare("UPDATE wa_message SET due = NULL WHERE seq = ?");
   const chatRow = db.prepare("SELECT kind, admins_only, is_new, owner_bot, owner_at, quiet_until, waiting FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
   const people = db.prepare("SELECT DISTINCT sender, sender_alt FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 0");
   const contextRows = db.prepare(`SELECT seq, sender, from_me, at, kind, text, media_name, media_mime FROM wa_message WHERE ${live} AND seq <= ? ORDER BY at DESC, seq DESC LIMIT ?`);
@@ -179,8 +180,8 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
         .map((row) => ({ numberId: row.number_id, chat: row.chat_jid }))
         .filter(({ numberId, chat }) => !keepPrivate(numberId, chat)),
     due: (numberId, chat) => (keepPrivate(numberId, chat) ? [] : (dueRows.all(numberId, chatOf(numberId, chat), now()) as Row[]).map((row) => ({ seq: Number(row.seq), message: toWire(row) }))),
-    settle(numberId, chat, upTo) {
-      settle.run(numberId, chatOf(numberId, chat), upTo);
+    settle(due) {
+      for (const { seq } of due) settle.run(seq);
     },
     chat(numberId, named) {
       const chat = chatOf(numberId, named);
