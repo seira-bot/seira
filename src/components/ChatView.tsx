@@ -124,7 +124,7 @@ import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { JumpToLatestButton } from "./JumpToLatestButton"; import { TurnRuler, useTurnRuler } from "./TurnRuler";
+import { JumpToLatestButton } from "./JumpToLatestButton"; import { TurnRuler, useTurnRuler } from "./TurnRuler"; import { ReadingPrompt } from "./ReadingPrompt";
 import { BOT_STACKED, BOT_TURN_INDENT, bubbleGroup, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, SIMPLE_USER_MAX, type BubbleJoin } from "./chat-bubble";
 import { BotTurnHead } from "./BotTurnHead"; import { VersionSwitch } from "./VersionSwitch"; import { TeamBlocks } from "./TeamSuggestionCard";
 
@@ -1090,7 +1090,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         </div>
       </div>
 
-      {ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
+      <ReadingPrompt key={`reading:${bot.threadId}`} threadId={bot.threadId} messages={messages} turns={ruler.turns} scrollRef={scrollRef} />{ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><DocumentPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><SheetPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">

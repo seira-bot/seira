@@ -474,6 +474,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["turnRuler"],
   },
   {
+    id: "reading-prompt",
+    name: "The message an answer belongs to",
+    place: "a chat with one bot, on one line under the chat header while you scroll through an answer",
+    does: "Once the message that started an answer has scrolled away, its first words (or its file's name) stay on one line at the top. The line changes with the turn on screen, and a click or Enter goes back to the message. Not in group chats.",
+  },
+  {
     id: "ai-engines",
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
