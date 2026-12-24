@@ -12,6 +12,7 @@ const idOf = (node: Node) => node.attrs.id as string;
 function whole(content: DocumentBlockContent): DocumentBlockContent {
   const { type } = content;
   if (type === "divider") return { type };
+  if (type === "image") return { type, attachment: content.attachment, text: content.text ?? "", width: content.width ?? (null as unknown as number) };
   if (type === "table") return { type, rows: content.rows ?? [] };
   const list = type === "bullet" || type === "numbered" || type === "todo";
   return {

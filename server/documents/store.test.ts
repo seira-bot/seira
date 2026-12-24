@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { documentMarkdown, documentOutline, type DocumentAuthor } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS, documentMarkdown, documentOutline, type DocumentAuthor } from "../../shared/document.ts";
 import { openDocumentStore } from "./store.ts";
 
 const BOT: DocumentAuthor = { kind: "bot", id: "mira" };
@@ -142,5 +142,78 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "x".repeat(20_001) } }] })).toMatchObject({ ok: false });
     store.dropThread("t");
     expect(store.list("t")).toEqual([]);
+  });
+});
+
+describe("pictures in a document", () => {
+  const image = (attachment: string, more: Record<string, unknown> = {}) => ({ op: "insert", block: { type: "image", attachment, ...more } });
+  const all = () => true;
+
+  it("keeps a picture's name, a plain caption and a width, and reads as one outline line and one Markdown image", () => {
+    const { store, doc } = fresh();
+    const wrote = store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: [image("a-1.png", { text: " Sales\n[Q3] ", width: 60, level: 2 }), image("b.webp", { text: "  " })] });
+    expect(wrote.ok && wrote.state.blocks.map(({ id: _id, seq: _seq, by: _by, ...block }) => block)).toEqual([{ type: "image", attachment: "a-1.png", text: "Sales [Q3]", width: 60 }, { type: "image", attachment: "b.webp" }]);
+    const { blocks } = store.get(doc.id)!;
+    expect(documentOutline(blocks)).toBe("b1 image 60%: Sales [Q3]\nb2 image: ");
+    expect(documentMarkdown({ title: "T", blocks })).toBe("# T\n\n![Sales \\[Q3\\]](a-1.png \"This picture is kept in Seira and is not part of this file\")\n\n![Picture](b.webp \"This picture is kept in Seira and is not part of this file\")\n");
+    const own = store.write(doc.id, { author: BOT, base: 1, ops: [{ op: "update", id: "b1", set: { width: null, text: "Sales" } }] });
+    expect(own.ok && own.state.blocks[0]).toMatchObject({ text: "Sales", attachment: "a-1.png" });
+    expect(own.ok && own.state.blocks[0]).not.toHaveProperty("width");
+    const text = store.write(doc.id, { author: BOT, base: 2, ops: [{ op: "update", id: "b1", set: { type: "paragraph" } }] });
+    expect(text.ok && text.state.blocks[0]).not.toHaveProperty("attachment");
+  });
+
+  it("refuses anything but a stored picture's name, a long caption and a width past the page", () => {
+    const { store, doc } = fresh();
+    for (const block of [{}, { attachment: "https://example.com/a.png" }, { attachment: "../a.png" }, { attachment: "/api/attachments/a.png" }, { attachment: "a.svg" }, { attachment: "a.pdf" }, { attachment: 7 },
+      { attachment: "a.png", text: "x".repeat(1_001) }, { attachment: "a.png", width: 0 }, { attachment: "a.png", width: 101 }, { attachment: "a.png", width: "50%" }]) {
+      expect(store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: [{ op: "insert", block: { type: "image", ...block } }] }), JSON.stringify(block).slice(0, 60)).toMatchObject({ ok: false, refused: [{ code: "bad_block" }] });
+    }
+    expect(store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: Array.from({ length: 101 }, () => image("a.png")) })).toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
+    expect(store.pictures()).toEqual([]);
+  });
+
+  it("takes only a picture the document keeps or may use, in an insert and in an update", () => {
+    const { store, doc } = fresh();
+    expect(store.write(doc.id, { author: BOT, base: 0, ops: [image("a.png")] })).toMatchObject({ ok: false, refused: [{ code: "picture_not_found" }] });
+    expect(store.addPicture(doc.id, "a.png")).toBe(true);
+    expect(store.write(doc.id, { author: BOT, base: 0, ops: [image("a.png")] }).ok).toBe(true);
+    const swap = { author: BOT, base: 1, ops: [{ op: "update", id: "b1", set: { attachment: "theirs.png" } }] };
+    expect(store.write(doc.id, { ...swap, pictureOk: (name) => name !== "theirs.png" })).toMatchObject({ ok: false, refused: [{ id: "b1", code: "picture_not_found" }] });
+    expect(store.get(doc.id)?.blocks[0]?.attachment).toBe("a.png");
+    expect(store.addPicture("doc_0000000000000000", "a.png")).toBe(false);
+  });
+
+  it("keeps a picture whose block went, for an undo, and gives it up with the last document that has it", () => {
+    let released = 0;
+    const store = openDocumentStore(":memory:", { onReleased: () => { released++; } });
+    const one = store.create({ threadId: "t1", title: "One", creator: ADA })!, two = store.create({ threadId: "t2", title: "Two", creator: ADA })!;
+    for (const doc of [one, two]) store.write(doc.id, { author: ADA, base: 0, pictureOk: all, ops: [image("both.png"), image(`${doc.title}.png`)] });
+    store.write(one.id, { author: ADA, base: 1, ops: [{ op: "delete", id: "b1" }, { op: "delete", id: "b2" }] });
+    expect(store.write(one.id, { author: ADA, base: 2, ops: [image("One.png")] }).ok).toBe(true);
+    expect(store.hasPicture("t1", "both.png")).toBe(true);
+    expect(store.hasPicture("t1", "Two.png")).toBe(false);
+    expect(released).toBe(0);
+    expect(store.remove(one.id)).toBe(true);
+    expect(store.pendingReleases()).toEqual(["One.png"]);
+    expect(store.threadsUsingPicture("One.png")).toEqual(["t1"]);
+    expect(store.threadsUsingPicture("both.png")).toEqual(["t2"]);
+    store.dropThread("t2");
+    expect(store.pendingReleases()).toEqual(["One.png", "Two.png", "both.png"]);
+    expect(released).toBe(2);
+    store.releaseDone("One.png");
+    expect(store.threadsUsingPicture("One.png")).toEqual([]);
+  });
+
+  it("gives up the oldest picture no block shows when a document keeps too many", () => {
+    const { store, doc } = fresh();
+    for (let i = 0; i < DOCUMENT_LIMITS.pictureFiles; i++) store.addPicture(doc.id, `p${i}.png`);
+    store.write(doc.id, { author: ADA, base: 0, ops: [image("p0.png")] });
+    expect(store.pendingReleases()).toEqual([]);
+    store.addPicture(doc.id, "new.png");
+    expect(store.pendingReleases()).toEqual(["p1.png"]);
+    expect(store.pictures()).toHaveLength(DOCUMENT_LIMITS.pictureFiles);
+    expect(store.hasPicture("t1", "p0.png")).toBe(true);
+    expect(store.hasPicture("t1", "new.png")).toBe(true);
   });
 });

@@ -36,6 +36,17 @@ CREATE TABLE IF NOT EXISTS document_writes (
 );
 CREATE INDEX IF NOT EXISTS document_writes_run ON document_writes(run_id);
 CREATE INDEX IF NOT EXISTS document_writes_document ON document_writes(document_id, seq);
+CREATE TABLE IF NOT EXISTS document_pictures (
+  document_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (document_id, name)
+);
+CREATE INDEX IF NOT EXISTS document_pictures_name ON document_pictures(name);
+CREATE TABLE IF NOT EXISTS document_pending_pictures (
+  name TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  PRIMARY KEY (name, thread_id)
+);
 `;
 
 export type DocumentWrite =
@@ -54,7 +65,11 @@ const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id
 const refuse = (refusal: Refusal): DocumentWrite => ({ ok: false, code: "refused", refused: [refusal] });
 
 /** Documents, one SQLite file in the data folder. Every write is one transaction, so a document is never half changed. */
-export function openDocumentStore(dataDir: string, options: { now?: () => number } = {}) {
+export function openDocumentStore(dataDir: string, options: {
+  now?: () => number;
+  /** Pictures wait for release after a later change. Read `pendingReleases()` for their names, also after the store opens. */
+  onReleased?: () => void;
+} = {}) {
   const now = options.now ?? Date.now;
   const file = dataDir === ":memory:" ? ":memory:" : join(dataDir, "documents.db");
   if (file !== ":memory:") {
@@ -77,8 +92,6 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     update: db.prepare("UPDATE documents SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM documents WHERE id = ?"),
     dropWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ?"),
-    dropThread: db.prepare("DELETE FROM documents WHERE thread_id = ?"),
-    dropThreadWrites: db.prepare("DELETE FROM document_writes WHERE document_id IN (SELECT id FROM documents WHERE thread_id = ?)"),
     putWrite: db.prepare("INSERT INTO document_writes (write_id, run_id, document_id, seq, kept, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
     run: db.prepare("SELECT document_id, kept, undone FROM document_writes WHERE run_id = ? ORDER BY seq DESC"),
     runDocument: db.prepare("SELECT document_id FROM document_writes WHERE run_id = ? LIMIT 1"),
@@ -90,6 +103,17 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     // A run is dropped whole, and only once its newest write is past the limit.
     pruneBytes: db.prepare(`DELETE FROM document_writes WHERE document_id = ?1 AND run_id NOT IN (
       SELECT run_id FROM (SELECT run_id, SUM(LENGTH(CAST(kept AS BLOB))) OVER (ORDER BY seq DESC) AS total FROM document_writes WHERE document_id = ?1) WHERE total <= ?2)`),
+    ofThread: db.prepare("SELECT id FROM documents WHERE thread_id = ?"),
+    notePicture: db.prepare("INSERT OR IGNORE INTO document_pictures (document_id, name) VALUES (?, ?)"),
+    pictures: db.prepare("SELECT name FROM document_pictures WHERE document_id = ? ORDER BY rowid"),
+    forgetPicture: db.prepare("DELETE FROM document_pictures WHERE document_id = ? AND name = ?"),
+    threadPicture: db.prepare("SELECT 1 AS found FROM document_pictures p JOIN documents d ON d.id = p.document_id WHERE p.name = ? AND d.thread_id = ? LIMIT 1"),
+    pictureUsed: db.prepare("SELECT 1 AS found FROM document_pictures WHERE name = ? LIMIT 1"),
+    allPictures: db.prepare("SELECT DISTINCT name FROM document_pictures"),
+    pictureThreads: db.prepare("SELECT d.thread_id FROM document_pictures p JOIN documents d ON d.id = p.document_id WHERE p.name = ? UNION SELECT thread_id FROM document_pending_pictures WHERE name = ?"),
+    queueRelease: db.prepare("INSERT OR IGNORE INTO document_pending_pictures (name, thread_id) VALUES (?, ?)"),
+    pendingReleases: db.prepare("SELECT DISTINCT name FROM document_pending_pictures ORDER BY name"),
+    releaseDone: db.prepare("DELETE FROM document_pending_pictures WHERE name = ?"),
   };
 
   const summaryOf = (row: Record<string, unknown>): DocumentSummary => ({
@@ -115,6 +139,41 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, JSON.stringify(writers), now(), id, row.seq as number);
     if (seq > L.keptChanges) q.pruneWrites.run(id, id, seq - L.keptChanges);
     return stateOf(q.get.get(id) as Record<string, unknown>);
+  };
+  const picturesOf = (id: string): string[] => q.pictures.all(id).map((row) => (row as { name: string }).name);
+  let queued = false;
+  /** Runs a change, then says once that pictures wait for release if it left some without a document. */
+  const releasing = <T>(run: () => T): T => {
+    const result = transaction(run);
+    if (queued) {
+      queued = false;
+      options.onReleased?.();
+    }
+    return result;
+  };
+  const letGo = (id: string, threadId: string, name: string) => {
+    q.forgetPicture.run(id, name);
+    if (q.pictureUsed.get(name) !== undefined) return;
+    q.queueRelease.run(name, threadId);
+    queued = true;
+  };
+  /** Keeps pictures for a document. One it stopped showing stays for an undo, until newer ones need its place. */
+  const keepPictures = (id: string, threadId: string, names: readonly string[], blocks: readonly DocumentBlock[]) => {
+    for (const name of names) q.notePicture.run(id, name);
+    const kept = picturesOf(id);
+    const shown = new Set(blocks.map((block) => block.attachment));
+    let over = kept.length - L.pictureFiles;
+    for (const name of kept) {
+      if (over <= 0) break;
+      if (shown.has(name) || names.includes(name)) continue;
+      letGo(id, threadId, name);
+      over--;
+    }
+  };
+  const erase = (id: string, threadId: string): boolean => {
+    for (const name of picturesOf(id)) letGo(id, threadId, name);
+    q.dropWrites.run(id);
+    return q.remove.run(id).changes > 0;
   };
   const title = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, L.title) || "Untitled document";
 
@@ -143,8 +202,8 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
       });
     },
     /** Applies a batch of ops, and a new title, as one change. */
-    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string }): DocumentWrite {
-      return transaction(() => {
+    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; pictureOk?(name: string): boolean }): DocumentWrite {
+      return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
         const current = row.seq as number, seq = current + 1;
@@ -158,12 +217,17 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
         if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {
           return refuse({ index: -1, code: "document_changed", message: "Someone else renamed this document after your last read. Read it again." });
         }
+        const known = new Set(picturesOf(id));
         let nextB = row.next_b as number;
         const before = JSON.parse(row.blocks as string) as DocumentBlock[];
-        const applied = applyDocumentOps(before, input.ops, { author, seq, base, newId: () => `b${(nextB++).toString(36)}` });
+        const applied = applyDocumentOps(before, input.ops, {
+          author, seq, base, newId: () => `b${(nextB++).toString(36)}`, pictureOk: (name) => known.has(name) || input.pictureOk?.(name) === true,
+        });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const titleChanged = renamed !== null && renamed !== titled.title;
         const state = save(row, author, { title: titleChanged ? { title: renamed, seq, by: author } : titled, nextB, blocks: JSON.stringify(applied.blocks), blockCount: applied.blocks.length });
+        const brought = [...new Set(applied.blocks.flatMap((block) => (block.attachment && !known.has(block.attachment) ? [block.attachment] : [])))];
+        if (brought.length) keepPictures(id, row.thread_id as string, brought, applied.blocks);
         let writeId: string | null = null;
         if (author.kind === "bot") {
           writeId = `dw_${randomBytes(12).toString("hex")}`;
@@ -217,16 +281,48 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
       });
     },
     remove(id: string): boolean {
-      return transaction(() => {
-        q.dropWrites.run(id);
-        return q.remove.run(id).changes > 0;
+      return releasing(() => {
+        const row = q.get.get(id) as Record<string, unknown> | undefined;
+        return row ? erase(id, row.thread_id as string) : false;
       });
     },
     dropThread(threadId: string): void {
-      transaction(() => {
-        q.dropThreadWrites.run(threadId);
-        q.dropThread.run(threadId);
+      releasing(() => { for (const row of q.ofThread.all(threadId)) erase((row as { id: string }).id, threadId); });
+    },
+    /** Keeps an uploaded picture for a document, so a later write may show it. False when the document is gone. */
+    addPicture(id: string, name: string): boolean {
+      return releasing(() => {
+        const row = q.get.get(id) as Record<string, unknown> | undefined;
+        if (!row) return false;
+        keepPictures(id, row.thread_id as string, [name], stateOf(row).blocks);
+        return true;
       });
+    },
+    /** Whether a document of this conversation keeps the picture. */
+    hasPicture(threadId: string, name: string): boolean {
+      return q.threadPicture.get(name, threadId) !== undefined;
+    },
+    /** The names of every picture a document keeps. */
+    pictures(): string[] {
+      return q.allPictures.all().map((row) => (row as { name: string }).name);
+    },
+    /** The conversations of the documents that keep the picture. One that waits for release keeps the readers it had until its file is gone. */
+    threadsUsingPicture(name: string): string[] {
+      return q.pictureThreads.all(name, name).map((row) => (row as { thread_id: string }).thread_id);
+    },
+    /** Gives up a stored picture that no document took. */
+    dropPicture(threadId: string, name: string): void {
+      releasing(() => {
+        q.queueRelease.run(name, threadId);
+        queued = true;
+      });
+    },
+    /** The pictures no document keeps that the server has not released yet. They survive a restart. */
+    pendingReleases(): string[] {
+      return q.pendingReleases.all().map((row) => (row as { name: string }).name);
+    },
+    releaseDone(name: string): void {
+      q.releaseDone.run(name);
     },
     close(): void {
       db.close();

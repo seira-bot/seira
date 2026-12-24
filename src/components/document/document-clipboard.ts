@@ -50,9 +50,10 @@ export function textBlocks(text: string): DocumentBlockContent[] {
 /** One line goes into the text at the caret; more lines become blocks. */
 export function pastedText(text: string, $context: ResolvedPos, plain: boolean): Slice {
   if ($context.parent.type === N.code) return new Slice(Fragment.from(text ? documentSchema.text(text.replace(/\r\n?/g, "\n")) : null), 0, 0);
-  if (plain || $context.parent.type === N.table_cell) {
+  const oneText = $context.parent.type === N.table_cell || $context.parent.type === N.image;
+  if (plain || oneText) {
     const lines = text.replace(/\r\n?/g, "\n").split("\n").filter((line) => line.trim());
-    if ($context.parent.type === N.table_cell) return new Slice(Fragment.from(lines.length ? documentSchema.text(lines.join(" ")) : null), 0, 0);
+    if (oneText) return new Slice(Fragment.from(lines.length ? documentSchema.text(lines.join(" ")) : null), 0, 0);
     const list = lines.map((line) => N.paragraph!.create(null, documentSchema.text(line)));
     return new Slice(Fragment.from(list), list.length ? 1 : 0, list.length ? 1 : 0);
   }
@@ -84,18 +85,19 @@ export function pastedHtml(html: string): string {
     return [...box.childNodes];
   };
   for (;;) {
-    const list = [...doc.querySelectorAll("ul, ol")].find((one) => !one.parentElement?.closest("ul, ol"));
-    if (!list) break;
-    list.replaceWith(...flatten(list, Number((list as HTMLElement).dataset.indent) || 0));
+    const outer = [...doc.querySelectorAll<HTMLElement>("ul, ol")].filter((one) => !one.parentElement?.closest("ul, ol"));
+    if (!outer.length) break;
+    for (const list of outer) list.replaceWith(...flatten(list, Number(list.dataset.indent) || 0));
   }
   doc.querySelectorAll("blockquote, td, th").forEach((node) => { unwrap(node); });
   return doc.body.innerHTML;
 }
 
-/** Pasted blocks are new ones, also when they came from this document. */
-export function withoutIds(slice: Slice): Slice {
+/** Pasted blocks are new ones, also when they came from this document. A picture that this document does not keep would be
+ * refused by the server, so its caption alone is pasted. */
+export function pastedBlocks(slice: Slice, hasPicture: (attachment: string) => boolean): Slice {
   const list: Node[] = [];
-  slice.content.forEach((node) => list.push(node.type.spec.attrs?.id ? node.type.create({ ...node.attrs, id: null }, node.content, node.marks) : node));
+  slice.content.forEach((node) => list.push(node.type === N.image && !hasPicture(node.attrs.attachment as string) ? N.paragraph!.create(null, node.content) : node.type.spec.attrs?.id ? node.type.create({ ...node.attrs, id: null }, node.content, node.marks) : node));
   return new Slice(Fragment.from(list), slice.openStart, slice.openEnd);
 }
 

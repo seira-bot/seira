@@ -42517,7 +42517,17 @@
       "whiteboard.template.plan.goal": "95ba32af60a0307decf32833b8a99db0241c25f487ac1acc69e87f70ace96f68",
       "whiteboard.start.ask": "564363144b7ff092a0b60668ef14ee8d7abf1edb70b9a6935713f1d035e5d5b6",
       "whiteboard.askBot": "761e3d1bd97899c1af45c382b3aeb5793c73c32aa5a6a3ff9076c9b39d259f7a",
-      "onboarding.tour.setup": "1e02b30ef617ab2a7d82df05d92db0eed9e1f2de5abd5f3635288c195f3f62d9"
+      "onboarding.tour.setup": "1e02b30ef617ab2a7d82df05d92db0eed9e1f2de5abd5f3635288c195f3f62d9",
+      "document.type.image": "9a1c54f55e7cfb1cc2cdad2991525037bc475a509fa37262e123c44e958d2d36",
+      "document.picture.missing": "c5a4b9f952ace4c9d688e738854afae6a158fda7df34531b0c2962f17bbe6c66",
+      "document.picture.caption": "d2f462a5c4a082e7c102295a10baeeef398d5974ae5812eb59dab303a7dbdf03",
+      "document.picture.adding": "5f7c5bc1316f98ee63f1f643f32b9140785677d1da77382f6e2207f21a3c62ae",
+      "document.picture.original": "097c5b7689bb87ac95e60328a1ef7d486461f4fb352178189f2ae2d0ec467184",
+      "document.picture.small": "5263293fc202649bdc8135573ac9cd3b0bcea4355e0d8f0a59f1ddeea8eefc15",
+      "document.picture.medium": "8e588cd187741f1cd76f5fab77b7208782a8c21d764ce7d7a4cf3ac4e0968873",
+      "document.picture.full": "d34008d28f89d292b674edcb48c1a532854feae544a194c58d5ef3f49ee199c8",
+      "document.note.picture": "4864e2c3d8643814392c6557cc7eac118130d2cd91f497e710a7eb88d25ce9ac",
+      "document.note.pictureSize": "68e87ae0ee5b32ae69c4a9aae22894130c329bbab3fdc5737e372d707f22f87f"
     },
     "zh": {
       "settings.deskStrip.title": "b78ce01905bef867643cee9b4a4e90577ed8a27ccab7cb785c32a3bf31bc623c",

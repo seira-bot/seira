@@ -6,7 +6,7 @@ import { goToNextCell } from "prosemirror-tables";
 
 import { DOCUMENT_LIMITS, type DocumentBlockContent } from "../../../shared/document";
 import { shortcut } from "./document-keys";
-import { M, N, SAFE_LINK, blockNode, documentSchema, isListNode } from "./document-schema";
+import { M, N, SAFE_LINK, blockNode, documentSchema, isLine, isListNode, isPlain } from "./document-schema";
 import { addRow, cellAt } from "./document-tables";
 
 /** The top-level block around a position, with where it starts and its place in the document. */
@@ -26,7 +26,7 @@ export function selectedBlocks(state: EditorState): { node: Node; pos: number }[
 /** Turns the selected text blocks into this type. Asking for the type they all have makes them plain text again. */
 export function turnInto(content: DocumentBlockContent): Command {
   return (state, dispatch) => {
-    const list = selectedBlocks(state).filter(({ node }) => node.isTextblock);
+    const list = selectedBlocks(state).filter(({ node }) => isLine(node));
     if (!list.length) return false;
     const like = blockNode({ text: "", ...content }, null);
     const same = list.every(({ node }) => node.type === like.type && (like.type !== N.heading || node.attrs.level === like.attrs.level));
@@ -44,13 +44,41 @@ export function turnInto(content: DocumentBlockContent): Command {
   };
 }
 
+const isEmptyLine = (node: Node) => isLine(node) && node.type !== N.code && node.content.size === 0;
+
+/** Puts pictures in at this block: in place of an empty line, else after it. The caret stays where the person has it. */
+export function insertPictures(blockId: string, pictures: readonly DocumentBlockContent[]): Command {
+  return (state, dispatch) => {
+    let at = state.doc.content.size, line: Node | null = null;
+    state.doc.forEach((node, pos) => { if (node.attrs.id === blockId) { at = pos + node.nodeSize; line = node; } });
+    if (!dispatch) return true;
+    const tr = state.tr, nodes = pictures.map((one) => blockNode(one, null)), size = nodes.reduce((sum, node) => sum + node.nodeSize, 0);
+    tr.insert(at, nodes);
+    if (at + size === tr.doc.content.size) tr.insert(at + size, N.paragraph!.create());
+    const empty = line as Node | null;
+    if (empty && isEmptyLine(empty)) {
+      const caret = state.selection.empty && state.selection.from === at - 1;
+      tr.delete(at - empty.nodeSize, at);
+      if (caret) tr.setSelection(TextSelection.near(tr.doc.resolve(at - empty.nodeSize + size)));
+    }
+    dispatch(tr);
+    return true;
+  };
+}
+
+export const setPictureWidth = (pos: number, width: number | null): Command => (state, dispatch) => {
+  if (state.doc.nodeAt(pos)?.type !== N.image) return false;
+  if (dispatch) dispatch(state.tr.setNodeAttribute(pos, "width", width));
+  return true;
+};
+
 /** Puts a new block where the caret is: in place of an empty line, else after the block. */
 export function insertBlock(content: DocumentBlockContent): Command {
   return (state, dispatch) => {
     const here = blockAt(state);
     if (!here) return false;
     if (!dispatch) return true;
-    const empty = here.node.isTextblock && here.node.type !== N.code && here.node.content.size === 0;
+    const empty = isEmptyLine(here.node);
     const node = blockNode({ text: "", ...content }, empty ? (here.node.attrs.id as string) : null);
     const tr = state.tr, at = empty ? here.pos : here.pos + here.node.nodeSize;
     if (empty) tr.replaceWith(here.pos, here.pos + here.node.nodeSize, node);
@@ -108,7 +136,7 @@ export function dropBlock(pos: number, to: number): Command {
 const moveHere = (step: -1 | 1): Command => (state, dispatch) => { const here = blockAt(state); return here ? moveBlock(here.pos, step)(state, dispatch) : false; };
 
 export const insertBreak: Command = (state, dispatch) => {
-  if (!state.selection.$from.parent.inlineContent || state.selection.$from.parent.type === N.code) return false;
+  if (!state.selection.$from.parent.inlineContent || isPlain(state.selection.$from.parent)) return false;
   if (dispatch) dispatch(state.tr.replaceSelectionWith(N.hard_break!.create()).scrollIntoView());
   return true;
 };
@@ -138,6 +166,11 @@ const enter: Command = (state, dispatch) => {
     }
     return true;
   }
+  if (block.type === N.image) {
+    const after = $from.after(1);
+    if (dispatch) { const tr = state.tr.insert(after, N.paragraph!.create()); dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView()); }
+    return true;
+  }
   const pos = $from.before();
   if (isListNode(block) && block.content.size === 0) return (block.attrs.indent as number) > 0 ? indent(-1)(state, dispatch) : turnInto({ type: "paragraph" })(state, dispatch);
   if (!isListNode(block) && block.type !== N.paragraph && empty && $from.parentOffset === 0 && block.content.size > 0) {
@@ -157,10 +190,11 @@ const backspace: Command = (state, dispatch, view) => {
   const { $from, empty } = state.selection, block = $from.parent;
   if (!empty || !block.isTextblock || $from.parentOffset > 0 || block.type === N.table_cell) return false;
   if (isListNode(block) && (block.attrs.indent as number) > 0) return indent(-1)(state, dispatch);
+  if (block.type === N.image) { if (dispatch) dispatch(state.tr.setSelection(NodeSelection.create(state.doc, $from.before()))); return true; }
   if (block.type !== N.paragraph) return turnInto({ type: "paragraph" })(state, dispatch);
   const before = $from.index(0) > 0 ? state.doc.child($from.index(0) - 1) : null;
   if (!before) return true;
-  if (!before.isTextblock) {
+  if (!isLine(before)) {
     if (block.content.size) return selectNodeBackward(state, dispatch, view);
     // An empty line after a table or a divider goes, and the caret stays at the end of what is before it.
     if (dispatch) {
@@ -262,7 +296,7 @@ export const slashMenu = new Plugin<{ from: number; query: string } | null>({
   props: {
     handleTextInput(view, from, to, text) {
       const $from = view.state.doc.resolve(from);
-      if (text !== "/" || $from.depth !== 1 || $from.parent.type === N.code) return false;
+      if (text !== "/" || $from.depth !== 1 || isPlain($from.parent)) return false;
       const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
       if (before && !/\s$/.test(before)) return false;
       view.dispatch(view.state.tr.insertText("/", from, to).setMeta(slashKey, { from }).scrollIntoView());
@@ -302,7 +336,7 @@ export function linkAt(state: EditorState): { from: number; to: number; href: st
 }
 
 const plainText: Command = (state, dispatch) => {
-  const styled = selectedBlocks(state).find(({ node }) => node.isTextblock && node.type !== N.paragraph);
+  const styled = selectedBlocks(state).find(({ node }) => isLine(node) && node.type !== N.paragraph);
   return styled ? turnInto({ type: "paragraph" })(state, dispatch) : false;
 };
 
@@ -348,7 +382,7 @@ export function typingShortcuts(): Plugin {
       handleTextInput(view, from, to, text) {
         if (view.composing) return false;
         const { state } = view, $from = state.doc.resolve(from), block = $from.parent;
-        if (from !== to || !block.isTextblock || block.type === N.code) return false;
+        if (from !== to || !block.isTextblock || isPlain(block)) return false;
         const start = $from.start(), before = block.textBetween(0, $from.parentOffset, undefined, "\ufffc");
         const typed = before + text;
         if (block.type === N.paragraph && $from.depth === 1) {

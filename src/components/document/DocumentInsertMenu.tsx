@@ -1,4 +1,4 @@
-import { CheckSquare, Code, Heading1, Heading2, List, ListOrdered, Minus, Quote, Table, type LucideIcon } from "lucide-react";
+import { CheckSquare, Code, Heading1, Heading2, Image, List, ListOrdered, Minus, Quote, Table, type LucideIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { t } from "@/lib/i18n";
@@ -7,7 +7,7 @@ import { MENU_LABEL, MENU_META, MENU_ROW, MENU_SHEET } from "../menu-recipe";
 import type { InsertItem, TypeKey } from "./document-insert";
 
 const ICONS: Partial<Record<TypeKey, LucideIcon>> = {
-  heading1: Heading1, heading2: Heading2, bullet: List, numbered: ListOrdered, todo: CheckSquare, table: Table, quote: Quote, code: Code, divider: Minus,
+  heading1: Heading1, heading2: Heading2, bullet: List, numbered: ListOrdered, todo: CheckSquare, table: Table, image: Image, quote: Quote, code: Code, divider: Minus,
 };
 export const insertRowId = (key: string) => `document-insert-${key}`;
 

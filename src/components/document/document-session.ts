@@ -6,17 +6,18 @@ import { EditorState, Plugin, type Command, type Transaction } from "prosemirror
 import { ReplaceStep } from "prosemirror-transform";
 import { tableEditing } from "prosemirror-tables";
 
-import type { DocumentOp, DocumentState } from "../../../shared/document";
+import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
 import { DOCUMENT_LIMITS } from "../../../shared/document";
-import { blockCommands, slashMenu, typingShortcuts } from "./document-commands";
+import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
 import { afterOps, changesFrom, rebase, sameContent, savedBlocks, stays, type SavedBlock } from "./document-sync";
 
-export type EditorNote = "conflict" | "refused" | "failed" | "limit" | null;
+export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
 export interface SessionServer {
   write(seq: number, ops: readonly DocumentOp[], title?: string): Promise<WriteAnswer>;
   read(): Promise<DocumentState>;
+  upload(file: File): Promise<DocumentBlockContent>;
   /** The server took a write or sent a newer document. */
   saved(doc: DocumentState): void;
 }
@@ -48,7 +49,7 @@ function ownIds(fresh: () => string): Plugin {
 function withinLimits(over: () => void): Plugin {
   const L = DOCUMENT_LIMITS;
   const fits = (node: Node): boolean => {
-    if (node.type !== N.table) return node.content.size <= L.text;
+    if (node.type !== N.table) return node.content.size <= (node.type === N.image ? L.caption : L.text);
     let ok = node.childCount <= L.tableRows && node.child(0).childCount <= L.tableColumns;
     node.descendants((one) => { if (one.type === N.table_cell && one.content.size > L.cell) ok = false; return ok && one.type !== N.table_cell; });
     return ok;
@@ -58,7 +59,9 @@ function withinLimits(over: () => void): Plugin {
       if (!tr.docChanged || tr.getMeta(REMOTE)) return true;
       const before = new Set(blocksOf(state.doc));
       const grew = tr.doc.childCount > state.doc.childCount && tr.doc.childCount > L.blocks;
-      if (!grew && blocksOf(tr.doc).every((node) => before.has(node) || fits(node))) return true;
+      const pictures = (doc: Node) => blocksOf(doc).filter((node) => node.type === N.image).length;
+      const crowded = pictures(tr.doc) > L.pictures && pictures(tr.doc) > pictures(state.doc);
+      if (!grew && !crowded && blocksOf(tr.doc).every((node) => before.has(node) || fits(node))) return true;
       over();
       return false;
     },
@@ -190,6 +193,30 @@ export class DocumentSession {
   /** Blocks that a bot changed after this change of the document. */
   changedByBots(since: number): Set<string> {
     return new Set(this.base.filter((block) => block.by?.kind === "bot" && block.seq > since).map((block) => block.id));
+  }
+  /** The pictures this document keeps, also those a person took out of it a moment ago. */
+  private pictures = new Set<string>();
+  hasPicture = (attachment: string): boolean => this.pictures.has(attachment) || this.base.some((block) => block.content.attachment === attachment);
+  /** Pictures on their way to the server. */
+  uploading = 0;
+
+  /** Stores the files and puts them in at this block, wherever it is by then. */
+  async addPictures(files: readonly File[], blockId: string): Promise<void> {
+    this.uploading += files.length;
+    this.tell();
+    const stored: DocumentBlockContent[] = [];
+    for (const file of files) {
+      try {
+        const picture = await this.server.upload(file);
+        this.pictures.add(picture.attachment!);
+        stored.push(picture);
+      } catch (error) {
+        this.note = (error as { status?: unknown }).status === 413 ? "pictureSize" : "picture";
+      }
+      this.uploading -= 1;
+      this.tell();
+    }
+    if (stored.length) this.run(insertPictures(blockId, stored));
   }
   clearNote = (): void => { this.note = null; this.tell(); };
 

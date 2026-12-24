@@ -5,9 +5,9 @@ import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { InlineMenu, type InlineMenuItem } from "./InlineMenu";
-import { blockAt, deleteBlock, duplicateBlock, hasMark, linkAt, moveBlock, selectedBlocks, toggle, turnInto } from "./document-commands";
+import { blockAt, deleteBlock, duplicateBlock, hasMark, linkAt, moveBlock, selectedBlocks, setPictureWidth, toggle, turnInto } from "./document-commands";
 import { TURN_INTO, type TypeKey } from "./document-insert";
-import { M, N } from "./document-schema";
+import { M, N, isLine, isPlain } from "./document-schema";
 
 export interface ToolsProps { state: EditorState; run(command: Command): void; onLink(): void }
 
@@ -31,7 +31,7 @@ const Line = () => <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairli
 
 function TypeMenu({ state, run }: Pick<ToolsProps, "state" | "run">) {
   const key = typeKey(state);
-  const text = selectedBlocks(state).some(({ node }) => node.isTextblock);
+  const text = selectedBlocks(state).some(({ node }) => isLine(node));
   if (!text) return <button type="button" disabled className="ui-button ui-button-sm">{t("document.textType")}<ChevronDown size={14} aria-hidden /></button>;
   return (
     <InlineMenu label={t("document.textType")} items={TURN_INTO.filter((one) => one.key !== "heading3" || key === "heading3").map((one) => ({
@@ -42,7 +42,7 @@ function TypeMenu({ state, run }: Pick<ToolsProps, "state" | "run">) {
 }
 
 function MarkTools({ state, run, onLink, code }: ToolsProps & { code?: boolean }) {
-  const off = state.selection.$from.parent.type === N.code || !state.selection.$from.parent.inlineContent;
+  const off = isPlain(state.selection.$from.parent) || !state.selection.$from.parent.inlineContent;
   return (
     <>
       <Tool icon={Bold} label={t("document.bold")} hint={keys("B")} on={hasMark(state, M.bold!)} disabled={off} onClick={() => run(toggle(M.bold!))} />
@@ -54,10 +54,14 @@ function MarkTools({ state, run, onLink, code }: ToolsProps & { code?: boolean }
   );
 }
 
+const PICTURE_SIZES = [{ key: "original", width: null }, { key: "small", width: 33 }, { key: "medium", width: 66 }, { key: "full", width: 100 }] as const;
+
 export function blockMenu(state: EditorState, pos: number, run: (command: Command) => void): InlineMenuItem[] {
   const index = state.doc.resolve(pos).index(0);
+  const node = state.doc.nodeAt(pos), width = node?.type === N.image ? (node.attrs.width as number | null) : undefined;
   return [
-    { key: "up", label: t("document.block.moveUp"), icon: <ArrowUp size={16} />, disabled: index === 0, onSelect: () => run(moveBlock(pos, -1)) },
+    ...(width === undefined ? [] : PICTURE_SIZES.map((size): InlineMenuItem => ({ key: size.key, label: t(`document.picture.${size.key}`), checked: width === size.width, onSelect: () => run(setPictureWidth(pos, size.width)) }))),
+    { key: "up", label: t("document.block.moveUp"), icon: <ArrowUp size={16} />, disabled: index === 0, separatorBefore: width !== undefined, onSelect: () => run(moveBlock(pos, -1)) },
     { key: "down", label: t("document.block.moveDown"), icon: <ArrowDown size={16} />, disabled: index === state.doc.childCount - 1, onSelect: () => run(moveBlock(pos, 1)) },
     { key: "copy", label: t("document.block.duplicate"), icon: <CopyPlus size={16} />, onSelect: () => run(duplicateBlock(pos)) },
     { key: "delete", label: t("document.block.delete"), icon: <Trash2 size={16} />, danger: true, separatorBefore: true, onSelect: () => run(deleteBlock(pos)) },
@@ -65,7 +69,7 @@ export function blockMenu(state: EditorState, pos: number, run: (command: Comman
 }
 
 /** The row of tools over the page. */
-export function DocumentTools({ onInsert, ...props }: ToolsProps & { onInsert(button: HTMLElement): void }) {
+export function DocumentTools({ onInsert, uploading, ...props }: ToolsProps & { uploading: boolean; onInsert(button: HTMLElement): void }) {
   const { state, run } = props, key = typeKey(state), here = blockAt(state);
   return (
     <div role="toolbar" aria-label={t("document.tools")} data-document-tools className="sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b border-hairline/40 bg-panel px-4 py-1.5">
@@ -81,6 +85,7 @@ export function DocumentTools({ onInsert, ...props }: ToolsProps & { onInsert(bu
         <Plus size={16} aria-hidden />{t("document.insert")}
       </button>
       {here && <InlineMenu label={t("document.block.menu")} trigger={<span className="ui-icon-button"><MoreHorizontal size={16} aria-hidden /></span>} items={blockMenu(state, here.pos, run)} />}
+      <span role="status" className="ms-1 text-[12px] text-ink-secondary">{uploading ? t("document.picture.adding") : ""}</span>
     </div>
   );
 }

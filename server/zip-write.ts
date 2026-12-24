@@ -1,14 +1,14 @@
 // The ZIP layout of PKWARE's APPNOTE 6.3: local headers, central directory, end record. UTF-8 names (flag bit 11), no ZIP64.
 import { crc32, deflateRawSync } from "node:zlib";
 
-export interface ZipFile { name: string; data: string | Uint8Array }
+export interface ZipFile { name: string; data: string | Uint8Array; /** Written as it is, for data that is compressed already. */ stored?: boolean }
 
 /** Files in a .zip, deflated or stored as they are. */
 export function zipFiles(files: readonly ZipFile[], options: { deflate?: boolean } = {}): Buffer {
-  const method = options.deflate ? 8 : 0;
   const locals: Buffer[] = [], centrals: Buffer[] = [];
   let offset = 0;
   for (const file of files) {
+    const method = options.deflate && !file.stored ? 8 : 0;
     const name = Buffer.from(file.name, "utf8");
     const data = typeof file.data === "string" ? Buffer.from(file.data, "utf8") : Buffer.from(file.data);
     const body = method ? deflateRawSync(data) : data;
