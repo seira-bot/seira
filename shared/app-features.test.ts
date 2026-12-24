@@ -144,6 +144,27 @@ describe("whiteboard feature (AC-47)", () => {
     expect(feature.place).toContain("Open whiteboard in the search box");
   });
 
+  it("AC-28: has an entry for each WhatsApp page, tab and action, with the words of the screen", () => {
+    const screen = JSON.parse(readFileSync(new URL("../src/locales/en.json", import.meta.url), "utf8")) as Record<string, string>;
+    for (const [id, keys] of Object.entries({
+      "whatsapp-app": ["link"],
+      "whatsapp-link": ["link"],
+      "whatsapp-numbers": ["numbers", "numbers.private"],
+      "whatsapp-holders": ["numbers.holders"],
+      "whatsapp-rules": ["rules.title", "connection.title"],
+      "whatsapp-keep-private": ["numbers.private"],
+      "whatsapp-activity": ["numbers.tab.activity"],
+      "whatsapp-chats": ["numbers.tab.chats", "chats.filter.waiting"],
+      "whatsapp-older-messages": ["chats.older"],
+      "whatsapp-chat-actions": ["chats.letBotsAnswer", "chats.handTo", "chats.unsend"],
+      "whatsapp-bot-number": [],
+    })) {
+      const entry = APP_FEATURES.find((one) => one.id === id);
+      expect(entry, `${id}. ${FIX}`).toBeDefined();
+      for (const key of keys) expect(`${entry!.place} ${entry!.does}`, `${id}. ${FIX}`).toContain(screen[`apps.whatsapp.${key}`]);
+    }
+  });
+
   it("names the composer row the menu really has", () => {
     const menu = readFileSync(new URL("../src/components/ComposerPlusMenu.tsx", import.meta.url), "utf8");
     expect(menu).toMatch(/key: "whiteboard",\s+ui: ui\("composer\.whiteboard"\)/);
