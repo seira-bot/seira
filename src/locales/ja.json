@@ -2597,6 +2597,7 @@
   "settings.threads.error": "スレッドの上限を保存できませんでした。もう一度お試しください。",
   "settings.recovery.title": "自動復旧",
   "settings.rotation.title": "使用量の上限でアカウントを切り替える",
+  "settings.helperModels.title": "ヘルパータスク用のモデル",
   "settings.recovery.enable": "予備のモデルを使う",
   "settings.recovery.scopeHanded": "Chief と任された作業を含む、ボットとの直接のスレッドに適用されます。チャンネルは対象外です。このスレッドだけが切り替わり、ボットの既定設定は変わりません。",
   "settings.recovery.chooseEngine": "プロバイダーを選ぶ",

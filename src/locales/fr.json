@@ -3772,6 +3772,7 @@
   "settings.profile.awayEmails": "M'écrire quand je suis absent",
   "settings.recovery.title": "Récupération automatique",
   "settings.rotation.title": "Alterner les comptes à la limite d'utilisation",
+  "settings.helperModels.title": "Modèles pour les tâches d'assistants",
   "settings.runCard.show": "Afficher la carte d'exécution",
   "settings.savedSteps.title": "Répéter des tâches sur l'ordinateur sans IA",
   "settings.section.activity": "Activité",
