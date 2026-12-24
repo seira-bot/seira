@@ -1,6 +1,6 @@
 // The server process ends without warning between the store and its answer, as in a crash or a power cut.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { openChatStore } from "./chat-store.ts";
 const ANN = "1555010001@s.whatsapp.net";
 const folders: string[] = [];
 afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const url = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
@@ -63,6 +63,8 @@ it.each([
   // Windows has no signals: a killed process has only an exit code there.
   if (process.platform === "win32") expect(killed.code).not.toBe(0);
   else expect(killed.signal).toBe("SIGKILL");
+  // The program is its own process and ends after the server: it still reads the one frame that it got, and logs it.
+  await expect.poll(() => existsSync(log) && readFileSync(log, "utf8").endsWith("\n"), { timeout: hostTimeout(10_000) }).toBe(true);
   expect(answers()).toEqual([]);
   expect(JSON.parse(readFileSync(unconfirmed, "utf8"))).toHaveLength(1);
 
