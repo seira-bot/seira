@@ -4,10 +4,9 @@ import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
-import { closeInbox, openInbox, useInboxPanel, useInboxSupport, useInboxView } from "@/state/inbox";
-import { useNeedsYou } from "@/state/needs-you";
+import { closeInbox, openInbox, useInboxPanel, useInboxSupport } from "@/state/inbox";
 import { SIMPLE_NAV_ROW } from "./SidebarSimpleNav";
-import { waitingCount } from "./inbox/inbox-view";
+import { useNeedsYouCount } from "./inbox/needs-you-count";
 
 export function SidebarInboxRow({ icons, large, running, onOpened }: {
   icons: boolean;
@@ -16,11 +15,9 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
   onOpened?: () => void;
 }) {
   const support = useInboxSupport();
-  const view = useInboxView();
-  const needs = useNeedsYou();
+  const count = useNeedsYouCount();
   const { open } = useInboxPanel();
   if (support === "no") return null;
-  const count = waitingCount(needs, view);
   const shown = count > 9 ? "9+" : String(count);
   const label = count > 0 ? t("inbox.row.count", { count }) : t("inbox.panel.title");
   const toggle = () => {

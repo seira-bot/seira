@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { botUnreadCount, showBrowserUnread, titleWithUnread } from "./bot-unread";
+import { botUnreadCount } from "./bot-unread";
 
 describe("what one bot adds to the unread count", () => {
   it("adds one while it shows unread, and nothing once read, as it always did", () => {
@@ -14,54 +14,5 @@ describe("what one bot adds to the unread count", () => {
     expect(botUnreadCount({ tasks: [{ unread: false, openAsks: 2 }] })).toBe(2);
     expect(botUnreadCount({ tasks: [{ unread: true, openAsks: 1 }] })).toBe(1);
     expect(botUnreadCount({ tasks: [{ unread: false }] }), "all settled").toBe(0);
-  });
-});
-
-describe("browser unread indicator", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("prefixes the title with the count, replaces an older count, and drops it at zero", () => {
-    expect(titleWithUnread("Seira", 3)).toBe("(3) Seira");
-    expect(titleWithUnread("(3) Seira", 5)).toBe("(5) Seira");
-    expect(titleWithUnread("(5) Acme", 0)).toBe("Acme");
-    expect(titleWithUnread("Acme", 0)).toBe("Acme");
-  });
-
-  it("sets the title and the app badge, and clears both", () => {
-    const doc = { title: "Seira" };
-    const setAppBadge = vi.fn(async () => {});
-    const clearAppBadge = vi.fn(async () => {});
-    vi.stubGlobal("document", doc);
-    vi.stubGlobal("navigator", { setAppBadge, clearAppBadge });
-
-    showBrowserUnread(2);
-    expect(doc.title).toBe("(2) Seira");
-    expect(setAppBadge).toHaveBeenCalledWith(2);
-
-    showBrowserUnread(0);
-    expect(doc.title).toBe("Seira");
-    expect(clearAppBadge).toHaveBeenCalled();
-  });
-
-  it("keeps the page's own title, such as a white-label name or a preview page's", () => {
-    const doc = { title: "Isolated Seira Chat" };
-    vi.stubGlobal("document", doc);
-    vi.stubGlobal("navigator", {});
-    showBrowserUnread(0);
-    expect(doc.title).toBe("Isolated Seira Chat");
-    showBrowserUnread(1);
-    expect(doc.title).toBe("(1) Isolated Seira Chat");
-  });
-
-  it("still sets the title where the Badging API is missing or refuses", () => {
-    const doc = { title: "Seira" };
-    vi.stubGlobal("document", doc);
-    vi.stubGlobal("navigator", {});
-    showBrowserUnread(1);
-    expect(doc.title).toBe("(1) Seira");
-
-    vi.stubGlobal("navigator", { setAppBadge: () => Promise.reject(new Error("NotAllowedError")) });
-    showBrowserUnread(4);
-    expect(doc.title).toBe("(4) Seira");
   });
 });

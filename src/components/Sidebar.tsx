@@ -206,7 +206,7 @@ export const GroupListItem = memo(function GroupListItem({
         selected && !expanded ? rowSelectedSurface : "hover:bg-raised/50",
       )}
       title={density === "icons" ? group.name : undefined}
-      aria-label={density === "icons" ? group.name : undefined}
+      aria-label={density === "icons" ? [group.name, group.unread ? t("task.unread") : ""].filter(Boolean).join(" · ") : undefined}
     >
       {advThread ? <AdvancedThreadText bot={members[0]} name={group.name} unread={group.unread} time={last && formatRowTime(last.at)} /> : advRow ? <>
         <AdvancedRoomStack members={members} picture={group.avatarUrl} />
@@ -221,7 +221,7 @@ export const GroupListItem = memo(function GroupListItem({
         </div>
         {!expanded && <div className="flex items-center justify-between gap-2">
           <span className="truncate text-ink-secondary text-[11px]">{group.description || groupPreview(group, bots, instances, advanced)}</span>
-          {group.unread && <span data-testid="unread-dot" title={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
+          {group.unread && <span data-testid="unread-dot" role="img" aria-label={t("task.unread")} title={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
         </div>}
       </div>)}
       {density === "icons" && group.unread && <span className={cn("absolute size-2 rounded-full border border-panel bg-accent", railTile ? "right-1 top-1" : "bottom-1.5 right-1.5")} />}

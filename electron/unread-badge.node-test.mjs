@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { inflateSync } from "node:zlib";
 import { unreadBadgeIcon } from "./color-dot.mjs";
+import windowState from "./window-state.cjs";
 
 const fakeImages = () => ({ createEmpty: () => ({ reps: [], addRepresentation(options) { this.reps.push(options); }, isEmpty() { return this.reps.length === 0; } }) });
 
@@ -37,4 +39,27 @@ test("main's Windows badge uses the red dot, not a shrunk copy of the app icon (
   const badge = main.slice(main.indexOf("function applyUnreadBadge"), main.indexOf("app.setBadgeCount(count)"));
   assert.match(badge, /unreadBadgeIcon\(nativeImage\)/);
   assert.doesNotMatch(badge, /APP_ICON/);
+});
+
+function badgeOn(platform, unreadCount) {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const start = main.indexOf("function applyUnreadBadge"), end = main.indexOf("\n}\n", start) + 3;
+  const said = { badge: null, overlay: null, tray: null };
+  vm.runInNewContext(`let unreadOverlayIcon; ${main.slice(start, end)}; applyUnreadBadge();`, {
+    unreadCount, process: { platform }, normalizeUnreadCount: windowState.normalizeUnreadCount,
+    mainWindow: { isDestroyed: () => false, setOverlayIcon: (icon, text) => { said.overlay = [icon, text]; } },
+    desktopTray: { setCount: count => { said.tray = count; } }, app: { setBadgeCount: count => { said.badge = count; } },
+    unreadBadgeIcon: () => "dot", nativeImage: {}, nativeT: (key, { count } = {}) => count === undefined ? key : `${key} ${count}`,
+  });
+  return said;
+}
+
+test("the page's number is the one on the dock, the taskbar and the tray, and zero clears each", () => {
+  for (const platform of ["darwin", "linux"]) {
+    assert.equal(badgeOn(platform, 3).badge, 3);
+    assert.equal(badgeOn(platform, 0).badge, 0);
+  }
+  assert.deepEqual(badgeOn("win32", 3), { badge: null, overlay: ["dot", "native.badge.many 3"], tray: 3 });
+  assert.deepEqual(badgeOn("win32", 1).overlay, ["dot", "native.badge.one 1"]);
+  assert.deepEqual(badgeOn("win32", 0), { badge: null, overlay: [null, "native.badge.none"], tray: 0 });
 });

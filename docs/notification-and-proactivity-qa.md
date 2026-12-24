@@ -25,8 +25,9 @@ of. Approvals, questions, sign-ins and failures notify in every thread.
 Every notification carries both the bot ID and the exact task thread ID. A
 click must select that bot **and switch to that task**, including a routine's
 detached task; opening whichever task happens to be active is a failure.
-Opening a conversation reads its events in the Inbox, a pending question
-or approval included, and every open app's badge drops them at once.
+Opening a conversation reads its events in the Inbox. The number on the app's
+icon and in the browser tab is the Inbox number: a pending question or
+approval stays in it until someone answers it.
 
 Desktop notifications are suppressed while the window already has focus. The
 iOS app can present live or replayed notifications while it is running and uses

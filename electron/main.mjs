@@ -185,7 +185,7 @@ let unreadOverlayIcon;
 const windowStateFile = createWindowStateFile({ file: () => path.join(app.getPath("userData"), "window-state.json"), log: message => slog(message) });
 
 function applyUnreadBadge(win = mainWindow) {
-  const count = normalizeUnreadCount(unreadCount);
+  const count = normalizeUnreadCount(unreadCount); desktopTray?.setCount(count);
   if (process.platform === "win32") {
     if (!win || win.isDestroyed()) return;
     if (unreadOverlayIcon === undefined) unreadOverlayIcon = unreadBadgeIcon(nativeImage); // a dot: the overlay sits on the app's own icon
