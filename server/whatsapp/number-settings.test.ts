@@ -356,6 +356,18 @@ describe("Keep private", () => {
     expect(say(ANN_LID).outcome).toBe("stored");
   });
 
+  it("shows the new phone number of a person whose old chat was set apart", () => {
+    const { say, list } = setup();
+    say(ANN);
+    vi.setSystemTime(NOW + 60 * DAY);
+    say(BEN_LID, { sender_alt: ANN });
+    expect(list().map(({ phoneEnd }) => phoneEnd)).toEqual(["0001", "0001"]);
+    say(ANN_LID, { sender_alt: ANN, at: NOW + DAY }, "history");
+    say(ANN_LID, { sender_alt: "1555010009@s.whatsapp.net" });
+    expect(list().find(({ id }) => id === chatId("n1", ANN_LID))!.phoneEnd).toBe("0009");
+    expect(list().find(({ id }) => id === chatId("n1", BEN_LID))!.phoneEnd).toBe("0001");
+  });
+
   it("still deletes the chat of the other person when the first try failed", () => {
     const first = setup();
     first.say(ANN_LID, { sender_alt: ANN });
