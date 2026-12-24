@@ -17,8 +17,8 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "pdfPreview", icon: BookOpen, kind: "new" },
     { id: "backupCompressed", icon: Archive, kind: "improved" },
     { id: "workNoticed", icon: ListChecks, kind: "new" },
-    { id: "teamFilesCap", icon: HardDrive, kind: "fixed" },
     { id: "pairPlainHttp", icon: ShieldCheck, kind: "security" },
+    { id: "teamFilesCap", icon: HardDrive, kind: "fixed" },
   ] },
   { version: "0.1.235", items: [
     { id: "documents", icon: FileText, kind: "new" },

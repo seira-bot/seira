@@ -750,7 +750,7 @@
   "releaseNotes.items.backupCompressed.title": "Full backups are smaller",
   "releaseNotes.items.backupCompressed.body": "A full backup is now compressed: text and databases take about a quarter of the space, images and video stay about the same. Version 0.1.235 and earlier can't open a new backup, so update the other Seira first. Your older backups still open.",
   "releaseNotes.items.workNoticed.title": "Seira notes which chats hold work",
-  "releaseNotes.items.workNoticed.body": "When a bot hands work to another bot, you ask for something by a date, or a goal starts, the chat shows “Tracking this as work.” Nothing else changes yet. If you use your own key in Settings → AI → Routing and extraction, that model also reads some of your recent requests to notice work.",
+  "releaseNotes.items.workNoticed.body": "When a bot hands work to another bot, you ask for something by a date, or a goal starts, the chat shows “Tracking this as work.” Nothing else changes yet. With Routing and extraction (Settings → AI) on, a model on your own key, also an OpenRouter or Gemini one, reads some of your recent requests.",
   "releaseNotes.items.teamFilesCap.title": "Team files stay within their storage limit",
   "releaseNotes.items.teamFilesCap.body": "On a Team Cloud, uploads that ran at the same time could together go over the 5 GB of Team files. Seira now counts the uploads that are still running, and refuses one that doesn't fit.",
   "releaseNotes.items.pairPlainHttp.title": "Safer pairing on servers without https",
