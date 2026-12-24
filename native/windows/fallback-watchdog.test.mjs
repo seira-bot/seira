@@ -10,8 +10,19 @@ const MiB = 1024 * 1024;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("the process list sees this process with its memory", { skip }, async () => {
+/** The first read on a cold machine can use up the reader's own time limit. Only a read that ran that long gets a second try:
+ * a read that fails quickly is a real failure. */
+async function firstProcessList(t) {
+  const started = Date.now();
   const list = await windowsProcessList();
+  const tookMs = Date.now() - started;
+  if (list || tookMs < 14_000) return list;
+  t.diagnostic(`the first read gave no list after ${(tookMs / 1000).toFixed(1)} s; reading once more`);
+  return windowsProcessList();
+}
+
+test("the process list sees this process with its memory", { skip }, async (t) => {
+  const list = await firstProcessList(t);
   assert.ok(list, "the list is read");
   const own = list.rows.find((row) => row.pid === process.pid);
   assert.ok(own, "this process is in the list");

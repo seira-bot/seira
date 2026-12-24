@@ -1,7 +1,7 @@
 [package]
 name = "seira-wa"
-version = "0.0.0"
-description = "Native WhatsApp helper process of Seira. Source only: no Seira release includes it."
+version = "0.1.0"
+description = "Native WhatsApp helper process of Seira. The app and its server image do not include it."
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -67,6 +67,10 @@ required-features = ["client"]
 [[test]]
 name = "normalize"
 required-features = ["client"]
+
+[profile.release]
+codegen-units = 1
+strip = "symbols"
 
 [lints.rust]
 unsafe_code = "forbid"

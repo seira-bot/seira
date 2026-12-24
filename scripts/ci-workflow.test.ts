@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { VITEST_SHARDS, VITEST_WORKERS } from "./ci-scope.mjs";
+import { WHATSAPP_TARGETS } from "../server/whatsapp/release.ts";
+import { fileFor, TARGETS } from "./whatsapp-helper-release.mjs";
 
 interface Step {
   id?: string;
@@ -47,6 +49,10 @@ const files = readdirSync(directory).sort();
 const texts = new Map(files.map((file) => [file, readFileSync(new URL(file, directory), "utf8")]));
 const workflows = new Map(files.map((file) => [file, parse(texts.get(file)!) as Workflow]));
 const workflow = workflows.get("ci.yml")!;
+// Builds, checks and publishes the WhatsApp program under its own release tag.
+const HELPER = "whatsapp-helper-release.yml";
+// Installs the WhatsApp program on every target, from the pinned addresses or from the builds of HELPER.
+const HELPER_INSTALL = "whatsapp-helper-install.yml";
 const packageFiles = files.filter((file) => /^package-[a-z0-9-]+\.yml$/.test(file));
 const packageWorkflows = packageFiles.map((file) => [file, workflows.get(file)!] as const);
 const IMAGE = "server-image.yml";
@@ -994,7 +1000,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("lists each permitted workflow", () => {
-    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, SLA, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP]);
+    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, SLA, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP, HELPER_INSTALL, HELPER]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
@@ -1111,7 +1117,7 @@ describe("CI workflows", () => {
   });
 
   it("runs the release gate in a read-only job before every approval, with the reviewer list and no secret", () => {
-    for (const file of [NPM, IMAGE, MACOS, MAS, WINDOWS, RELEASE, SNAP, MSSTORE]) {
+    for (const file of [NPM, IMAGE, MACOS, MAS, WINDOWS, RELEASE, SNAP, MSSTORE, HELPER]) {
       const gate = workflows.get(file)!.jobs.gate!;
       expect(gate.permissions, file).toEqual({ contents: "read", "pull-requests": "read" });
       expect(gate.environment, file).toBeUndefined();
@@ -1137,6 +1143,7 @@ describe("CI workflows", () => {
     expect(texts.get(MAS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(WINDOWS)!.split(READ_TOKEN)).toHaveLength(4);
     expect(texts.get(RELEASE)!.split(READ_TOKEN)).toHaveLength(8);
+    expect(texts.get(HELPER)!.split(READ_TOKEN)).toHaveLength(3);
     expect(texts.get(MILESTONES)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(CONTRIBUTORS)!.split(READ_TOKEN)).toHaveLength(2);
     expect(texts.get(CLAIMS)!.split(READ_TOKEN)).toHaveLength(2);
@@ -1635,6 +1642,7 @@ ${push}push -q image`], { encoding: "utf8" });
     expect(boot?.run).toContain("server does not run as seira");
     expect(boot?.run).toContain("docker exec seira ssh -V");
     expect(boot?.run).toContain("docker exec seira docker --version");
+    expect(boot?.run).toContain("find / -xdev -iname 'seira[-_]wa*'");
   });
 
   it("saves and uploads the image only when the caller asks", () => {
@@ -2209,6 +2217,109 @@ describe("CI seira-wa job", () => {
   });
 });
 
+describe("WhatsApp helper workflows", () => {
+  const release = workflows.get(HELPER)!;
+  const install = workflows.get(HELPER_INSTALL)!;
+  const { build, install: check, publish } = release.jobs as Record<string, Job>;
+  const targets = (job: Job) => job.strategy!.matrix!.include!.map((entry) => entry.target);
+
+  it("start on a pull request or by hand, and publish on their own never", () => {
+    expect(Object.keys(release.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
+    expect(Object.keys(install.on).sort()).toEqual(["pull_request", "workflow_call"]);
+    expect((install.on.pull_request as { paths: string[] }).paths).toContain("server/whatsapp/release-manifest.json");
+  });
+
+  it("build, install and start every target of the manifest", () => {
+    expect(targets(build)).toEqual([...WHATSAPP_TARGETS]);
+    expect(targets(install.jobs.install!)).toEqual([...WHATSAPP_TARGETS]);
+    for (const { target, file } of install.jobs.install!.strategy!.matrix!.include!) expect(file).toBe(fileFor(target as keyof typeof TARGETS));
+    for (const { target, host, triple } of build.strategy!.matrix!.include!) {
+      expect(triple).toBe(TARGETS[target as keyof typeof TARGETS].triple);
+      expect(host).toBe(triple!.replace("-musl", "-gnu"));
+    }
+    expect(check).toEqual({ name: "check", needs: "build", uses: `./.github/workflows/${HELPER_INSTALL}`, with: { built: true } });
+  });
+
+  it("check the builds of the calling run when it asks for that, and the pinned builds otherwise", () => {
+    const steps = stepsOf(install.jobs.install!);
+    const download = steps.find((step) => step.uses?.startsWith("actions/download-artifact@"))!;
+    expect(download.if).toBe("${{ inputs.built }}");
+    expect(download.with).toEqual({ name: "seira-wa-${{ matrix.target }}", path: "whatsapp-build" });
+    const checks = steps.filter((step) => step.run?.includes("check-whatsapp-install.ts"));
+    expect(checks.map((step) => step.if)).toEqual(["${{ !endsWith(matrix.target, '-musl') }}", "${{ endsWith(matrix.target, '-musl') }}"]);
+    const folder = mkdtempSync(join(tmpdir(), "helper-install-"));
+    try {
+      for (const name of ["node", "docker"]) writeFileSync(join(folder, name), '#!/bin/sh\necho "$@"\nexit 3\n', { mode: 0o755 });
+      for (const step of checks) {
+        expect(step.env).toEqual({ FILE: "whatsapp-build/${{ matrix.file }}", BUILT: "${{ inputs.built }}" });
+        for (const [built, wanted] of [["true", "--built build/file"], ["false", "--pinned"], ["", "--pinned"]]) {
+          const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run!], { encoding: "utf8", env: { PATH: `${folder}:${process.env.PATH}`, GITHUB_WORKSPACE: folder, FILE: "build/file", BUILT: built } });
+          expect(result.stdout.trim().endsWith(`check-whatsapp-install.ts ${wanted}`), `${step.name} ${built}`).toBe(true);
+          expect(result.status, `${step.name} ${built} passes the failure on`).toBe(3);
+        }
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("give the jobs that run pull request code no write permission, secret, token, environment or cache", () => {
+    for (const job of [build, install.jobs.install!]) {
+      expect(job.permissions).toBeUndefined();
+      expect(job.environment).toBeUndefined();
+      expect(JSON.stringify(job)).not.toMatch(/secrets\.|github\.token|actions\/cache|continue-on-error/);
+      for (const { runner } of job.strategy!.matrix!.include!) expect(runner).toMatch(/^(ubuntu|windows|macos)-[0-9a-z.-]+$/);
+      for (const node of stepsOf(job).filter((step) => step.uses?.startsWith("actions/setup-node@"))) {
+        expect(node.with).toEqual({ "node-version": 24, "package-manager-cache": false });
+      }
+    }
+  });
+
+  it("pin Rust for every host and target, and check the sum before the archive is opened", () => {
+    const pins = readFileSync(new URL("../seira-wa/ci/rust-release.sha256", import.meta.url), "utf8").replaceAll("\r\n", "\n").trimEnd().split("\n");
+    const version = /rustc-(\S+?)-x86_64/.exec(readFileSync(new URL("../seira-wa/ci/rust.sha256", import.meta.url), "utf8"))![1];
+    const entries = build.strategy!.matrix!.include!;
+    const wanted = new Set(entries.flatMap(({ host, triple }) => [`rustc-${version}-${host}`, `cargo-${version}-${host}`, `rust-std-${version}-${host}`, `rust-std-${version}-${triple}`]));
+    for (const pin of pins) expect(pin).toMatch(/^[0-9a-f]{64} {2}\S+\.tar\.gz$/);
+    expect(pins.map((pin) => pin.slice(66, -".tar.gz".length)).sort()).toEqual([...wanted].sort());
+    const run = stepsOf(build).find((step) => step.name === "Install Rust")!.run!;
+    expect(run).toContain("set -euo pipefail");
+    const compare = '[ "$(hash_of "$archive")" = "$sha256" ] || { echo "::error::$archive does not have the pinned SHA-256."; exit 1; }';
+    expect(run).toContain(compare);
+    expect(run.indexOf(compare)).toBeLessThan(run.indexOf("tar -xzf"));
+  });
+
+  it("publish only from a manual start, after every build was installed", () => {
+    const evaluate = (change: Record<string, unknown>, github = {}) => {
+      const needs = { build: { result: "success" }, install: { result: "success" }, gate: { result: "success", outputs: { pass: "true" } }, approval: { result: "skipped", outputs: {} }, ...change };
+      const expression = publish.if!.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "");
+      return Boolean(new Function("needs", "github", "cancelled", `return (${expression});`)(needs, { event_name: "workflow_dispatch", ref: "refs/heads/main", run_attempt: 1, ...github }, () => false));
+    };
+    expect(evaluate({})).toBe(true);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      expect(evaluate({ build: { result } }), `build ${result}`).toBe(false);
+      expect(evaluate({ install: { result } }), `install ${result}`).toBe(false);
+    }
+    expect(evaluate({}, { event_name: "pull_request" })).toBe(false);
+    expect(evaluate({}, { ref: "refs/heads/other" })).toBe(false);
+    expect(publish.needs).toEqual(["build", "install", "gate", "approval"]);
+    expect(publish.permissions).toEqual({ contents: "write", "id-token": "write", attestations: "write" });
+  });
+
+  it("record the provenance before the release, and run only the release script of the workflow commit", () => {
+    const steps = stepsOf(publish);
+    expect(steps[0]!.with?.ref).toBe("${{ github.sha }}");
+    expect(steps[2]!.with).toEqual({ pattern: "seira-wa-*", "merge-multiple": true, path: "${{ runner.temp }}/whatsapp-helper" });
+    expect(steps[4]!.with).toEqual({ "subject-path": "${{ runner.temp }}/whatsapp-helper/seira-wa-*" });
+    expect(steps.map((step) => step.uses?.split("@")[0] ?? step.run)).toEqual([
+      "actions/checkout", "actions/setup-node", "actions/download-artifact",
+      'cp third_party/seira-wa/THIRD_PARTY_LICENSES.txt "$RUNNER_TEMP/whatsapp-helper/"',
+      "actions/attest-build-provenance",
+      'node scripts/whatsapp-helper-release.mjs publish "$RUNNER_TEMP/whatsapp-helper" --commit "$SHA"',
+    ]);
+  });
+});
+
 describe("CI reset smoke job", () => {
   const job = workflow.jobs["reset-smoke"]!;
 
@@ -2566,6 +2677,7 @@ describe("Release gate step", () => {
     { file: MACOS, cases: [{ name: "tag", env: { REF: "v0.1.1" } }, { name: "branch", env: { REF: "main" } }] },
     { file: WINDOWS, cases: [{ name: "tag", env: { REF: "v0.1.1" } }, { name: "branch", env: { REF: "main" } }] },
     { file: RELEASE, cases: [{ name: "commit", env: {} }] },
+    { file: HELPER, cases: [{ name: "commit", env: {} }] },
   ];
   const folders: string[] = [];
   afterEach(() => {
