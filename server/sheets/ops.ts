@@ -1,4 +1,4 @@
-import { dropSheetIn, isFormula, renameSheetIn, shiftIn } from "../../shared/sheet-formula.ts";
+import { dropSheetIn, isFormula, renameSheetIn, shiftIn, STEP_BUDGET } from "../../shared/sheet-formula.ts";
 import {
   cellAddress,
   cellInput,
@@ -25,14 +25,15 @@ export type { Refusal };
 
 export type SheetApplyResult =
   /** `pruned`: the newest seq of a cleared cell dropped by this write, else 0. `inverse`: the ops that take back its
-   * changes to tabs, rows and columns, last change first; they don't bring back cells, formulas or formats. */
-  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[]; pruned: number; inverse: SheetOp[] }
+   * changes to tabs, rows and columns, last change first; they don't bring back cells, formulas or formats. `sorts`: how often it sorted each tab. */
+  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[]; pruned: number; inverse: SheetOp[]; sorts: Record<string, number> }
   | { ok: false; refused: Refusal[] };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const same = (a: SheetAuthor, b: SheetAuthor) => a.kind === b.kind && a.id === b.id;
 const DEFAULT_SIZE = { rows: 100, columns: 26 };
 const MAX_SHIFT = 1_000;
+const SORTED_FORMULAS = 20_000;
 const CHANGED = "Someone else changed this after your last read. Read it again.";
 /** Characters of formulas one write may rewrite as tabs are renamed or deleted and rows or columns move, after its first
  * such change, which always runs. */
@@ -103,7 +104,8 @@ export function applySheetOps(
   const tabs: SheetTab[] = (context.inPlace ? input : structuredClone(input)) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0, sorts = 0;
+  let cells = 0, shape = 0, styled = 0, styledCells = 0, written = 0, rewritten = 0, rewrites = 0, sorted = 0, sortedFormulas = 0;
+  const sorts: Record<string, number> = {}, sortBudget = { steps: STEP_BUDGET };
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -407,8 +409,10 @@ export function applySheetOps(
         if (by === null || by < range.from.col || by > range.to.col) return refuse("bad_op", "by is the letter of a column inside range, such as C.");
         if (raw.order !== undefined && raw.order !== "asc" && raw.order !== "desc") return refuse("bad_op", "order is asc or desc.");
         if (range.to.row >= tab!.rows || range.to.col >= tab!.columns) return refuse("bad_op", "range is past the end of the tab.");
-        // Security: each sort computes the values of its column, so one write runs only a few.
-        if (++sorts > L.sortsPerWrite) return refuse("too_big", `One write sorts at most ${L.sortsPerWrite} times.`);
+        // Security: each sort computes the values of its column, so one write runs only a few, and fewer among many formulas.
+        for (const one of tabs) for (const cell of Object.values(one.cells)) if (isFormula(cell.v)) sortedFormulas++;
+        if (++sorted > L.sortsPerWrite) return refuse("too_big", `One write sorts at most ${L.sortsPerWrite} times.`);
+        if (sorted > 1 && sortedFormulas > SORTED_FORMULAS) return refuse("too_big", "This sheet has too many formulas for another sort in the same write. Send it in the next one.");
         written += (range.to.row - range.from.row + 1) * (range.to.col - range.from.col + 1);
         if (written > cellsPerWrite) return refuse("too_big", `One write fills or moves at most ${cellsPerWrite} cells. Sort a smaller range.`);
         const inside: string[] = [];
@@ -418,7 +422,12 @@ export function applySheetOps(
         const blocked = inside.filter((address) => othersChangedCell(tab!, address, check));
         if (blocked.length) return refuse("sheet_changed", `${CHANGED} Cells: ${blocked.slice(0, 20).join(", ")}${blocked.length > 20 ? "…" : ""}.`, blocked[0]);
         const box = { top: range.from.row, bottom: range.to.row, left: range.from.col, right: range.to.col, by, descending: raw.order === "desc" };
-        cells += moveRows(tab!, box, sortedRows(tabs, tab!, box), { seq, author });
+        const order = sortedRows(tabs, tab!, box, sortBudget);
+        if (!order) return refuse("too_big", "The formulas of this sheet take too long to sort by. Sort by a column that holds no formulas.");
+        const moved = moveRows(tab!, box, order, { seq, author });
+        if (typeof moved === "string") return refuse("too_big", `The formula in ${moved} would grow past ${L.cell} characters.`, moved);
+        cells += moved;
+        sorts[tab!.id] = (sorts[tab!.id] ?? 0) + 1;
         return;
       }
       case "freeze": {
@@ -452,5 +461,5 @@ export function applySheetOps(
   if (styled && tabs.reduce((total, tab) => total + Object.keys(tab.styles ?? {}).length, 0) > L.styled) {
     return { ok: false, refused: [{ index: -1, code: "too_big", message: `A sheet styles at most ${L.styled} cells.` }] };
   }
-  return { ok: true, tabs, cells, shape: shape + styled, addedTabs, pruned, inverse };
+  return { ok: true, tabs, cells, shape: shape + styled, addedTabs, pruned, inverse, sorts };
 }

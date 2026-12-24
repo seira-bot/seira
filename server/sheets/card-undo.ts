@@ -9,7 +9,10 @@ interface TabChange { cells: Pairs<string>; styles: Pairs<SheetStyle>; formats: 
    * so an earlier change can still be taken back too. */
   from: Record<string, [seq: number, v: string]>;
   /** The tab's `moved` before this change, when the change moved it. */
-  moved?: number }
+  moved?: number;
+  /** How often this change sorted the tab. Its `cells` then also hold what stayed the same in the rows it changed, since
+   * those rows go back whole or not at all. */
+  sorts?: number }
 
 /** A bot's change as its chat card can take it back. `inverse` undoes its tab, row and column changes; the pairs are at
  * the addresses that hold after `inverse`. */
@@ -42,8 +45,9 @@ function differences(a: SheetTab, b: SheetTab, field: (typeof FIELDS)[number], f
 // Security: a change to rows, columns or tabs is taken back by going through every cell once per step, on the server's one
 // thread. These limit steps times cells, for a card of its own and for one that more writes join.
 const OWN_COST = 400_000, JOINED_COST = 40_000, LEAST_CELLS = 400;
-const cost = (inverse: readonly SheetOp[], tabs: readonly SheetTab[]) =>
-  inverse.length && inverse.length * Math.max(LEAST_CELLS, tabs.reduce((sum, tab) => sum + Object.keys(tab.cells).length, 0));
+type Sorts = Readonly<Record<string, number>>;
+const cost = (inverse: readonly SheetOp[], sorts: Sorts, tabs: readonly SheetTab[]) =>
+  (inverse.length + Object.values(sorts).reduce((sum, n) => sum + n, 0)) * Math.max(LEAST_CELLS, tabs.reduce((sum, tab) => sum + Object.keys(tab.cells).length, 0));
 
 /** Undo makes its own checks, so nothing here is refused as changed by someone else. With `inPlace`, `tabs` change. */
 function apply(tabs: readonly SheetTab[], ops: readonly SheetOp[], author: SheetAuthor, seq: number, inPlace = false) {
@@ -52,9 +56,13 @@ function apply(tabs: readonly SheetTab[], ops: readonly SheetOp[], author: Sheet
   });
 }
 
+const rowOf = (address: string) => address.replace(/^[A-Z]+/, "");
+const rowsOf = (change: TabChange) => new Set([...Object.keys(change.cells), ...Object.keys(change.styles)].map(rowOf));
+
 /** Null when the change to tabs, rows or columns can't be taken back in one step, or would hold up the server. */
-export function cardChange(before: readonly SheetTab[], after: readonly SheetTab[], inverse: readonly SheetOp[], title?: [string, string]): CardChange | null {
-  if (cost(inverse, after) > OWN_COST) return null;
+export function cardChange(before: readonly SheetTab[], after: readonly SheetTab[], made: { inverse: readonly SheetOp[]; sorts: Sorts; title?: [string, string] }): CardChange | null {
+  const { inverse, sorts, title } = made;
+  if (cost(inverse, sorts, after) > OWN_COST) return null;
   const reached = inverse.length ? apply(after, inverse, ANYONE, 0) : { ok: true as const, tabs: after };
   if (!reached.ok) return null;
   const tabs: CardChange["tabs"] = {};
@@ -65,6 +73,11 @@ export function cardChange(before: readonly SheetTab[], after: readonly SheetTab
     for (const field of FIELDS) {
       const pairs = change[field] as Pairs<unknown>;
       differences(was, now, field, (at, from, to) => { pairs[at] = [from ?? null, to ?? null]; });
+    }
+    if (sorts[was.id]) {
+      change.sorts = sorts[was.id];
+      const rows = rowsOf(change);
+      for (const tab of [was, now]) for (const [at, cell] of Object.entries(tab.cells)) if (cell.v !== "" && rows.has(rowOf(at))) change.cells[at] ??= [cell.v, cell.v];
     }
     // Seq 0 marks what `inverse` itself wrote, such as formulas it moved.
     for (const [at, cell] of Object.entries(was.cells)) if (cell.v !== "" && (change.cells[at] || now.cells[at]?.seq === 0)) change.from[at] = [wroteAt(cell), cell.v];
@@ -78,12 +91,14 @@ export function cardChange(before: readonly SheetTab[], after: readonly SheetTab
 }
 
 /** Two changes of one bot in a row, as one: `next` was made to what `first` left. `before` is the sheet between them. */
-export function joinChanges(first: CardChange, next: { before: readonly SheetTab[]; after: readonly SheetTab[]; inverse: readonly SheetOp[]; title?: [string, string] }): CardChange | null {
-  if (!first.inverse.length && !next.inverse.length) return joinValues(first, next);
-  if (cost([...first.inverse, ...next.inverse], next.after) > JOINED_COST) return null;
+export function joinChanges(first: CardChange, next: { before: readonly SheetTab[]; after: readonly SheetTab[]; inverse: readonly SheetOp[]; sorts: Sorts; title?: [string, string] }): CardChange | null {
+  const inverse = [...next.inverse, ...first.inverse], sorts: Record<string, number> = { ...next.sorts };
+  for (const [id, tab] of Object.entries(first.tabs)) if (tab.sorts) sorts[id] = (sorts[id] ?? 0) + tab.sorts;
+  if (!inverse.length && !Object.keys(sorts).length) return joinValues(first, next);
+  if (cost(inverse, sorts, next.after) > JOINED_COST) return null;
   const back = undoCard(next.before, first, { author: ANYONE, seq: 0, last: Infinity });
   if (!back.ok || back.skipped > 0) return null;
-  return cardChange(back.tabs, next.after, [...next.inverse, ...first.inverse], joinTitles(first.title, next.title));
+  return cardChange(back.tabs, next.after, { inverse, sorts, title: joinTitles(first.title, next.title) });
 }
 
 const joinTitles = (first?: [string, string], next?: [string, string]): [string, string] | undefined =>
@@ -91,7 +106,7 @@ const joinTitles = (first?: [string, string], next?: [string, string]): [string,
 
 /** `joinChanges` when neither moved anything: the addresses are the same, so only what the two changed is read. */
 function joinValues(first: CardChange, next: { before: readonly SheetTab[]; after: readonly SheetTab[]; title?: [string, string] }): CardChange | null {
-  const change = cardChange(next.before, next.after, []);
+  const change = cardChange(next.before, next.after, { inverse: [], sorts: {} });
   if (!change) return null;
   const tabs = { ...first.tabs };
   for (const [id, later] of Object.entries(change.tabs)) {
@@ -118,7 +133,7 @@ function joinValues(first: CardChange, next: { before: readonly SheetTab[]; afte
 
 export type CardUndone =
   | { ok: true; tabs: SheetTab[]; restored: number; skipped: number; pruned: number }
-  /** Rows, columns or tabs that this change made or removed were used since. */
+  /** Rows, columns or tabs that this change made, removed or sorted were used since. */
   | { ok: false };
 
 /** Takes a change back in the sheet as it is now. `last` is the newest seq of the change: what someone changed after it
@@ -149,10 +164,17 @@ export function undoCard(tabs: readonly SheetTab[], change: CardChange, context:
   for (const [id, pairs] of Object.entries(change.tabs)) {
     const was = tabs.find((tab) => tab.id === id), now = reached.tabs.find((tab) => tab.id === id);
     const moved = !now || (was?.moved ?? 0) > last;
+    // A sort moved whole rows. With one of their cells changed since, taking back the rest would mix two rows.
+    if (pairs.sorts) {
+      const rows = rowsOf(pairs);
+      if (moved || (["cells", "styles"] as const).some((field) => Object.entries(pairs[field] as Pairs<unknown>).some(([at, [, left]]) => key(valueAt(now, field, at)) !== key(left)))
+        || Object.entries(now.cells).some(([at, cell]) => cell.v !== "" && !pairs.cells[at] && rows.has(rowOf(at)))) return { ok: false };
+    }
     for (const field of FIELDS) {
       const earlier: Record<string, unknown> = {};
       for (const [at, [before, left]] of Object.entries((pairs[field] ?? {}) as Pairs<unknown>)) {
         if (moved || key(valueAt(now, field, at)) !== key(left)) skipped++;
+        else if (pairs.sorts && key(before) === key(left)) back.add(`${id}!${at}`);
         else earlier[at] = before;
       }
       const entries = Object.entries(earlier);

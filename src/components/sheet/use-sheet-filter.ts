@@ -3,15 +3,16 @@ import { useMemo, useState } from "react";
 import { parseCellAddress, type SheetTab } from "../../../shared/sheet";
 import { blockAt, headerRows, isTotals } from "./sheet-block";
 
-/** The values a column hides, by tab and column. */
-type Hidden = Record<string, Record<number, ReadonlySet<string>>>;
+/** The values a column hides, by column, and how many columns the tab had then: with more or fewer, a letter may name
+ * another column, so the filter ends. */
+interface Hidden { width: number; by: Record<number, ReadonlySet<string>> }
 export interface FilterValue { text: string; count: number; shown: boolean }
 
 /** Hides rows by the values of their columns, for this person and window only: the sheet itself does not change. Header
  * rows, a last row of totals, and the empty rows below always show. `textAt` is what a cell shows. */
 export function useSheetFilter(tab: SheetTab, textAt: (at: { row: number; col: number }) => string, version: unknown) {
-  const [hidden, setHidden] = useState<Hidden>({});
-  const columns = hidden[tab.id];
+  const [hidden, setHidden] = useState<Record<string, Hidden>>({});
+  const own = hidden[tab.id], columns = own?.width === tab.columns ? own.by : undefined;
   const active = Boolean(columns && Object.keys(columns).length);
   const span = useMemo(() => {
     const rows = Object.entries(tab.cells).flatMap(([address, cell]) => (cell.v === "" ? [] : [parseCellAddress(address)!]));
@@ -34,8 +35,8 @@ export function useSheetFilter(tab: SheetTab, textAt: (at: { row: number; col: n
   }, [active, columns, tab, span, version]);
 
   const setColumn = (col: number, values: ReadonlySet<string>) => setHidden((was) => {
-    const { [col]: _gone, ...rest } = was[tab.id] ?? {};
-    return { ...was, [tab.id]: values.size ? { ...rest, [col]: values } : rest };
+    const { [col]: _gone, ...rest } = columns ?? {};
+    return { ...was, [tab.id]: { width: tab.columns, by: values.size ? { ...rest, [col]: values } : rest } };
   });
   return {
     rows,
@@ -57,7 +58,7 @@ export function useSheetFilter(tab: SheetTab, textAt: (at: { row: number; col: n
       for (const text of texts) { if (shown) next.delete(text); else next.add(text); }
       setColumn(col, next);
     },
-    clear: () => setHidden((was) => ({ ...was, [tab.id]: {} })),
+    clear: () => setHidden((was) => ({ ...was, [tab.id]: { width: tab.columns, by: {} } })),
   };
 }
 

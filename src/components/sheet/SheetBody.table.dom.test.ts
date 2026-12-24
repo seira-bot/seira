@@ -67,6 +67,14 @@ it("shows only the rows a filter picks, and keeps their numbers", () => {
   expect(rowsShown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
+it("ends a filter when a column is added or removed, since its letter may name another one", () => {
+  show();
+  hideFood();
+  show({ ...tab, columns: 7 });
+  expect(rowsShown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(host.querySelector("[data-sheet-filtered]")).toBeNull();
+});
+
 it("keeps a last row of totals out of the filter, and shows a typed date as the date", () => {
   show({ ...tab, cells: { ...tab.cells, A6: { v: "Sum", seq: 1, by }, C6: { v: "=SUM(C2:C5)", seq: 1, by }, D2: { v: "2026-12-24", seq: 1, by } } });
   expect(cell("D2").textContent).toBe("2026-12-24");

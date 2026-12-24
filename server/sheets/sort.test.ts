@@ -72,6 +72,77 @@ describe("sort", () => {
   });
 });
 
+describe("Undo of a bot's sort from its card", () => {
+  const byPrice: SheetOp = { op: "sort", tab: "t1", range: "A2:B4", by: "B" };
+  const start = [["Item", "Price"], ["Tea", "30"], ["Milk", "20"], ["Jam", "10"]];
+  const card = (ops: readonly unknown[], join?: string) => {
+    const wrote = done(ops, scout);
+    return store.keep(wrote.state, wrote.made, join)!;
+  };
+  beforeEach(() => void done([set("A1", ...start), set("D1", ["Note"])]));
+
+  it("puts every row back", () => {
+    const kept = card([byPrice]);
+    done([set("D9", ["elsewhere"])]);
+    expect(store.undoWrite(kept, ada)).toMatchObject({ ok: true, skipped: 0 });
+    expect(grid(4, "AB")).toEqual(start);
+  });
+
+  it.each([
+    ["a price in a moved row", () => set("B2", ["11"])],
+    ["a cell of a moved row that held nothing", () => set("C2", ["sold out"])],
+    ["a cell that the sort left as it was, in a moved row", () => set("D2", [""])],
+    ["a moved cell, cleared", () => ({ op: "clear", tab: "t1", range: "A4" })],
+    ["the order of the rows", () => ({ op: "sort", tab: "t1", range: "A2:B4", by: "A", order: "desc" })],
+  ])("keeps the whole sort when a person changed %s", (_, change) => {
+    done([set("D2", ["x"], ["x"], ["x"])]);
+    const kept = card([byPrice]);
+    done([change()]);
+    const now = grid(9, "ABCD");
+    expect(store.undoWrite(kept, ada)).toEqual({ ok: false, code: "sheet_changed" });
+    expect(grid(9, "ABCD")).toEqual(now);
+  });
+
+  it("does the same for a card that joins a sort with other writes", () => {
+    const joined = () => {
+      const kept = card([set("A5", ["Rice", "5"])]);
+      expect(card([{ ...byPrice, range: "A2:B5" }], kept)).toBe(kept);
+      expect(card([set("D1", ["Sorted"])], kept)).toBe(kept);
+      return kept;
+    };
+    expect(store.undoWrite(joined(), ada)).toMatchObject({ ok: true, skipped: 0 });
+    expect(grid(5, "ABD")).toEqual([["Item", "Price", "Note"], ...start.slice(1).map((row) => [...row, ""]), ["", "", ""]]);
+    const kept = joined();
+    done([set("B3", ["11"])]);
+    expect(store.undoWrite(kept, ada)).toMatchObject({ ok: false });
+  });
+
+  it("leaves a write from before a person's sort, whose cells are in other rows now", () => {
+    const kept = card([set("B2", ["10"])]);
+    done([byPrice]);
+    const now = grid(4, "AB");
+    store.undoWrite(kept, ada);
+    expect(grid(4, "AB")).toEqual(now);
+  });
+});
+
+describe("limits of a sort", () => {
+  it("refuses to make a formula longer than a cell holds", () => {
+    const formula = `=${Array.from({ length: 1_600 }, () => "A1").join("+")}`;
+    done([set("A1", ["9", formula], ...Array.from({ length: 1_199 }, () => ["1", ""]))]);
+    expect(formula.length).toBeLessThan(SHEET_LIMITS.cell);
+    expect(write([{ op: "sort", tab: "t1", range: "A1:B1200", by: "A" }])).toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
+    expect(first().cells.B1!.v).toBe(formula);
+  });
+
+  it("sorts once in one write when the sheet holds many formulas", () => {
+    for (let at = 0; at < 2; at++) done([{ op: "set", tab: "t1", at: `A${at * 1000 + 1}`, values: Array.from({ length: 1_000 }, (_, r) => Array.from({ length: 6 }, (_, c) => `=${r}*${c}`)) }]);
+    const sort = { op: "sort", tab: "t1", range: "A1:A9", by: "A" };
+    expect(write([sort])).toMatchObject({ ok: true });
+    expect(write([sort, sort])).toMatchObject({ ok: false, refused: [{ index: 1, code: "too_big" }] });
+  });
+});
+
 describe("rows and columns that stay in view", () => {
   it("are kept, told to a bot, sent to Excel and undone", () => {
     const held = done([{ op: "freeze", tab: "t1", rows: 1 }]);
