@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, MoreHorizontal, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import type { WhatsAppNumbersControls } from "@/lib/whatsapp-numbers-fixture";
+import type { WhatsAppChatsControls } from "@/lib/whatsapp-chats-fixture";
+import type { WhatsAppNumbersControls, WhatsAppNumbersProblem } from "@/lib/whatsapp-numbers";
 import { WhatsAppChatsTab } from "./WhatsAppChats";
 import {
   whatsappStatusLine,
@@ -71,12 +72,29 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/** The phone number, unless it is the name already, and the status. */
+function PhoneAndStatus({ number }: { number: WhatsAppNumberView }) {
+  return (
+    <>
+      {number.phone !== "" && number.phone !== number.name && (
+        <>
+          <span className="shrink-0 tabular-nums">{number.phone}</span>
+          <span aria-hidden="true">·</span>
+        </>
+      )}
+      <StatusLine number={number} />
+    </>
+  );
+}
+
+export type WhatsAppPageControls = WhatsAppNumbersControls & WhatsAppChatsControls;
+
 type DetailTab = "chats" | "holders";
 const DETAIL_TABS: readonly DetailTab[] = ["chats", "holders"];
 
 function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBack }: {
   number: WhatsAppNumberView;
-  controls: WhatsAppNumbersControls;
+  controls: WhatsAppChatsControls;
   onRename: (typed: string) => void;
   onRemove: () => void;
   onLinkAgain: () => void;
@@ -112,6 +130,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
     };
   }, [menu]);
 
+  const signedOut = number.status.state === "signed_out";
   const finishRename = () => {
     onRename(typed);
     setRenaming(false);
@@ -153,9 +172,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
             <>
               <h3 className="truncate text-[15px] font-semibold leading-6 text-ink">{number.name}</h3>
               <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[13px] leading-5 text-ink-secondary">
-                <span className="shrink-0 tabular-nums">{number.phone}</span>
-                <span aria-hidden="true">·</span>
-                <StatusLine number={number} />
+                <PhoneAndStatus number={number} />
               </p>
             </>
           )}
@@ -169,7 +186,7 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
               <div role="menu" data-escape-first="" className="absolute end-0 top-9 z-10 flex min-w-[180px] flex-col rounded-xl border border-hairline/50 bg-panel p-1 shadow-xl">
                 {[
                   { label: t("apps.whatsapp.numbers.rename"), run: () => { setTyped(number.name); setRenaming(true); } },
-                  { label: t("apps.whatsapp.numbers.linkAgain"), run: onLinkAgain },
+                  ...(signedOut ? [{ label: t("apps.whatsapp.numbers.linkAgain"), run: onLinkAgain }] : []),
                   { label: t("apps.whatsapp.numbers.remove"), run: onRemove },
                 ].map((item) => (
                   <button
@@ -190,6 +207,13 @@ function NumberDetail({ number, controls, onRename, onRemove, onLinkAgain, onBac
           </div>
         )}
       </div>
+
+      {signedOut && (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl bg-raised px-3 py-2">
+          <p className="min-w-0 flex-1 basis-48 text-[13px] leading-5 text-ink">{t("apps.whatsapp.numbers.signedOutNote")}</p>
+          <button type="button" onClick={onLinkAgain} className={pill}>{t("apps.whatsapp.numbers.linkAgain")}</button>
+        </div>
+      )}
 
       <div role="tablist" aria-label={t("apps.whatsapp.numbers.tabs")} className="flex gap-1 border-b border-hairline/40">
         {DETAIL_TABS.map((item) => (
@@ -289,9 +313,7 @@ function NumberList({ numbers, onOpen, onLink }: { numbers: readonly WhatsAppNum
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium leading-5 text-ink">{number.name}</span>
               <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] leading-4 text-ink-secondary">
-                <span className="shrink-0 tabular-nums">{number.phone}</span>
-                <span aria-hidden="true">·</span>
-                <StatusLine number={number} />
+                <PhoneAndStatus number={number} />
               </span>
               <span className="block truncate text-[12px] leading-4 text-ink-tertiary">
                 {number.holders.length === 0 ? t("apps.whatsapp.numbers.noHolders") : number.holders.map((holder) => holder.name).join(", ")}
@@ -305,17 +327,24 @@ function NumberList({ numbers, onOpen, onLink }: { numbers: readonly WhatsAppNum
   );
 }
 
+const PROBLEM_TEXT = {
+  list: "apps.whatsapp.numbers.listFailed",
+  rename: "apps.whatsapp.numbers.renameFailed",
+  remove: "apps.whatsapp.numbers.removeFailed",
+} as const satisfies Record<WhatsAppNumbersProblem["kind"], string>;
+
 /**
  * The WhatsApp page: the linked numbers, and one number with who handles it. It shows what it is given
  * and changes nothing itself. While `suspended` (the Link a number dialog is open on top) it ignores the keyboard.
  */
 export function WhatsAppNumbersPage({ open, controls, notice, suspended = false, onLink, onClose }: {
   open: boolean;
-  controls: WhatsAppNumbersControls;
+  controls: WhatsAppPageControls;
   /** What stands above the list of numbers. */
   notice?: ReactNode;
   suspended?: boolean;
-  onLink: () => void;
+  /** With a number: links that number again. */
+  onLink: (again?: { id: string; name: string }) => void;
   onClose: () => void;
 }) {
   const pageRef = useRef<HTMLDivElement>(null);
@@ -324,8 +353,16 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
   const returnFocus = useRef<{ row: string | null } | null>(null);
   const closeAction = useRef(onClose);
   closeAction.current = onClose;
-  const { numbers, removed } = controls;
-  const number = numbers.find((item) => item.id === selected) ?? null;
+  const { numbers, removed, problem } = controls;
+  const number = numbers?.find((item) => item.id === selected) ?? null;
+  const gone = selected !== null && numbers !== null && number === null;
+
+  // Another window can remove the number that is open here.
+  useEffect(() => {
+    if (!gone) return;
+    returnFocus.current ??= { row: null };
+    setSelected(null);
+  }, [gone]);
 
   useEffect(() => {
     if (!open) setSelected(null);
@@ -397,7 +434,7 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
         <div className="flex items-center justify-between gap-3">
           <h2 id="whatsapp-numbers-title" className="text-[15px] font-semibold text-ink">{t("apps.whatsapp.title")}</h2>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onLink} className={primaryPill}>{t("apps.whatsapp.link")}</button>
+            <button type="button" onClick={() => onLink()} className={primaryPill}>{t("apps.whatsapp.link")}</button>
             <button type="button" onClick={onClose} aria-label={t("common.close")} className={iconButton}>
               <X size={16} aria-hidden="true" />
             </button>
@@ -415,18 +452,29 @@ export function WhatsAppNumbersPage({ open, controls, notice, suspended = false,
               returnFocus.current = { row: null };
               setSelected(null);
             }}
-            onLinkAgain={onLink}
+            onLinkAgain={() => onLink({ id: number.id, name: number.name })}
             onBack={() => {
               returnFocus.current = { row: number.id };
               setSelected(null);
             }}
           />
-        ) : (
+        ) : numbers ? (
           <>
             {notice}
-            <NumberList numbers={numbers} onOpen={setSelected} onLink={onLink} />
+            <NumberList numbers={numbers} onOpen={setSelected} onLink={() => onLink()} />
           </>
+        ) : (
+          <div data-whatsapp-list="" tabIndex={-1} className="flex flex-1 items-center justify-center py-10 focus:outline-none">
+            {!problem && (
+              <span role="status" className="inline-flex items-center gap-2 text-[13px] leading-5 text-ink-secondary">
+                <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+                {t("apps.whatsapp.link.waiting")}
+              </span>
+            )}
+          </div>
         )}
+
+        {problem && <p role="alert" className="text-[13px] leading-5 text-danger">{t(PROBLEM_TEXT[problem.kind], problem.kind === "list" ? {} : { name: problem.name })}</p>}
 
         {removed && (
           <div role="status" className="flex items-center justify-between gap-3 rounded-xl bg-raised px-3 py-2 text-[13px] leading-5 text-ink">

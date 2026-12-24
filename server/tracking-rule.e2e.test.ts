@@ -47,6 +47,10 @@ it("marks real hand-offs, deadlines and goals, and leaves a consult and plain qu
   const cardOf = async (threadId: string) => (await api("GET", "/api/board")).cards.find((card: any) => card.id === `thread:${threadId}`);
   await expect.poll(() => cardOf(work), { timeout: 30_000 }).toMatchObject({ column: "working", idle: true, botId: lead.id, statusLine: "Have it" });
   expect(await cardOf(advice)).toBeUndefined();
+  const { cards } = await api("GET", "/api/board?goals=1");
+  const goalCard = cards.find((card: any) => card.kind === "goal" && card.threadId === work);
+  expect(goalCard).toMatchObject({ column: "done", title: "Ask your teammate for the prices", botId: lead.id, statusLine: "Have it", children: { done: 1, total: 1 } });
+  expect(cards.filter((card: any) => card.parentCardId === goalCard.id).map((card: any) => card.kind).sort()).toEqual(["handoff", "thread"]);
 
   const dated = await newThread(mate.id);
   await api("POST", `/api/bots/${mate.id}/messages`, { text: "What is due by Friday?", threadId: dated });
@@ -56,6 +60,25 @@ it("marks real hand-offs, deadlines and goals, and leaves a consult and plain qu
   const goal = await newThread(mate.id);
   await api("POST", `/api/bots/${mate.id}/messages`, { text: "Tidy the notes", threadId: goal, mode: "goal" });
   await expect.poll(() => marks(goal), { timeout: 15_000 }).toEqual(["tracked"]);
+}, 120_000);
+
+it("keeps the person's own words of a queued reply, for the title of its goal", async () => {
+  const bot = await newBot("Asker");
+  const plan = (more: object) => writeFileSync(join(fixture.info.dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { reply: "Asked", ...more } }));
+  const threadId = await newThread(bot.id);
+  const send = (text: string, more: object = {}) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId, ...more });
+  const rows = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=50`)).messages as any[];
+  plan({});
+  await send("Hello");
+  await expect.poll(async () => (await rows()).some((row) => row.role === "bot" && row.text === "Asked"), { timeout: 30_000 }).toBe(true);
+  const said = (await rows()).find((row) => row.text === "Asked").id;
+  plan({ delayMs: 3_000 });
+  await send("Get last year's prices");
+  expect((await send("Now compare them with this year", { replyToId: said, followUp: "queue" })).queued).toBe(true);
+  const root = () => readHandoffs(fixture.info.dataDir).find((node: any) => !node.parentId && node.threadId === threadId && node.text.includes("compare them with this year")) as any;
+  await expect.poll(() => Boolean(root()), { timeout: 60_000 }).toBe(true);
+  expect(root().text, "the turn also gets the quoted message").not.toBe("Now compare them with this year");
+  expect(root().asked).toBe("Now compare them with this year");
 }, 120_000);
 
 it("leaves a routine's goal in a room alone, with a deadline in its words", async () => {

@@ -5,6 +5,7 @@
 #[expect(dead_code, reason = "tests/client.rs uses the rest")]
 mod whatsapp;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufReader, PipeWriter, Write};
 use std::path::Path;
@@ -25,7 +26,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use whatsapp::person::Person;
-use whatsapp::{DEVICE, Dial, Uploads, WhatsApp, attribute};
+use whatsapp::{DEVICE, Dial, SignOut, Uploads, WhatsApp, attribute};
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::handshake::NoiseCertPolicy;
 use whatsapp_rust::protobuf::Message as _;
@@ -65,6 +66,12 @@ struct Helper {
 
 impl Helper {
     async fn start(rig: &Rig) -> Self {
+        let mut helper = Self::without_numbers(rig).await;
+        helper.has(&["n1"]);
+        helper
+    }
+
+    async fn without_numbers(rig: &Rig) -> Self {
         let (reader, input) = io::pipe().unwrap();
         let (sender, events) = mpsc::unbounded_channel();
         let engine = Engine::start(Arc::new(rig.open().await), Output(sender)).unwrap();
@@ -74,6 +81,11 @@ impl Helper {
             events,
             served,
         }
+    }
+
+    /// Tells the helper every number that the server has.
+    fn has(&mut self, numbers: &[&str]) {
+        self.send(json!({ "type": "numbers", "numbers": numbers }));
     }
 
     fn send(&mut self, frame: Value) {
@@ -191,6 +203,18 @@ impl Rig {
                     .windows(text.len())
                     .any(|part| part == text.as_bytes())
             })
+    }
+
+    /// Waits until the client has ended its connection.
+    async fn disconnected(&self) {
+        let disconnected = async {
+            while self.server.is_connected() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(3 * PATIENCE, disconnected)
+            .await
+            .expect("still connected");
     }
 
     async fn confirmed(&self, id: &str) {
@@ -1028,6 +1052,13 @@ async fn a_new_link_connects_and_a_logout_ends_it() {
     helper.send(json!({ "type": "link_qr", "id": "r1", "number": "n1" }));
     let qr = helper.event("qr").await;
     rig.server.scan(qr["code"].as_str().unwrap());
+    // The server knows whose phone it is before it hears that the number is linked, and before anything arrives.
+    let first = helper
+        .wait(|event| {
+            ["account", "result", "msg", "history"].contains(&event["type"].as_str().unwrap())
+        })
+        .await;
+    assert_eq!(first["type"], "account", "{first}");
     let linked = helper.event("result").await;
     assert_eq!(linked["ok"], true, "{linked}");
     let ann = rig.server.person(ANN).await;
@@ -1046,9 +1077,278 @@ async fn a_new_link_connects_and_a_logout_ends_it() {
     helper.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_numbers_of_the_server_are_connected() {
+    let rig = Rig::linked().await;
+    let ann = rig.server.person(ANN).await;
+    rig.server.write_offline(&ann, "A1", &words("hi")).await;
+    let before = rig.server.connections();
+    let mut helper = Helper::without_numbers(&rig).await;
+    sleep(SOON).await;
+    helper.has(&["n2"]);
+    sleep(SOON).await;
+    assert_eq!(rig.server.connections(), before);
+
+    helper.has(&["n2", "n1"]);
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "A1");
+    helper.answer(&message, "stored");
+    rig.confirmed("A1").await;
+
+    // The server removed the number.
+    helper.has(&["n2"]);
+    rig.disconnected().await;
+    let before = rig.server.connections();
+    rig.server.write_offline(&ann, "A2", &words("hi")).await;
+    sleep(SOON).await;
+    assert_eq!(rig.server.connections(), before);
+    assert!(!rig.server.is_confirmed("A2"));
+
+    helper.has(&["n1"]);
+    let message = helper.event("msg").await;
+    assert_eq!(message["message"]["id"], "A2");
+    helper.answer(&message, "stored");
+    rig.confirmed("A2").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_number_without_keys_is_signed_out() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::without_numbers(&rig).await;
+    helper.has(&["n1", "n2"]);
+    let status = helper.wait(|event| event["state"] == "logged_out").await;
+    assert_eq!(status["number"], "n2");
+    helper.status("connected").await;
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_number_does_not_come_back_after_a_failed_logout() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    rig.server.on_sign_out(SignOut::Refuse);
+    helper.has(&[]);
+    let logout = helper.run(json!({ "type": "logout" })).await;
+    assert_eq!(logout["ok"], false, "{logout}");
+    // The keys stay for the next try, and no connection does.
+    assert_eq!(rig.rows("seira_numbers"), 1);
+    let before = rig.server.connections();
+    sleep(SOON).await;
+    assert_eq!(rig.server.connections(), before);
+
+    rig.server.on_sign_out(SignOut::Accept);
+    let logout = helper.run(json!({ "type": "logout" })).await;
+    assert_eq!(logout["ok"], true, "{logout}");
+    assert_eq!(rig.rows("seira_numbers"), 0);
+    helper.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_second_client_begins_while_a_number_signs_out() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    // WhatsApp does not answer, so the sign-out takes some seconds.
+    rig.server.on_sign_out(SignOut::Ignore);
+    let before = rig.server.connections();
+    helper.send(json!({ "type": "logout", "id": "r1", "number": "n1" }));
+    let asked = async {
+        while rig.server.sign_outs() == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, asked).await.expect("did not ask");
+    // This command connects a number that the server has and that is not connected.
+    helper.send(json!({
+        "type": "typing", "id": "r2", "number": "n1", "chat": ANN, "state": "composing"
+    }));
+    sleep(2 * SOON).await;
+    assert_eq!(rig.server.connections(), before);
+    let logout = helper.event("result").await;
+    assert_eq!(
+        (&logout["id"], &logout["ok"]),
+        (&json!("r1"), &json!(false))
+    );
+    helper.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_server_that_is_too_slow_gets_everything_after_a_new_connection() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    // More than the helper keeps for a server that answers none of these posts for a minute.
+    for id in ["B1", "B2", "B3", "B4", "B5", "B6"] {
+        rig.server.deliver(channel_post(id));
+    }
+    helper.event("newsletter").await;
+    let ids: Vec<String> = (0..5500).map(|id| format!("R{id}")).collect();
+    let (fit, rest) = ids.split_at(5100);
+    for (index, ids) in fit.chunks(100).enumerate() {
+        if index == 50 {
+            // The reports after this one still wait when the queue ends.
+            rig.server.deliver(channel_post("B7"));
+        }
+        for id in ids {
+            rig.server.deliver(receipt(id));
+        }
+        rig.confirmed(&ids[99]).await;
+    }
+    for id in rest {
+        rig.server.deliver(receipt(id));
+    }
+    rig.disconnected().await;
+
+    let mut reported = HashSet::new();
+    let mut limit = PATIENCE;
+    while let Ok(event) = timeout(limit, helper.wait(|event| event["type"] != "account")).await {
+        match event["type"].as_str().unwrap() {
+            "newsletter" => {
+                sleep(SOON).await;
+                helper.answer(&event, "stored");
+            }
+            "receipt" => {
+                reported.insert(event["ids"][0].as_str().unwrap().to_owned());
+            }
+            _ if event["state"] == "disconnected" => limit = 4 * SOON,
+            _ => {}
+        }
+    }
+    // The session is over, so no confirmation follows any more.
+    let confirmed: Vec<_> = ids
+        .iter()
+        .filter(|id| rig.server.is_confirmed(id))
+        .collect();
+    assert!(confirmed.len() < ids.len());
+    for id in &confirmed {
+        assert!(reported.contains(*id), "{id} is confirmed and lost");
+    }
+
+    // WhatsApp sends all that have no confirmation. The ones that the server has would only make this slow.
+    rig.server.forget_waiting();
+    for id in ids.iter().filter(|id| !reported.contains(*id)) {
+        rig.server.leave_waiting(receipt(id));
+    }
+    let before = rig.server.connections();
+    while rig.server.connections() == before {
+        skip(Duration::from_secs(10)).await;
+        sleep(Duration::from_millis(50)).await;
+    }
+    while reported.len() < ids.len() {
+        let event = helper.event("receipt").await;
+        reported.insert(event["ids"][0].as_str().unwrap().to_owned());
+    }
+    helper.shutdown().await;
+}
+
+/// The client confirms a notice also when the session store and the queue have no place for it.
+async fn a_notice_without_a_place_comes_later(store_works_again: bool) {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    let refuse = "CREATE TRIGGER full BEFORE INSERT ON seira_kept
+        BEGIN SELECT RAISE(ABORT, 'full'); END";
+    rig.store().batch_execute(refuse).unwrap();
+    for id in ["B1", "B2", "B3", "B4", "B5", "B6"] {
+        rig.server.deliver(channel_post(id));
+    }
+    helper.event("newsletter").await;
+    let fit: Vec<String> = (0..5000).map(|id| format!("R{id}")).collect();
+    for ids in fit.chunks(100) {
+        for id in ids {
+            rig.server.deliver(receipt(id));
+        }
+        rig.confirmed(&ids[99]).await;
+    }
+    let notices: Vec<String> = (0..200).map(|id| format!("U{id}")).collect();
+    for id in &notices {
+        rig.server.deliver(withheld(id, Some("view_once")));
+    }
+    rig.disconnected().await;
+    if store_works_again {
+        rig.store().batch_execute("DROP TRIGGER full").unwrap();
+    }
+
+    let first = notices_until_quiet(&mut helper, PATIENCE).await;
+    let confirmed: Vec<_> = notices
+        .iter()
+        .filter(|id| rig.server.is_confirmed(id))
+        .collect();
+    // What comes now, comes from the helper.
+    rig.server.forget_waiting();
+    let before = rig.server.connections();
+    while rig.server.connections() == before {
+        skip(Duration::from_secs(10)).await;
+        sleep(Duration::from_millis(50)).await;
+    }
+    let second = notices_until_quiet(&mut helper, 4 * SOON).await;
+    assert!(!second.is_empty());
+    for id in confirmed {
+        assert!(
+            first.contains(id) || second.contains(id),
+            "{id} is confirmed and lost"
+        );
+    }
+    helper.shutdown().await;
+}
+
+/// Answers every event, and gives the ids of the messages. It waits for the first event for the time `first`.
+async fn notices_until_quiet(helper: &mut Helper, first: Duration) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let mut limit = first;
+    while let Ok(event) = timeout(limit, helper.wait(|event| event["type"] != "account")).await {
+        match event["type"].as_str().unwrap() {
+            "newsletter" => helper.answer(&event, "stored"),
+            "msg" => {
+                ids.insert(event["message"]["id"].as_str().unwrap().to_owned());
+                helper.answer(&event, "stored");
+            }
+            _ if event["state"] == "disconnected" => limit = 4 * SOON,
+            _ => {}
+        }
+    }
+    ids
+}
+
+#[tokio::test]
+async fn a_notice_without_a_place_comes_from_the_store_when_that_works_again() {
+    a_notice_without_a_place_comes_later(true).await;
+}
+
+#[tokio::test]
+async fn a_notice_without_a_place_comes_on_the_next_connection() {
+    a_notice_without_a_place_comes_later(false).await;
+}
+
 fn now() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     now.unwrap().as_secs()
+}
+
+/// Ann got a message of the number.
+fn receipt(id: &str) -> Node {
+    NodeBuilder::new("receipt")
+        .attr("from", ANN)
+        .attr("id", id)
+        .attr("t", "1700000000")
+        .build()
+}
+
+/// A post of a channel that comes like a message.
+fn channel_post(id: &str) -> Node {
+    let content = NodeBuilder::new("plaintext")
+        .bytes(words("news").encode_to_vec())
+        .build();
+    NodeBuilder::new("message")
+        .attr("from", NEWS)
+        .attr("id", id)
+        .attr("server_id", "42")
+        .attr("t", "1700000000")
+        .attr("type", "text")
+        .children([content])
+        .build()
 }
 
 /// A stanza that says that this device does not get the message.
@@ -1481,17 +1781,7 @@ async fn a_channel_post_that_arrives_as_a_message_reaches_the_server() {
     let rig = Rig::linked().await;
     let mut helper = Helper::start(&rig).await;
     helper.status("connected").await;
-    let content = NodeBuilder::new("plaintext")
-        .bytes(words("news").encode_to_vec())
-        .build();
-    let post = NodeBuilder::new("message")
-        .attr("from", NEWS)
-        .attr("id", "P1")
-        .attr("server_id", "42")
-        .attr("t", "1700000000")
-        .attr("type", "text")
-        .children([content]);
-    rig.server.deliver(post.build());
+    rig.server.deliver(channel_post("P1"));
     let news = helper.event("newsletter").await;
     assert_eq!(news["chat"], NEWS);
     assert_eq!(news["post"]["id"], "P1");

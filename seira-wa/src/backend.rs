@@ -10,7 +10,9 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::ack::Unconfirmed;
-use crate::command::{Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing};
+use crate::command::{
+    Download, HistoryRequest, MessageId, OpaqueId, Revoke, Send as SendMessage, Typing,
+};
 use crate::event::Event;
 
 /// Where a backend reports what happens on its numbers.
@@ -36,10 +38,15 @@ pub trait Events: Send + Sync {
 /// A call that sees `cancel` stops its work, releases what it holds and returns
 /// [`BackendError::Cancelled`]. A cancelled link leaves the number unlinked.
 pub trait Backend: Send + Sync {
-    /// Connects every linked number, and every number that is linked later, until [`Backend::stop`].
-    ///
-    /// It returns at once. How each connection goes, and what arrives on it, goes to `events`.
+    /// Lets [`Backend::serve_only`] connect numbers until [`Backend::stop`]. How each connection goes, and what
+    /// arrives on it, goes to `events`.
     fn start(&self, events: Arc<dyn Events>) -> impl Future<Output = ()> + Send;
+
+    /// Keeps these numbers connected, each one as soon as it is linked, and disconnects every other one. The keys of
+    /// the others stay. Each call replaces the one before it, and nothing is connected before the first one.
+    ///
+    /// It returns at once.
+    fn serve_only(&self, numbers: Vec<OpaqueId>) -> impl Future<Output = ()> + Send;
 
     /// Ends the connections of [`Backend::start`] and lets go of its `events`. The numbers stay linked.
     fn stop(&self) -> impl Future<Output = ()> + Send;

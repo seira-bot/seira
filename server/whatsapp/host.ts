@@ -8,7 +8,9 @@ import type { WhatsAppInstaller } from "./install.ts";
 import type { ImportProgress } from "./import-progress.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
 import { openNumberRemovals } from "./number-removal.ts";
+import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
 import { openNumbersConfig } from "./numbers-config.ts";
+import { createOwnPhones } from "./own-phones.ts";
 import { attachChatStore } from "./store-events.ts";
 import { createWhatsAppSupervisor, type WhatsAppSupervisorOptions } from "./supervisor.ts";
 import { keepWhatsAppUpdated } from "./update.ts";
@@ -45,6 +47,8 @@ export interface WhatsAppHost {
   running(): boolean;
   /** Let bots answer now: ends the quiet period of a chat. */
   endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
+  /** The linked numbers. Undefined while WhatsApp does not run. */
+  numbers(): WhatsAppNumbers | undefined;
   /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
   links(): WhatsAppLinks | undefined;
   /** The imports of older messages. Undefined while WhatsApp does not run. */
@@ -61,7 +65,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; links: WhatsAppLinks; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; links: WhatsAppLinks; numbers: WhatsAppNumbers; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -82,18 +86,20 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       // First of all: it deletes the numbers whose removal or link did not end before the last stop.
       const removals = openNumberRemovals({ dir, store: chats, numbers, driver, log });
       detach.push(() => removals.close());
-      const addresses = new Map<string, readonly string[]>();
+      const phones = createOwnPhones({ delivery: chats.delivery, driver, numbers, removals, log });
+      detach.push(() => phones.stop());
       const delivery = createWhatsAppDelivery(
-        { chats, number: numbers.number, ownAddresses: (id) => addresses.get(id) },
+        { chats, number: numbers.number, ownAddresses: chats.delivery.ownAddresses },
         { ...deps, log, mayStart: () => deps.enabled() && deps.available() && !deps.turnHeld() },
       );
       detach.push(() => delivery.stop());
       detach.push(driver.onEvent((event) => {
         if (event.type !== "account") return;
-        addresses.set(event.number, event.addresses);
+        links.checked(event.number, phones.check(event.number, event.addresses));
         delivery.run();
       }));
       detach.push(attachChatStore(driver, chats, {
+        accepts: phones.known,
         onStored: () => delivery.run(),
         onHistoryProgress: (numberId, _progress, last, requested) => {
           if (last && !requested) chats.delivery.historyDone(numberId);
@@ -103,7 +109,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       detach.push(startExpiryPurge(chats));
       detach.push(keepWhatsAppUpdated({ driver, installer: deps.installer, onProblem: log }));
       const links = createWhatsAppLinks({
-        driver, numbers, removals, delivery: chats.delivery, imports: chats.imports, ownAddresses: (id) => addresses.get(id),
+        driver, numbers, removals, delivery: chats.delivery, imports: chats.imports, phones,
         runningTurns: deps.runningTurns, departments: deps.departments, log,
       });
       detach.push(() => links.stop());
@@ -115,7 +121,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, links, detach };
+      return { driver, chats, delivery, links, numbers: createWhatsAppNumbers({ numbers, driver, removals, phones, log }), detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -157,6 +163,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       return stop();
     },
     running: () => current !== undefined,
+    numbers: () => current?.numbers,
     links: () => current?.links,
     imports: () => current?.chats.imports,
     endQuiet(numberId, chat) {

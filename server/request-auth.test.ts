@@ -317,6 +317,7 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ name: "Ops", unread: false, turnTimeoutMinutes: 30 })).toBeNull();
     expect(clientGroupPatchViolation({ avatarUrl: "/api/attachments/a.png" })).toBeNull();
     expect(clientGroupPatchViolation({ cwd: "/tmp" })).toBe("cwd");
+    expect(clientGroupPatchViolation({ mentionGroups: [] })).toBe("mentionGroups");
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
   });
 

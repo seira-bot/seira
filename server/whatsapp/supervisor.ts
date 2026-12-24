@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 
 import { numberStatusFromWire, type WhatsAppNumberStatus } from "../../shared/whatsapp-number-status.ts";
-import { encodeWaCommand, parseWaEvent, type WaEvent, type WaRequestCommand } from "../../shared/whatsapp-wire.ts";
+import { encodeWaCommand, isWaNumberId, parseWaEvent, type WaEvent, type WaRequestCommand } from "../../shared/whatsapp-wire.ts";
 import type {
   WhatsAppAckResult,
   WhatsAppDriver,
@@ -156,6 +156,10 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     else setStatus(numberId, status);
   }
 
+  function isLinking(numberId: string): boolean {
+    return [...pending.values()].some((request) => request.number === numberId && LINK_TYPES.has(request.type));
+  }
+
   function setStatus(numberId: string, status: WhatsAppNumberStatus | undefined): void {
     underUpdate.delete(numberId);
     show(numberId, status);
@@ -266,18 +270,30 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
 
   // "ok" means the frame is in the pipe. A pipe that is gone, or that fails later, ends the run: the
   // engine then loses the answer with the process and sends the event again after the restart.
-  function write(run: Run, line: string): "ok" | "busy" | "closed" {
+  function write(run: Run, line: string, always = false): "ok" | "busy" | "closed" {
     if (run.closing || run.exited) return "closed";
     const stdin = run.proc.stdin;
     if (!stdin || stdin.destroyed || !stdin.writable) {
       violation(run, "pipe_closed");
       return "closed";
     }
-    if (stdin.writableLength > WA_MAX_WRITE_BACKLOG_BYTES) return "busy";
+    if (!always && stdin.writableLength > WA_MAX_WRITE_BACKLOG_BYTES) return "busy";
     stdin.write(line, (error?: Error | null) => {
       if (error) violation(run, "pipe_error");
     });
     return "ok";
+  }
+
+  /**
+   * Tells the running child every number that is registered. It connects only these, so a removed number does not come
+   * back. A list does not wait for room in the pipe: a child that kept an old one would serve a removed number.
+   */
+  function sendNumbers(): void {
+    const run = current;
+    if (!run?.ready) return;
+    const encoded = encodeWaCommand({ type: "numbers", numbers: [...numbers.keys()].filter(isWaNumberId) });
+    if (encoded.ok) write(run, encoded.line, true);
+    else violation(run, "numbers_not_sent");
   }
 
   function handleEvent(run: Run, event: WaEvent): void {
@@ -289,7 +305,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         failures = 0;
       }, stableMs);
       run.stableTimer.unref?.();
-      return;
+      return sendNumbers();
     }
     if (!run.ready) return violation(run, "before_hello");
     if (event.type === "outdated") return emit(event);
@@ -303,6 +319,9 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         if (request.number !== event.number) return violation(run, "number_mismatch");
         clearTimeout(request.timer);
         pending.delete(event.id);
+        // The child says no status when a link ends without a phone, or when it signs a number out.
+        const signedOut = event.ok ? request.type === "logout" : LINK_TYPES.has(request.type) && realStatus(event.number)?.state === "linking";
+        if (signedOut && numbers.has(event.number)) setStatus(event.number, { state: "signed_out" });
         request.settle(event.ok ? { ok: true, message: event.message } : { ok: false, error: event.error ?? "failed", uncertain: false });
         return;
       }
@@ -317,6 +336,8 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       }
       case "status": {
         const next = numberStatusFromWire(event);
+        // It can still be about the time before the link, because the child checks its numbers beside its other work.
+        if (next.state === "signed_out" && isLinking(event.number)) return;
         return next.state === "reconnecting" ? setReconnecting(event.number, next) : setStatus(event.number, next);
       }
       case "msg":
@@ -464,6 +485,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (numbers.has(numberId)) return;
       registrations.set(numberId, ++registrationSeq);
       setStatus(numberId, { state: initial });
+      sendNumbers();
     },
 
     unregister(numberId) {
@@ -479,6 +501,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
         }
       }
       setStatus(numberId, undefined);
+      sendNumbers();
     },
 
     status: (numberId) => numbers.get(numberId),
@@ -492,7 +515,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       if (!known && command.type !== "logout") return refuse("unknown_number");
       if (LINK_TYPES.has(command.type)) {
         if (known?.state !== "linking" && known?.state !== "signed_out") return refuse("not_allowed");
-        for (const request of pending.values()) if (request.number === command.number && LINK_TYPES.has(request.type)) return refuse("busy");
+        if (isLinking(command.number)) return refuse("busy");
       } else if (CONNECTED_ONLY.has(command.type) && known?.state !== "connected") {
         return refuse("not_connected");
       }

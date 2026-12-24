@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { addressesEveryone, applyHoldDirective, classifyHoldDirective, stopWordPlacement } from "../shared/room-holds.ts";
+import { addressesEveryone, applyHoldDirective, classifyHoldDirective, holdChangeForLine, stopWordPlacement } from "../shared/room-holds.ts";
+import { groupTagSkips } from "./room-group-skips.ts";
 import { isStopCommand, MAX_HELD_MESSAGES, rememberHeldMessage } from "./room-holds.ts";
 
 const members = ["scout", "pixel", "bee"];
@@ -92,6 +93,39 @@ describe("room member holds", () => {
     for (let i = 0; i < MAX_HELD_MESSAGES + 5; i += 1) held = rememberHeldMessage(held, "scout", { threadId: "t", messageId: `x${i}` });
     expect(held.scout).toHaveLength(MAX_HELD_MESSAGES);
     expect(held.scout.at(-1)?.messageId).toBe(`x${MAX_HELD_MESSAGES + 4}`);
+  });
+});
+
+describe("holds and group tags", () => {
+  const crew = [{ id: "atlas", name: "Atlas", section: "Operations" }, { id: "quill", name: "Quill", section: "All Writing" }, { id: "pepper", name: "Pepper" }];
+  const groups = [{ name: "All reviewers", memberIds: ["quill"] }, { name: "Atlas helpers", memberIds: ["pepper"] }];
+  const change = (text: string, holds?: Record<string, { at: number }>) => holdChangeForLine(text, crew, holds, undefined, 1, groups);
+
+  it("stops the bots of a named group or a department, and no other bot", () => {
+    expect(change("stop @All reviewers").held).toEqual(["quill"]);
+    expect(change("stop @Atlas helpers").held).toEqual(["pepper"]);
+    expect(change("stop @Operations").held).toEqual(["atlas"]);
+    expect(change("@All Writing stop").held).toEqual(["quill"]);
+    expect(change("stop @Atlas and @Atlas helpers").held).toEqual(["atlas", "pepper"]);
+    expect(change("stop @all").held).toEqual(["atlas", "quill", "pepper"]);
+  });
+
+  it("reads a group's name as one tag, so its own words neither stop its bots nor push the stop word away", () => {
+    const pit = [{ id: "atlas", name: "Atlas", section: "Pit Stop" }, { id: "quill", name: "Quill" }];
+    const night = [{ name: "Night shift on call", memberIds: ["quill"] }];
+    const held = (text: string) => holdChangeForLine(text, pit, undefined, undefined, 1, night).held;
+    expect(held("@Pit Stop please look")).toEqual([]);
+    expect(held("@Pit Stop stop")).toEqual(["atlas"]);
+    expect(held("@Night shift on call stop")).toEqual(["quill"]);
+    expect(groupTagSkips("@Pit Stop please look", pit, () => true, () => false, night)).toEqual([{ id: "atlas", name: "Atlas", reason: "held" }]);
+    expect(groupTagSkips("@Night shift on call stop", pit, () => true, () => false, night)).toEqual([]);
+  });
+
+  it("brings nobody back for a group tag, only for a bot's name or a whole-room tag", () => {
+    const holds = { atlas: { at: 0 }, quill: { at: 0 }, pepper: { at: 0 } };
+    for (const text of ["@All reviewers go", "@Atlas helpers go", "@All Writing go"]) expect(change(text, holds).released, text).toEqual([]);
+    expect(change("@All reviewers and @Atlas go", holds).released).toEqual(["atlas"]);
+    expect(change("@all go", holds).released).toEqual(["atlas", "quill", "pepper"]);
   });
 });
 

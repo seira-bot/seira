@@ -646,6 +646,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/usage
 /api/usage/activity
 /api/usage/annoyance
+/api/usage/annoyance/check
+/api/usage/annoyance/quote
 /api/usage/caps
 /api/usage/flags
 /api/usage/review
@@ -667,6 +669,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/install/file
 /api/whatsapp/links
 /api/whatsapp/links/:id
+/api/whatsapp/numbers
+/api/whatsapp/numbers/:id
 /api/whatsapp/numbers/:id/chats/:id/answer-now
 /api/whatsapp/numbers/:id/import
 /api/whatsapp/numbers/:id/setup

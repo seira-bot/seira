@@ -35,6 +35,12 @@ describe("the bots a line's group tags wake", () => {
     expect(names("@everyone look", { holds })).toEqual(all);
   });
 
+  it("counts a named group's bots, and nobody for a line that stops them", () => {
+    const groups = [{ name: "Reviewers", memberIds: ["ada", "bo", "cy", "dee", "eli", "gus"] }];
+    expect(names("@Reviewers look", { groups })).toEqual(["Ada", "Bo", "Cy", "Dee", "Eli", "Gus"]);
+    expect(names("stop @Reviewers", { groups })).toEqual([]);
+  });
+
   it("counts nobody when the line stops the whole room", () => {
     expect(names("@everyone stop")).toEqual([]);
   });

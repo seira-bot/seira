@@ -27,7 +27,9 @@ class FakeStdin extends EventEmitter {
     this.owner = owner;
   }
   write(line: string, callback?: (error?: Error | null) => void) {
-    this.owner.written.push(line);
+    const frame = JSON.parse(line) as { type: string; numbers: string[] };
+    if (frame.type === "numbers") this.owner.lists.push(frame.numbers);
+    else this.owner.written.push(line);
     const error = this.failNextWrite;
     this.failNextWrite = undefined;
     if (callback) queueMicrotask(() => callback(error ?? null));
@@ -44,7 +46,9 @@ class FakeChild extends EventEmitter {
   /** When set, `kill` throws it, as a kill that fails does. */
   killError: Error | undefined;
   stdout = new EventEmitter();
+  /** Every frame except the lists of numbers. */
   written: string[] = [];
+  lists: string[][] = [];
   signals: (string | number | undefined)[] = [];
   stdinEnded = false;
   stdin = new FakeStdin(this);
@@ -110,6 +114,44 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("the numbers that the child may connect", () => {
+  it("go to the child first, and again after each change", () => {
+    const { driver, children, child: first } = start();
+    expect(first.lists).toEqual([[]]);
+    driver.register("n1");
+    driver.register("n2", "linking");
+    driver.register("n2");
+    driver.unregister("n1");
+    driver.unregister("n1");
+    expect(first.lists.slice(1)).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+
+    first.end();
+    driver.register("n3");
+    vi.advanceTimersByTime(1000);
+    const second = children[1]!;
+    expect(second.lists).toEqual([]);
+    second.say({ type: "hello", version: 1 });
+    expect(second.lists).toEqual([["n2", "n3"]]);
+    expect(first.lists).toHaveLength(4);
+  });
+
+  it("do not wait for room in the pipe, so a removed number ends", () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    child.stdin.writableLength = 5 << 20;
+    driver.unregister("n1");
+    expect(child.lists.at(-1)).toEqual([]);
+  });
+
+  it("are without an id that no frame can name", () => {
+    const { driver, child, problems } = start();
+    driver.register("not a number id");
+    driver.register("n1");
+    expect(child.lists.at(-1)).toEqual(["n1"]);
+    expect(problems).toEqual([]);
+  });
 });
 
 describe("restart with backoff (AC-21)", () => {
@@ -469,6 +511,38 @@ describe("numbers", () => {
     child.say({ type: "status", number: "n1", state: "connected", phone_offline_days: 11 });
     expect(driver.status("n1")).toEqual({ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 });
     expect(seen.at(-1)).toEqual(["n1", { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }]);
+  });
+
+  it("shows a number as signed out after its logout, and after a link that ended without a phone", async () => {
+    const { driver, child } = start();
+    connect(driver, child);
+    const answer = async (command: Parameters<WhatsAppDriver["request"]>[0], result: object) => {
+      const done = driver.request(command);
+      child.say({ type: "result", id: child.frames().at(-1)!.id, number: command.number, ...result });
+      await done;
+    };
+    await answer({ type: "logout", number: "n1" }, { ok: false, error: "failed" });
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    await answer({ type: "logout", number: "n1" }, { ok: true });
+    expect(driver.status("n1")).toEqual({ state: "signed_out" });
+
+    const link = driver.request({ type: "link_qr", number: "n1" });
+    child.say({ type: "status", number: "n1", state: "pairing" });
+    expect(driver.status("n1")).toEqual({ state: "linking" });
+    child.say({ type: "result", id: child.frames().at(-1)!.id, number: "n1", ok: false, error: "failed" });
+    await link;
+    expect(driver.status("n1")).toEqual({ state: "signed_out" });
+  });
+
+  it("does not show a number that is being linked as signed out", async () => {
+    const { driver, child } = start();
+    driver.register("new", "linking");
+    void driver.request({ type: "link_qr", number: "new" });
+    child.say({ type: "status", number: "new", state: "logged_out" });
+    expect(driver.status("new")).toEqual({ state: "linking" });
+    child.say({ type: "result", id: child.frames().at(-1)!.id, number: "new", ok: true });
+    child.say({ type: "status", number: "new", state: "logged_out" });
+    expect(driver.status("new")).toEqual({ state: "signed_out" });
   });
 
   it("drops the events of a number that was removed and ends its requests", async () => {

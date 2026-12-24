@@ -66,8 +66,8 @@ const press = (element: Element | null, key: string, init: KeyboardEventInit = {
   flushSync(() => element.dispatchEvent(event));
   return event;
 };
-const type = (field: HTMLTextAreaElement, value: string) => {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+const type = (field: HTMLTextAreaElement | HTMLInputElement, value: string) => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
   flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
 };
 const rowValue = (selector: string) => $(selector)?.querySelector("span.truncate")?.textContent ?? null;
@@ -197,6 +197,90 @@ describe("Who responds", () => {
     expect(patches()).toEqual([{ type: "patchGroup", groupId: "desk", patch: { turnsPerMember: 3 } }]);
     render(room({ turnsPerMember: 3 }));
     expect(pressed()).toEqual(["3"]);
+  });
+});
+
+describe("@ groups", () => {
+  const open = async (group: Group) => {
+    render(group);
+    click($('[data-panel-page="groups"]'));
+    await settle();
+  };
+  const name = () => $<HTMLInputElement>("[data-room-group-editor] input")!;
+  const pick = (label: string) => click($(`[data-room-group-editor] [role="checkbox"][aria-label="${label}"]`));
+  const save = () => $<HTMLButtonElement>("[data-room-group-save]")!;
+
+  it("makes a group from the room's bots", async () => {
+    await open(room());
+    click($('[data-panel-row="new-room-group"]'));
+    expect(save().disabled).toBe(true);
+    type(name(), " Reviewers ");
+    expect(save().disabled).toBe(true);
+    pick("Paperwork");
+    pick("Desk Manager");
+    click(save());
+    expect(patches()).toEqual([{ type: "patchGroup", groupId: "desk", patch: { mentionGroups: [{ name: "Reviewers", memberIds: ["lead", "paper"] }] } }]);
+    expect($("[data-room-group-editor]")).toBeNull();
+  });
+
+  it("says why a name is refused", async () => {
+    await open(room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead"] }] }));
+    click($('[data-panel-row="new-room-group"]'));
+    pick("Paperwork");
+    for (const [typed, line] of [["everyone", "already means something"], ["matcher", "A bot in this chat"], ["reviewers", "already has a group"], ["a@b", "Leave out the @"]]) {
+      type(name(), typed!);
+      expect($('[data-room-group-editor] [role="alert"]')?.textContent, typed).toContain(line);
+      expect(save().disabled, typed).toBe(true);
+    }
+  });
+
+  it("renames, empties of a bot and deletes a group, and leaves the others as they are", async () => {
+    const other = { name: "Night", memberIds: ["bench"] };
+    const group = room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead", "paper"] }, other] });
+    await open(group);
+    const first = () => $('[data-panel-row="room-group"]');
+    expect(first()?.textContent).toContain("Desk Manager, Paperwork");
+    click(first());
+    expect(name().value).toBe("Reviewers");
+    type(name(), "Editors");
+    pick("Paperwork");
+    click(save());
+    click(first());
+    click($("[data-room-group-delete]"));
+    expect(patches().map((action) => action.patch.mentionGroups)).toEqual([[{ name: "Editors", memberIds: ["lead"] }, other], [other]]);
+  });
+
+  it("saves a group under its own name in another case, or under a name that a bot took since", async () => {
+    await open(room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead"] }, { name: "Matcher", memberIds: ["lead"] }] }));
+    const rows = () => document.querySelectorAll('[data-panel-row="room-group"]');
+    click(rows()[0]!);
+    type(name(), "reviewers");
+    click(save());
+    click(rows()[1]!);
+    pick("Paperwork");
+    click(save());
+    expect(patches().map((action) => action.patch.mentionGroups.map((one: { name: string }) => one.name))).toEqual([["reviewers", "Matcher"], ["Reviewers", "Matcher"]]);
+  });
+
+  it("keeps the editor open when Escape only cancels an input method's word", async () => {
+    await open(room());
+    click($('[data-panel-row="new-room-group"]'));
+    flushSync(() => name().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })));
+    expect($("[data-room-group-editor]")).not.toBeNull();
+  });
+
+  it("closes the editor on Escape without saving, then the page", async () => {
+    await open(room({ mentionGroups: [{ name: "Reviewers", memberIds: ["lead"] }] }));
+    click($('[data-panel-row="room-group"]'));
+    press(name(), "Escape");
+    expect($("[data-room-group-editor]")).toBeNull();
+    expect(page()).toBe("groups");
+    expect(patches()).toEqual([]);
+  });
+
+  it("is not offered in a chat between two bots", () => {
+    render(room({ dm: true }));
+    expect($('[data-panel-page="groups"]')).toBeNull();
   });
 });
 

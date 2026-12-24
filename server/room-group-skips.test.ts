@@ -15,6 +15,11 @@ const skips = (text: string, held: string[] = [], paused: string[] = []) =>
   groupTagSkips(text, crew, ({ id }) => held.includes(id), ({ id }) => paused.includes(id)).map(({ id, reason }) => `${id}:${reason}`);
 
 describe("groupTagSkips", () => {
+  it("names the skipped members of a tagged group", () => {
+    const groups = [{ name: "Reviewers", memberIds: ["ann", "cy", "old"] }];
+    expect(groupTagSkips("@Reviewers hi", crew, ({ id }) => id === "cy", () => false, groups).map(({ id, reason }) => `${id}:${reason}`)).toEqual(["cy:held", "old:archived"]);
+  });
+
   it("names each member a whole-room tag does not wake, with the reason", () => {
     for (const tag of ["@room", "@all", "@everyone"]) {
       expect(skips(`${tag} hi`, ["bee"], ["cy"]), tag).toEqual(["bee:held", "cy:paused", "dot:archived", "old:archived"]);

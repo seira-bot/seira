@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { ChevronRight, Crown, Folder, Gauge, MessageSquare, MessagesSquare, Settings, Timer, UserPlus, type LucideIcon } from "lucide-react";
+import { AtSign, ChevronRight, Crown, Folder, Gauge, MessageSquare, MessagesSquare, Settings, Timer, UserPlus, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { effectiveDefaultResponder } from "@/lib/group-routing";
@@ -15,7 +15,7 @@ import { roomWorkingFolder } from "../RoomWorkingFolder";
 import { Card, NavRow, rowCls, RowIcon, RowText } from "../bot-panel/rows";
 import { InstructionsRow } from "./InstructionsRow";
 
-export type AdvancedRoomPage = "responder" | "folder";
+export type AdvancedRoomPage = "responder" | "folder" | "groups";
 
 function Hero({ group, members }: { group: Group; members: Bot[] }) {
   const [first, second] = members;
@@ -137,6 +137,15 @@ export function AdvancedRoomMain({ group, members, settingsRef, onMessage, onAdd
             value={responderShortLabel(group, members)}
             onClick={() => onOpenPage("responder")}
           />
+          {!group.dm && (
+            <NavRow
+              data-panel-page="groups"
+              icon={AtSign}
+              title={t("room.groups.title")}
+              value={String(group.mentionGroups?.length || "")}
+              onClick={() => onOpenPage("groups")}
+            />
+          )}
           <div data-panel-row="turn-limit" className={rowCls}>
             <RowIcon icon={Timer} />
             <RowText title={t("room.panel.turnLimit")} />

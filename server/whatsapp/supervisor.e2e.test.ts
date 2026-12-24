@@ -33,9 +33,10 @@ function run(...args: string[]) {
   const events: WhatsAppDriverEvent[] = [];
   driver.onStatus((id, status) => states.push([id, status]));
   driver.onEvent((event) => events.push(event));
+  /** Every frame except the lists of numbers. */
   const received = () => {
     try {
-      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((frame) => frame.type !== "numbers");
     } catch {
       return [];
     }
@@ -99,7 +100,7 @@ describe("seira-wa test double", () => {
     driver.start();
     await expect.poll(() => driver.status("ready")?.state).toBe("connected");
     await expect(driver.request({ type: "link_code", number: "n1", phone: "15550100" })).resolves.toEqual({ ok: true });
-    expect(events).toEqual([expect.objectContaining({ type: "pair_code", number: "n1", code: "ABCD-1234" })]);
+    expect(events.filter(({ type }) => type !== "account")).toEqual([expect.objectContaining({ type: "pair_code", number: "n1", code: "ABCD-1234" })]);
     expect(driver.status("n1")).toEqual({ state: "connected" });
   });
 

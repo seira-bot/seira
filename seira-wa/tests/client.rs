@@ -7,6 +7,7 @@ mod whatsapp;
 
 use std::fs;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -389,6 +390,29 @@ async fn a_cancelled_link_keeps_nothing() {
     }
     assert_eq!(rig.logout().await, Err(BackendError::NotLinked));
     assert_eq!(rig.link().await, Ok(()));
+}
+
+#[tokio::test]
+async fn a_second_link_waits_until_the_first_one_has_ended() {
+    let rig = Rig::start(&["ref-a"]).await;
+    let cancel = CancellationToken::new();
+    let (shown, mut codes) = tokio::sync::mpsc::unbounded_channel();
+    let first = rig.backend.link_qr(cancel.clone(), NUMBER, move |_| {
+        let _ = shown.send(());
+    });
+    let second = async {
+        codes.recv().await.unwrap();
+        let before = rig.server.connections();
+        let mut link = pin!(rig.link());
+        let early = tokio::time::timeout(Duration::from_millis(500), &mut link).await;
+        assert!(early.is_err());
+        assert_eq!(rig.server.connections(), before);
+        cancel.cancel();
+        link.await
+    };
+    let (first, second) = tokio::join!(first, second);
+    assert_eq!(first, Err(BackendError::Cancelled));
+    assert_eq!(second, Ok(()));
 }
 
 #[tokio::test(start_paused = true)]

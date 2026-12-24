@@ -4,12 +4,15 @@ use std::time::Duration;
 
 use seira_wa::backend::{Backend, BackendError, Code, Events};
 use seira_wa::command::{
-    Download, HistoryRequest, MessageId, Revoke, Send as SendMessage, Typing, TypingState,
+    Download, HistoryRequest, MessageId, OpaqueId, Revoke, Send as SendMessage, Typing, TypingState,
 };
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
+    ServeOnly {
+        numbers: Vec<String>,
+    },
     LinkQr {
         number: String,
     },
@@ -149,6 +152,15 @@ impl FakeBackend {
 impl Backend for FakeBackend {
     async fn start(&self, events: Arc<dyn Events>) {
         *self.events.lock().unwrap() = Some(events);
+    }
+
+    async fn serve_only(&self, numbers: Vec<OpaqueId>) {
+        self.record(Call::ServeOnly {
+            numbers: numbers
+                .iter()
+                .map(|number| number.as_str().into())
+                .collect(),
+        });
     }
 
     async fn stop(&self) {

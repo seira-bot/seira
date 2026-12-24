@@ -114,6 +114,16 @@ export const WA_RESULT_ERRORS = ["not_linked", "not_found", "invalid", "rejected
 // ---- Commands: server to child ----
 
 /**
+ * Every number that the server has. It is the first command after `hello`, and it comes again after each change. The
+ * child connects only these numbers, each one as soon as it is linked, and it ends the connection of every other one.
+ * Before the first list it connects none. No message is lost: WhatsApp keeps what comes for a number without a
+ * connection. The child keeps the keys of a number that is not in the list, and only `logout` deletes them. A number that
+ * is being linked is in the list before its `link_qr` or `link_code`. A number in the list that is not linked gets the
+ * status `logged_out`.
+ */
+const numbers = z.strictObject({ type: z.literal("numbers"), numbers: z.array(opaqueId) });
+
+/**
  * Start pairing a number with a QR code. The child answers with `qr` events (same `id`), then one
  * `result` when the number is linked or the attempt ends.
  */
@@ -207,7 +217,7 @@ const stored = z.strictObject({
 });
 
 /** Every frame that the server may send. */
-export const waCommandSchema = z.discriminatedUnion("type", [linkQr, linkCode, send, revoke, typing, historyRequest, download, logout, shutdown, stored]);
+export const waCommandSchema = z.discriminatedUnion("type", [numbers, linkQr, linkCode, send, revoke, typing, historyRequest, download, logout, shutdown, stored]);
 
 // ---- Events: child to server ----
 
@@ -407,6 +417,11 @@ export type WaFrameError = "too_large" | "invalid_json" | "invalid_fields";
 export type WaParsed<T> = { ok: true; value: T } | { ok: false; error: WaFrameError };
 
 const encoder = new TextEncoder();
+
+/** If a frame can name this number. The child never had a number that no frame can name. */
+export function isWaNumberId(id: string): boolean {
+  return opaqueId.safeParse(id).success;
+}
 
 function frameBytes(frame: string): number {
   return encoder.encode(frame).length;

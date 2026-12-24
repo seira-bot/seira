@@ -12,8 +12,8 @@ export type CustomApi = "systemone" | "decisions" | "chat";
 export type DeciderJob = "roomRouting" | "inboxTriage" | "inboxSort" | "threadTracking";
 export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "inboxSort", "threadTracking"];
 
-/** botDecide: a bot's own `decide` tool call. */
-export type DeciderSeam = DeciderJob | "keyCheck" | "botDecide";
+/** botDecide: a bot's own `decide` tool call. annoyance: the owner's own messages, only when the owner starts it. */
+export type DeciderSeam = DeciderJob | "keyCheck" | "botDecide" | "annoyance";
 
 /** Every failure means "use today's rule". */
 export type DeciderFailure =

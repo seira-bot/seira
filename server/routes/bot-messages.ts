@@ -390,7 +390,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
           ...(ownerProof ? { ownerProof } : {}),
         }, guardedStart);
-        if (typedAt !== undefined) deps.annoyance?.note(threadId, typed, typedAt);
+        if (typedAt !== undefined) deps.annoyance?.note(threadId, typed, typedAt, sendId);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);

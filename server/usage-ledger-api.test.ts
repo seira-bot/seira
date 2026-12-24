@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -122,9 +124,65 @@ describe("usage ledger through real turns", () => {
     expect(view.models).toHaveLength(1);
     const month = new Date().toISOString().slice(0, 7);
     const kept = readFileSync(join(session.info.dataDir, "usage", "annoyance", `${month}.jsonl`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(kept.map(({ at: _at, threadId: _threadId, ...row }) => row)).toEqual([{ signals: { exasperation: 1, correction: 1 } }, {}]);
+    expect(kept.map(({ at: _at, threadId: _threadId, ...row }) => row)).toEqual([{ signals: { exasperation: 1, correction: 1 } }, { send: "0b6c2f8e-6d0c-4d5e-9a53-6f1f0a7c1e11" }]);
+
+    const check = (method: string, path: string, body: object | undefined, token?: string) => api(`/api/usage/annoyance/${path}`, {
+      ...(body ? jsonRequest(body, token) : token ? { headers: { authorization: `Bearer ${token}` } } : {}), method,
+    });
+    const range = { from: `${month}-01`, to: new Date().toISOString().slice(0, 10) };
+    for (const [method, path, body] of [["GET", "check", undefined], ["DELETE", "check", undefined], ["POST", "check", { quote: "x" }], ["POST", "quote", range]] as const) {
+      expect((await check(method, path, body, client)).status, `${method} ${path} from a member's phone`).toBe(403);
+      expect((await check(method, path, body)).status, `${method} ${path} from a headless loopback`).toBe(403);
+    }
+    expect(await (await check("GET", "check", undefined, owner)).json()).toEqual({ missing: "key" });
+    const unquoted = await check("POST", "quote", range, owner);
+    expect([unquoted.status, await unquoted.json()]).toEqual([409, expect.objectContaining({ missing: "key" })]);
+    expect((await check("POST", "quote", { from: "2026-13-01", to: "x" }, owner)).status).toBe(400);
+    expect((await check("POST", "check", { quote: "x" }, owner)).status).toBe(409);
     expect((await as(client)).status).toBe(403);
     expect((await as()).status, "a headless loopback, where a bot's own shell can reach the server").toBe(403);
     expect((await api("/api/usage/annoyance?from=2026-13-01", { headers: { authorization: `Bearer ${owner}` } })).status).toBe(400);
+  }, 120_000);
+
+  it("checks the owner's messages with their own decision model only once they confirm the quote", async () => {
+    const asked: any[] = [];
+    const gateway = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const request = JSON.parse(body);
+        const one = (id: string, question: any) => question.type === "noul" ? { type: "noul", noul: 1 }
+          : question.type === "score" ? { type: "score", score: 2, probabilities: { 0: 0, 1: 0, 2: 1, 3: 0 } }
+            : { type: "choice", choice: "bot", probabilities: { bot: 1, other: 0, nothing: 0 }, id };
+        if (request.questions.aim) asked.push(request.state);
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ answers: Object.fromEntries(Object.entries(request.questions).map(([id, question]) => [id, one(id, question)])) }));
+      });
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+    try {
+      const botId = (await control(["new-bot", "--name", "Tone probe"])).bot.id as string;
+      const owner = await pair("Owner's browser");
+      const as = (path: string, init: RequestInit = {}) => api(path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${owner}` } });
+      for (const [text, sendId] of [["hello", "5d0c0b8e-0001-4d5e-9a53-6f1f0a7c1e11"], ["lama banget dah", "5d0c0b8e-0002-4d5e-9a53-6f1f0a7c1e11"]] as const) {
+        expect((await as(`/api/bots/${encodeURIComponent(botId)}/messages`, { method: "POST", body: JSON.stringify({ text, typed: true, sendId }) })).status).toBe(202);
+        expect(JSON.stringify(await control(["wait", "--bot", botId, "--timeout", "30"]))).toContain("settled");
+      }
+      const baseUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+      const saved = await as("/api/config", { method: "PUT", body: JSON.stringify({ decider: { provider: "custom", customKey: "k", customBaseUrl: baseUrl, customModel: "tiny" } }) });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const today = new Date().toISOString().slice(0, 10);
+      const annoyance = async () => (await as(`/api/usage/annoyance?from=${today}&to=${today}`)).json() as Promise<any>;
+      expect(await annoyance()).toMatchObject({ messages: 1, annoyed: 0, judged: 0 });
+      const { quote } = await (await as("/api/usage/annoyance/quote", { method: "POST", body: JSON.stringify({ from: today, to: today }) })).json() as any;
+      expect(quote).toMatchObject({ messages: 1, left: 0, provider: "custom", model: "tiny", costUsd: null });
+      expect(asked).toEqual([]);
+      expect((await as("/api/usage/annoyance/check", { method: "POST", body: JSON.stringify({ quote: quote.id }) })).status).toBe(202);
+      await expect.poll(async () => ((await (await as("/api/usage/annoyance/check")).json()) as any).run, { timeout: 10_000 }).toEqual({ running: false, total: 1, done: 1, failed: 0 });
+      expect(asked).toEqual([{ message: "lama banget dah" }]);
+      expect(await annoyance()).toMatchObject({ messages: 1, annoyed: 1, judged: 1 });
+    } finally {
+      await new Promise((resolve) => gateway.close(resolve));
+    }
   }, 120_000);
 });

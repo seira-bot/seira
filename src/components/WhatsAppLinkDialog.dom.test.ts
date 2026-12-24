@@ -30,6 +30,8 @@ const baseLink = (over: Partial<WhatsAppLinkControls> = {}): WhatsAppLinkControl
   getCode: () => {},
   waiting: false,
   problem: null,
+  problemName: undefined,
+  linkedAgain: false,
   newQr: () => {},
   stage: "link",
   linkedPhone: "",
@@ -44,8 +46,8 @@ const baseLink = (over: Partial<WhatsAppLinkControls> = {}): WhatsAppLinkControl
   ...over,
 });
 
-async function show(link: WhatsAppLinkControls, onClose: () => void = () => {}, open = true, onDone: (number: WhatsAppNumberView) => void = () => {}) {
-  await act(async () => { root.render(createElement(WhatsAppLinkDialog, { open, link, onClose, onDone })); });
+async function show(link: WhatsAppLinkControls, onClose: () => void = () => {}, open = true, onDone: () => void = () => {}, again?: string) {
+  await act(async () => { root.render(createElement(WhatsAppLinkDialog, { open, link, onClose, onDone, ...(again === undefined ? {} : { again }) })); });
 }
 
 const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const satisfies WhatsAppNumberView;
@@ -278,14 +280,31 @@ describe("the step after the number is linked", () => {
     expect(document.activeElement?.id).toBe("whatsapp-link-name");
   });
 
-  it("hands the linked number over on Done, and does not close by itself", async () => {
+  it("names the number that is linked again, and is done as soon as it is linked", async () => {
+    const onDone = vi.fn();
+    await show(baseLink(), () => {}, true, onDone, "Corner shop");
+    expect(body().querySelector("#whatsapp-link-title")?.textContent).toBe("Link Corner shop again");
+    expect(text()).not.toContain("Step 1");
+    expect(onDone).not.toHaveBeenCalled();
+    await show(baseLink({ linkedAgain: true }), () => {}, true, onDone, "Corner shop");
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("says which number has the phone already, and when it is not the phone of the number", async () => {
+    await show(baseLink({ qr: null, problem: "already_linked", problemName: "Corner shop" }));
+    expect(body().querySelector("[role=alert]")?.textContent).toBe("This phone is already here as Corner shop. If that number is signed out, open it and choose Link again.");
+    await show(baseLink({ qr: null, problem: "other_phone" }), () => {}, true, () => {}, "Corner shop");
+    expect(body().querySelector("[role=alert]")?.textContent).toBe("That phone has a different number. Use the phone that this number belongs to.");
+  });
+
+  it("says that it is done on Done, and does not close by itself", async () => {
     const onDone = vi.fn();
     const onClose = vi.fn();
     const finish = vi.fn(async () => linked);
     await show(whoLink({ finish }), onClose, true, onDone);
     await act(async () => { [...body().querySelectorAll("button")].find((button) => button.textContent === "Done")?.click(); });
     expect(finish).toHaveBeenCalledWith(false);
-    expect(onDone).toHaveBeenCalledWith(linked);
+    expect(onDone).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -320,7 +339,7 @@ describe("the step after the number is linked", () => {
     await show(whoLink({ finish }), () => {}, true, onDone);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(finish).toHaveBeenCalledWith(true);
-    expect(onDone).toHaveBeenCalledWith(linked);
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it("keeps Tab inside the step, selects included", async () => {

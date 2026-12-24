@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use whatsapp_rust::Jid;
 use whatsapp_rust::async_trait;
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::store::SqliteStore;
@@ -48,6 +49,12 @@ macro_rules! forward {
 }
 
 impl DeviceData {
+    /// The phone number address and the other address of the account, once the device is linked.
+    pub async fn addresses(&self) -> Option<(Jid, Option<Jid>)> {
+        let device = DeviceStore::load(&self.store).await.ok()??;
+        Some((device.pn?, device.lid))
+    }
+
     pub fn new(store: SqliteStore, seal: Arc<Seal>) -> Self {
         Self { store, seal }
     }

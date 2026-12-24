@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatMentionGroupMembers, resolveMentionGroupChips, type GroupMentionPeer } from "./mention-groups";
+import { formatMentionGroupMembers, resolveMentionGroupChips, roomTagPeers, type GroupMentionPeer } from "./mention-groups";
+import type { Bot } from "@/state/store";
 
 const peers: GroupMentionPeer[] = [
   { id: "a", name: "Atlas", section: "Sales" },
@@ -47,6 +48,20 @@ describe("resolveMentionGroupChips", () => {
     ];
     expect(resolveMentionGroupChips("@All Hands hi", withAllHands, "room")).toEqual([
       { tag: "@All Hands", label: "All Hands", count: 1, members: ["Atlas"] },
+    ]);
+  });
+
+  it("counts a named group's bots, and marks its name without adding it to the whole-room count", () => {
+    const members = [{ id: "a", name: "Atlas" }, { id: "b", name: "Beacon", section: "Sales" }] as Bot[];
+    const group = { mentionGroups: [{ name: "Reviewers", memberIds: ["b", "gone"] }] };
+    const tags = roomTagPeers(group, members);
+    expect(tags).toEqual([{ name: "Sales" }, { name: "Reviewers", groupMemberIds: ["b"] }]);
+    const gone = roomTagPeers({ mentionGroups: [{ name: "All reviewers", memberIds: ["gone"] }] }, members);
+    expect(resolveMentionGroupChips("@All reviewers go", [...members, ...gone], "room")).toEqual([{ tag: "@All reviewers", label: "All reviewers", count: 0, members: [] }]);
+    expect(roomTagPeers({ ...group, dm: true }, members)).toEqual([]);
+    expect(resolveMentionGroupChips("@reviewers and @room", [...members, ...tags], "room")).toEqual([
+      { tag: "@Reviewers", label: "Reviewers", count: 1, members: ["Beacon"] },
+      { tag: "@room", label: "room", count: 2, members: ["Atlas", "Beacon"] },
     ]);
   });
 });

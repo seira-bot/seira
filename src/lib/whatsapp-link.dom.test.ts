@@ -21,8 +21,10 @@ let view: unknown;
 let start: () => Promise<Answer>;
 let save: () => Promise<Answer>;
 
+let again: string | undefined;
+
 function Probe({ open }: { open: boolean }) {
-  link = useWhatsAppLink(open, BOTS, DEPARTMENTS);
+  link = useWhatsAppLink(open, BOTS, DEPARTMENTS, again);
   return null;
 }
 const render = async (open: boolean, strict = false) => {
@@ -38,6 +40,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   requests = [];
   starts = 0;
+  again = undefined;
   view = { phase: "waiting" };
   start = async () => ok({ id: `L${(starts += 1)}`, phase: "waiting" }, 201);
   save = async () => ok({ ok: true });
@@ -232,6 +235,28 @@ describe("the pairing code", () => {
     await act(async () => link.getCode());
     await act(async () => link.setMethod("qr"));
     expect(sent("POST").map(({ body }) => body.method)).toEqual(["qr", "code", "qr"]);
+  });
+});
+
+describe("a number that is linked again", () => {
+  it("sends its id with each start, and has no second step", async () => {
+    again = "n1";
+    await render(true);
+    await act(async () => link.setMethod("code"));
+    await act(async () => link.setPhone("+1 555 010 0505"));
+    await act(async () => link.getCode());
+    expect(sent("POST").map(({ body }) => body)).toEqual([{ method: "qr", number: "n1" }, { method: "code", phone: "+15550100505", number: "n1" }]);
+    expect(link.linkedAgain).toBe(false);
+    view = { phase: "linked", number: "n1", phone: "+15550100505" };
+    await poll();
+    expect(link).toMatchObject({ linkedAgain: true, stage: "link", problem: null });
+  });
+
+  it.each([["other_phone", undefined], ["already_linked", "Corner shop"]] as const)("tells why it ended: %s", async (reason, name) => {
+    await render(true);
+    view = { phase: "ended", reason, ...(name === undefined ? {} : { name }) };
+    await poll();
+    expect(link).toMatchObject({ problem: reason, problemName: name });
   });
 });
 

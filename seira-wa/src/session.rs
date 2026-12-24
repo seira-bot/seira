@@ -81,8 +81,6 @@ const KEEP_WAIT: &str = "PRAGMA busy_timeout = 5000";
 
 #[derive(QueryableByName)]
 struct Linked {
-    #[diesel(sql_type = Text)]
-    number: String,
     #[diesel(sql_type = Integer)]
     device_id: i32,
 }
@@ -249,7 +247,7 @@ impl Sessions {
         let number = number.to_owned();
         let linked = self
             .read(move |connection| {
-                sql_query("SELECT number, device_id FROM seira_numbers WHERE number = ?")
+                sql_query("SELECT device_id FROM seira_numbers WHERE number = ?")
                     .bind::<Text, _>(number)
                     .get_result::<Linked>(connection)
                     .optional()
@@ -258,19 +256,9 @@ impl Sessions {
         Ok(linked.map(|linked| self.device(linked.device_id)))
     }
 
-    /// Every linked number with its device.
-    pub async fn linked(&self) -> Result<Vec<(String, DeviceData)>> {
-        let linked = self.numbers().await?.into_iter();
-        Ok(linked
-            .map(|linked| (linked.number, self.device(linked.device_id)))
-            .collect())
-    }
-
     async fn numbers(&self) -> Result<Vec<Linked>> {
-        self.read(|connection| {
-            sql_query("SELECT number, device_id FROM seira_numbers").load(connection)
-        })
-        .await
+        self.read(|connection| sql_query("SELECT device_id FROM seira_numbers").load(connection))
+            .await
     }
 
     /// Keeps the offer of one part of the history until [`Sessions::release`]. The same offer can come

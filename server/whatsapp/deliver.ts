@@ -119,7 +119,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     if (last === undefined) return;
     const key = `${numberId} ${chat}`;
     const finish = (waiting: boolean): void => {
-      delivery.settle(numberId, chat, last.seq);
+      delivery.settle(due);
       if (waiting) {
         delivery.setWaiting(numberId, chat, true);
         left.add(key);
@@ -166,11 +166,13 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       const before = rows.findLastIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
       if (before >= 0) {
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
-        // after that line was in no turn yet.
-        delivery.settle(numberId, chat, Number(rows[before]!.sendId!.slice(LINE_ID.length)));
+        // after that line was in no turn yet, and neither was a message of a chat that joined this one.
+        // The message that the line names always goes, so this comes to an end also without a mark.
+        delivery.settle(due.filter(({ seq, shown }) => shown || `${LINE_ID}${seq}` === rows[before]!.sendId));
         delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
         return run();
       }
+      delivery.markShown(due);
       line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `${LINE_ID}${last.seq}` });
       written.set(threadId, line);
     }
