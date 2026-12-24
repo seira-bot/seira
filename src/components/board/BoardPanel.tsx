@@ -52,7 +52,7 @@ export function BoardPanel({ card, cards, bot, closer, moveFailed, onClose, onOp
     : undefined;
   const asked = blocked ? card.brief : card.question ?? card.brief;
   const waitsFor = waitsForTitles(card, cards);
-  const notDone = notDoneTitles(card, cards);
+  const notDone = notDoneTitles(card);
 
   return (
     <aside aria-label={card.title || t("task.untitledConversation")} data-board-panel="" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}

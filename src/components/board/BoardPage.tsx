@@ -51,6 +51,7 @@ export function BoardPage() {
   const [mode, setMode] = useState<BoardViewMode>(readBoardViewMode);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const opener = useRef<HTMLElement | null>(null);
+  const newTodo = useRef<HTMLButtonElement>(null);
   const asked = useRef<string | null>(null);
 
   const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden), [state.bots]);
@@ -90,11 +91,11 @@ export function BoardPage() {
   }, [actions.moved, actions.clearMoved]);
 
   const openCard = (card: BoardCard) => { opener.current = document.activeElement as HTMLElement | null; setOpenId(card.id); };
-  /** When the control that had the focus is gone, the focus goes to the card, else to its goal. */
+  /** When the control that had the focus is gone, the focus goes to the card, else to its goal, else to New todo. */
   const focusLost = (cardId: string, goal: string | undefined) => requestAnimationFrame(() => {
     if (document.activeElement !== document.body) return;
     const find = (selector: string) => document.querySelector<HTMLElement>(selector);
-    (find(`[data-board-card="${CSS.escape(cardId)}"]`) ?? (goal ? find(`[data-board-goal="${CSS.escape(goal)}"] button`) : null))?.focus();
+    (find(`[data-board-card="${CSS.escape(cardId)}"]`) ?? (goal ? find(`[data-board-goal="${CSS.escape(goal)}"] button`) : null) ?? newTodo.current)?.focus();
   });
   const closePanel = () => {
     const goal = open?.parentCardId;
@@ -136,7 +137,7 @@ export function BoardPage() {
     </div>
   );
   const newTodoButton = (
-    <button type="button" data-ui={ui("board.new-todo")} aria-expanded={Boolean(adding)} onClick={() => startAdding()} className="ui-button ui-button-primary ui-button-pill">
+    <button ref={newTodo} type="button" data-ui={ui("board.new-todo")} aria-expanded={Boolean(adding)} onClick={() => startAdding()} className="ui-button ui-button-primary ui-button-pill">
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.newTodo")}
     </button>
   );

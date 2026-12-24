@@ -21,7 +21,7 @@ const dotOf = (part: BoardCard): string => {
 function PartRow({ part, cards, bots, selected, onOpen }: { part: BoardCard; cards: readonly BoardCard[]; bots: readonly Bot[]; selected: boolean; onOpen: () => void }) {
   const bot = bots.find((one) => one.id === part.botId);
   const state = waitLine(part, cards)?.text ?? (part.state === "queued" ? t("board.group.next") : stateLine(part, bot, closerName(part, bots)));
-  const words = (isBlockedPart(part) ? notDoneLine(part, cards) : part.question) ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
+  const words = (isBlockedPart(part) ? notDoneLine(part) : part.question) ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
   return (
     <li>
       <button type="button" data-board-card={part.id} aria-current={selected || undefined} onClick={onOpen}

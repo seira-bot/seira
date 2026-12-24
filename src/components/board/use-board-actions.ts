@@ -37,16 +37,19 @@ export function useBoardActions() {
     changing.current = true;
     setMoveFailed(null);
     try {
-      await api(path, { method: "POST", body: JSON.stringify(body) });
-    } catch {
-      setMoveFailed(body.cardId);
-      return false;
+      try {
+        await api(path, { method: "POST", body: JSON.stringify(body) });
+      } catch {
+        setMoveFailed(body.cardId);
+        return false;
+      }
+      setMoved(done);
+      // Until the Board is read again, the card still offers the change that was just made.
+      await loadBoard({ background: true });
+      return true;
     } finally {
       changing.current = false;
     }
-    setMoved(done);
-    await loadBoard({ background: true });
-    return true;
   }, []);
   const moveToDone = useCallback((card: BoardCard) => change("/api/board/close", { cardId: card.id }, "board.movedToDone"), [change]);
   /** Starts a hand-off that waited for work that was not done. */
