@@ -8,7 +8,7 @@ import type {
   TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 import type { UsageActivity } from "../../shared/usage-activity.ts";
-import type { AnnoyanceView } from "../../shared/usage-annoyance.ts";
+import type { AnnoyanceCheckState, AnnoyanceQuote, AnnoyanceView } from "../../shared/usage-annoyance.ts";
 import type { RunReviewSettings, UsageFlags } from "../../shared/usage-flags.ts";
 import type { PlanHistory } from "../../shared/plan-usage-history.ts";
 
@@ -80,6 +80,25 @@ export function fetchFlags(range: { from: string; to: string }): Promise<UsageFl
 /** How often the owner's messages sound annoyed, per bot and model; it rejects for anyone else. */
 export function fetchAnnoyance(range: { from: string; to: string }): Promise<AnnoyanceView> {
   return api(`/api/usage/annoyance?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+}
+
+/** Whether the decision model can check annoyed messages, and how the last check went; it rejects for anyone but the owner. */
+export function fetchAnnoyanceCheck(): Promise<AnnoyanceCheckState> {
+  return api("/api/usage/annoyance/check");
+}
+
+/** What a check would send and cost; it sends no message. Null when no message is left to check. */
+export async function quoteAnnoyanceCheck(range: { from: string; to: string }): Promise<AnnoyanceQuote | null> {
+  const answer: { quote: AnnoyanceQuote | null } = await api("/api/usage/annoyance/quote", { method: "POST", body: JSON.stringify({ from: range.from, to: range.to }) });
+  return answer.quote;
+}
+
+export function startAnnoyanceCheck(quote: string): Promise<AnnoyanceCheckState> {
+  return api("/api/usage/annoyance/check", { method: "POST", body: JSON.stringify({ quote }) });
+}
+
+export function stopAnnoyanceCheck(): Promise<AnnoyanceCheckState> {
+  return api("/api/usage/annoyance/check", { method: "DELETE" });
 }
 
 /** The owner's "Review wasteful runs"; it rejects for anyone else. */

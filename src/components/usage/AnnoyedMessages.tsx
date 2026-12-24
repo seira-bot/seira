@@ -6,6 +6,7 @@ import { ANNOYANCE_MIN_MESSAGES, type AnnoyanceGroup, type AnnoyanceView } from 
 import { BotAvatar } from "../Avatar";
 import { Select } from "../Select";
 import { SettingRow, SettingsEmptyRow, SettingsGroup, SettingsRows } from "../SettingsPrimitives";
+import { AnnoyanceCheckRow } from "./AnnoyanceCheckRow";
 import { modelName } from "./TraceWaterfall";
 
 const SHOWN = 8;
@@ -18,11 +19,12 @@ export function AnnoyedMessages({ range, version }: { range: { from: string; to:
   const { state } = useStore();
   const [by, setBy] = useState<"bots" | "models">("bots");
   const [view, setView] = useState<AnnoyanceView | null>(null);
+  const [checked, setChecked] = useState(0);
   useEffect(() => {
     let current = true;
     void fetchAnnoyance(range).then((next) => { if (current) setView(next); }).catch(() => { if (current) setView(null); });
     return () => { current = false; };
-  }, [range, version]);
+  }, [range, version, checked]);
   if (!view?.bots) return null;
   const botOf = (group: AnnoyanceGroup) => state.bots.find((bot) => `bot:${bot.id}` === group.key);
   const title = (group: AnnoyanceGroup) => {
@@ -47,6 +49,7 @@ export function AnnoyedMessages({ range, version }: { range: { from: string; to:
             </SettingRow>
           );
         })}
+        {view.messages > 0 && <AnnoyanceCheckRow range={range} view={view} onChecked={() => setChecked((count) => count + 1)} />}
       </SettingsRows>
     </SettingsGroup>
   );

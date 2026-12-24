@@ -3,7 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AnnoyanceView } from "../../shared/usage-annoyance";
+import type { AnnoyanceCheckState, AnnoyanceQuote, AnnoyanceView } from "../../shared/usage-annoyance";
 
 const calls: string[] = [];
 const totals = (over: Record<string, number | null>) => ({
@@ -26,6 +26,9 @@ const failedTurn = {
 };
 let review = { on: false, writer: null as string | null };
 let annoyance: AnnoyanceView | null = null;
+let check: AnnoyanceCheckState = {};
+let quote: AnnoyanceQuote | null = null;
+let started: AnnoyanceCheckState = {};
 let cause: { text: string; at: number } | null = null;
 const posts: Array<{ path: string; body: unknown }> = [];
 const dispatch = vi.fn();
@@ -35,6 +38,8 @@ function reply(path: string, init?: { method?: string; body?: string }): unknown
   calls.push(path);
   if (init?.method === "POST") posts.push({ path, body: JSON.parse(init.body ?? "null") });
   if (path === "/api/usage/review") return review;
+  if (path === "/api/usage/annoyance/quote") return { quote };
+  if (path === "/api/usage/annoyance/check") { if (init?.method === "POST") check = started; if (init?.method === "DELETE") check = { run: { ...check.run!, running: false, ended: "stopped" } }; return check; }
   if (path.startsWith("/api/usage/annoyance")) {
     if (!annoyance) throw new Error("Only the owner can see this");
     return annoyance;
@@ -130,6 +135,7 @@ beforeEach(() => {
   review = { on: false, writer: null };
   cause = null;
   annoyance = null;
+  check = {}; quote = null; started = {};
   storeState.bots = [];
   host = document.createElement("div");
   document.body.append(host);
@@ -151,18 +157,96 @@ const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[rol
 
 describe("Spending in Settings", () => {
   it("shows the owner in Details how often their messages sound annoyed, as an estimate, and marks a small sample", async () => {
-    annoyance = { from: "", to: "", messages: 43, annoyed: 5,
+    annoyance = { from: "", to: "", messages: 43, annoyed: 5, judged: 0,
       bots: [{ key: "bot:b1", label: "Scout", messages: 40, annoyed: 4 }, { key: "bot:gone", label: "Old bot", messages: 3, annoyed: 1 }],
       models: [{ key: "model:claude-opus-5-5", label: "claude-opus-5-5", model: "anthropic/claude-opus-5.5", messages: 43, annoyed: 5 }] };
     await render();
     await act(async () => { tab("Details").click(); });
     const block = () => host.querySelector('[data-settings-block="annoyed"]')!;
-    expect(block().textContent).toContain("Estimates from fixed word lists");
+    expect(block().textContent).toContain("Estimates come from fixed word lists");
     const rows = () => [...block().querySelectorAll("[data-setting-row]")].map((row) => row.textContent);
-    expect(rows()).toEqual([expect.stringMatching(/^Scout4 of 40 messagesAbout 10%$/), expect.stringMatching(/^Old botFew messages1 of 3 messagesAbout 33%$/)]);
+    expect(rows()).toEqual([expect.stringMatching(/^Scout4 of 40 messagesAbout 10%$/), expect.stringMatching(/^Old botFew messages1 of 3 messagesAbout 33%$/), expect.stringContaining("Check with AI")]);
     const by = block().querySelector("select")!;
     await act(async () => { by.value = "models"; by.dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(rows()).toEqual([expect.stringContaining("claude-opus-5-5")]);
+    expect(rows()).toEqual([expect.stringContaining("claude-opus-5-5"), expect.stringContaining("Check with AI")]);
+  });
+
+  describe("the check of annoyed messages with AI", () => {
+    const block = () => host.querySelector('[data-settings-block="annoyed"]')!;
+    const button = (name: string, within: ParentNode = block()) => [...within.querySelectorAll("button")].find((one) => one.textContent === name);
+    const dialog = () => document.querySelector('[role="alertdialog"]');
+    const open = async () => {
+      annoyance = { from: "", to: "", messages: 43, annoyed: 5, judged: 3, bots: [{ key: "bot:b1", label: "Scout", messages: 43, annoyed: 5 }], models: [] };
+      await render();
+      await act(async () => { tab("Details").click(); });
+    };
+    const click = async (name: string, within?: ParentNode) => { await act(async () => { button(name, within)!.click(); }); };
+
+    it("shows what it would send, to whom and for how much, and starts only when the owner confirms", async () => {
+      quote = { id: "q1", messages: 40, left: 2, provider: "jev", costUsd: 0.0123 };
+      started = { run: { running: true, total: 40, done: 0, failed: 0 } };
+      await open();
+      expect(block().textContent).toContain("3 of 43 messages checked with AI, the rest are estimates");
+      await click("Check…");
+      expect(dialog()!.textContent).toContain("Send your messages to TypeSafe Jev?");
+      expect(dialog()!.textContent).toContain("Messages: 40");
+      expect(dialog()!.textContent).toMatch(/Estimated cost: \$0\.01/);
+      expect(dialog()!.textContent).toContain("Left for another check: 2");
+      await click("Cancel", dialog()!);
+      expect(dialog()).toBeNull();
+      expect(posts.filter((post) => post.path.endsWith("/check"))).toEqual([]);
+      await click("Check…");
+      await click("Send and check", dialog()!);
+      expect(posts.filter((post) => post.path.endsWith("/check"))).toEqual([{ path: "/api/usage/annoyance/check", body: { quote: "q1" } }]);
+      expect(dialog()).toBeNull();
+      expect(block().textContent).toContain("Checking: 0 of 40");
+      await click("Stop");
+      expect(block().textContent).toContain("The check was stopped.");
+    });
+
+    it("says when the price is not known, and names the person's own endpoint", async () => {
+      quote = { id: "q1", messages: 1, left: 0, provider: "custom", host: "gateway.example.com", model: "tiny", costUsd: null };
+      await open();
+      await click("Check…");
+      expect(dialog()!.textContent).toContain("Send your messages to gateway.example.com?");
+      expect(dialog()!.textContent).toContain("Model: tiny");
+      expect(dialog()!.textContent).toContain("Estimated cost: not known. gateway.example.com may charge you.");
+      expect(dialog()!.textContent).not.toContain("Left for another check");
+    });
+
+    it("shows the new counts when a check ends", async () => {
+      const poll = vi.spyOn(globalThis, "setInterval");
+      check = { run: { running: true, total: 40, done: 39, failed: 0 } };
+      await open();
+      expect(block().textContent).toContain("Checking: 39 of 40");
+      check = { run: { running: false, total: 40, done: 40, failed: 0 } };
+      annoyance = { ...annoyance!, judged: 43 };
+      await act(async () => { (poll.mock.calls.at(-1)![0] as () => void)(); await Promise.resolve(); });
+      expect(block().textContent).toContain("Every message here was checked with AI");
+      expect(button("Check…")).toBeUndefined();
+      poll.mockRestore();
+    });
+
+    it("explains what is missing without a usable key, and says when nothing is left to check", async () => {
+      check = { missing: "key" };
+      await open();
+      expect(block().textContent).toContain("add your own key for a decision model");
+      expect(button("Check…")).toBeUndefined();
+      await click("Open settings");
+      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", section: "ai" }));
+      act(() => root.unmount());
+      root = createRoot(host);
+      check = { missing: "off" };
+      await open();
+      expect(block().textContent).toContain("Turn on Routing and extraction");
+      act(() => root.unmount());
+      root = createRoot(host);
+      check = {};
+      await open();
+      await click("Check…");
+      expect(dialog()).toBeNull();
+      expect(block().textContent).toContain("No message left to check");
+    });
   });
 
   it("shows no annoyed messages to anyone but the owner", async () => {

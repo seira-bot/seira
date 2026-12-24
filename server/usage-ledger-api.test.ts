@@ -122,7 +122,21 @@ describe("usage ledger through real turns", () => {
     expect(view.models).toHaveLength(1);
     const month = new Date().toISOString().slice(0, 7);
     const kept = readFileSync(join(session.info.dataDir, "usage", "annoyance", `${month}.jsonl`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(kept.map(({ at: _at, threadId: _threadId, ...row }) => row)).toEqual([{ signals: { exasperation: 1, correction: 1 } }, {}]);
+    expect(kept.map(({ at: _at, threadId: _threadId, ...row }) => row)).toEqual([{ signals: { exasperation: 1, correction: 1 } }, { send: "0b6c2f8e-6d0c-4d5e-9a53-6f1f0a7c1e11" }]);
+
+    const check = (method: string, path: string, body: object | undefined, token?: string) => api(`/api/usage/annoyance/${path}`, {
+      ...(body ? jsonRequest(body, token) : token ? { headers: { authorization: `Bearer ${token}` } } : {}), method,
+    });
+    const range = { from: `${month}-01`, to: new Date().toISOString().slice(0, 10) };
+    for (const [method, path, body] of [["GET", "check", undefined], ["DELETE", "check", undefined], ["POST", "check", { quote: "x" }], ["POST", "quote", range]] as const) {
+      expect((await check(method, path, body, client)).status, `${method} ${path} from a member's phone`).toBe(403);
+      expect((await check(method, path, body)).status, `${method} ${path} from a headless loopback`).toBe(403);
+    }
+    expect(await (await check("GET", "check", undefined, owner)).json()).toEqual({ missing: "key" });
+    const unquoted = await check("POST", "quote", range, owner);
+    expect([unquoted.status, await unquoted.json()]).toEqual([409, expect.objectContaining({ missing: "key" })]);
+    expect((await check("POST", "quote", { from: "2026-13-01", to: "x" }, owner)).status).toBe(400);
+    expect((await check("POST", "check", { quote: "x" }, owner)).status).toBe(409);
     expect((await as(client)).status).toBe(403);
     expect((await as()).status, "a headless loopback, where a bot's own shell can reach the server").toBe(403);
     expect((await api("/api/usage/annoyance?from=2026-13-01", { headers: { authorization: `Bearer ${owner}` } })).status).toBe(400);

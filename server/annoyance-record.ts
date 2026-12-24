@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ANNOYANCE_MIN_MESSAGES, type AnnoyanceGroup, type AnnoyanceView } from "../shared/usage-annoyance.ts";
 import { splitTranscriptCitations } from "../src/lib/citations.ts";
 import { withoutPastes } from "./host/devs-report-rows.ts";
+import { annoyedAtBot, readVerdicts } from "./annoyance-verdicts.ts";
 import { annoyanceSignals, type AnnoyanceSignals } from "./annoyance-signals.ts";
 import { modelVersion } from "./model-version.ts";
 import { monthKey, monthsBetween, type UsageRow } from "./usage-ledger.ts";
@@ -14,6 +15,8 @@ import { ledgerRows } from "./usage-trace/ledger.ts";
 export interface AnnoyanceRow {
   at: string;
   threadId: string;
+  /** The app's id for the send, which finds the message again if the owner asks for a check. */
+  send?: string;
   /** Only the kinds that were found; absent on a message without any. */
   signals?: Partial<AnnoyanceSignals>;
 }
@@ -44,7 +47,7 @@ export function ownTypedWords(message: string): string {
 
 const isRow = (value: unknown): value is AnnoyanceRow => {
   const row = value as AnnoyanceRow | null;
-  return typeof row === "object" && row !== null && typeof row.at === "string" && typeof row.threadId === "string"
+  return typeof row === "object" && row !== null && typeof row.at === "string" && typeof row.threadId === "string" && (row.send === undefined || typeof row.send === "string")
     && (row.signals === undefined || (typeof row.signals === "object" && row.signals !== null));
 };
 
@@ -55,12 +58,12 @@ export function createAnnoyanceRecord(dataDir: string, now: () => number = Date.
   return {
     now,
     /** Counts the owner's own words in one message sent at `at`; a message without any is not counted. The caller proves that it was the owner. It never fails: the message is sent already. */
-    note(threadId: string, text: string, at: number): void {
+    note(threadId: string, text: string, at: number, send?: string): void {
       writing = writing.then(async () => {
         const words = ownTypedWords(text);
         if (!words) return;
         const signals = Object.fromEntries(Object.entries(annoyanceSignals(words.slice(0, READ_CHARS))).filter(([, count]) => count > 0));
-        const row: AnnoyanceRow = { at: new Date(at).toISOString(), threadId, ...(Object.keys(signals).length ? { signals } : {}) };
+        const row: AnnoyanceRow = { at: new Date(at).toISOString(), threadId, ...(send ? { send } : {}), ...(Object.keys(signals).length ? { signals } : {}) };
         await mkdir(join(dataDir, DIR), { recursive: true, mode: 0o700 });
         await appendFile(join(dataDir, DIR, `${monthKey(new Date(at))}.jsonl`), JSON.stringify(row) + "\n", { mode: 0o600 });
       }).catch(() => {});
@@ -103,9 +106,9 @@ const share = (group: AnnoyanceGroup) => group.annoyed / group.messages;
 const ordered = (groups: Map<string, AnnoyanceGroup>) => [...groups.values()].sort((a, b) =>
   Number(b.messages >= ANNOYANCE_MIN_MESSAGES) - Number(a.messages >= ANNOYANCE_MIN_MESSAGES) || share(b) - share(a) || b.messages - a.messages);
 
-/** The period's rates per bot and per model version. A message counts for the turn before it, so one that switches the model
- * out of annoyance counts for the old model; one with no turn before it counts for nothing. */
-export async function annoyanceView(dataDir: string, range: { from: Date; to: Date }, rowFor: (row: UsageRow) => UsageRow): Promise<AnnoyanceView> {
+/** The period's messages that count, each with the turn before it: one that switches the model out of annoyance counts for the
+ * old model, and one with no turn before it counts for nothing. */
+export async function countedMessages(dataDir: string, range: { from: Date; to: Date }): Promise<{ row: AnnoyanceRow; turn: UsageRow }[]> {
   const rows = readRows(dataDir, range);
   const asked = new Set(rows.map((row) => row.threadId));
   const turns = new Map<string, { start: number; row: UsageRow }[]>();
@@ -117,6 +120,15 @@ export async function annoyanceView(dataDir: string, range: { from: Date; to: Da
     turns.set(row.threadId, list);
   }
   for (const list of turns.values()) list.sort((a, b) => a.start - b.start);
+  return rows.flatMap((row) => {
+    const turn = turnBefore(turns.get(row.threadId) ?? [], Date.parse(row.at));
+    return turn ? [{ row, turn }] : [];
+  });
+}
+
+/** The period's rates per bot and per model version. */
+export async function annoyanceView(dataDir: string, range: { from: Date; to: Date }, rowFor: (row: UsageRow) => UsageRow): Promise<AnnoyanceView> {
+  const verdicts = readVerdicts(dataDir);
   const bots = new Map<string, AnnoyanceGroup>(), models = new Map<string, AnnoyanceGroup>();
   const newest = new Map<string, string>();
   const count = (groups: Map<string, AnnoyanceGroup>, key: string, label: string, bad: boolean): AnnoyanceGroup => {
@@ -126,11 +138,11 @@ export async function annoyanceView(dataDir: string, range: { from: Date; to: Da
     groups.set(key, group);
     return group;
   };
-  let messages = 0, total = 0;
-  for (const row of rows) {
-    const turn = turnBefore(turns.get(row.threadId) ?? [], Date.parse(row.at));
-    if (!turn) continue;
-    const bad = annoyed(row), seen = rowFor(turn), version = modelVersion(turn.model);
+  let messages = 0, total = 0, judged = 0;
+  for (const { row, turn } of await countedMessages(dataDir, range)) {
+    const verdict = verdicts.of(row);
+    if (verdict) judged += 1;
+    const bad = verdict ? annoyedAtBot(verdict) : annoyed(row), seen = rowFor(turn), version = modelVersion(turn.model);
     messages += 1;
     if (bad) total += 1;
     const bot = count(bots, `bot:${seen.botId}`, seen.botName || seen.botId, bad);
@@ -138,5 +150,5 @@ export async function annoyanceView(dataDir: string, range: { from: Date; to: Da
     if (turn.at >= (newest.get(bot.key) ?? "")) { newest.set(bot.key, turn.at); bot.label = seen.botName || seen.botId; }
     if (turn.at >= (newest.get(model.key) ?? "")) { newest.set(model.key, turn.at); model.label = version.id; model.model = turn.model; }
   }
-  return { from: range.from.toISOString(), to: range.to.toISOString(), messages, annoyed: total, bots: ordered(bots), models: ordered(models) };
+  return { from: range.from.toISOString(), to: range.to.toISOString(), messages, annoyed: total, judged, bots: ordered(bots), models: ordered(models) };
 }
