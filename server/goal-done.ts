@@ -5,15 +5,19 @@ import { handoffCards, plainTitle, type HandoffRow } from "./board.ts";
 import type { HandoffView } from "./coordinator.ts";
 import { serverLine } from "./server-lines.ts";
 import type { Message, Store } from "./store.ts";
+import { continuedThread } from "./thread-membership.ts";
 
 export interface GoalDoneDeps {
   store: Pick<Store, "appendMessage" | "bot" | "group" | "groupTaskByThread" | "markGroupThreadUnread" | "messagesFor" | "patchTask" | "taskByThread">;
   /** Every row of the goal that this root is a part of: its roots, and all that was handed out under them. */
   goal(rootId: string): readonly HandoffView[];
   goalRun(threadId: string, runId: string): { goal: string; coordinatorBotId: string; status: string } | undefined;
+  /** A routine started this goal run. */
+  fromRoutine(runId: string): boolean;
   /** The conversation of `parent` may not show what `child` did. */
   withheld(child: HandoffView, parent: HandoffView): boolean;
   language(threadId: string): string | undefined;
+  log(line: string): void;
 }
 
 const TERMINAL: ReadonlySet<HandoffRow["status"]> = new Set(["completed", "failed", "cancelled"]);
@@ -25,16 +29,22 @@ export function createGoalDone(deps: GoalDoneDeps) {
 
   /** Where the person reads the result: a hand-off that this conversation made itself, so it already names that bot. */
   function resultOf(parts: readonly HandoffView[], roots: ReadonlyMap<string, HandoffView>): Pick<Message, "threadRef" | "comm"> {
-    const last = parts.filter((part) => {
+    const results = parts.filter((part) => {
       const parent = roots.get(part.parentId ?? "");
       return part.result.trim() && parent && part.threadId !== parent.threadId && !deps.withheld(part, parent);
-    }).sort((a, b) => endedAt(b) - endedAt(a))[0];
-    const bot = last && store.bot(last.botId);
-    if (!last || !bot) return {};
-    if (last.groupId) return store.groupTaskByThread(last.groupId, last.threadId)
-      ? { comm: { groupId: last.groupId, threadId: last.threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } } : {};
-    const task = store.taskByThread(bot.id, last.threadId);
-    return task ? { threadRef: { botId: bot.id, threadId: last.threadId, title: task.title } } : {};
+    }).sort((a, b) => endedAt(b) - endedAt(a));
+    // A result whose bot or conversation is gone, or is on a linked server, has nothing to open here.
+    for (const { botId, groupId, threadId } of results) {
+      const bot = store.bot(botId);
+      if (!bot) continue;
+      if (groupId) {
+        if (store.groupTaskByThread(groupId, threadId)) return { comm: { groupId, threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } };
+        continue;
+      }
+      const task = store.taskByThread(bot.id, threadId);
+      if (task) return { threadRef: { botId: bot.id, threadId, title: task.title } };
+    }
+    return {};
   }
 
   function write(rootId: string): void {
@@ -48,7 +58,7 @@ export function createGoalDone(deps: GoalDoneDeps) {
     const cards = handoffCards(rows, everything);
     if (cards.length < 2 || cards.some((card) => card.column !== "done")) return;
     const run = root.goalRunId ? deps.goalRun(root.threadId, root.goalRunId) : undefined;
-    if (root.goalRunId && run?.status !== "completed") return;
+    if (root.goalRunId && (run?.status !== "completed" || deps.fromRoutine(root.goalRunId))) return;
 
     const shown = new Set(cards.map((card) => card.id));
     const parts = rows.filter((row) => shown.has(`handoff:${row.id}`));
@@ -60,18 +70,24 @@ export function createGoalDone(deps: GoalDoneDeps) {
     const { threadId, groupId, botId } = root;
     if (groupId ? !store.groupTaskByThread(groupId, threadId) : !store.taskByThread(botId, threadId)) return;
     // A part that started later makes the count higher, so the goal that opened again gets one more line.
-    if (store.messagesFor(threadId).some((row) => row.goalDone?.goalId === goalId && row.goalDone.parts >= parts.length)) return;
+    const messages = store.messagesFor(threadId);
+    if (messages.some((row) => row.goalDone?.goalId === goalId && row.goalDone.parts >= parts.length)) return;
 
     const language = deps.language(threadId);
     const title = plainTitle(redactSecretsInText(run?.goal ?? root.asked ?? ""));
     const words = title ? serverLine(language, "server.goal.done", { title }) : serverLine(language, "server.goal.doneUntitled");
     const result = resultOf(parts, roots);
     const linked = result.threadRef !== undefined || result.comm !== undefined;
-    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: linked ? words : `notice: ${words}`, ok: true }, goalDone: { goalId, parts: parts.length }, ...result });
+    const threadRootId = continuedThread(messages, root.requestThread);
+    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: linked ? words : `notice: ${words}`, ok: true }, goalDone: { goalId, parts: parts.length }, ...(threadRootId ? { threadRootId } : {}), ...result });
     if (groupId) store.markGroupThreadUnread(groupId, threadId, true);
     else store.patchTask(botId, threadId, { unread: true });
   }
 
   /** Work of these roots ended. */
-  return (rootIds: Iterable<string>): void => { for (const rootId of rootIds) write(rootId); };
+  return (rootIds: Iterable<string>): void => {
+    for (const rootId of rootIds) {
+      try { write(rootId); } catch (error) { deps.log(`The line that a goal is done was not written: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+  };
 }
