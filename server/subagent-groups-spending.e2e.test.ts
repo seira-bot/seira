@@ -37,7 +37,10 @@ const call = async (method: string, path: string, body?: unknown) => {
 };
 /** The end of one group makes the server look at the others. */
 async function runs(at: { botId: string; threadId: string }, more: Partial<PlannedTask> = {}): Promise<string> {
-  const decoy = await newBot("Decoy"), id = running(at, LOCAL_APPROVER, { selection: MODEL, ...more }, null);
+  const decoy = await newBot("Decoy");
+  // The server answers for a new bot before it reviews the running groups. Its next answer comes after that review, which would stop a group whose model is not allowed.
+  await call("GET", "/api/subagent-groups/models");
+  const id = running(at, LOCAL_APPROVER, { selection: MODEL, ...more }, null);
   running(decoy, LOCAL_APPROVER, {}, null);
   await call("POST", `/api/bots/${decoy.botId}/interrupt`, { threadId: decoy.threadId });
   await expect.poll(() => outcome(id), { timeout: 20_000 }).not.toBe("running");
