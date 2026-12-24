@@ -2037,6 +2037,7 @@ body {
 [data-chat-covered] [data-glass-bar],
 [data-chat-covered] .glass-scroller,
 [data-chat-covered] [data-reading-prompt],
+[data-chat-covered] [data-turn-ruler],
 [data-chat-covered] [data-jump-latest] {
   visibility: hidden;
 }
