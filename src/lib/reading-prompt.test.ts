@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/state/store";
-import { promptLine, promptOfRows, readingPrompt } from "./reading-prompt";
+import { LIVE_ROW, promptLine, promptOfRows, readingPrompt } from "./reading-prompt";
 
 const message = (id: string, role: "user" | "bot", text = "", extra: Partial<Message> = {}): Message =>
   ({ id, role, kind: "text", text, at: 0, ...extra }) as Message;
@@ -22,6 +22,10 @@ describe("the line for a message", () => {
     expect(said("", { attachments: [{ kind: "audio" }] as unknown as Message["attachments"] })).toEqual({ files: 1 });
   });
 
+  it("is the task of a webhook, without its wrappers", () => {
+    expect(said("[AUTHENTICATED WEBHOOK TASK]\nCheck the deploy\n[/AUTHENTICATED WEBHOOK TASK]\n\n[UNTRUSTED WEBHOOK EVENT DATA]\nEvent: failed\n\n{}\n[/UNTRUSTED WEBHOOK EVENT DATA]")).toEqual({ text: "Check the deploy" });
+  });
+
   it("is nothing for an empty message, a bot's answer or a request from another bot", () => {
     expect(said("  ")).toBeNull();
     expect(promptLine(message("b", "bot", "Done"))).toBeNull();
@@ -31,10 +35,27 @@ describe("the line for a message", () => {
 
 describe("the message an answer belongs to", () => {
   const messages = [message("hi", "bot", "Hello"), message("u1", "user", "One"), message("b1", "bot", "A"), message("t1", "bot"), message("r", "user", "👍", { reaction: "👍" }), message("b2", "bot", "B"), message("u2", "user", "Two"), message("b3", "bot", "C")];
-  const promptOf = promptOfRows(messages, new Set(["u1", "r", "u2"]));
+  const promptOf = promptOfRows(messages, new Set(["u1", "r", "u2"]), "bot");
 
   it("is the last thing the person wrote, and a reaction is not that", () => {
-    expect(Object.fromEntries(promptOf)).toEqual({ u1: "u1", b1: "u1", t1: "u1", r: "u1", b2: "u1", u2: "u2", b3: "u2" });
+    expect(Object.fromEntries(promptOf)).toEqual({ u1: "u1", b1: "u1", t1: "u1", r: "u1", b2: "u1", u2: "u2", b3: "u2", [LIVE_ROW]: "u2" });
+  });
+
+  const nara = { botId: "b2", name: "Nara", color: "purple" } as Message["from"];
+  it.each<[string, Partial<Message>]>([
+    ["a routine's report", { automation: { routineId: "r1", name: "Nightly" } } as unknown as Partial<Message>],
+    ["a line in the inbox", { inbox: { kind: "tell", from: { name: "Nara" } } } as unknown as Partial<Message>],
+    ["a request from another bot", { from: nara, roomRequest: { id: "q", phase: "request" } }],
+  ])("ends at %s, until an answer names the message or the person writes again", (_name, extra) => {
+    const rows = [message("u1", "user", "One"), message("b1", "bot", "A"), message("x", "bot", "Not asked for", extra), message("b2", "bot", "Reply"), message("b3", "bot", "Late answer", { requestMessageId: "u1" })];
+    expect(Object.fromEntries(promptOfRows(rows, new Set(["u1"]), "bot"))).toEqual({ u1: "u1", b1: "u1", b3: "u1" });
+    const again = promptOfRows([...rows, message("u2", "user", "Two"), message("b4", "bot", "B")], new Set(["u1", "u2"]), "bot");
+    expect([again.get("b4"), again.get(LIVE_ROW)]).toEqual(["u2", "u2"]);
+  });
+
+  it("goes on after the bot's own request to a teammate and the result that comes back", () => {
+    const rows = [message("u1", "user", "One"), message("q", "bot", "Check it", { from: { ...nara!, botId: "bot" }, roomRequest: { id: "q", phase: "request" } }), message("a", "bot", "Checked", { from: nara, roomRequest: { id: "q", phase: "result" } })];
+    expect(promptOfRows(rows, new Set(["u1"]), "bot").get("a")).toBe("u1");
   });
 
   const at = (line: number, bottoms: Record<string, number>) =>

@@ -50,7 +50,7 @@ beforeEach(async () => {
   document.body.append(frame);
   root = createRoot(host);
   const turns = rulerTurns(messages, { speakerOf: () => undefined });
-  await act(async () => { root.render(createElement(ReadingPrompt, { threadId: "t", messages, turns, scrollRef: { current: scroller } })); });
+  await act(async () => { root.render(createElement(ReadingPrompt, { botId: "bot", threadId: "t", messages, turns, scrollRef: { current: scroller } })); });
   await scrollTo(0);
 });
 

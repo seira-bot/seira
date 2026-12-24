@@ -4,8 +4,9 @@ import { ArrowUp } from "lucide-react";
 import { readableTop, useScrollMeasure } from "@/hooks/use-scroll-measure";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { promptLine, promptOfRows, readingPrompt, type DrawnRow, type PromptLine } from "@/lib/reading-prompt";
+import { LIVE_ROW, promptLine, promptOfRows, readingPrompt, type DrawnRow, type PromptLine } from "@/lib/reading-prompt";
 import type { RulerTurn } from "@/lib/turn-ruler";
+import { isLiveReply } from "@/state/live-reply";
 import type { Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
@@ -15,7 +16,8 @@ const HEIGHT = 32;
 function* drawnRows(scroller: HTMLElement): Generator<DrawnRow> {
   for (const row of scroller.querySelectorAll<HTMLElement>("[data-mid]")) {
     const drawn = row.lastElementChild;
-    if (row.dataset.mid && drawn) yield { id: row.dataset.mid, bottom: drawn.getBoundingClientRect().bottom };
+    const id = row.dataset.mid;
+    if (id && drawn) yield { id: isLiveReply({ id }) ? LIVE_ROW : id, bottom: drawn.getBoundingClientRect().bottom };
   }
 }
 
@@ -35,7 +37,8 @@ function words(line: PromptLine): string {
 }
 
 /** One line over the top of a chat: the person's message that the answer on screen belongs to, once it has scrolled away. */
-export function ReadingPrompt({ threadId, messages, turns, scrollRef }: {
+export function ReadingPrompt({ botId, threadId, messages, turns, scrollRef }: {
+  botId: string;
   threadId: string;
   messages: readonly Message[];
   turns: readonly RulerTurn[];
@@ -43,7 +46,7 @@ export function ReadingPrompt({ threadId, messages, turns, scrollRef }: {
 }) {
   const dispatch = useStoreDispatch();
   const [promptId, setPromptId] = useState<string | null>(null);
-  const promptOf = useMemo(() => promptOfRows(messages, new Set(turns.map((turn) => turn.id))), [messages, turns]);
+  const promptOf = useMemo(() => promptOfRows(messages, new Set(turns.map((turn) => turn.id)), botId), [messages, turns, botId]);
   const measure = useCallback((scroller: HTMLElement) => {
     const line = readableTop(scroller) + HEIGHT;
     setPromptId(scroller.scrollTop <= 0 || waitingCardAt(scroller, line) ? null : readingPrompt(drawnRows(scroller), promptOf, line));

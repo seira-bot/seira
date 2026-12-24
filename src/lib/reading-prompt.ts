@@ -1,7 +1,7 @@
 import type { Message } from "@/state/store";
 import { splitTranscriptCitations } from "@/lib/citations";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
-import { peerLine } from "@/lib/peer-message";
+import { peerLine, peerRequest } from "@/lib/peer-message";
 import { webhookMessageView } from "@/lib/webhook-message";
 
 const LINE_LIMIT = 300;
@@ -23,14 +23,30 @@ export function promptLine(message: Pick<Message, "role" | "text" | "peerAsk" | 
   return files === 1 && names[0] ? { file: names[0] } : { files };
 }
 
-/** One entry per message: the id of the person's message it answers, which is its own id for that message itself. */
-export function promptOfRows(messages: readonly Message[], turnIds: ReadonlySet<string>): Map<string, string> {
+/** Stands for every row that still streams: it has no message yet, and it answers what is open at the end of the chat. */
+export const LIVE_ROW = "live";
+
+/** A routine's report, a line from someone else or a request from another bot: nobody in this chat asked for it. */
+function unasked(message: Message, botId: string): boolean {
+  return Boolean(message.automation || message.inbox || peerRequest(message, botId));
+}
+
+/**
+ * One entry per message: the id of the person's message it answers, which is its own id for that message itself. After
+ * a row that nobody asked for, only an answer that names its request belongs to one.
+ */
+export function promptOfRows(messages: readonly Message[], turnIds: ReadonlySet<string>, botId: string): Map<string, string> {
   const prompts = new Map<string, string>();
   let open: string | undefined;
   for (const message of messages) {
     if (turnIds.has(message.id) && !message.reaction) open = message.id;
-    if (open) prompts.set(message.id, open);
+    const closes = unasked(message, botId);
+    if (closes) open = undefined;
+    const named = !closes && message.requestMessageId && turnIds.has(message.requestMessageId) ? message.requestMessageId : undefined;
+    const prompt = open ?? named;
+    if (prompt) prompts.set(message.id, prompt);
   }
+  if (open) prompts.set(LIVE_ROW, open);
   return prompts;
 }
 

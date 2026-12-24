@@ -1090,7 +1090,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         </div>
       </div>
 
-      <ReadingPrompt key={`reading:${bot.threadId}`} threadId={bot.threadId} messages={messages} turns={ruler.turns} scrollRef={scrollRef} />{ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
+      <ReadingPrompt key={`reading:${bot.threadId}`} botId={bot.id} threadId={bot.threadId} messages={messages} turns={ruler.turns} scrollRef={scrollRef} />{ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
       <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><DocumentPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><SheetPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
