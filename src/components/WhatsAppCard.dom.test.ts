@@ -186,6 +186,7 @@ describe("the WhatsApp card on the install routes", () => {
       requests.push({ method, path, init });
       if (path.endsWith("/import")) return new Response(JSON.stringify({ ok: true }), { status: closeStatus, headers: { "content-type": "application/json" } });
       if (path === "/api/whatsapp/imports") return new Response(JSON.stringify({ imports }), { status: 200, headers: { "content-type": "application/json" } });
+      if (path === "/api/whatsapp/numbers") return new Response(JSON.stringify({ numbers: [] }), { status: 200, headers: { "content-type": "application/json" } });
       const answer = method === "POST" ? await post() : view;
       if (answer instanceof Error) throw answer;
       const { status, body } = "status" in answer ? answer : { status: 200, body: answer };
