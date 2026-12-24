@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SheetState, SheetTab } from "../../shared/sheet.ts";
 import { unzipText } from "../testing/zip-fixture.ts";
 import { EXPORT_TEXT_LIMIT, ExportTooBig, sheetCsv, sheetXlsx } from "./export.ts";
-import { sheetView } from "./outline.ts";
+import { sheetView, styleRanges } from "./outline.ts";
 
 const by = { kind: "person", id: "p" } as const;
 const tab = (id: string, name: string, cells: Record<string, string>): SheetTab =>
@@ -26,6 +26,20 @@ describe("sheet exports", () => {
     expect(xml.match(/<f>/g)).toHaveLength(2);
     expect(xml).toContain(`<c r="F1"><f>'${long.slice(0, 31)}'!A1*2</f><v>10</v></c>`);
     expect(files["xl/workbook.xml"]).toContain(`<sheet name="${long.slice(0, 31)}"`);
+  });
+
+  it("keeps bold, fill and alignment, on empty cells too", () => {
+    const data = sheet([{ ...tab("t1", "Sheet1", { A1: "Item", C1: "Price", C2: "4" }), formats: { C: { kind: "number", decimals: 1 } },
+      styles: { A1: { bold: true, fill: "gray" }, B1: { bold: true, fill: "gray" }, C1: { bold: true, fill: "gray", align: "right" } } }]);
+    const files = unzipText(sheetXlsx(data)), xml = files["xl/worksheets/sheet1.xml"]!, styles = files["xl/styles.xml"]!;
+    expect(xml).toContain('<c r="B1" s="1"/>');
+    expect(xml).toContain('<c r="C2" s="3"><v>4</v></c>');
+    expect(styles.match(/<cellXfs count="4">(.*)<\/cellXfs>/)![1]).toBe(
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+      + '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+      + '<xf numFmtId="164" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right"/></xf>'
+      + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>');
+    expect(styles).toContain('<fills count="3">');
   });
 
   it("writes a CSV a spreadsheet won't run", () => {
@@ -53,6 +67,12 @@ describe("a bot's read", () => {
     expect(view.whole).toBe(true);
     expect(sheetCsv(data, data.tabs[0]!)).toBe("1,1,1\r\n");
     expect(sheetView(data, { tab: data.tabs[0], seq: true }).text).toContain("2| A: (cleared) @1");
+  });
+
+  it("names styled cells as ranges", () => {
+    const bold = { bold: true } as const, green = { fill: "green", align: "center" } as const;
+    expect(styleRanges({ styles: { B1: bold, A1: bold, A2: green, B2: green, A3: green, B3: green, D3: green } })).toEqual(["A1:B1 bold", "A2:B3 green fill center", "D3 green fill center"]);
+    expect(sheetView(sheet([{ ...tab("t1", "Sheet1", {}), styles: { A1: bold } }])).text).toBe('Tab t1 "Sheet1": 100 rows × 26 columns, 0 filled; styles A1 bold');
   });
 
   it("quotes a value with a line break or a |, so it can't pass for other cells or rows", () => {

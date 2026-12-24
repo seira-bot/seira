@@ -27,7 +27,9 @@ export interface SheetRoutesDeps {
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
-const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional() });
+const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional(), undo: z.boolean().optional() });
+/** An undo larger than this could not be sent back in one write. */
+const UNDO_CHARS = BODY_BYTES / 4;
 const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "sheet";
 
 /** The person's side of sheets: list, open, create, edit, delete and download. A sheet is seen only by someone who can see
@@ -122,7 +124,7 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
     if (!allowWrite(summary.threadId)) return;
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "sheet_shape" });
-    const outcome = store.write(sheetId, { ops: parsed.data.ops, author, base: parsed.data.seq, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    const outcome = store.write(sheetId, { ops: parsed.data.ops, author, base: parsed.data.seq, undo: parsed.data.undo === true, cellsPerWrite: L.cells, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "sheet_not_found") return notFound();
       const error = outcome.refused.some((one) => one.code === "sheet_changed" || one.code === "bad_seq")
@@ -130,6 +132,7 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
       return json(res, 409, { error, code: "sheet_refused", refused: outcome.refused, sheet: store.get(sheetId) });
     }
     deps.changed({ state: outcome.state });
-    return json(res, 200, { ...outcome.state, addedTabs: outcome.addedTabs });
+    const undo = outcome.undo && JSON.stringify(outcome.undo).length <= UNDO_CHARS ? outcome.undo : null;
+    return json(res, 200, { ...outcome.state, addedTabs: outcome.addedTabs, ...(parsed.data.undo ? { undo } : {}) });
   };
 }

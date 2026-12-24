@@ -84,7 +84,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
       patchGroup: (groupId: string, patch: object) => Object.assign(groups.get(groupId)!, patch),
       setActivity: (botId: string) => { bots.get(botId)!.busy = false; },
     },
-    threadBusy: (_botId: string, threadId: string) => tasks.get(threadId)?.busy,
+    taskBusy: (task: { busy: boolean }) => task.busy,
     botForThread: (botId: string, threadId: string) => directBots.get(threadId) ?? bots.get(botId),
     registry: { get: () => ({ adapter: { interruptTurn: (threadId: string) => {
       interruptCalls.push(threadId); started.get(threadId)!.resolve(); return interrupted.get(threadId)!.promise;
@@ -319,7 +319,7 @@ function reloadFixture() {
       patchGroup() {}, setActivity() {},
     },
     activeGroupSpeaker: () => undefined,
-    threadBusy: (_botId: string, threadId: string) => threads.find(thread => thread.threadId === threadId)!.busy,
+    taskBusy: (task: { busy: boolean }) => task.busy,
     groupSpeakers: new Map([...rooms].map(([threadId, room]) => [threadId, { botId: room.botId }])), turnResourceOwners: new Map(threads.map(thread => [thread.threadId, { threadId: thread.threadId, generation: `gen-${thread.threadId}` }])),
     providerAuthSessions: { clearInstance: (id: string) => log.push(`auth:${id}`) },
     bus: { detach: (id: string) => log.push(`detach:${id}`), attach: (instances: Array<{ instanceId: string }>) => log.push(`attach:${instances.map(instance => instance.instanceId)}`) },

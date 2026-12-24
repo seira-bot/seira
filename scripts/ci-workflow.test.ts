@@ -2435,6 +2435,8 @@ describe("CI skips jobs only when it may", () => {
     // `seira-wa` never skips: the gate accepts only success for it.
     "seira-wa": { result: "success" },
     "reset-smoke": { result },
+    // `phone-fixtures` skips by scope only, never because of a draft.
+    "phone-fixtures": { result: "success" },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
     const command = runs(gate).find((line) => line.includes("node --input-type=module")) as string;
@@ -2502,6 +2504,19 @@ describe("CI skips jobs only when it may", () => {
     expect(check.stderr).toContain("reset-smoke");
   });
 
+  it("passes when the phone fixtures job was skipped because its files are not in scope", () => {
+    expect(run({ PHONE_FIXTURES: "false" }, skipped("phone-fixtures")).status).toBe(0);
+  });
+
+  it("fails when the phone fixtures job was skipped while its files are in scope, on a draft too", () => {
+    expect(workflow.jobs["phone-fixtures"].if).toBe("${{ needs.checks.outputs.phone_fixtures == 'true' }}");
+    for (const DRAFT of ["", "true"]) {
+      const check = run({ DRAFT, PHONE_FIXTURES: "true" }, skipped("phone-fixtures"));
+      expect(check.status).toBe(1);
+      expect(check.stderr).toContain("phone-fixtures");
+    }
+  });
+
   it("fails when the native job was skipped while its files are in scope", () => {
     const check = run({ NATIVE: "true" }, skipped("native"));
     expect(check.status).toBe(1);
@@ -2528,7 +2543,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "seira-wa"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "seira-wa", "phone-fixtures"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
       expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }

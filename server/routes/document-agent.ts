@@ -13,7 +13,7 @@ const BODY_BYTES = 2_000_000;
 export interface DocumentAgentDeps {
   store(): DocumentStore | null;
   /** A document changed: tell the open windows and show it in the chat. */
-  changed(input: { state: DocumentState; from: InternalTriggerContext["from"]; added: number; changed: number; removed: number; created?: boolean }): void;
+  changed(input: { state: DocumentState; from: InternalTriggerContext["from"]; writeId?: string; added: number; changed: number; removed: number; created?: boolean }): void;
 }
 
 const body = z.object({
@@ -76,7 +76,7 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
       if (outcome.code === "document_not_found") return json(res, 404, { error: NOT_FOUND, code: outcome.code });
       return json(res, 409, { error: "Nothing was changed.", code: "document_refused", refused: outcome.refused });
     }
-    deps.changed({ state: outcome.state, from: bot, added: outcome.added.length, changed: outcome.changed.length, removed: outcome.removed.length });
+    deps.changed({ state: outcome.state, from: bot, ...(outcome.writeId ? { writeId: outcome.writeId } : {}), added: outcome.added.length, changed: outcome.changed.length, removed: outcome.removed.length });
     // Security: when someone else wrote after the bot's base, the answer keeps that base, so the next write is still
     // checked against the change the bot has not read.
     const { seq: _seq, ...written } = brief(outcome.state);
