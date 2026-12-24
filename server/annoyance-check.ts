@@ -1,6 +1,7 @@
 // Settles the estimates of annoyed messages with the decision model. Security invariants: message text leaves only after the
 // owner confirmed a quote, only the messages in that quote, only to the account it named, and never through Cloud's relay.
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type { AnnoyanceCheckRun, AnnoyanceCheckState, AnnoyanceCheckStop, AnnoyanceQuote } from "../shared/usage-annoyance.ts";
 import { countedMessages, ownTypedWords } from "./annoyance-record.ts";
 import { keepVerdict, readVerdicts, readyVerdicts, verdictHasher, type SentMessage } from "./annoyance-verdicts.ts";
@@ -126,7 +127,7 @@ export function createAnnoyanceCheck(deps: AnnoyanceCheckDeps) {
       while (next < quote.items.length && !signal.signal.aborted) {
         const item = quote.items[next++]!;
         const found = unchanged(item);
-        if (!found) { state.failed += item.of.length; state.done += item.of.length; continue; }
+        if (!found) { state.failed += item.of.length; state.done += item.of.length; await setImmediate(); continue; }
         // No await between this check and `ask`, which reads the settings at once.
         if (destination(deps.config()) !== quote.account) return end("changed");
         const result = await deps.decider.ask("annoyance", found.state, ANNOYANCE_QUESTIONS, { timeoutMs: ANNOYANCE_TIMEOUT_MS, signal: signal.signal });

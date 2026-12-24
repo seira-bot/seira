@@ -117,6 +117,16 @@ describe("the check of annoyed messages with the decision model", () => {
     expect(check.state().run).toEqual({ running: false, total: 3, done: 3, failed: 2 });
   });
 
+  it("stops sending the messages that are deleted while it runs", async () => {
+    for (let minute = 2; minute < 14; minute += 1) await type(minute, `ugh ${minute}`);
+    reply = () => { messages = []; return verdict(2, "bot"); };
+    const check = make();
+    check.start((await quoted(check))!.id);
+    await check.settled();
+    expect(sent.length, "only the requests that were already open").toBeLessThanOrEqual(4);
+    expect(check.state().run).toEqual({ running: false, total: 12, done: 12, failed: 12 - sent.length });
+  });
+
   it("reads a chat once for the same words, and judges only the messages that still say them", async () => {
     for (const minute of [2, 3, 4]) await type(minute, "ugh, wrong");
     let reads = 0;
