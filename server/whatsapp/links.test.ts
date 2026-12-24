@@ -307,6 +307,7 @@ describe("a link that does not end well", () => {
 
   it.each([
     ["expired", 60_000],
+    ["expired", 58_500],
     ["failed", 5_000],
   ] as const)("says that it %s, and leaves no number behind", async (reason, after) => {
     const { links, linkRequests, qr, ids, logouts } = setup();

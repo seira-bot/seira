@@ -1642,7 +1642,7 @@ ${push}push -q image`], { encoding: "utf8" });
     expect(boot?.run).toContain("server does not run as seira");
     expect(boot?.run).toContain("docker exec seira ssh -V");
     expect(boot?.run).toContain("docker exec seira docker --version");
-    expect(boot?.run).toContain("find / -xdev -iname 'seira[-_]wa*'");
+    expect(boot?.run).toContain("docker run --rm -u root --entrypoint find seira-server:ci / -xdev -iname 'seira[-_]wa*'");
   });
 
   it("saves and uploads the image only when the caller asks", () => {

@@ -13,6 +13,7 @@ import type { TodoLine } from "./todo-line";
 export function stateLine(card: BoardCard, bot: Bot | undefined, closer?: string): string {
   if (closer) return t("board.state.closedBy", { name: closer });
   const time = localizedRelativeTime(card.updatedAt, activeLocale());
+  if (card.idle) return t("board.state.idle", { time });
   return t(STATE_LABELS[card.state], { bot: bot?.name ?? "", time });
 }
 

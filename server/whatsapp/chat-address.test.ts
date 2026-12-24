@@ -5,11 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import { WA_NUMBER_MOVES_MS } from "./chat-address.ts";
 import { type ChatStore, openChatStore } from "./chat-store.ts";
 
 const N = "n1";
 const PHONE = "1555010001@s.whatsapp.net", LID = "2555010001@lid";
-const OTHER_PHONE = "1555010002@s.whatsapp.net", OTHER_LID = "2555010002@lid";
+const OTHER_PHONE = "1555010002@s.whatsapp.net";
 const SELF = "1555010009@s.whatsapp.net", SELF_LID = "2555010009@lid";
 const NOW = 1_800_000_000_000;
 
@@ -65,9 +66,9 @@ describe("a direct chat with two addresses", () => {
     store.store(N, known(first, "A"), "live");
     store.store(N, theirs(second, "B"), "live");
     store.store(N, mine(second, "C"), "live");
-    expect(rows("wa_chat")).toMatchObject([{ chat_jid: first }]);
+    expect(rows("wa_chat")).toMatchObject([{ chat_jid: LID }]);
     for (const address of [first, second]) {
-      expect(store.chat(N, address)?.chat).toBe(first);
+      expect(store.chat(N, address)?.chat).toBe(LID);
       expect(store.messages(N, address).map(({ id }) => id).sort()).toEqual(["A", "B", "C"]);
     }
   });
@@ -92,8 +93,8 @@ describe("a direct chat with two addresses", () => {
     store.store(N, known(PHONE, "A", { media: { mime: "image/png", size: 3, ref: "r1" } }), "live");
     expect(store.storeReaction(N, { chat: LID, message: "A", sender: LID, emoji: "\u{1F44D}", at: 1 })).toBe("stored");
     expect(store.storeVote(N, { chat: LID, poll: "A", voter: LID, options: ["a".repeat(64)], at: 1 })).toBe("stored");
-    expect(rows("wa_reaction")).toMatchObject([{ chat_jid: PHONE }]);
-    expect(rows("wa_vote")).toMatchObject([{ chat_jid: PHONE }]);
+    expect(rows("wa_reaction")).toMatchObject([{ chat_jid: LID }]);
+    expect(rows("wa_vote")).toMatchObject([{ chat_jid: LID }]);
     expect(store.media({ numberId: N, chat: LID, id: "A", sender: PHONE })).toMatchObject({ ref: "r1" });
   });
 
@@ -102,9 +103,9 @@ describe("a direct chat with two addresses", () => {
     store.store(N, known(PHONE, "A"), "live");
     store.store(N, theirs(LID, "B"), "live");
     const { delivery } = store;
-    expect(delivery.dueChats()).toEqual([{ numberId: N, chat: PHONE }]);
+    expect(delivery.dueChats()).toEqual([{ numberId: N, chat: LID }]);
     const due = delivery.due(N, LID);
-    expect(due.map(({ message }) => [message.chat, message.id])).toEqual([[PHONE, "A"], [PHONE, "B"]]);
+    expect(due.map(({ message }) => [message.chat, message.id])).toEqual([[LID, "A"], [LID, "B"]]);
     delivery.setOwner(N, LID, "bot", 5);
     delivery.setWaiting(N, LID, true);
     delivery.setThread(N, LID, "bot", "t1");
@@ -117,23 +118,25 @@ describe("a direct chat with two addresses", () => {
     expect(delivery.dueChats()).toEqual([]);
   });
 
-  it("does not join the chats of two people", () => {
+  it("tells the delivery an address that only a reaction gave", () => {
+    const { store } = setup();
+    store.store(N, theirs(LID, "A"), "live");
+    store.storeReaction(N, { chat: LID, message: "A", sender: LID, sender_alt: PHONE, emoji: "x", at: 1 });
+    expect(store.delivery.chat(N, LID).otherAddresses.sort()).toEqual([PHONE, LID]);
+  });
+
+  it("does not take the addresses of the number itself for the ones of the chat", () => {
     const { store, rows } = setup();
-    store.store(N, known(PHONE, "A"), "live");
-    store.store(N, known(OTHER_PHONE, "B", { sender_alt: OTHER_LID }), "live");
-    // The phone number went to another person: the chat of the first one stays apart.
-    store.store(N, theirs(OTHER_LID, "C", { sender_alt: PHONE }), "live");
-    store.store(N, theirs("2555010003@lid", "D", { sender_alt: PHONE }), "live");
-    // The two addresses of the number itself say nothing about the chat.
     store.store(N, mine("2555010004@lid", "E", { sender_alt: SELF_LID }), "live");
-    expect(rows("wa_chat").map(({ chat_jid }) => chat_jid)).toEqual([PHONE, OTHER_PHONE, "2555010003@lid", "2555010004@lid"]);
-    expect(store.messages(N, PHONE).map(({ id }) => id)).toEqual(["A"]);
+    store.store(N, mine(PHONE, "F", { sender_alt: SELF_LID }), "live");
+    expect(rows("wa_chat").map(({ chat_jid }) => chat_jid)).toEqual(["2555010004@lid", PHONE]);
+    expect(rows("wa_address")).toEqual([]);
   });
 
   it("forgets the addresses with the number", () => {
     const { store, rows } = setup();
     store.store(N, known(PHONE, "A"), "live");
-    expect(rows("wa_address")).toHaveLength(2);
+    expect(rows("wa_address")).toHaveLength(1);
     store.removeNumber(N);
     expect(rows("wa_address")).toEqual([]);
   });
@@ -166,7 +169,7 @@ describe("Keep private with one address", () => {
 });
 
 describe("two stored chats that prove to be one", () => {
-  it("become the chat with the phone number, and keep every message", () => {
+  it("become the chat with the LID, and keep every message", () => {
     const { store, rows } = setup();
     store.store(N, theirs(LID, "A"), "live");
     store.store(N, theirs(PHONE, "B", { at: NOW - 500 }), "live");
@@ -174,7 +177,7 @@ describe("two stored chats that prove to be one", () => {
     store.delivery.setThread(N, LID, "bot", "t1");
     store.delivery.setWaiting(N, LID, true);
     store.store(N, known(LID, "C"), "live");
-    expect(rows("wa_chat")).toMatchObject([{ chat_jid: PHONE, last_at: NOW - 500, owner_bot: "bot", waiting: 1 }]);
+    expect(rows("wa_chat")).toMatchObject([{ chat_jid: LID, last_at: NOW - 500, owner_bot: "bot", waiting: 1 }]);
     expect(store.delivery.thread(N, PHONE, "bot")).toBe("t1");
     expect(store.delivery.due(N, PHONE).map(({ message }) => message.id)).toEqual(["A", "B", "C"]);
     expect(store.search(N, "text")).toHaveLength(3);
@@ -231,21 +234,251 @@ describe("two stored chats that prove to be one", () => {
     store.storeVote(N, { chat: PHONE, poll: "A", voter: SELF, options: [newest], at: 2 });
     store.storeVote(N, { chat: LID, poll: "A", voter: SELF, options: [old], at: 1 });
     store.store(N, known(PHONE, "B"), "live");
-    expect(rows("wa_reaction")).toMatchObject([{ chat_jid: PHONE, emoji: "new" }]);
-    expect(rows("wa_vote")).toMatchObject([{ chat_jid: PHONE, choice: JSON.stringify([newest]) }]);
+    expect(rows("wa_reaction")).toMatchObject([{ chat_jid: LID, emoji: "new" }]);
+    expect(rows("wa_vote")).toMatchObject([{ chat_jid: LID, choice: JSON.stringify([newest]) }]);
   });
 
   it("are joined when the store opens, from the messages that it has", () => {
     const { store, open, rows, forget } = setup();
-    store.store(N, known(PHONE, "A"), "live");
-    store.store(N, theirs(OTHER_LID, "B"), "live");
+    store.store(N, theirs(PHONE, "A"), "live");
+    store.store(N, theirs(LID, "B"), "live");
     store.close();
-    forget(`UPDATE wa_message SET chat_jid = '${LID}' WHERE id = 'B'; UPDATE wa_chat SET chat_jid = '${LID}' WHERE chat_jid = '${OTHER_LID}'`);
+    forget(`UPDATE wa_message SET sender_alt = '${LID}' WHERE id = 'A'`);
     const again = open();
-    expect(rows("wa_chat")).toMatchObject([{ chat_jid: PHONE }]);
-    expect(again.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "B"]);
+    expect(rows("wa_chat")).toMatchObject([{ chat_jid: LID }]);
+    expect(again.messages(N, PHONE).map(({ id }) => id).sort()).toEqual(["A", "B"]);
     again.store(N, theirs(LID, "A", gone), "live");
     expect(again.messages(N, PHONE).find(({ id }) => id === "A")).toMatchObject({ deleted: true });
+  });
+
+  it("do not learn addresses from a group when the store opens", () => {
+    const { store, open, rows, forget } = setup();
+    store.store(N, theirs("120363000000000001@g.us", "A", { sender: PHONE, sender_alt: LID }), "live");
+    store.close();
+    forget();
+    open();
+    expect(rows("wa_address")).toEqual([]);
+  });
+
+  it("keep the earliest end of a message", () => {
+    for (const [first, second] of [[NOW + 10, undefined], [undefined, NOW + 10], [NOW + 10, NOW + 50], [NOW + 50, NOW + 10]]) {
+      const { store, rows } = setup();
+      store.store(N, theirs(PHONE, "A", first === undefined ? {} : { expires_at: first }), "live");
+      store.store(N, theirs(LID, "A", second === undefined ? {} : { expires_at: second }), "live");
+      store.store(N, known(PHONE, "B"), "live");
+      expect(rows("wa_message").map(({ id, expires_at }) => [id, expires_at])).toEqual([["A", NOW + 10], ["B", null]]);
+    }
+  });
+
+  it.each(BOTH)("keep a message due whose edit came first under %s", (_name, first, second) => {
+    const { store } = setup();
+    const file = { mime: "image/png", size: 3, ref: "r1" };
+    store.store(N, theirs(first, "A", { change: "edit", text: "better" }), "live");
+    store.store(N, theirs(second, "A", { media: file }), "live");
+    store.store(N, known(PHONE, "B"), "live");
+    expect(store.delivery.due(N, LID).map(({ message }) => [message.id, message.text])).toEqual([["A", "better"], ["B", "text B"]]);
+    expect(store.media({ numberId: N, chat: LID, id: "A", sender: second })).toMatchObject({ ref: "r1" });
+  });
+
+  it("keep a message due when both copies have an edit", () => {
+    const { store } = setup();
+    store.store(N, theirs(PHONE, "A", { change: "edit", text: "better" }), "live");
+    store.store(N, theirs(LID, "A"), "live");
+    store.store(N, theirs(LID, "A", { change: "edit", text: "best" }), "live");
+    store.store(N, known(PHONE, "B"), "live");
+    expect(store.delivery.due(N, LID).map(({ message }) => message.text)).toEqual(["best", "text B"]);
+  });
+
+  it("keep the messages of both people that have the same id, and drop the files and reactions of a deleted one", () => {
+    const { store, rows } = setup();
+    const file = { mime: "image/png", size: 3, sha256: "e".repeat(64) };
+    store.store(N, mine(PHONE, "A"), "live");
+    store.store(N, theirs(LID, "A"), "live");
+    store.store(N, theirs(PHONE, "D", { media: file }), "live");
+    store.storeReaction(N, { chat: PHONE, message: "D", sender: SELF, emoji: "x", at: 1 });
+    store.storeVote(N, { chat: PHONE, poll: "D", voter: SELF, options: [], at: 1 });
+    store.store(N, theirs(LID, "D", gone), "live");
+    expect(store.store(N, known(PHONE, "B"), "live").droppedMedia).toEqual([file.sha256]);
+    expect(store.messages(N, LID).filter(({ id }) => id === "A").map(({ fromMe }) => fromMe).sort()).toEqual([false, true]);
+    expect(rows("wa_reaction")).toEqual([]);
+    expect(rows("wa_vote")).toEqual([]);
+  });
+
+  it("drop the file of a copy that goes", () => {
+    const { store } = setup();
+    const file = (sha256: string) => ({ media: { mime: "image/png", size: 3, sha256 } });
+    store.store(N, theirs(PHONE, "A", file("a".repeat(64))), "live");
+    store.store(N, theirs(LID, "A", file("b".repeat(64))), "live");
+    expect(store.store(N, known(PHONE, "B"), "live").droppedMedia).toEqual(["b".repeat(64)]);
+  });
+
+  it("keep the quiet period, and are new only when both were", () => {
+    const { store } = setup();
+    store.delivery.historyDone(N);
+    store.store(N, theirs(LID, "A"), "live");
+    expect(store.delivery.chat(N, LID).isNew).toBe(true);
+    store.store(N, theirs(PHONE, "O"), "history");
+    store.store(N, mine(PHONE, "M"), "live");
+    const { quietUntil } = store.delivery.chat(N, PHONE);
+    expect(quietUntil).toBeGreaterThan(NOW);
+    store.store(N, known(LID, "B"), "live");
+    expect(store.delivery.chat(N, LID)).toMatchObject({ isNew: false, quietUntil });
+  });
+
+  it("settle after a stop only what the line of the bot was for", () => {
+    const { store } = setup();
+    store.store(N, theirs(PHONE, "A"), "live");
+    store.store(N, theirs(LID, "B"), "live");
+    store.delivery.markShown(store.delivery.due(N, LID));
+    store.store(N, known(LID, "C"), "live");
+    expect(store.delivery.due(N, LID).map(({ message, shown }) => [message.id, shown])).toEqual([["A", false], ["B", true], ["C", false]]);
+  });
+});
+
+describe("a phone number that goes to a new person", () => {
+  const BOB_LID = "2555010002@lid", LATER = NOW + 1_000;
+  /** A message of the new person, in the chat that WhatsApp names by the number. */
+  const bobs = (id: string, more: Partial<WaMessage> = {}) => theirs(PHONE, id, { sender_alt: BOB_LID, at: LATER, ...more });
+  const contents = (store: ChatStore, chat: string) => store.messages(N, chat).map(({ id, text, deleted }) => [id, text, deleted]);
+
+  /** Ann wrote, a bot has the chat, and Ann reacted and voted. */
+  function anns(chat: string, told: boolean) {
+    const all = setup();
+    const { store } = all;
+    store.store(N, (told ? known : theirs)(chat, "A", { at: NOW }), "live");
+    store.storeReaction(N, { chat, message: "A", sender: chat, emoji: "ann", at: 1 });
+    store.storeVote(N, { chat, poll: "A", voter: chat, options: ["a".repeat(64)], at: 1 });
+    store.delivery.setOwner(N, chat, "bot", 5);
+    store.delivery.setThread(N, chat, "bot", "t1");
+    return all;
+  }
+
+  function expectApart({ store, rows }: ReturnType<typeof setup>, annsChat: string) {
+    const { delivery } = store;
+    // Every kind of event, with both addresses and with the number alone.
+    for (const alt of [{ sender_alt: BOB_LID }, { sender_alt: undefined }]) {
+      store.store(N, bobs("A", { ...alt, change: "edit", text: "changed" }), "live");
+      store.store(N, bobs("A", { ...alt, ...gone }), "live");
+      store.storeReaction(N, { chat: PHONE, message: "A", sender: PHONE, ...alt, emoji: "bob", at: 9 });
+      store.storeVote(N, { chat: PHONE, poll: "A", voter: PHONE, voter_alt: alt.sender_alt, options: [], at: 9 });
+      store.store(N, bobs(`B-${alt.sender_alt}`, alt), "live");
+    }
+    store.store(N, mine(PHONE, "to-bob", { at: LATER }), "live");
+    expect(contents(store, annsChat)).toEqual([["A", "text A", false]]);
+    expect(rows("wa_reaction").filter(({ chat_jid }) => chat_jid === annsChat)).toMatchObject([{ emoji: "ann" }]);
+    expect(rows("wa_vote").filter(({ chat_jid }) => chat_jid === annsChat)).toMatchObject([{ choice: JSON.stringify(["a".repeat(64)]) }]);
+    expect(delivery.chat(N, annsChat).owner?.bot).toBe("bot");
+    expect(delivery.thread(N, annsChat, "bot")).toBe("t1");
+
+    for (const address of [PHONE, BOB_LID]) {
+      expect(store.chat(N, address)?.chat).toBe(BOB_LID);
+      expect(store.messages(N, address).map(({ id }) => id).sort()).toEqual(["A", `B-${BOB_LID}`, "B-undefined", "to-bob"]);
+      expect(delivery.chat(N, address).owner).toBeUndefined();
+      expect(delivery.thread(N, address, "bot")).toBeUndefined();
+      expect(delivery.context(N, address, 1_000, 30).map(({ text }) => text)).not.toContain("text A");
+    }
+    expect(delivery.due(N, annsChat).map(({ message }) => message.id)).toEqual(["A"]);
+  }
+
+  it.each(BOTH)("gives that person another chat when the old one began with %s", (_name, first) => {
+    const all = anns(first, true);
+    expectApart(all, LID);
+  });
+
+  it.each([
+    ["a message", (store: ChatStore) => store.store(N, bobs("A"), "live")],
+    ["an edit", (store: ChatStore) => store.store(N, bobs("A", { change: "edit", text: "changed" }), "live")],
+    ["a delete", (store: ChatStore) => store.store(N, bobs("A", gone), "live")],
+    ["a reaction", (store: ChatStore) => store.storeReaction(N, { chat: PHONE, message: "A", sender: PHONE, sender_alt: BOB_LID, emoji: "bob", at: LATER })],
+    ["a vote", (store: ChatStore) => store.storeVote(N, { chat: PHONE, poll: "A", voter: PHONE, voter_alt: BOB_LID, options: [], at: LATER })],
+  ])("keeps the old chat as it is when the first event is %s", (_kind, event) => {
+    const { store, rows } = anns(PHONE, true);
+    event(store);
+    expect(contents(store, LID)).toEqual([["A", "text A", false]]);
+    expect(rows("wa_reaction").filter(({ chat_jid }) => chat_jid === LID)).toMatchObject([{ emoji: "ann" }]);
+    expect(rows("wa_vote").filter(({ chat_jid }) => chat_jid === LID)).toHaveLength(1);
+    // The number alone means the new person from now on.
+    store.store(N, bobs("A", { sender_alt: undefined, ...gone }), "live");
+    expect(contents(store, LID)).toEqual([["A", "text A", false]]);
+  });
+
+  it("also knows the new person by a chat under the LID", () => {
+    const { store } = anns(PHONE, true);
+    store.store(N, theirs(BOB_LID, "B", { sender_alt: PHONE, at: LATER }), "live");
+    store.store(N, theirs(PHONE, "C", { at: LATER }), "live");
+    expect(store.messages(N, BOB_LID).map(({ id }) => id).sort()).toEqual(["B", "C"]);
+    // An event of the old person that still names the number does not take it back.
+    store.store(N, known(LID, "D", { at: LATER + 1 }), "live");
+    store.store(N, theirs(PHONE, "E", { at: LATER + 2 }), "live");
+    expect(store.messages(N, BOB_LID).map(({ id }) => id).sort()).toEqual(["B", "C", "E"]);
+    expect(store.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "D"]);
+  });
+
+  it("does not give the number back for an old message, and puts it in the chat of its time", () => {
+    const { store } = anns(PHONE, true);
+    store.store(N, bobs("B"), "live");
+    store.store(N, known(PHONE, "old", { at: NOW - 5_000 }), "history");
+    store.store(N, mine(PHONE, "to-ann", { at: NOW + 1 }), "history");
+    store.store(N, mine(PHONE, "to-bob", { at: LATER + 1 }), "history");
+    store.store(N, theirs(PHONE, "C", { at: LATER }), "live");
+    expect(store.messages(N, LID).map(({ id }) => id).sort()).toEqual(["A", "old", "to-ann"]);
+    expect(store.messages(N, PHONE).map(({ id }) => id).sort()).toEqual(["B", "C", "to-bob"]);
+  });
+
+  it("gives the number back when WhatsApp names the chat of the old person by it again", () => {
+    const { store } = anns(PHONE, true);
+    store.store(N, bobs("B"), "live");
+    store.store(N, known(PHONE, "back", { at: LATER + 5 }), "live");
+    expect(store.messages(N, PHONE).map(({ id }) => id).sort()).toEqual(["A", "back"]);
+  });
+
+  it("sets a chat apart whose LID was never told, after a long silence", () => {
+    const all = anns(PHONE, false);
+    const { store, rows } = all;
+    const at = NOW + WA_NUMBER_MOVES_MS + 1;
+    store.store(N, bobs("first", { at }), "live");
+    const apart = String(rows("wa_chat").find(({ owner_bot }) => owner_bot === "bot")!.chat_jid);
+    expect([PHONE, LID, BOB_LID]).not.toContain(apart);
+    expect(contents(store, BOB_LID)).toEqual([["first", "text first", false]]);
+    store.store(N, theirs(PHONE, "A", { at, ...gone }), "live");
+    expect(contents(store, apart)).toEqual([["A", "text A", false]]);
+    expect(store.delivery.thread(N, PHONE, "bot")).toBeUndefined();
+    expect(store.delivery.thread(N, apart, "bot")).toBe("t1");
+    expect(store.delivery.due(N, apart).map(({ message }) => message.id)).toEqual(["A"]);
+    // An old message goes to the person who had the number then.
+    store.store(N, mine(PHONE, "to-ann", { at: NOW }), "history");
+    expect(store.messages(N, apart).map(({ id }) => id).sort()).toEqual(["A", "to-ann"]);
+  });
+
+  it("sets a stored chat apart that already holds two people", () => {
+    const { store, open, rows, forget } = setup();
+    store.store(N, theirs(PHONE, "A"), "live");
+    store.store(N, theirs(PHONE, "B"), "live");
+    store.close();
+    forget(`UPDATE wa_message SET sender_alt = CASE id WHEN 'A' THEN '${LID}' ELSE '${BOB_LID}' END`);
+    const again = open();
+    for (const address of [PHONE, LID, BOB_LID]) expect(again.messages(N, address)).toEqual([]);
+    expect(rows("wa_message")).toHaveLength(2);
+  });
+
+  it("keeps the chats of both people private when the number is in Keep private", () => {
+    const { store, hidden, rows } = setup();
+    store.store(N, known(PHONE, "A"), "live");
+    store.store(N, bobs("B"), "live");
+    hidden.add(PHONE);
+    expect(store.messages(N, LID)).toEqual([]);
+    expect(store.messages(N, BOB_LID)).toEqual([]);
+    store.makePrivate(N, PHONE);
+    expect(rows("wa_message")).toEqual([]);
+  });
+
+  it("follows a person who gets another number", () => {
+    const { store, rows } = setup();
+    store.store(N, known(PHONE, "A"), "live");
+    store.store(N, theirs(OTHER_PHONE, "B", { sender_alt: LID, at: LATER }), "live");
+    store.store(N, theirs(OTHER_PHONE, "A", { at: LATER, ...gone }), "live");
+    expect(rows("wa_chat")).toMatchObject([{ chat_jid: LID }]);
+    expect(contents(store, LID)).toEqual([["A", null, true], ["B", "text B", false]]);
   });
 });
 
@@ -279,6 +512,15 @@ describe("the notice of a message that was unreadable", () => {
     store.store(N, theirs(second, "A"), "history");
     store.store(N, known(PHONE, "B"), "live");
     expect(texts(store)).toEqual(["text B"]);
+  });
+
+  it.each(BOTH)("under %s that a bot got leaves the message itself due", (_name, first, second) => {
+    const { store } = setup();
+    store.store(N, notice(first), "live");
+    store.delivery.settle(store.delivery.due(N, first));
+    store.store(N, theirs(second, "A"), "live");
+    store.store(N, known(PHONE, "B"), "live");
+    expect(texts(store)).toEqual(["text A", "text B"]);
   });
 
   it.each(BOTH)("does not replace a message under %s that a bot got", (_name, first, second) => {

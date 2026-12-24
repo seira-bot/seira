@@ -38,7 +38,7 @@ export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): Board
 export const needsYouTotal = (items: readonly NeedsYouItem[], botId: string | null): number =>
   items.filter((item) => countsAsNeed(item) && (!botId || ("botIds" in item ? item.botIds.includes(botId) : item.botId === botId))).length;
 
-export const isStoppable = (card: BoardCard): boolean => card.column === "working" && (card.state === "running" || card.state === "waiting-teammate");
+export const isStoppable = (card: BoardCard): boolean => card.column === "working" && !card.idle && (card.state === "running" || card.state === "waiting-teammate");
 
 export function closerName(card: BoardCard, bots: readonly Bot[]): string | undefined {
   if (!card.closedBy) return undefined;

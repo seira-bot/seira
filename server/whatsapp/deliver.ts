@@ -166,12 +166,12 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       const before = rows.findLastIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
       if (before >= 0) {
         // The server stopped after the line was written. If the bot did not answer, the person has to look. What came
-        // after that line was in no turn yet.
-        const shown = Number(rows[before]!.sendId!.slice(LINE_ID.length));
-        delivery.settle(due.filter(({ seq }) => seq <= shown));
+        // after that line was in no turn yet, and neither was a message of a chat that joined this one.
+        delivery.settle(due.filter(({ shown }) => shown));
         delivery.setWaiting(numberId, chat, !rows.slice(before + 1).some((row) => row.role === "bot"));
         return run();
       }
+      delivery.markShown(due);
       line = deps.store.appendMessage(threadId, { role: "user", kind: "text", text: deps.words().newMessage, via: "api", sendId: `${LINE_ID}${last.seq}` });
       written.set(threadId, line);
     }

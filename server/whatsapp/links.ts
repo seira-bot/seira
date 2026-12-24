@@ -19,6 +19,8 @@ const READY_RETRY_MS = 250;
 
 /** How long a number that is linked again waits for WhatsApp to tell its phone. */
 export const WA_PHONE_CHECK_MS = 10_000;
+/** The program starts to count the life of a code before the code is here, so it can end a link this much earlier. */
+const EXPIRY_SLACK_MS = 2_000;
 
 /**
  * Links new numbers, and links a number again that is signed out.
@@ -165,7 +167,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       if (isOpen()) result = await driver.request(command);
     }
     if (!isOpen() || link.state.phase !== "open") return;
-    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt ? "expired" : "failed");
+    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt - EXPIRY_SLACK_MS ? "expired" : "failed");
     // From here no reader gets a code any more.
     if (link.again) {
       link.state = { phase: "checking" };
