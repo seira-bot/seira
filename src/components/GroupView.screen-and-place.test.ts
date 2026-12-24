@@ -109,6 +109,7 @@ describe("GroupView: the page pane", () => {
   ])("draws a member's %s card with Open", (_name, patch, card) => {
     const markup = page(patch as Partial<Message>);
     expect(markup).toContain(card);
+    expect(markup, "a full-width parent, so a long title is cut and Open stays on a phone's screen").toMatch(/<div class="w-full min-w-0"><div data-/);
     expect(markup).toMatch(open);
     expect(markup).toContain("Aleta");
   });

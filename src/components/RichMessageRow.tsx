@@ -61,15 +61,18 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
   );
 }
 
+const isPageCard = (message: Message): boolean => Boolean(message.whiteboardCard || message.documentCard || message.sheetCard);
+
 /** A page card (whiteboard, document or sheet) is posted as text, so its kind alone does not tell. */
 export function isRoomRichRow(message: Message): boolean {
-  return message.kind === "app" || message.kind === "widget" || Boolean(message.whiteboardCard || message.documentCard || message.sheetCard);
+  return message.kind === "app" || message.kind === "widget" || isPageCard(message);
 }
 
-/** A page, an app or a widget a room member showed: the same row as in its own chat, view-only. */
+/** A page, an app or a widget a room member showed: the same row as in its own chat, view-only. A page card fills a
+ *  block parent: as a flex item it would not shrink, and a long title would push Open off a phone's screen. */
 export function RoomRichRow({ message, from, threadId }: { message: Message; from: NonNullable<Message["from"]>; threadId: string }) {
   return (
-    <div className="flex justify-start">
+    <div className={isPageCard(message) ? "w-full min-w-0" : "flex justify-start"}>
       <RichMessageRow botId={from.botId} botName={from.name} threadId={threadId} message={message} room />
     </div>
   );
