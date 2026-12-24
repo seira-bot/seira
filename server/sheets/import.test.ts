@@ -4,6 +4,7 @@ import { createEvaluator } from "../../shared/sheet-formula.ts";
 import { type SheetState, type SheetTab } from "../../shared/sheet.ts";
 import { zipFiles } from "../zip-write.ts";
 import { sheetXlsx } from "./export.ts";
+import { readSheetFile } from "./import-job.ts";
 import { IMPORT_BYTES, importSheetFile, SheetImportError, type ImportedTab } from "./import.ts";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -83,6 +84,34 @@ describe("opening an Excel file", () => {
     for (const data of ["<c/>".repeat(9_000_000), `<c t="inlineStr"><t>${"&#1;".repeat(9_000_000)}</t></c>`]) expect(await refusal(workbook({ A: `<sheetData>${data}</sheetData>` }))).toBe("file_too_big");
     await refusal('"'.repeat(5_000_001), "x.csv");
     expect(performance.now() - started).toBeLessThan(8_000);
+  });
+});
+
+describe("a small file that asks for much work", () => {
+  const long = (piece: string, chars: number) => piece.repeat(Math.ceil(chars / piece.length));
+  const unknown = `NOPE(${long("A1+", 3_900)}1)`;
+  const formats = Array.from({ length: 100_000 }, (_, i) => `<numFmt numFmtId="${200 + i}" formatCode="${"[".repeat(150)}"/>`).join("");
+  const files: Array<[string, () => Buffer, string]> = [
+    ["a date with its time many times", () => workbook({ A: `<sheetData><c r="A1" t="d"><v>${"T00:00".repeat(1_000_000)}\n</v></c></sheetData>` }), "opened"],
+    ["one unknown formula for many cells", () => workbook({ A: `<sheetData><c><f t="shared" si="0">${unknown}</f></c>${'<c><f t="shared" si="0"/></c>'.repeat(500_000)}</sheetData>` }), "opened"],
+    ["one known formula that leaves the tab", () => workbook({ A: `<sheetData><c r="A2"><f t="shared" si="0">${long("A1+", 3_900)}1</f></c>${'<c r="A1"><f t="shared" si="0"/></c>'.repeat(500_000)}</sheetData>` }), "file_too_big"],
+    ["many unknown formulas", () => workbook({ A: `<sheetData>${`<c><f>${unknown}</f></c>`.repeat(9_000)}</sheetData>` }), "file_too_big"],
+    ["one long number format for many looks", () => workbook({ A: "<sheetData/>" }, { styles: `<numFmts><numFmt numFmtId="170" formatCode="${long("0;", 19_000)}"/></numFmts><cellXfs>${'<xf numFmtId="170"/>'.repeat(1_000_000)}</cellXfs>` }), "opened"],
+    ["many number formats", () => workbook({ A: "<sheetData/>" }, { styles: `<numFmts>${formats}</numFmts><cellXfs>${Array.from({ length: 100_000 }, (_, i) => `<xf numFmtId="${200 + i}"/>`).join("")}</cellXfs>` }), "opened"],
+    ["one long shared text for many cells", () => workbook({ A: `<sheetData>${'<c t="s"><f>1</f><v>0</v></c>'.repeat(90_000)}</sheetData>` }, { texts: `<si><t>${" 1".repeat(5_000_000)}</t></si>` }), "file_too_big"],
+    ["the same column widths again and again", () => workbook({ A: `<cols>${'<col min="1" max="200" width="9"/>'.repeat(1_000_000)}</cols><sheetData/>` }), "opened"],
+  ];
+  it.each(files)("reads it once: %s", async (_, make, expected) => {
+    const file = make(), started = performance.now();
+    expect(await refusal(file)).toBe(expected);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it("stops a file that takes too long, and reads the next one", async () => {
+    const slow = workbook({ A: `<sheetData>${"<c/>".repeat(1_400_000)}</sheetData>` });
+    await expect(readSheetFile(slow, "x.xlsx", { ms: 20 })).rejects.toMatchObject({ code: "file_too_big" });
+    await expect(readSheetFile(Buffer.from("PK\x03\x04 broken"), "x.xlsx")).rejects.toMatchObject({ code: "file_unreadable" });
+    expect((await readSheetFile(Buffer.from("a,b\n1,2"), "x.csv"))[0]!.cells).toEqual({ A1: "a", B1: "b", A2: "1", B2: "2" });
   });
 });
 

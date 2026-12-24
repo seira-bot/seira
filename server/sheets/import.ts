@@ -38,8 +38,11 @@ export const IMPORT_BYTES = 10_000_000;
 const UNPACKED_BYTES = 40_000_000;
 const PARTS = 5_000;
 const TAG_CHARS = 20_000;
-/** Tags and character codes in all parts together. A full sheet has some 700,000; each one costs time, and nothing else runs on the server meanwhile. */
+/** Tags and character codes in all parts together. A full sheet has some 700,000. */
 const MARKS = 3_000_000;
+/** Security: what each tag may cost is bounded too. More number formats and looks than Excel itself keeps are left out,
+ * a format is read by its first characters, and the formulas read or filled down count against `L.bytes` together. */
+const FORMATS = 1_000, LOOKS = 65_490, FORMAT_CHARS = 1_000;
 const SMALLEST = { rows: 100, columns: 26 };
 const unreadable = () => new SheetImportError("file_unreadable");
 const tooBig = () => new SheetImportError("file_too_big");
@@ -53,7 +56,10 @@ export async function importSheetFile(file: Buffer, fileName: string): Promise<I
 }
 
 /** What is typed for a text, with a leading ' where it would be read as something else. */
-const asText = (text: string): string => (text !== "" && (isFormula(text) || literalValue(text) !== text) ? `'${text}` : text);
+const asText = (text: string): string => {
+  if (text.length > L.cell) throw tooBig();
+  return text !== "" && (isFormula(text) || literalValue(text) !== text) ? `'${text}` : text;
+};
 
 /** One tab being read, which refuses more than a sheet can hold as soon as it comes by. */
 function tabInto(name: string, budget: { cells: number; chars: number }) {
@@ -108,7 +114,7 @@ function importCsv(text: string, fileName: string): ImportedTab {
   const cleaned = cleanTabName(fileName.replace(/\.[^.]*$/, "").replace(/[[\]*?/\\:!]/g, " ").slice(0, 31).replace(/^[' ]+|[' ]+$/g, ""));
   const tab = tabInto(typeof cleaned === "string" ? cleaned : "Sheet1", { cells: 0, chars: 0 });
   // A file's formula stays text, and so does a number that would lose digits, such as 007 or +62812.
-  const put = (row: number, col: number, field: string) => tab.add({ row, col }, isFormula(field) || /^\s*[+-]?0\d|^\s*\+|\d{16}/.test(field) ? asText(field) : field);
+  const put = (row: number, col: number, field: string) => tab.add({ row, col }, field.length <= L.cell && (isFormula(field) || /^\s*[+-]?0\d|^\s*\+|\d{16}/.test(field)) ? asText(field) : field);
   let row = 0, col = 0, at = 0;
   while (at < text.length) {
     let field = "";
@@ -231,7 +237,7 @@ function formatOf(id: number, code: string | undefined): SheetFormat | null {
     if ([2, 3, 4, 37, 38, 39, 40, 41, 43].includes(id)) return { kind: "number", decimals: [3, 37, 38, 41].includes(id) ? 0 : 2 };
     return null;
   }
-  const shown = code.split(";")[0]!.slice(0, 200), bare = shown.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
+  const shown = code.slice(0, FORMAT_CHARS).split(";")[0]!.slice(0, 200), bare = shown.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
   const decimals = Math.min(6, /[.](0+)/.exec(bare)?.[1]!.length ?? 0);
   if (/general|@/i.test(bare)) return null;
   if (/[yd]/i.test(bare) || /mmm/i.test(bare)) return { kind: "date" };
@@ -262,20 +268,25 @@ function fillOf(attributes: Attributes): SheetFill | null {
 interface Look { format: SheetFormat | null; style: SheetStyle | null }
 
 function looksOf(xml: string): Look[] {
-  const codes = new Map<number, string>(), bold: boolean[] = [], fills: Array<SheetFill | null> = [], looks: Look[] = [];
+  const codes = new Map<number, string>(), formats = new Map<number, SheetFormat | null>(), bold: boolean[] = [], fills: Array<SheetFill | null> = [], looks: Look[] = [];
   let inside = "";
   walk(xml, {
     open(name, attributes) {
       if (["numFmts", "fonts", "fills", "cellXfs", "cellStyleXfs", "dxfs", "borders"].includes(name)) inside = name;
-      else if (inside === "numFmts" && name === "numFmt") codes.set(Number(attributes().numFmtId), attributes().formatCode ?? "");
+      else if (inside === "numFmts" && name === "numFmt") {
+        const one = attributes();
+        if (codes.size < FORMATS) codes.set(Number(one.numFmtId), (one.formatCode ?? "").slice(0, FORMAT_CHARS));
+      }
       else if (inside === "fonts" && name === "font") bold.push(false);
       else if (inside === "fonts" && name === "b" && bold.length) bold[bold.length - 1] = !/^(0|false)$/.test(attributes().val ?? "");
       else if (inside === "fills" && name === "fill") fills.push(null);
       else if (inside === "fills" && name === "fgColor" && fills.length > 2) fills[fills.length - 1] = fillOf(attributes());
+      else if (inside === "cellXfs" && looks.length >= LOOKS) return;
       else if (inside === "cellXfs" && name === "xf") {
         const one = attributes(), id = Number(one.numFmtId ?? 0), fill = fills[Number(one.fillId ?? 0)];
         const style: SheetStyle = { ...(bold[Number(one.fontId ?? 0)] ? { bold: true } : {}), ...(fill ? { fill } : {}) };
-        looks.push({ format: formatOf(id, codes.get(id)), style: Object.keys(style).length ? style : null });
+        if (!formats.has(id)) formats.set(id, formatOf(id, codes.get(id)));
+        looks.push({ format: formats.get(id)!, style: Object.keys(style).length ? style : null });
       } else if (inside === "cellXfs" && name === "alignment" && looks.length) {
         const side = attributes().horizontal;
         if (side === "left" || side === "center" || side === "right") looks[looks.length - 1]!.style = { ...looks[looks.length - 1]!.style, align: side };
@@ -339,33 +350,50 @@ function dateText(serial: number): string | null {
   return serial % 1 ? `${day} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}` : day;
 }
 
-interface Book { texts: string[]; looks: Look[]; names: string[]; from1904: boolean; budget: { cells: number; chars: number; styled: number } }
+interface Book { texts: string[]; looks: Look[]; names: string[]; from1904: boolean; budget: { cells: number; chars: number; styled: number; formulas: number } }
 
 function tabOf(xml: string, name: string, book: Book): ImportedTab {
   const tab = tabInto(name, book.budget), styles: Record<string, SheetStyle> = {}, widths: Record<string, number> = {};
   const formats = new Map<number, Map<string, number>>(), numbers = new Map<number, number>();
-  const shared = new Map<string, { formula: string; at: CellPosition }>();
-  let frozen: ImportedTab["frozen"], row = -1, col = -1, cell: Attributes = {}, value = "", formula = "", formulaIs: Attributes | null = null, reading: "v" | "f" | "t" | null = null, inData = false;
+  // Null for one that Sheets can't compute, which is then read once and not for each cell.
+  const shared = new Map<string, { formula: string; at: CellPosition } | null>();
+  let frozen: ImportedTab["frozen"], row = -1, col = -1, columnTags = 0, cell: Attributes = {}, value = "", formula = "", formulaIs: Attributes | null = null, reading: "v" | "f" | "t" | null = null, inData = false;
+
+  const read = (text: string): void => {
+    book.budget.formulas += text.length;
+    if (book.budget.formulas > L.bytes) throw tooBig();
+  };
+  const known = (typed: string): boolean => typed.length <= L.cell && plainFormula(typed, book.names);
+  /** The formula of the cell just read, or "" when it has none that Sheets itself computes. */
+  const typedFormula = (at: CellPosition): string => {
+    if (!formulaIs || formulaIs.t === "array") return "";
+    const id = formulaIs.t === "shared" ? formulaIs.si : undefined;
+    if (formula !== "") {
+      read(formula);
+      const own = `=${formula.replace(/_xlfn\.|_xlws\./g, "")}`, computes = known(own);
+      if (id !== undefined) shared.set(id, computes ? { formula: own, at } : null);
+      return computes ? own : "";
+    }
+    const first = id === undefined ? null : shared.get(id);
+    if (!first) return "";
+    read(first.formula);
+    const typed = filled(first.formula, at.row - first.at.row, at.col - first.at.col);
+    return typed !== null && known(typed) ? typed : "";
+  };
 
   const finish = () => {
     const at = { row, col }, look = book.looks[Number(cell.s ?? 0)];
-    let raw = "", number = false;
-    if (cell.t === "s") raw = asText(book.texts[Number(value)] ?? "");
+    // Security: only a formula that Sheets itself computes comes in; any other leaves the value it showed.
+    let raw = typedFormula(at), number = false;
+    if (raw !== "") number = true;
+    else if (cell.t === "s") raw = asText(book.texts[Number(value)] ?? "");
     else if (cell.t === "b") raw = value === "1" || value === "true" ? "TRUE" : value === "" ? "" : "FALSE";
-    else if (cell.t === "d") raw = value.replace(/T00:00.*$/, "").slice(0, 10);
+    else if (cell.t === "d") raw = value.slice(0, 10);
     else if (cell.t === "str" || cell.t === "inlineStr" || cell.t === "e") raw = asText(value);
     else if (value !== "" && Number.isFinite(Number(value))) {
       number = true;
       const amount = Number(value) + (book.from1904 && look?.format?.kind === "date" ? 1_462 : 0);
       raw = (look?.format?.kind === "date" ? dateText(amount) : null) ?? generalNumber(amount);
-    }
-    if (formulaIs) {
-      const id = formulaIs.si, first = formulaIs.t === "shared" && id !== undefined ? shared.get(id) : undefined;
-      const own = formula === "" ? null : `=${formula.replace(/_xlfn\.|_xlws\./g, "")}`;
-      if (own && id !== undefined && formulaIs.t === "shared") shared.set(id, { formula: own, at });
-      const typed = own ?? (first ? filled(first.formula, row - first.at.row, col - first.at.col) : null);
-      // Security: only a formula that Sheets itself computes comes in; any other leaves the value it showed.
-      if (typed && formulaIs.t !== "array" && typed.length <= L.cell && plainFormula(typed, book.names)) raw = typed;
     }
     tab.add(at, raw);
     if (look && at.row < L.rows && at.col < L.columns) {
@@ -373,7 +401,7 @@ function tabOf(xml: string, name: string, book: Book): ImportedTab {
         styles[cellAddress(at)] = look.style;
         book.budget.styled++;
       }
-      if (number || (raw !== "" && isFormula(raw))) {
+      if (number) {
         numbers.set(col, (numbers.get(col) ?? 0) + 1);
         const key = look.format ? JSON.stringify(look.format) : "", tally = formats.get(col) ?? new Map<string, number>();
         tally.set(key, (tally.get(key) ?? 0) + 1);
@@ -392,6 +420,8 @@ function tabOf(xml: string, name: string, book: Book): ImportedTab {
           if (held.rows > 0 || held.columns > 0) frozen = { rows: Math.max(0, held.rows), columns: Math.max(0, held.columns) };
         }
       } else if (tag === "col" && !inData) {
+        // Each one holds a column or more, from left to right, so later ones are past the last column of a sheet.
+        if (++columnTags > L.columns) return;
         const one = attributes(), width = Number(one.width), from = Number(one.min), to = Math.min(Number(one.max), L.columns);
         if (width > 0 && from >= 1) for (let n = from; n <= to; n++) widths[columnName(n - 1)] = Math.round(Math.min(L.width.max, Math.max(L.width.min, width * 7)));
       } else if (!inData) return;
@@ -505,7 +535,7 @@ async function importXlsx(file: Buffer): Promise<ImportedTab[]> {
   const texts = partOf("sharedStrings"), look = partOf("styles");
   const book: Book = {
     texts: texts ? sharedTexts((await read(texts)) ?? "") : [], looks: look ? looksOf((await read(look)) ?? "") : [], names, from1904,
-    budget: { cells: 0, chars: 0, styled: 0 },
+    budget: { cells: 0, chars: 0, styled: 0, formulas: 0 },
   };
   const tabs: ImportedTab[] = [];
   for (const [i, one] of sheets.entries()) {

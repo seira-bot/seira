@@ -4,7 +4,8 @@ import { atLeast } from "../../shared/bot-access.ts";
 import { SHEET_LIMITS as L, type SheetAuthor, type SheetState, type SheetSummary } from "../../shared/sheet.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import { ExportTooBig, sheetCsv, sheetXlsx } from "../sheets/export.ts";
-import { IMPORT_BYTES, importSheetFile, SheetImportError } from "../sheets/import.ts";
+import { readSheetFile } from "../sheets/import-job.ts";
+import { IMPORT_BYTES, SheetImportError } from "../sheets/import.ts";
 import type { SheetStore } from "../sheets/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -166,7 +167,7 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
       const name = (url.searchParams.get("name") ?? "").slice(0, 300);
       try {
         const file = await fileBytes(req);
-        const work = reading.then(() => importSheetFile(file, name));
+        const work = reading.then(() => readSheetFile(file, name));
         reading = work.catch(() => undefined);
         const state = store.fill(sheetId, { tabs: await work, title: name.replace(/\.[^.]*$/, ""), author });
         if (state === null) return notFound();
