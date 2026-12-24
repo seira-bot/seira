@@ -14,6 +14,18 @@ You see: voice utterances are limited to 500 characters
 
 Language key: `serverError.voice.utteranceTooLong`
 
+### SEI-VOICE-102
+
+You see: The speech OpenAI made for one part of the text is larger than 8 MiB. Read a shorter text aloud.
+
+Failure: `voice.limit`
+
+### SEI-VOICE-103
+
+You see: Reading aloud with OpenAI was cancelled before the audio was ready. Start it again if you still want it.
+
+Failure: `voice.cancelled`
+
 ## 2xx: Setup
 
 The server's owner or admin: a setting, key, sign-in or permission is missing.
@@ -30,6 +42,24 @@ You see: Add a Fish Audio or ElevenLabs key in Settings → AI → Other service
 
 Language key: `serverError.voice.fishKeyRequired`
 
+### SEI-VOICE-203
+
+You see: There is no OpenAI API key to read replies aloud with. Add one in Settings → AI.
+
+Failure: `voice.key`
+
+### SEI-VOICE-204
+
+You see: OpenAI rejected the API key, or the key may not use the Realtime API. Check the key and its project permissions.
+
+Failure: `voice.auth`
+
+### SEI-VOICE-205
+
+You see: No OpenAI voice is chosen, or OpenAI does not have the chosen one. Choose an OpenAI voice before reading replies aloud.
+
+Failure: `voice.voice`
+
 ## 3xx: Outside service
 
 Wait or check the service: a provider, download site or network did not answer as expected.
@@ -45,3 +75,39 @@ Language key: `serverError.voice.fishTranscribeConnection`
 You see: Couldn't reach ElevenLabs to hear you — check your connection.
 
 Language key: `serverError.voice.elevenLabsTranscribeConnection`
+
+### SEI-VOICE-303
+
+You see: OpenAI speech is rate limited or out of API credits. Check the API usage with OpenAI, then try again.
+
+Failure: `voice.rateLimit`
+
+### SEI-VOICE-304
+
+You see: OpenAI did not finish the speech in time, so nothing was played for that part. Try again.
+
+Failure: `voice.timeout`
+
+### SEI-VOICE-305
+
+You see: The connection to OpenAI speech failed or was cut off. Check the server's connection and proxy settings.
+
+Failure: `voice.connection`
+
+### SEI-VOICE-306
+
+You see: OpenAI finished without any speech audio. Try again.
+
+Failure: `voice.empty`
+
+### SEI-VOICE-307
+
+You see: OpenAI sent a speech answer that Seira could not read. Try again.
+
+Failure: `voice.invalid`
+
+### SEI-VOICE-308
+
+You see: OpenAI could not make the speech. Check the API access and usage with OpenAI, then try again.
+
+Failure: `voice.failed`

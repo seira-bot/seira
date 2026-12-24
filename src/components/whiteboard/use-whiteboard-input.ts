@@ -7,9 +7,9 @@ import type { Handle, Live } from "./WhiteboardOverlay";
 import type { WhiteboardEditor } from "./use-whiteboard-undo";
 import type { View } from "./whiteboard-camera";
 import {
-  boxContains, hitAt, isCreateTool, MIN_SIZE, newElement, normalBox, PEN_WIDTH, textField,
+  boxContains, hitAt, isCreateTool, MIN_SIZE, newElement, normalBox, textField,
 } from "./whiteboard-model";
-import type { ElementMap, ToolId } from "./whiteboard-model";
+import type { ElementMap, ToolId, ToolOptions } from "./whiteboard-model";
 
 const DRAG_THRESHOLD = 4;
 
@@ -25,6 +25,7 @@ type Gesture =
 
 export interface InputDeps {
   tool: ToolId;
+  options: ToolOptions;
   readOnly: boolean;
   viewport: RefObject<HTMLElement | null>;
   camera: { get(): View; set(view: View): void };
@@ -72,6 +73,7 @@ export function useWhiteboardInput(deps: InputDeps) {
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const d = latest.current;
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if ((event.button !== 0 && event.button !== 1) || gesture.current) return;
     if ((event.target as Element).closest?.("[data-wb-editor], [data-wb-ui]")) return;
     event.currentTarget.focus({ preventScroll: true });
@@ -128,7 +130,7 @@ export function useWhiteboardInput(deps: InputDeps) {
       if (Math.hypot(world.x - lx, world.y - ly) * view.scale < 1.5) return;
       g.points.push(world.x, world.y);
       g.moved = true;
-      setLive({ kind: "pen", points: [...g.points] });
+      setLive({ kind: "pen", points: [...g.points], ink: d.options.ink, width: d.options.width });
       return;
     }
     if (g.kind === "erase") {
@@ -223,7 +225,7 @@ export function useWhiteboardInput(deps: InputDeps) {
       case "draft": {
         if (!world) return;
         const box = g.moved ? normalBox(g.start, world) : undefined;
-        const [added] = d.editor.add([newElement(g.tool, g.start, box)]);
+        const [added] = d.editor.add([newElement(g.tool, g.start, box, d.options.shape)]);
         if (added !== undefined) {
           d.select([added]);
           d.setTool("select");
@@ -250,7 +252,7 @@ export function useWhiteboardInput(deps: InputDeps) {
         const y0 = round(g.points[1]!);
         const relative = g.points.map((value, i) => value - (i % 2 === 0 ? x0 : y0));
         const points = relative.length >= 4 ? simplifyStroke(relative) : [0, 0, 1, 0];
-        d.editor.add([{ type: "stroke", x: x0, y: y0, points: points.length >= 4 ? points : [0, 0, 1, 0], color: "ink", width: PEN_WIDTH }]);
+        d.editor.add([{ type: "stroke", x: x0, y: y0, points: points.length >= 4 ? points : [0, 0, 1, 0], color: d.options.ink, width: d.options.width }]);
         return;
       }
       case "erase": {
@@ -262,7 +264,7 @@ export function useWhiteboardInput(deps: InputDeps) {
 
   const onDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     const d = latest.current;
-    if (d.readOnly || d.tool !== "select" || (event.target as Element).closest?.("[data-wb-editor]")) return;
+    if (d.readOnly || d.tool !== "select" || (event.target as Element).closest?.("[data-wb-editor], [data-wb-ui]")) return;
     const id = idUnder(event.target) ?? hitAt(d.grid, d.elements, d.boxes, toWorld(event))?.id;
     const el = id === undefined ? undefined : d.elements.get(id);
     if (el && textField(el) !== null) {

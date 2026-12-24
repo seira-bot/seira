@@ -5,7 +5,7 @@ import type { WhiteboardBox, WhiteboardElement } from "../../../shared/whiteboar
 import { t } from "@/lib/i18n";
 import type { WhiteboardEditor } from "./use-whiteboard-undo";
 import { connectable, isCreateTool, KEY_STEP, KEY_STEP_FAR, MIN_SIZE, newElement, textField } from "./whiteboard-model";
-import type { ElementMap, ToolId } from "./whiteboard-model";
+import type { ElementMap, ToolId, ToolOptions } from "./whiteboard-model";
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const PAN_STEP = 60;
@@ -13,6 +13,7 @@ const ZOOM_STEP = 1.2;
 
 export interface KeyDeps {
   tool: ToolId;
+  options: ToolOptions;
   readOnly: boolean;
   elements: ElementMap;
   boxes: ReadonlyMap<string, WhiteboardBox>;
@@ -58,8 +59,21 @@ export function useWhiteboardKeys(deps: KeyDeps) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     const d = latest.current;
     if (event.target instanceof HTMLElement && event.target.matches("input, textarea, select, [contenteditable=true]")) return;
-    if (event.ctrlKey || event.metaKey) return;
+    if (!event.currentTarget.contains(event.target as Node)) return;
     const { key } = event;
+    if (event.ctrlKey || event.metaKey) {
+      const letter = key.toLowerCase();
+      if (event.altKey || d.readOnly) return;
+      if ((letter === "z" && event.shiftKey) || (letter === "y" && !event.shiftKey)) {
+        event.preventDefault();
+        d.editor.redo();
+      } else if (letter === "d" && !event.shiftKey && d.selected.length > 0) {
+        event.preventDefault();
+        d.select(d.editor.duplicate(d.selected));
+      }
+      return;
+    }
+    if (key !== "Escape" && event.target instanceof Element && event.target.closest("[data-wb-ui]")) return;
     const shown = (id: string) => { const el = d.elements.get(id); return el ? describe(el) : ""; };
 
     if (connectFrom !== null) {
@@ -117,7 +131,7 @@ export function useWhiteboardKeys(deps: KeyDeps) {
         }
       } else if (isCreateTool(d.tool)) {
         event.preventDefault();
-        const [added] = d.editor.add([newElement(d.tool, d.center())]);
+        const [added] = d.editor.add([newElement(d.tool, d.center(), undefined, d.options.shape)]);
         if (added !== undefined) {
           d.select([added]);
           d.setTool("select");

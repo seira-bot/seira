@@ -5,6 +5,7 @@ import { usePanelLayout } from "@/lib/panel-layout";
 import { usePanelPhone } from "@/lib/panel-sidebar";
 import { helperTasksEnabled } from "@/lib/feature-flags";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
+import { showTourPane } from "@/lib/tour-pane";
 import { t } from "@/lib/i18n";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { savedCopiesHere } from "@/lib/saved-copy-page";
@@ -15,7 +16,7 @@ import type { LocaleKey } from "@/locales";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, useStore } from "@/state/store";
 import type { SeiraState } from "@/components/seira-character";
-import { Spotlight } from "./Spotlight";
+import { Spotlight, spotlightRect } from "./Spotlight";
 
 const CHARACTER: Record<TourStep["id"], SeiraState> = {
   "tour.composer": "greet",
@@ -40,7 +41,7 @@ function visible(anchor: string): HTMLElement | null {
 }
 
 function anchorPresent(anchor: string | null): boolean {
-  return !anchor || visible(anchor) !== null;
+  return !anchor || spotlightRect(anchor) !== null;
 }
 
 function press(anchor: string): boolean {
@@ -82,9 +83,10 @@ const nativeSteps = ["tour.computer", "tour.computer-browser", "tour.apps", "tou
 
 export function GuidedTour() {
   const { state, dispatch } = useStore();
+  const phone = useMediaQuery(PHONE_LAYOUT);
   const record = state.config?.onboarding;
   const store = state.config?.macAppStore;
-  const step = currentStep(store && record ? { ...record, hintsSeen: [...(record.hintsSeen ?? []), ...nativeSteps] } : record, useAdvancedMode(), usePanelLayout());
+  const step = currentStep(store && record ? { ...record, hintsSeen: [...(record.hintsSeen ?? []), ...nativeSteps] } : record, useAdvancedMode(), usePanelLayout(true), phone);
   const saving = useRef(false);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const latestRecord = useRef(record);
@@ -95,11 +97,11 @@ export function GuidedTour() {
   const entered = useRef<string | null>(null);
   const [fallback, setFallback] = useState<string | null>(null);
   const sendKey = useSendKey();
-  const phone = useMediaQuery(PHONE_LAYOUT);
 
   useEffect(() => {
     if (!state.tourOpen) return;
     closed.current = false;
+    entered.current = null;
     setDismissed(false);
     setFailed(false);
   }, [state.tourOpen]);
@@ -136,6 +138,11 @@ export function GuidedTour() {
     },
     [dispatch, state.computerOpen],
   );
+
+  const enter = useCallback((next: TourStep) => {
+    if (next.pane) showTourPane(next.pane);
+    run(next.onEnter);
+  }, [run]);
 
   const save = useCallback(
     (finish: boolean, id?: TourStep["id"]) => {
@@ -176,9 +183,10 @@ export function GuidedTour() {
     if (state.computerOpen) run("closeComputer");
     if (state.pluginsOpen) run("closeApps");
     run("backToChat");
+    if (phone) showTourPane("chat");
     void save(true).catch(() => {});
     dispatch({ type: "toggleTour", open: false });
-  }, [state.computerOpen, state.pluginsOpen, run, save, dispatch]);
+  }, [state.computerOpen, state.pluginsOpen, phone, run, save, dispatch]);
 
   // Only ever started from Settings (Replay app tour): the welcome no longer hands over to it, now or after a reload.
   const active = !dismissed && state.tourOpen && Boolean(record?.completedAt) && !state.welcomeOpen && step !== null;
@@ -186,8 +194,8 @@ export function GuidedTour() {
   useEffect(() => {
     if (!active || !step || entered.current === step.id) return;
     entered.current = step.id;
-    run(step.onEnter);
-  }, [active, step, run]);
+    enter(step);
+  }, [active, step, enter]);
 
   useEffect(() => {
     if (!active || !step?.skipIfMissing) return;
@@ -199,14 +207,14 @@ export function GuidedTour() {
     };
     const first = setTimeout(() => {
       if (anchorPresent(step.anchor)) return;
-      run(step.onEnter);
+      enter(step);
       second = setTimeout(decide, 300);
     }, 400);
     return () => {
       clearTimeout(first);
       if (second) clearTimeout(second);
     };
-  }, [active, step, advance, run]);
+  }, [active, step, advance, enter]);
 
   useEffect(() => {
     if (!active || !step?.anchor || step.id === "tour.apps-panel" || step.id === "tour.automations-page" || step.id === "tour.done") return;
@@ -228,7 +236,8 @@ export function GuidedTour() {
   const anchor = fallback === step.id && step.fallbackAnchor ? step.fallbackAnchor : step.anchor;
   return (
     <Spotlight
-      anchor={anchor}
+      key={phone ? step.id : "tour"}
+      anchor={failed && phone ? null : anchor}
       placement={step.placement}
       character={CHARACTER[step.id]}
       progress={closing ? undefined : t("onboarding.tour.progress", { current, total })}

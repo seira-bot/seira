@@ -1,4 +1,4 @@
-import { BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { Flag, BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
@@ -11,6 +11,20 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.237", items: [
+    { id: "helperTasks", icon: Workflow, kind: "new" },
+    { id: "manyThreads", icon: Server, kind: "fixed" },
+    { id: "boardGoals", icon: SquareKanban, kind: "new" },
+    { id: "trackThread", icon: Flag, kind: "new" },
+    { id: "documentTyping", icon: FileText, kind: "fixed" },
+    { id: "inboxNumber", icon: Inbox, kind: "improved" },
+    { id: "roomGroups", icon: AtSign, kind: "new" },
+    { id: "helperFollow", icon: Send, kind: "new" },
+    { id: "handoffWaits", icon: Timer, kind: "new" },
+    { id: "waitingCardClear", icon: Eye, kind: "fixed" },
+    { id: "inboxUnread", icon: Mail, kind: "improved" },
+    { id: "importReasons", icon: Bug, kind: "improved" },
+  ] },
   { version: "0.1.236", items: [
     { id: "sheets", icon: Table2, kind: "new" },
     { id: "documentsEverywhere", icon: FileText, kind: "improved" },

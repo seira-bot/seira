@@ -704,12 +704,12 @@ describe("OpenAI voice error language", () => {
   it("localizes a new server error and preserves an unknown error fallback", async () => {
     const fetch = vi.fn(async (input: string | URL | Request) => String(input).endsWith("/prepare")
       ? json({ ready: true, utterances: ["fixture text"] })
-      : new Response(JSON.stringify({ error: "English fallback", errorKey: "voice.openai.error.auth" }), { status: 502 }));
+      : new Response(JSON.stringify({ error: "English fallback", errorKey: "voice.openai.error.auth", errorCode: "SEI-VOICE-204" }), { status: 502 }));
     vi.stubGlobal("fetch", fetch);
     const speaker = new Speaker();
     try {
       await speaker.speak("fixture text");
-      expect(speaker.state.error).toContain("OpenAI rejected the API key");
+      expect(speaker.state.error).toMatch(/^OpenAI rejected the API key.* \(SEI-VOICE-204\)$/);
       fetch.mockImplementation(async (input) => String(input).endsWith("/prepare")
         ? json({ ready: true, utterances: ["fixture text"] })
         : new Response(JSON.stringify({ error: "future fallback", errorKey: "voice.future" }), { status: 502 }));

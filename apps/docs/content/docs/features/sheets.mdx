@@ -14,7 +14,18 @@ Use one for numbers and lists you want to keep and work on, such as a budget, a 
 - **The + button** of the message box, then **Sheet**. In Advanced mode, the sheet button next to the + button. An empty sheet opens beside the chat or the room.
 - **The bot panel**, **Library** tab, **Sheets** card, then **New sheet**.
 
-**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat. One page opens there at a time: opening a sheet closes a document, a whiteboard or a page that was open, and the other way round.
+**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat, so you can write to the bot and see the sheet change. One page is open at a time. The bar on top of it has the same buttons for documents, sheets and whiteboards:
+
+- The **name** opens a menu with every page of this chat. Pick one to switch to it, or use **Rename** and **Delete**.
+- **Saved** shows that your last change is stored.
+- **Full window** gives the page the space of the chat. **Show chat** brings the chat back.
+- Drag the edge between the chat and the page to make one of them wider.
+
+In a narrow window and on a phone's browser, **Chat** and **Page** at the top switch between the two. The message box stays under the page.
+
+While a sheet is open, its name shows above the message box: your next message is about it. Click the **X** there to send one message without it.
+
+When a bot changes the sheet while it is open, a bar at the foot of the page says how much changed. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
 
 ## Fill it in
 
@@ -49,6 +60,8 @@ The formats are **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar
 While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it, and it can set formats, bold, fill and alignment too: "make the header row bold" works.
 
 Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
+
+**Undo** on the card takes back everything that card shows: cells, formats, looks, rows, columns and tabs. A cell that you or a bot changed after it stays as it is, and the card says how many did. When someone moved rows or columns since, or wrote in a row, column or tab that the change added, a change to rows, columns or tabs can't be undone. Each sheet keeps the newest 50 changes for Undo. In a room, the card has no Undo.
 
 A cell you changed after the bot last read it is never overwritten: the bot's change is refused, and the bot reads the sheet again first. The same holds for you: if the bot changed a cell, a row or a tab you were working on, your change is refused, the sheet shows the bot's version, and it says so above the cells.
 

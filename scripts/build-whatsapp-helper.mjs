@@ -10,6 +10,9 @@ import { TARGETS, fileFor } from "./whatsapp-helper-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+/** What the build takes from the crate. The SBOM reads the same. */
+export const BUILD_OPTIONS = Object.freeze(["--locked", "--features", "client"]);
+
 /** The environment of the build. It drops the general compiler flags of this computer. Other Cargo and compiler settings still count. */
 export function buildEnv(target, { env = process.env, repo = root, home = homedir() } = {}) {
   const { triple } = TARGETS[target];
@@ -44,7 +47,7 @@ export function build(target, out) {
   const { triple } = TARGETS[target];
   const crate = join(root, "seira-wa");
   const env = buildEnv(target);
-  execFileSync("cargo", ["build", "--release", "--locked", "--features", "client", "--target", triple], { cwd: crate, env, stdio: "inherit" });
+  execFileSync("cargo", ["build", "--release", ...BUILD_OPTIONS, "--target", triple], { cwd: crate, env, stdio: "inherit" });
   const program = join(env.CARGO_TARGET_DIR ? resolve(crate, env.CARGO_TARGET_DIR) : join(crate, "target"), triple, "release", target.startsWith("win32-") ? "seira-wa.exe" : "seira-wa");
   if (target.endsWith("-musl") && namesLoader(readFileSync(program))) throw new Error(`${program} is not a static program`);
   mkdirSync(out, { recursive: true });

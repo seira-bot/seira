@@ -63,6 +63,14 @@ ipcRenderer.on("app:open-settings", (_event, section) => {
   for (const listener of appSettingsListeners) listener(fixedSection);
 });
 
+// The local workspace that is starting, held for a page that is not listening yet.
+let startingWorkspace = null;
+const startingWorkspaceListeners = new Set();
+ipcRenderer.on("environments:starting", (_event, place) => {
+  startingWorkspace = place ?? null;
+  for (const listener of startingWorkspaceListeners) listener(startingWorkspace);
+});
+
 // The full bridge goes only to the local server's UI; a remote page gets the safe subset, and main enforces the same rule.
 const localOrigin = process.argv.find((arg) => arg.startsWith("--seira-local-origin="))?.slice("--seira-local-origin=".length) ?? null;
 const isLocalPage = !localOrigin || location.origin === localOrigin;
@@ -597,6 +605,12 @@ const bridge = {
       const handler = () => cb();
       ipcRenderer.on("environments:status-changed", handler);
       return () => ipcRenderer.removeListener("environments:status-changed", handler);
+    },
+    onStarting: (cb) => {
+      const listener = (place) => cb(place);
+      startingWorkspaceListeners.add(listener);
+      listener(startingWorkspace);
+      return () => startingWorkspaceListeners.delete(listener);
     },
     onOpenSettings: (cb) => {
       const handler = (_event, computerId) => cb(computerId);

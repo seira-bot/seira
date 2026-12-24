@@ -8,6 +8,10 @@ export interface SheetCardData {
   cells: number;
   /** Tabs, rows and columns it added, removed or renamed. */
   shape: number;
+  /** Names the change for `POST /api/sheets/writes/:writeId/undo`. Not there when it can't be taken back. */
+  writeId?: string;
+  /** Set after a person picks Undo: what it brought back, and what stayed because someone changed it since. */
+  undone?: { restored: number; skipped: number };
 }
 
 export interface SheetMessageFields {

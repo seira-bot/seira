@@ -107,7 +107,7 @@ import { webhookMessageView } from "@/lib/webhook-message";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
-import { PagePaneContext } from "./app/PageTools"; import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost"; import { DocumentPaneHost } from "./document/DocumentPaneHost"; import { SheetPaneHost } from "./sheet/SheetPaneHost";
+import { ChatNotices, PageSplit } from "./page/PageSplit";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -676,8 +676,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  // An opened page fills the messages area, between the header and the message box, which stays usable.
-  const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const advanced = useAdvancedMode();
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
@@ -858,6 +856,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     <ThreadLinkContext value={threadLink}>
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
       <CallSurface botId={bot.id} />
+      <PageSplit threadId={bot.threadId} canWrite={canWrite !== false} apps messageBox={composerDock.box}
+        notices={<><ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} /><ChatNotice notice={state.notice} /></>}>
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the CallOverlay (z-30). */}
       <GlassBar edge="top" fade={!remoteClient} className="z-[25]">
@@ -990,8 +990,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
+      <ChatNotices />
 
       </GlassBar>
 
@@ -1021,7 +1020,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {windowedMessages.length === 0 && !bot.busy && !inForkPanel && <EmptyChat bot={bot} />}
-          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TrackingContext value={tracking}><NeedsYouDock value={docked}>
+          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><TrackingContext value={tracking}><NeedsYouDock value={docked}>
             <MessagesList
               messages={windowedMessages}
               transcript={messages}
@@ -1042,7 +1041,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onRegenerate={regenerate}
               onReply={selectReply}
             />
-          </NeedsYouDock></TrackingContext></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
+          </NeedsYouDock></TrackingContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
           {advanced && !bot.busy && laterCount === 0 && showRunCard && showRun(recordedRun) && (
             <VerifyCard
@@ -1091,7 +1090,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>
 
       {ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
-      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><DocumentPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><SheetPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       {showJumpToLatest && (
@@ -1126,6 +1124,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       )}
       </div>
       </GlassScrollFrame>
+      </PageSplit>
 
     </main>
     </ThreadLinkContext>

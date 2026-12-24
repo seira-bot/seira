@@ -14,6 +14,7 @@ import {
   MAX_POSTS,
   normalizeHandle,
   parsePostRef,
+  researchFailureCode,
   X_MESSAGES,
   XResearchError,
   type XResearchClient,
@@ -137,7 +138,7 @@ export function createXResearchInternalRoutes(deps: XResearchDeps) {
       if (!(error instanceof XResearchError)) throw error;
       if (error.code === "off" && prefix === RESEARCH_PREFIX) deps.researchOff?.();
       const message = error.code === "bad_key" && deps.cloudHome && credential.included ? X_MESSAGES.homeBadKey : error.message;
-      ctx.json(ctx.res, statusFor(error.code), { error: message, code: error.code });
+      ctx.json(ctx.res, statusFor(error.code), { error: message, code: error.code, errorCode: researchFailureCode(error.code) });
     }
   };
 }

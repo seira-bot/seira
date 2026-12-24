@@ -81,6 +81,13 @@ describe.each([["Simple", true], ["Advanced", false]])("the Board row on the pho
 describe.each([["Simple and Advanced", false], ["Panel", true]])("the phone's Tools menu in %s", (_mode, panel) => {
   const element = () => createElement(SidebarPhoneBar, { query: "", onQuery: () => {}, onOpened, panel });
 
+  it("holds the controls the app tour points at", async () => {
+    await draw(element());
+    expect(document.querySelector('[data-tour="tools"]')?.getAttribute("aria-label")).toBe("Tools");
+    await openTools();
+    for (const anchor of ["nav-automations", "nav-estates", "nav-apps"]) expect(document.querySelectorAll(`[data-tour="${anchor}"]`), anchor).toHaveLength(1);
+  });
+
   it("opens the Board", async () => {
     await draw(element());
     await openTools();

@@ -39,6 +39,8 @@ export const USAGE = `Usage: node scripts/whatsapp-helper-release.mjs version
 export class CheckError extends Error {}
 
 export const fileFor = (target) => `seira-wa-${target}${target.startsWith("win32-") ? ".exe" : ""}`;
+/** The list of the parts in the build of a target. */
+export const sbomFor = (target) => `seira-wa-${target}.cdx.json`;
 export const tagFor = (version) => `seira-wa-v${version}`;
 export const urlFor = (version, target) => `https://github.com/${REPO}/releases/download/${tagFor(version)}/${fileFor(target)}`;
 
@@ -51,15 +53,33 @@ export function crateVersion(cargoToml = readFileSync(new URL("../seira-wa/Cargo
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** The manifest entry of each target, from the files in `folder`. Every target must be there, and nothing else but the licences. */
+/** The manifest entry of each target, from the files in `folder`. Every target must be there with its SBOM, and nothing else but the licences. */
 export function buildsIn(folder, version) {
-  const wanted = [...Object.keys(TARGETS).map(fileFor), LICENSES].sort();
+  const wanted = [...Object.keys(TARGETS).flatMap((target) => [fileFor(target), sbomFor(target)]), LICENSES].sort();
   const found = readdirSync(folder).sort();
   if (JSON.stringify(found) !== JSON.stringify(wanted)) throw new CheckError(`the folder must hold exactly ${wanted.join(", ")}; it holds ${found.join(", ") || "nothing"}`);
   return Object.fromEntries(Object.keys(TARGETS).map((target) => {
     const bytes = readFileSync(join(folder, fileFor(target)));
     if (!bytes.length) throw new CheckError(`${fileFor(target)} is empty`);
     return [target, { url: urlFor(version, target), sha256: sha256(bytes), bytes: bytes.length }];
+  }));
+}
+
+/** The SBOM of each target, by file name. Each one must be about this version and target. */
+export function sbomsIn(folder, version) {
+  return Object.fromEntries(Object.keys(TARGETS).map((target) => {
+    const name = sbomFor(target);
+    const bytes = readFileSync(join(folder, name));
+    let bom;
+    try {
+      bom = JSON.parse(bytes.toString("utf8"));
+    } catch {
+      throw new CheckError(`${name} is not JSON`);
+    }
+    const program = bom?.metadata?.component;
+    const about = program?.properties?.find((property) => property.name === "seira:target")?.value;
+    if (bom?.bomFormat !== "CycloneDX" || !bom.components?.length || program?.version !== version || about !== target) throw new CheckError(`${name} is not the SBOM of ${target} ${version}`);
+    return [name, { bytes: bytes.length, sha256: sha256(bytes) }];
   }));
 }
 
@@ -100,6 +120,7 @@ export async function publish({ api, run, tagApi, folder, version, commit, repo 
   const licenses = readFileSync(join(folder, LICENSES));
   const expected = {
     ...Object.fromEntries(Object.entries(builds).map(([target, { bytes, sha256: hash }]) => [fileFor(target), { bytes, sha256: hash }])),
+    ...sbomsIn(folder, version),
     [LICENSES]: { bytes: licenses.length, sha256: sha256(licenses) },
     [MANIFEST]: { bytes: Buffer.byteLength(manifest), sha256: sha256(manifest) },
   };

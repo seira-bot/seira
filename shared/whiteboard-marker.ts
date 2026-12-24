@@ -49,6 +49,7 @@ export function shapeLoop(kind: WhiteboardShapeKind, { x, y, w, h }: WhiteboardB
     });
   }
   if (kind === "diamond") return sampleLoop([{ x: x + w / 2, y }, { x: x + w, y: y + h / 2 }, { x: x + w / 2, y: y + h }, { x, y: y + h / 2 }]);
+  if (kind === "triangle") return sampleLoop([{ x: x + w / 2, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
   if (kind === "hexagon") {
     return sampleLoop([{ x: x + w * 0.25, y }, { x: x + w * 0.75, y }, { x: x + w, y: y + h / 2 }, { x: x + w * 0.75, y: y + h }, { x: x + w * 0.25, y: y + h }, { x, y: y + h / 2 }]);
   }

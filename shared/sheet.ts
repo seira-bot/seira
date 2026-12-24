@@ -64,6 +64,8 @@ export interface SheetCell {
   /** The sheet change that last wrote this cell. */
   seq: number;
   by: SheetAuthor;
+  /** The change the value comes from, when a later Undo brought it back. */
+  from?: number;
 }
 
 export interface SheetTab {
@@ -82,6 +84,8 @@ export interface SheetTab {
   /** The change that last renamed, added or removed rows or columns of this tab, and its author. */
   seq: number;
   by: SheetAuthor;
+  /** The change that last moved cells of this tab to other addresses. */
+  moved?: number;
 }
 
 export interface SheetSummary {

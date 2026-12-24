@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import http from "node:http";
 import https from "node:https";
+import { ERROR_CODE_BY_FAILURE, type ErrorCode } from "../../shared/error-codes.ts";
 import { OPENAI_VOICES, OPENAI_VOICE_ERRORS, type OpenAiVoiceErrorCode } from "../../shared/openai-voice.ts";
 import type { Audio, Voice } from "./elevenlabs.ts";
 
@@ -26,9 +27,11 @@ const MESSAGES: Record<OpenAiVoiceErrorCode, string> = {
 
 export class OpenAiVoiceError extends Error {
   readonly errorKey: (typeof OPENAI_VOICE_ERRORS)[OpenAiVoiceErrorCode];
+  readonly errorCode: ErrorCode;
   constructor(code: OpenAiVoiceErrorCode) {
     super(MESSAGES[code]);
     this.errorKey = OPENAI_VOICE_ERRORS[code];
+    this.errorCode = ERROR_CODE_BY_FAILURE[`voice.${code}`].code;
   }
 }
 

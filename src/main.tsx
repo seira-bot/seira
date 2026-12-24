@@ -23,9 +23,12 @@ import { installCrashReports } from "./lib/crash-reports";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
 import { savedOwnerOf } from "./lib/saved-copy";
 import { endSavedCopies, openSavedCopies, showSavedCopy } from "./lib/saved-copy-page";
+import { watchStartingWorkspace } from "./lib/workspace-starting";
+import { WorkspaceStarting } from "./components/WorkspaceStarting";
 import "./styles.css";
 
 installCrashReports();
+watchStartingWorkspace();
 
 // Before first paint; settleInterfaceMode must run before applySkin writes seira-skin.
 settleInterfaceMode();
@@ -94,5 +97,5 @@ async function chooseRoot(): Promise<React.ReactNode> {
 // The window is named before the brand file is asked for: the answer only ever renames it.
 document.title = productName();
 void Promise.all([bootstrapBrand(), chooseRoot(), pageLanguage]).then(([, root]) => {
-  createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary>{root}</PageBoundary></StrictMode>);
+  createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary>{root}</PageBoundary><WorkspaceStarting /></StrictMode>);
 });

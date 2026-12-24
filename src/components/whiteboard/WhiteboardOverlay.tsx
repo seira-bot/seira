@@ -1,10 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 
 import type { WhiteboardPoint } from "../../../shared/whiteboard-geometry";
-import type { WhiteboardBox, WhiteboardClaim, WhiteboardElement } from "../../../shared/whiteboard";
+import type { WhiteboardBox, WhiteboardClaim, WhiteboardElement, WhiteboardInk } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
 import { strokePath } from "./WhiteboardElement";
-import { unionBox } from "./whiteboard-model";
+import { inkCss, unionBox } from "./whiteboard-model";
 import type { ElementMap, CreateTool } from "./whiteboard-model";
 
 export type Live =
@@ -13,7 +13,7 @@ export type Live =
   | { kind: "marquee"; box: WhiteboardBox }
   | { kind: "draft"; tool: CreateTool; box: WhiteboardBox }
   | { kind: "arrow"; from: WhiteboardPoint; to: WhiteboardPoint }
-  | { kind: "pen"; points: number[] }
+  | { kind: "pen"; points: number[]; ink: WhiteboardInk; width: number }
   | { kind: "erase"; ids: string[] };
 
 export const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
@@ -42,7 +42,7 @@ function BotMark({ children, label, at }: { children: ReactNode; label: string; 
 }
 
 export function WhiteboardOverlay({
-  elements, bounds, selected, resizable, live, claims, marks, page, connectFrom, avatar, botName,
+  elements, bounds, selected, resizable, live, claims, marks, page, connectFrom, fresh, avatar, botName,
 }: {
   elements: ElementMap;
   bounds: (el: WhiteboardElement) => WhiteboardBox;
@@ -53,6 +53,8 @@ export function WhiteboardOverlay({
   marks: Readonly<Record<string, string>>;
   page: string;
   connectFrom: string | null;
+  /** The elements a bot added or changed since the change the person looks back to. */
+  fresh: ReadonlySet<string>;
   avatar: (botId: string, size: number) => ReactNode;
   botName: (botId: string) => string;
 }) {
@@ -72,6 +74,11 @@ export function WhiteboardOverlay({
             <BotMark at="top-left" label={t("whiteboard.claim", { bot: name })}>{avatar(claim.botId, 20)}</BotMark>
           </div>
         );
+      })}
+      {[...fresh].map((id) => {
+        const el = elements.get(id);
+        if (!el) return null;
+        return <div key={id} data-wb-fresh={id} data-changed className="absolute rounded-md" style={{ ...place(bounds(el)), boxShadow: `0 0 0 ${inv(5)} color-mix(in srgb, var(--wb-ink-green) 38%, transparent)` }} />;
       })}
       {Object.entries(marks).map(([id, botId]) => {
         const el = elements.get(id);
@@ -108,7 +115,7 @@ export function WhiteboardOverlay({
       )}
       {live?.kind === "pen" && (
         <svg width={1} height={1} className="absolute left-0 top-0 overflow-visible" aria-hidden="true">
-          <path data-wb-pen-draft d={strokePath(live.points, 4)} fill="var(--wb-ink-ink)" />
+          <path data-wb-pen-draft d={strokePath(live.points, live.width)} fill={inkCss(live.ink)} />
         </svg>
       )}
     </div>

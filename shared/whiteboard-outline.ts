@@ -56,6 +56,7 @@ function elementLine(el: WhiteboardElement, box: WhiteboardBox): string {
   const parts = [el.id, kind, `@${r(box.x)},${r(box.y)}`, `${r(box.w)}x${r(box.h)}`];
   const color = colorOf(el);
   if (color) parts.push(color);
+  if ((el.type === "sticky" || el.type === "shape" || el.type === "text") && el.size && el.size !== "m") parts.push(`size=${el.size}`);
   if (el.type === "table") parts.push(`rows=${el.rows.length}`);
   const text = textOf(el);
   if (text) parts.push(cut(text));

@@ -7,7 +7,7 @@ export function JumpToLatestButton({ onClick, className, style }: { onClick: () 
   return (
     <button
       onClick={onClick}
-      type="button"
+      type="button" data-jump-latest
       aria-label={t("chat.jumpToLatestAria")}
       title={t("chat.jumpToLatest")}
       className={cn("animate-pop-in absolute left-1/2 z-10 flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-hairline/40 bg-raised text-ink shadow-lg hover:bg-raised-hover", className)}

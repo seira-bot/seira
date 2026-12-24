@@ -55,10 +55,20 @@ Use a bot that runs on Full access in the fixture. Script a turn that calls the 
    from the bot with a `whiteboardCard` (`boardId`, `title`, `page`, `seq`, `writeId`, `added` 2).
 3. Expect a `whiteboard.claim` frame with `claim: null` when the turn ends.
 4. Call `read` without ids: expect one line per element. Call `write` that changes a locked element: expect `whiteboard_locked` and no change.
-5. Send `POST /api/whiteboards/writes/<writeId>/undo`. Expect `restored` 2, an empty board, and a `message.patch` frame that sets
+5. Call `rename` with a `title`. Expect a `whiteboard.changed` frame with the new title, and 400 for an empty one.
+6. Send `POST /api/whiteboards/writes/<writeId>/undo`. Expect `restored` 2, an empty board, and a `message.patch` frame that sets
    `undone` on the card.
-6. Send a message with `openPage: { whiteboard: { boardId, page, seq, selected } }`. Expect the bot turn to name the board, the page,
+7. Send a message with `openPage: { whiteboard: { boardId, page, seq, selected } }`. Expect the bot turn to name the board, the page,
    the change number and the selected ids, and the person's message to carry `whiteboardView`.
+
+## Tools and colors in the app
+
+Open a board in the dark and in the light theme.
+
+1. The tools stand at the bottom with their names. Pick **Shape**, then **Choice**, and click the canvas: the diamond opens for typing.
+2. Select a note. The bar under it changes the color, copies the note and deletes it. On a shape or a text it also changes the text size. Text on a colored note stays dark in both themes.
+3. Move a note three times and press Ctrl+Z three times fast, then Ctrl+Shift+Z three times. Expect the first place, then the last one.
+4. Make the window 480 px wide. The tools, the zoom buttons and the bar stay inside the page.
 
 ## Tests and benchmark
 

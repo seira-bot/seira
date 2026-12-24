@@ -550,6 +550,17 @@ describe("a file dragged over the dialog, with the chat box behind it", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it("reads no file that the page already refused, such as one dropped while another workspace starts", async () => {
+    await render(true);
+    await tick();
+    const file = fileOf(EXPORT);
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+    Object.defineProperty(event, "defaultPrevented", { value: true });
+    await act(async () => { document.body.dispatchEvent(event); });
+    expect(file.text).not.toHaveBeenCalled();
+  });
+
   it("hands drags back to the chat box once it closes", async () => {
     await render(true);
     await tick();
