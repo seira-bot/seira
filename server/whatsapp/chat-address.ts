@@ -5,13 +5,20 @@ import type { DatabaseSync } from "node:sqlite";
  * either one, so messages, edits and deletes of one chat can come under two names.
  *
  * Rules that this file keeps:
- * - Two addresses are one chat only when WhatsApp gave them as the two addresses of the other person of that chat. A chat in
- *   which the other person never wrote has one known address.
- * - A chat keeps the address that it was stored under first. Two chats that prove to be one go into the one with the phone
- *   number, and no message, edit, delete, reaction or vote of either is lost.
- * - An address that already has a partner does not get another one: a phone number can go to a new person, who must not get
- *   the chat of the old one.
+ * - The LID names the person, so the chat has the LID as its address as soon as WhatsApp gives it. A chat in which the
+ *   other person never wrote can have the phone number until then.
+ * - Security: a phone number can go to a new person, who must not get the chat of the old one. An event that names a LID
+ *   belongs to the chat of that LID. One that names only the phone number belongs to the person who has the number: the last
+ *   one that came with it, or for an old message the one who had it then.
+ * - A chat under a phone number whose LID was never told goes to the first LID that comes with the number, unless it was
+ *   silent for so long that the number can have a new owner. Then it stays apart.
+ * - When two stored chats prove to be one, no message, edit, delete, reaction or vote of either is lost.
  */
+
+/** After this silence the person with a phone number can be somebody else. */
+export const WA_NUMBER_MOVES_MS = 30 * 24 * 60 * 60_000;
+
+const PHONE_SERVER = "@s.whatsapp.net";
 
 export type Person = { sender: string; sender_alt?: string | null };
 
@@ -23,64 +30,104 @@ export function isSamePerson(a: Person, b: Person): boolean {
 type Row = Record<string, unknown>;
 
 export interface ChatAddresses {
-  /** The address that the store uses for this chat. */
-  chatOf(numberId: string, chat: string): string;
-  /** Every known address of this chat. */
+  /** The address that the store uses for this chat. `oldAt` is the time of an old message, whose phone number can have moved since. */
+  chatOf(numberId: string, chat: string, oldAt?: number): string;
+  /** Every address that this chat has or had. */
   addressesOf(numberId: string, chat: string): string[];
+  /** The stored addresses of every chat that has or had this address. */
+  chatsOf(numberId: string, address: string): string[];
   /**
-   * Learns the two addresses of a direct chat from a person who wrote in it. Undefined when that tells nothing new.
-   * `from` is a second chat that is stored: the caller moves it into `chat`.
+   * Learns the two addresses of a direct chat from a person who wrote in it at the time `at`. Undefined when `person` does
+   * not tell them. `move` is a stored chat that gets another address: the caller moves it. `mixed` says that the chat under
+   * the phone number holds more than one person, so nobody gets it.
    */
-  learn(numberId: string, chat: string, person: Person): { chat: string; from?: string } | undefined;
-  /** What earlier messages say about chats that have one known address. */
-  untold(): { numberId: string; chat: string; person: Person }[];
+  learn(numberId: string, chat: string, person: Person, at: number, mixed?: boolean): { chat: string; isNews: boolean; move?: { from: string; into: string } } | undefined;
+  /** What earlier messages say about chats whose addresses were not learned. */
+  untold(): { numberId: string; chat: string; person: Person; at: number; mixed: boolean }[];
 }
 
 export function openChatAddresses(db: DatabaseSync): ChatAddresses {
+  // Who had a phone number, and since when.
   db.exec(`CREATE TABLE IF NOT EXISTS wa_address (
     number_id TEXT NOT NULL,
     address TEXT NOT NULL,
     chat_jid TEXT NOT NULL,
-    PRIMARY KEY (number_id, address)
+    since INTEGER NOT NULL,
+    PRIMARY KEY (number_id, address, chat_jid)
   )`);
-  const chatOf = db.prepare("SELECT chat_jid FROM wa_address WHERE number_id = ? AND address = ?");
+  const holders = db.prepare("SELECT chat_jid AS chat, since FROM wa_address WHERE number_id = ? AND address = ? ORDER BY since DESC, rowid DESC");
   const addresses = db.prepare("SELECT address FROM wa_address WHERE number_id = ? AND chat_jid = ? ORDER BY address");
-  const add = db.prepare("INSERT INTO wa_address (number_id, address, chat_jid) VALUES (?, ?, ?)");
-  const hasChat = db.prepare("SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
+  const hold = db.prepare("INSERT OR REPLACE INTO wa_address (number_id, address, chat_jid, since) VALUES (?, ?, ?, ?)");
+  const storedChat = db.prepare("SELECT last_at FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
   const untold = db.prepare(
-    `SELECT DISTINCT m.number_id, m.chat_jid, m.sender, m.sender_alt FROM wa_chat c
+    `SELECT m.number_id, m.chat_jid, m.sender, m.sender_alt, MIN(m.at) AS at FROM wa_chat c
      JOIN wa_message m ON m.number_id = c.number_id AND m.chat_jid = c.chat_jid
-     WHERE c.kind = 'direct' AND m.sender_alt IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM wa_address a WHERE a.number_id = c.number_id AND a.address = c.chat_jid)`,
+     WHERE m.sender_alt IS NOT NULL AND (m.sender = c.chat_jid OR m.sender_alt = c.chat_jid)
+       AND NOT EXISTS (SELECT 1 FROM wa_address a WHERE a.number_id = c.number_id AND a.chat_jid = c.chat_jid)
+     GROUP BY m.number_id, m.chat_jid, m.sender, m.sender_alt ORDER BY at`,
   );
 
-  const known = (numberId: string, address: string): string | undefined =>
-    (chatOf.get(numberId, address) as { chat_jid: string } | undefined)?.chat_jid;
+  type Holder = { chat: string; since: number };
+  const holdersOf = (numberId: string, address: string): Holder[] =>
+    address.endsWith(PHONE_SERVER) ? (holders.all(numberId, address) as Holder[]) : [];
+
+  function chatOf(numberId: string, chat: string, oldAt = Number.POSITIVE_INFINITY): string {
+    const all = holdersOf(numberId, chat);
+    return (all.find(({ since }) => since <= oldAt) ?? all.at(-1))?.chat ?? chat;
+  }
+
+  function pairOf(chat: string, { sender, sender_alt }: Person): { phone: string; lid: string } | undefined {
+    const both = [sender, sender_alt];
+    const phone = both.find((address) => address?.endsWith(PHONE_SERVER));
+    const lid = both.find((address) => address?.endsWith("@lid"));
+    // The two addresses of the number itself, in one of its own messages, say nothing about the chat.
+    return phone && lid && (chat === phone || chat === lid) ? { phone, lid } : undefined;
+  }
 
   return {
-    chatOf: (numberId, chat) => known(numberId, chat) ?? chat,
-    addressesOf(numberId, chat) {
-      const found = (addresses.all(numberId, known(numberId, chat) ?? chat) as { address: string }[]).map(({ address }) => address);
-      return found.length > 0 ? found : [chat];
+    chatOf,
+    addressesOf(numberId, named) {
+      const chat = chatOf(numberId, named);
+      return [chat, ...(addresses.all(numberId, chat) as { address: string }[]).map(({ address }) => address)];
     },
-    learn(numberId, chat, { sender, sender_alt }) {
-      const both = [sender, sender_alt];
-      const phone = both.find((address) => address?.endsWith("@s.whatsapp.net"));
-      const lid = both.find((address) => address?.endsWith("@lid"));
-      if (!phone || !lid || (chat !== phone && chat !== lid)) return undefined;
-      if (known(numberId, phone) !== undefined || known(numberId, lid) !== undefined) return undefined;
-      const stored = [phone, lid].filter((address) => hasChat.get(numberId, address) !== undefined);
-      const kept = stored[0] ?? chat;
-      add.run(numberId, phone, kept);
-      add.run(numberId, lid, kept);
-      return { chat: kept, ...(stored[1] === undefined ? {} : { from: stored[1] }) };
+    chatsOf: (numberId, address) => [...new Set([chatOf(numberId, address), ...holdersOf(numberId, address).map(({ chat }) => chat)])],
+    learn(numberId, chat, person, at, mixed = false) {
+      const pair = pairOf(chat, person);
+      if (!pair) return undefined;
+      const { phone, lid } = pair;
+      const [current, before] = holdersOf(numberId, phone);
+      if (current?.chat === lid) {
+        // An older message shows that the person had the number earlier.
+        if (before && at < current.since && at > before.since) hold.run(numberId, phone, lid, at);
+        return { chat: lid, isNews: false };
+      }
+      const had = holdersOf(numberId, phone).some((holder) => holder.chat === lid);
+      // Somebody who lost the number has it again only when WhatsApp names the chat by it.
+      const isBack = had && current !== undefined && chat === phone && at > current.since;
+      if (had && !isBack) return { chat: lid, isNews: false };
+      hold.run(numberId, phone, lid, at);
+      if (current) return { chat: lid, isNews: true };
+      const stored = storedChat.get(numberId, phone) as { last_at: number | null } | undefined;
+      if (!stored) return { chat: lid, isNews: true };
+      if (!mixed && at - (stored.last_at ?? 0) <= WA_NUMBER_MOVES_MS) return { chat: lid, isNews: true, move: { from: phone, into: lid } };
+      // An address that nobody has, so nothing goes from this chat to the new person or back.
+      const apart = `${phone.slice(0, -PHONE_SERVER.length)}.before.${at}${PHONE_SERVER}`;
+      hold.run(numberId, phone, apart, 0);
+      return { chat: lid, isNews: true, move: { from: phone, into: apart } };
     },
-    untold: () =>
-      (untold.all() as Row[]).map((row) => ({
+    untold() {
+      const told = (untold.all() as Row[]).map((row) => ({
         numberId: String(row.number_id),
         chat: String(row.chat_jid),
         person: { sender: String(row.sender), sender_alt: String(row.sender_alt) },
-      })),
+        at: Number(row.at),
+      }));
+      return told.map((one) => {
+        const lid = pairOf(one.chat, one.person)?.lid;
+        const isOther = (other: typeof one) => other.numberId === one.numberId && other.chat === one.chat && pairOf(other.chat, other.person)?.lid !== lid;
+        return { ...one, mixed: one.chat.endsWith(PHONE_SERVER) && told.some(isOther) };
+      });
+    },
   };
 }
 
@@ -94,7 +141,8 @@ export type ChatMove = {
 
 /**
  * Moves the direct chat `from` into the chat `into` of the same person. When both have the same message, the first copy
- * stays, with the last edit. If one copy was deleted for everyone, the message is. The caller has a transaction.
+ * stays, with the last edit and the earliest end. If one copy was deleted for everyone, the message is. The caller has a
+ * transaction.
  */
 export function openChatMove(db: DatabaseSync): (numberId: string, from: string, into: string) => ChatMove {
   const rowsOf = db.prepare("SELECT * FROM wa_message WHERE number_id = ? AND chat_jid = ? ORDER BY seq");
@@ -104,6 +152,7 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
   const removeText = db.prepare("DELETE FROM wa_message_fts WHERE rowid = ?");
   const addText = db.prepare("INSERT INTO wa_message_fts (rowid, text) VALUES (?, ?)");
   const edit = db.prepare("UPDATE wa_message SET text = ?, edited = 1 WHERE seq = ?");
+  const setEnd = db.prepare("UPDATE wa_message SET expires_at = ? WHERE seq = ?");
   const setDue = db.prepare("UPDATE wa_message SET due = ? WHERE seq = ?");
   const addons = [["wa_reaction", "message_id", "sender"], ["wa_vote", "poll_id", "voter"]].map(([table, message, person]) => ({
     of: db.prepare(`SELECT ${person} AS sender, ${person}_alt AS sender_alt, at, rowid FROM ${table} WHERE number_id = ? AND chat_jid = ? AND ${message} = ?`),
@@ -111,6 +160,8 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
     move: db.prepare(`UPDATE ${table} SET chat_jid = ? WHERE rowid = ?`),
     remove: db.prepare(`DELETE FROM ${table} WHERE rowid = ?`),
   }));
+  const hasChat = db.prepare("SELECT 1 FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
+  const renameChat = db.prepare("UPDATE wa_chat SET chat_jid = ? WHERE number_id = ? AND chat_jid = ?");
   const joinChat = db.prepare(
     `UPDATE wa_chat SET
        title = COALESCE(wa_chat.title, o.title),
@@ -138,7 +189,8 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
       const id = String(row.id);
       const others = copiesOf.all(numberId, into, id, row.from_me as number) as Row[];
       const copies = [...others, row].sort((a, b) => Number(a.seq) - Number(b.seq));
-      const kept = copies.find((copy) => !isNotice(copy)) ?? copies[0]!;
+      // An edit that was stored alone has less than the message itself.
+      const kept = copies.find((copy) => !isNotice(copy) && copy.edited !== 1) ?? copies.find((copy) => !isNotice(copy)) ?? copies[0]!;
       const last = copies.findLast((copy) => copy.edited === 1);
       if (copies.some((copy) => copy.deleted === 1)) {
         erased.push({ seq: Number(kept.seq), id });
@@ -148,12 +200,14 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
         edit.run(last.text as string | null, kept.seq as number);
         if (last.text) addText.run(kept.seq as number, last.text as string);
       }
+      const ends = copies.flatMap((copy) => (typeof copy.expires_at === "number" ? [copy.expires_at] : []));
+      if (ends.length > 0) setEnd.run(Math.min(...ends), kept.seq as number);
       for (const copy of copies) {
         if (copy === kept) continue;
         // A bot got this copy already. An edit or a notice that was stored alone never went to one.
         if (copy.due !== 1 && copy.edited !== 1 && isNotice(copy) === isNotice(kept)) setDue.run(null, kept.seq as number);
-        // An old message was never due. A bot still has to get it when it did not get this copy.
-        else if (copy.due === 1 && kept.source === "history") setDue.run(1, kept.seq as number);
+        // An old message, and an edit that was stored alone, were never due. A bot still has to get the message.
+        else if (copy.due === 1 && (kept.source === "history" || kept.edited === 1)) setDue.run(1, kept.seq as number);
         if (typeof copy.media_sha256 === "string") media.push(copy.media_sha256);
         removeText.run(copy.seq as number);
         remove.run(copy.seq as number);
@@ -172,8 +226,11 @@ export function openChatMove(db: DatabaseSync): (numberId: string, from: string,
         table.move.run(into, addon.rowid);
       }
     }
-    joinChat.run(numberId, from, into);
-    removeChat.run(numberId, from);
+    if (hasChat.get(numberId, into) === undefined) renameChat.run(into, numberId, from);
+    else {
+      joinChat.run(numberId, from, into);
+      removeChat.run(numberId, from);
+    }
     moveThreads.run(into, numberId, from);
     removeThreads.run(numberId, from);
     return { media, erased };

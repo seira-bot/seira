@@ -498,18 +498,20 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   }
 
   /** The address under which the store has the chat, after it learned what `person` tells about it. Runs in a transaction. */
-  function learnedChat(numberId: string, chat: string, person: Person, dropped: string[]): string {
-    const learned = addresses.learn(numberId, chat, person);
-    if (learned === undefined) return chatOf(numberId, chat);
-    if (learned.from !== undefined) {
-      const { media, erased } = moveChat(numberId, learned.from, learned.chat);
+  function learnedChat(numberId: string, chat: string, person: Person, at: number, dropped: string[], { isOld = false, mixed = false } = {}): string {
+    const learned = addresses.learn(numberId, chat, person, at, mixed);
+    if (learned === undefined) return chatOf(numberId, chat, isOld ? at : undefined);
+    if (!learned.isNews) return learned.chat;
+    if (learned.move !== undefined) {
+      const { from, into } = learned.move;
+      const { media, erased } = moveChat(numberId, from, into);
       for (const { seq, id } of erased) {
         deleteFts.run(seq);
         eraseMessage.run(seq);
-        eraseOrphanedAddons(numberId, learned.chat, id);
+        eraseOrphanedAddons(numberId, into, id);
       }
       for (const sha256 of media) dropIfUnused(sha256, dropped);
-      log.run(now(), numberId, "chats", "joined");
+      log.run(now(), numberId, "chats", into === learned.chat ? "joined" : "set_apart");
     }
     // Only the other address was in Keep private until now.
     if (keepPrivate(numberId, learned.chat)) eraseChatContent(numberId, learned.chat, dropped);
@@ -525,7 +527,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       if (removedNumbers.has(numberId)) return discarded(numberId, "removed").outcome;
       if (isStatusUpdate(named)) return discarded(numberId, "status").outcome;
       // A file that no message uses any more is deleted when the media cache opens.
-      const chat = learnedChat(numberId, named, person, []);
+      const chat = learnedChat(numberId, named, person, at, []);
       const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
       if (known?.kind === "community") return discarded(numberId, "community").outcome;
       if (keepPrivate(numberId, chat)) return discarded(numberId, "private").outcome;
@@ -550,7 +552,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     if (removedNumbers.has(numberId)) return discarded(numberId, "removed");
     if (isStatusUpdate(arrived.chat)) return discarded(numberId, "status");
     const dropped: string[] = [];
-    const chat = learnedChat(numberId, arrived.chat, arrived, dropped);
+    const chat = learnedChat(numberId, arrived.chat, arrived, arrived.at, dropped, { isOld: source === "history" });
     const message: WaMessage = { ...arrived, chat };
     const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
     if (known?.kind === "community") return discarded(numberId, "community");
@@ -647,7 +649,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
   inTransaction(() => {
     // The files are deleted when the media cache opens.
-    for (const { numberId, chat, person } of addresses.untold()) learnedChat(numberId, chat, person, []);
+    for (const { numberId, chat, person, at, mixed } of addresses.untold()) learnedChat(numberId, chat, person, at, [], { mixed });
   });
 
   return {
@@ -739,10 +741,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     },
     makePrivate(numberId, named) {
       return inTransaction(() => {
-        const chat = chatOf(numberId, named);
         const dropped: string[] = [];
-        eraseChatContent(numberId, chat, dropped);
-        clearMembers.run(numberId, chat);
+        for (const chat of addresses.chatsOf(numberId, named)) {
+          eraseChatContent(numberId, chat, dropped);
+          clearMembers.run(numberId, chat);
+        }
         if (!removedNumbers.has(numberId)) log.run(now(), numberId, "private", "erased");
         return { droppedMedia: dropped };
       });

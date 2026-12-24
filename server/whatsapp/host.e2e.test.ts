@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
@@ -465,6 +466,30 @@ describe("a stop in the middle of a message (AC-29)", () => {
     await eventually(() => second.look((chats) => chats.delivery.dueChats().length)).toBe(0);
     expect(second.turns).toHaveLength(0);
     expect(second.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+  });
+});
+
+describe("two chats of one person", () => {
+  it("become one between the line and the restart, and the bot still gets the message that the line was not for", async () => {
+    const app = seira(), lid = "2555010001@lid";
+    const first = setup({ emit: [event("A1")], app, startTurn: () => new Promise(() => {}) });
+    first.host.start();
+    await eventually(() => app.lines.get("t1")?.length).toBe(1);
+    await first.host.stop();
+    first.look((chats) => chats.store("n1", { ...text("L1", { chat: lid, sender: lid }), kind: "text" }, "live"));
+    // It came before the message that the line was for.
+    const raw = new DatabaseSync(join(first.wa, "chats.db"));
+    raw.exec("UPDATE wa_message SET seq = 0 WHERE id = 'L1'");
+    raw.close();
+    first.look((chats) => chats.store("n1", { ...text("L2", { chat: lid, sender: lid, sender_alt: ANN }), kind: "text" }, "live"));
+    expect(first.look((chats) => chats.delivery.due("n1", ANN).map(({ message }) => message.id))).toEqual(["L1", "A1", "L2"]);
+    const second = setup({ dir: first.dataDir, app });
+    second.host.start();
+    await eventually(() => second.turns.length).toBe(1);
+    await settled();
+    expect(second.turns).toHaveLength(1);
+    expect(second.turns[0]!.prompt).toContain("words of L1");
+    expect(second.look((chats) => chats.delivery.dueChats())).toEqual([]);
   });
 });
 

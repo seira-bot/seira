@@ -45,7 +45,7 @@ async function launch(codes: [string, number][]) {
   const wa = (name: string) => { try { return JSON.parse(readFileSync(join(dataDir, "wa", name), "utf8")).numbers as unknown[]; } catch { return []; } };
   return {
     server, call, pair, until, linked: () => writeFileSync(phone, ""), numbers: () => wa("numbers.json"), removals: () => wa("removals.json"),
-    commands: () => readFileSync(received, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type),
+    commands: () => readFileSync(received, "utf8").trim().split("\n").map((row) => (JSON.parse(row) as { type: string }).type).filter((type) => type !== "numbers"),
     /** Every byte that the server wrote, its log included. */
     written: () => [server.logPath, ...readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))]
       .map((file) => { try { return readFileSync(file, "latin1"); } catch { return ""; } }).join("\n"),

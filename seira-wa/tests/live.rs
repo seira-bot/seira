@@ -1127,6 +1127,35 @@ async fn a_removed_number_does_not_come_back_after_a_failed_logout() {
     helper.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_second_client_begins_while_a_number_signs_out() {
+    let rig = Rig::linked().await;
+    let mut helper = Helper::start(&rig).await;
+    helper.status("connected").await;
+    // WhatsApp does not answer, so the sign-out takes some seconds.
+    rig.server.on_sign_out(SignOut::Ignore);
+    let before = rig.server.connections();
+    helper.send(json!({ "type": "logout", "id": "r1", "number": "n1" }));
+    let asked = async {
+        while rig.server.sign_outs() == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, asked).await.expect("did not ask");
+    // This command connects a number that the server has and that is not connected.
+    helper.send(json!({
+        "type": "typing", "id": "r2", "number": "n1", "chat": ANN, "state": "composing"
+    }));
+    sleep(2 * SOON).await;
+    assert_eq!(rig.server.connections(), before);
+    let logout = helper.event("result").await;
+    assert_eq!(
+        (&logout["id"], &logout["ok"]),
+        (&json!("r1"), &json!(false))
+    );
+    helper.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_server_that_is_too_slow_gets_everything_after_a_new_connection() {
     let rig = Rig::linked().await;

@@ -21,7 +21,8 @@ export const WA_QUIET_MS = 30 * 60_000;
 /** A number whose phone never finished sending its old chats counts as ready after this time. */
 export const WA_HISTORY_WAIT_MS = 24 * 60 * 60_000;
 
-export type DueMessage = { seq: number; message: WaMessage };
+/** `shown`: a line for the bot says that the message came, see `markShown`. */
+export type DueMessage = { seq: number; message: WaMessage; shown: boolean };
 
 export type ChatDelivery = {
   /** The chat began after the number was linked. A chat that began before the old chats arrived counts as an old one. */
@@ -44,6 +45,8 @@ export interface DeliveryState {
   due(numberId: string, chat: string): DueMessage[];
   /** A bot has got these messages, or none will. It names each one: a second chat of the person can join while a turn starts. */
   settle(due: readonly Pick<DueMessage, "seq">[]): void;
+  /** Call it before the line of a turn is written. After a stop, `due` tells which messages that line was for. */
+  markShown(due: readonly Pick<DueMessage, "seq">[]): void;
   chat(numberId: string, chat: string): ChatDelivery;
   /** Up to `limit` messages that end with the message `upTo`, oldest first. */
   context(numberId: string, chat: string, upTo: number, limit: number): ContextLine[];
@@ -133,6 +136,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
     if (!columns.some(({ name }) => name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   };
   add("wa_message", "due", "INTEGER");
+  add("wa_message", "shown", "INTEGER");
   for (const [column, type] of Object.entries(CHAT_COLUMNS)) add("wa_chat", column, type);
   db.exec(TABLES);
 
@@ -140,6 +144,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const dueRows = db.prepare(`SELECT * FROM wa_message WHERE ${live} AND due = 1 ORDER BY seq`);
   const dueChats = db.prepare("SELECT number_id, chat_jid FROM wa_message WHERE due = 1 AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) GROUP BY number_id, chat_jid ORDER BY MIN(seq)");
   const settle = db.prepare("UPDATE wa_message SET due = NULL WHERE seq = ?");
+  const markShown = db.prepare("UPDATE wa_message SET shown = 1 WHERE seq = ?");
   const chatRow = db.prepare("SELECT kind, admins_only, is_new, owner_bot, owner_at, quiet_until, waiting FROM wa_chat WHERE number_id = ? AND chat_jid = ?");
   const people = db.prepare("SELECT DISTINCT sender, sender_alt FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 0");
   const contextRows = db.prepare(`SELECT seq, sender, from_me, at, kind, text, media_name, media_mime FROM wa_message WHERE ${live} AND seq <= ? ORDER BY at DESC, seq DESC LIMIT ?`);
@@ -179,9 +184,12 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       (dueChats.all(now()) as { number_id: string; chat_jid: string }[])
         .map((row) => ({ numberId: row.number_id, chat: row.chat_jid }))
         .filter(({ numberId, chat }) => !keepPrivate(numberId, chat)),
-    due: (numberId, chat) => (keepPrivate(numberId, chat) ? [] : (dueRows.all(numberId, chatOf(numberId, chat), now()) as Row[]).map((row) => ({ seq: Number(row.seq), message: toWire(row) }))),
+    due: (numberId, chat) => (keepPrivate(numberId, chat) ? [] : (dueRows.all(numberId, chatOf(numberId, chat), now()) as Row[]).map((row) => ({ seq: Number(row.seq), message: toWire(row), shown: row.shown === 1 }))),
     settle(due) {
       for (const { seq } of due) settle.run(seq);
+    },
+    markShown(due) {
+      for (const { seq } of due) markShown.run(seq);
     },
     chat(numberId, named) {
       const chat = chatOf(numberId, named);
