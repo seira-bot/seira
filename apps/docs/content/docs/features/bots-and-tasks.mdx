@@ -23,6 +23,10 @@ Each thread has its own progress, approvals, and Stop control. Start another thr
 
 In Panel, the second pane lists the threads of the chosen bot or group chat in sections: **Pinned**, **Needs you** (waiting on you or failed), **In progress** (running or queued) and **Recent** (idle or closed), with **Archived** and **Snoozed** folded at the end. Each thread is in one section only, and its row shows its state and the newest message. **Search threads** at the top filters the list. **Activity** at the top of the first pane lists instead the threads that wait on you or failed in every bot and group chat, then the ones you opened last; opening one selects its bot or group chat.
 
+### Threads that are tracked as work
+
+The line **Tracking this as work.** in a thread or a group means that Seira noticed work to follow there: the bot handed work to another bot, you gave a deadline, or you started a goal. If you use a decision model with your own key, it can also notice work from smaller signs, such as a request with several steps for a file or a list. The line changes nothing in the chat. Routine runs, simple questions and small talk are never tracked.
+
 ### Manage threads in Panel
 
 In Panel view, the thread list next to the sidebar manages the threads of the bot or group you picked. Hover a thread for its pin and archive buttons, or open its **•••** button, right-click it, or press Shift+F10 for the rest: **Rename thread**, **Pin**, **Mark as read** or **Mark as unread**, **Track this**, **Snooze until tomorrow** (bots and group chats), **Archive**, **Move to folder** (bots with folders; group chats do not have folders) and **Delete**. F2 renames and Delete deletes the thread that has focus.
