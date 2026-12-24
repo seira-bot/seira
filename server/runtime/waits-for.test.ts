@@ -149,6 +149,14 @@ describe("work that waits for earlier hand-offs", () => {
     expect(w.store.all({ rootId: "goal" })).toHaveLength(3);
   });
 
+  it("refuses a loop through work that another one handed out (security)", () => {
+    const w = world(); w.root();
+    const p = w.hand("goal", "p"), e = w.hand("goal", "e");
+    w.runtime.tick();
+    w.hand(e, "d", [p]);
+    expect(w.refusal(p, "n", [e])).toContain("each would wait for the other");
+  });
+
   it("refuses work of another goal and unknown work in the same words, and takes a step of the same goal run", () => {
     const w = world(); w.root(); w.root("other"); w.root("step1", { goalRunId: "run" }); w.root("step2", { goalRunId: "run" });
     const other = w.hand("other", "a"), step = w.hand("step1", "s");
@@ -174,14 +182,14 @@ describe("work that waits for earlier hand-offs", () => {
     const dir = mkdtempSync(join(tmpdir(), "seira-waits-for-")); dirs.push(dir);
     const file = join(dir, "runtime.db");
     const before = world({ store: openRuntimeStore(file) }); before.root();
-    const a = before.hand("goal", "a"), b = before.hand("goal", "b", [a]);
+    const a = before.hand("goal", "a"), b = before.hand("goal", "b", [a], { levels: { own: "auto", chief: "auto" }, driverKind: "claudeAgent" });
     before.runtime.end("goal", { ok: true, text: "" });
     before.runtime.tick();
     before.store.close();
     const w = world({ store: openRuntimeStore(file), at: 2_000_000 });
     w.runtime.tick();
     expect(w.ran()).toEqual(["a"]);
-    expect(w.store.get(b)).toMatchObject({ status: "queued", waitsFor: [a] });
+    expect(w.store.get(b)).toMatchObject({ status: "queued", waitsFor: [a], handedLevel: "auto" });
     await w.end(a);
     expect(w.ran()).toEqual(["a", "b"]);
     w.store.close();
@@ -246,6 +254,16 @@ describe("work that waits for earlier hand-offs", () => {
     expect(w.status(b)).toBe("queued");
     w.clock.t += 200; w.runtime.tick();
     expect(w.store.get(b)).toMatchObject({ status: "failed", outcome: "expired" });
+  });
+
+  it("does not hide a stall of its own tree while it waits", async () => {
+    const w = world({ limits: { stallMs: 1_000, turnStallMs: 1e9 } }); w.root("step1", { goalRunId: "run" }); w.root("step2", { goalRunId: "run" });
+    const other = w.hand("step1", "a"), own = w.hand("step2", "o"), b = w.hand("step2", "b", [other, own]);
+    w.runtime.end("step2", { ok: true, text: "" });
+    w.runtime.tick();
+    w.clock.t += 5_000; w.runtime.tick();
+    expect(w.store.get("step2")).toMatchObject({ status: "failed", outcome: "stalled" });
+    expect(w.status(b)).not.toBe("queued");
   });
 
   it("is not stalled, and keeps nothing awake, while it waits for another step of its goal that waits on the person", async () => {

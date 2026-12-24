@@ -128,7 +128,7 @@ describe("a Chief's level, every hop down", () => {
 describe("work that waited, at its start (security)", () => {
   const at = (chiefNow: ApprovalMode, own: ApprovalMode, thread?: ApprovalMode) => {
     const w = world({ "clive:clive-chat": chiefNow, ada: own }, chain, new Set(), new Set(), thread ? { "ada-work": thread } : {});
-    w.lower({ botId: "ada", threadId: "ada-work" }, chain.root);
+    w.lower({ botId: "ada", threadId: "ada-work" }, chain.root, "auto");
     return w;
   };
 
@@ -142,6 +142,11 @@ describe("work that waited, at its start (security)", () => {
     expect(at("auto", "ask", "auto").patched).toEqual([]);
     expect(at("ask", "auto", "auto").patched).toEqual([]);
     expect(at("full", "ask", "ask").patched).toEqual([]);
+    expect(at("ask", "custom", "auto").patched).toMatchObject([{ approvalMode: "ask" }]);
     expect(at("ask", "ask").patched).toEqual([]);
+  });
+
+  it("leaves a level that the person chose for the thread since then", () => {
+    for (const chosen of ["full", "edits", "custom"] as const) expect(at("ask", "ask", chosen).patched, chosen).toEqual([]);
   });
 });

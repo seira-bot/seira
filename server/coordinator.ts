@@ -176,8 +176,8 @@ export interface CoordinatorHost {
    * so it resolves from `source`, the requester's node, whose parents lead up the chain. */
   levelOf(target: RoomAddress, source?: HandoffView): { level: Level; chief?: Level; driverKind?: string };
   /** Work that waited is about to take its first turn: its thread loses what the conversations that handed it on can no
-   * longer give. `handed`: its level came down a Chief's chain. */
-  lowerLevel?(node: HandoffView, source: HandoffView | undefined, handed: boolean): void;
+   * longer give. `handed`: the level that its thread was given down a Chief's chain. */
+  lowerLevel?(node: HandoffView, source: HandoffView | undefined, handed: Level | undefined): void;
   /** The question for the person when the work `node` waited for was not done; `lost` holds the bots that were to do it. */
   blockedQuestion?(node: HandoffView, lost: readonly string[]): string;
   chiefOf(address: RoomAddress): boolean;
@@ -233,6 +233,8 @@ export interface Coordinator {
   answerNode(id: string, text: string, by?: Answerer): boolean;
   /** The person starts work although what it waited for was not done. False when `id` is not blocked on that. */
   startBlocked(id: string): boolean;
+  /** The person closes work that `startBlocked` could start. Like a Stop: no bot hands the same request to its bot again. */
+  closeBlocked(id: string): void;
   answerRoot(id: string, text: string): boolean;
   /** Live nodes assigned to this bot that are parked on the person or on their requester. */
   parkedFor(botId: string): HandoffView[];

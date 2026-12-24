@@ -260,6 +260,14 @@ describe("the link between a computer and its Cloud", () => {
     expect([wrapped.validate(node), wrapped.busy(node), wrapped.away?.(node), wrapped.chiefOf(node)]).toEqual(["x", true, false, true]);
   });
 
+  it("refuses work that waits for other work here, and sends nothing (security)", async () => {
+    const { computer, cloud } = await two();
+    const { receipts, answer } = await computer.handOff("local-writer", call(["Analyst"], "Count the orders", { waitsFor: ["as_1"] }));
+    expect(answer.status).toBe(409);
+    expect(receipts[0]).toMatchObject({ outcome: "failed", detail: expect.stringContaining("cannot wait for other work here yet") });
+    expect(cloud.runs).toEqual([]);
+  });
+
   it("only the owner pairs, only the app on the computer flips the switch, and only the link's own sign-in exchanges", async () => {
     const { computer, cloud, cloudOrigin } = await two({ paired: false });
     expect((await cloud.fetch("POST", PAIR_PATH, { computer: { id: "x", name: "Mac" }, name: "My Cloud" }, "guest")).status).toBe(403);

@@ -14,7 +14,9 @@ it("starts waiting work when the earlier work is done, and asks the person when 
   const api = (path: string, body?: unknown, method = "POST") =>
     request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
   try {
-    const lead = (await cli("new-bot", "--name", "Lead")).bot;
+    // One bot for each piece of the test, so no turn of an earlier piece can take a later request.
+    const leads: Record<string, any> = {};
+    for (const key of ["BAD", "W1", "W2", "W3", "ASK"]) leads[key] = (await cli("new-bot", "--name", `Lead ${key}`)).bot;
     const numbers = (await cli("new-bot", "--name", "Numbers")).bot;
     const writer = (await cli("new-bot", "--name", "Writer")).bot;
     const planPath = join(session.info.dataDir, "room-plan.json");
@@ -24,16 +26,19 @@ it("starts waiting work when the earlier work is done, and asks the person when 
       { arguments: { bot_ids: [writer.id], message: `${key}-WRITE: write the announcement`, thread: "new", waits_for: ["{{first}}"] } },
     ];
     writeFileSync(planPath, JSON.stringify({
-      [lead.id]: { script: [
-        { key: "W1", match: ["W1-JOB"], steps: handOut("W1"), reply: "W1: handed out." },
-        { key: "W1-DONE", match: ["W1-JOB"], reply: "W1-DONE" },
-        { key: "W2", match: ["W2-JOB"], steps: handOut("W2"), reply: "W2: handed out." },
-        { key: "W2-MORE", match: ["W2-JOB"], repeat: true, reply: "W2-MORE" },
-        { key: "W3", match: ["W3-JOB"], steps: handOut("W3"), reply: "W3: handed out." },
-        { key: "W3-MORE", match: ["W3-JOB"], repeat: true, reply: "W3-MORE" },
-        { key: "BAD", match: ["BAD-JOB"], steps: [{ arguments: { bot_ids: [writer.id], message: "BAD: never sent", waits_for: ["as_unknown"] }, expectError: true }], reply: "BAD: refused." },
+      [leads.BAD.id]: { script: [{ key: "BAD", match: ["BAD-JOB"], steps: [{ arguments: { bot_ids: [writer.id], message: "BAD: never sent", waits_for: ["as_unknown"] }, expectError: true },
+        { arguments: { bot_ids: [writer.id], message: "BAD: never sent", answers: "as_unknown", waits_for: ["as_unknown"] }, expectError: true }], reply: "BAD: refused." }] },
+      ...Object.fromEntries(["W1", "W2", "W3"].map((key) => [leads[key].id, { script: [
+        { key, match: [`${key}-JOB`], steps: handOut(key), reply: `${key}: handed out.` },
+        { key: `${key}-MORE`, match: [`${key}-JOB`], repeat: true, reply: `${key}-MORE` },
+      ] }])),
+      [leads.ASK.id]: { script: [
+        { key: "ASK", match: ["ASK-JOB"], steps: [{ arguments: { bot_ids: [numbers.id], message: "ASK-NUMBERS: collect the figures" } }], reply: "ASK: handed out." },
+        { key: "PAST", match: ["PAST-JOB"], steps: [{ arguments: { bot_ids: [numbers.id], message: "Then check them", waits_for: ["as_unknown"] }, expectError: true }], reply: "PAST: refused." },
+        { key: "ASK-MORE", match: ["ASK-JOB"], repeat: true, reply: "ASK-MORE" },
       ] },
       [numbers.id]: { script: [
+        { key: "N0", match: ["ASK-NUMBERS"], reply: "NEEDS INPUT: Which list?" },
         { key: "N1", match: ["W1-NUMBERS"], gateFile: gate("n1"), reply: "N1: 42." },
         { key: "N2", match: ["W2-NUMBERS"], failWith: "The figures are gone" },
         { key: "N3", match: ["W3-NUMBERS"], failWith: "The figures are gone" },
@@ -42,10 +47,10 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     }));
     const keys = (botId: string) => (readJsonLines(`${planPath}.evidence.jsonl`) as any[]).filter((turn) => turn.botId === botId).map((turn) => turn.planKey);
     const card = async (title: string) => ((await api("/api/board")).cards as any[]).find((one) => one.title.startsWith(title));
-    const ask = (key: string) => cli("send", "--bot", lead.id, "--task", lead.activeTaskId, "--text", `${key}-JOB: launch it`);
+    const ask = (key: string, lead = leads[key]) => cli("send", "--bot", lead.id, "--task", lead.activeTaskId, "--text", `${key}-JOB: launch it`);
 
     await ask("BAD");
-    await expect.poll(() => keys(lead.id), { timeout: 20_000 }).toContain("BAD");
+    await expect.poll(() => keys(leads.BAD.id), { timeout: 20_000 }).toContain("BAD");
     const refusal = (readJsonLines(`${planPath}.evidence.jsonl`) as any[]).find((turn) => turn.planKey === "BAD").evidence.find((entry: any) => entry.step).response.result;
     expect(JSON.stringify(refusal)).toContain("is not an earlier hand-off of this goal");
 
@@ -55,12 +60,12 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     expect(keys(writer.id)).toEqual([]);
     writeFileSync(gate("n1"), "go");
     await expect.poll(async () => (await card("W1-WRITE"))?.state, { timeout: 20_000 }).toBe("completed");
-    await expect.poll(() => keys(lead.id), { timeout: 20_000 }).toContain("W1-DONE");
+    await expect.poll(() => keys(leads.W1.id), { timeout: 20_000 }).toContain("W1-MORE");
 
     await ask("W2");
     await expect.poll(async () => (await card("W2-WRITE"))?.column, { timeout: 20_000 }).toBe("needs-you");
     const blocked = await card("W2-WRITE");
-    expect(blocked.question).toBe("This waited for work by Numbers that was not done. Start it anyway, or close it?");
+    expect(blocked.question).toBe("Not started, because the work by Numbers that this waited for was not done: “W2-WRITE: write the announcement”. Start it anyway, or close it?");
     expect(keys(writer.id)).toEqual(["T1"]);
     const rows = (await api(`/api/threads/${blocked.threadId}/messages`)).messages as any[];
     expect(rows.find((row) => row.card)?.card.options).toEqual(["Start it anyway", "Close it"]);
@@ -71,10 +76,17 @@ it("starts waiting work when the earlier work is done, and asks the person when 
     await ask("W3");
     await expect.poll(async () => (await card("W3-WRITE"))?.column, { timeout: 20_000 }).toBe("needs-you");
     const closing = await card("W3-WRITE");
-    const requestId = ((await api(`/api/threads/${closing.threadId}/messages`)).messages as any[]).find((row) => row.card).card.requestId;
-    await api(`/api/threads/${closing.threadId}/respond`, { requestId, behavior: "answer", message: "Close it" });
+    await cli("send", "--bot", writer.id, "--task", closing.threadId, "--text", "Close it");
     await expect.poll(() => card("W3-WRITE"), { timeout: 20_000 }).toBeUndefined();
     expect(keys(writer.id)).toEqual(["T1", "T2"]);
+
+    // Work that waits is never taken for the answer to a question that its bot has open.
+    await ask("ASK");
+    await expect.poll(async () => (await card("ASK-NUMBERS"))?.question, { timeout: 20_000 }).toBe("Which list?");
+    await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("ASK-MORE");
+    await ask("PAST", leads.ASK);
+    await expect.poll(() => keys(leads.ASK.id), { timeout: 20_000 }).toContain("PAST");
+    expect(await card("ASK-NUMBERS")).toMatchObject({ column: "needs-you", question: "Which list?" });
   } finally {
     await session.close();
   }

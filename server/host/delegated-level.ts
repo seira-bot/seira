@@ -69,12 +69,12 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     });
   }
 
-  /** Work that waited starts now: a thread that was handed a Chief's level keeps no more of it than the Chief's
-   * conversation still hands down. */
-  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined): void {
+  /** Work that waited starts now: a thread that still has the Chief's level it was `given` keeps no more of it than the
+   * Chief's conversation still hands down. Another level there is the person's own choice. */
+  function lower(target: Pick<RoomAddress, "botId" | "threadId">, source: Hop | undefined, given: ApprovalMode): void {
     const bot = store.bot(target.botId);
     const mode = store.taskByThread(target.botId, target.threadId)?.approvalMode;
-    if (!bot || !mode) return;
+    if (!bot || mode !== given) return;
     const own = deps.turnLevel(bot, true, target.threadId);
     const handed = handedDown(source, bot, "ask")?.level ?? "ask";
     const now = own !== "custom" && !levelWithin(own, handed) ? own : handed;

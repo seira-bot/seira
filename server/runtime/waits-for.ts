@@ -37,7 +37,7 @@ function needs(store: Pick<RuntimeStore, "get" | "children">, from: Assignment, 
     if (ancestors.has(a.id)) return true;
     if (seen.has(a.id) || isTerminal(a)) continue;
     seen.add(a.id);
-    if (a.executions === 0) next.push(...(a.waitsFor ?? []).flatMap(id => store.get(id) ?? []));
+    next.push(...(a.waitsFor ?? []).flatMap(id => store.get(id) ?? []));
     next.push(...awaited(store.children(a.id)));
   }
   return false;

@@ -456,6 +456,29 @@ describe("work whose earlier hand-off was not done", () => {
     expect(typed.answered).toEqual([{ id: "as_1", text: "Use the old list" }]);
   });
 
+  it("closes it when the person types that they close it, through the card's check on who may answer (security)", async () => {
+    const w = parked();
+    expect(await w.cards.typed(AUTH, "work", "close it.", undefined, {})).toMatchObject({ status: 202 });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "close it." }]);
+    expect(w.cards.answerParked("work", w.requestId, "close it.")).toBe(true);
+    expect(w.answered).toEqual([{ id: "as_1", text: "(close)" }]);
+    const refused = parked();
+    refused.refuse({ status: 403, error: "not yours" });
+    expect(await refused.cards.typed(AUTH, "work", "Start it anyway", undefined, {})).toMatchObject({ status: 403 });
+    expect(refused.answered).toEqual([]);
+  });
+
+  it("leaves a typed line to the ordinary question that waits in the same conversation, unless it replies to the card", async () => {
+    const w = parked();
+    w.cards.park(w.node({ id: "as_2", question: QUESTION }), QUESTION);
+    expect(await w.cards.typed(AUTH, "work", "Just the footer", undefined, {})).toBeNull();
+    w.cards.answeredInWords("work", "Just the footer");
+    expect(w.rows("work").filter((row) => row.card?.answered).map((row) => row.card!.requestId)).toEqual(["needs-input-as_2-1"]);
+    const card = w.rows("work").find((row) => row.card?.requestId === w.requestId);
+    expect(await w.cards.typed(AUTH, "work", "Start it anyway", card, {})).toMatchObject({ status: 202 });
+    expect(w.answers).toEqual([{ threadId: "work", requestId: w.requestId, message: "Start it anyway" }]);
+  });
+
   it("goes through the same check as a tap on the card when the Board decides it (security)", async () => {
     const w = parked();
     const auth = { kind: "loopback", scopes: ["client"] } as Parameters<typeof w.cards.decideBlocked>[0];

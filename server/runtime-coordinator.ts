@@ -30,6 +30,7 @@ const NO_TURN = "The requesting turn has no root (no turn)";
 const STOPPED_BY_USER = "Stopped by user";
 /** How long a person's stop holds against the same request coming back. */
 const STOP_MEMORY_MS = 24 * 60 * 60_000;
+const CLOSED_BY_PERSON = "The person closed it before it started";
 const STOPPED_AGAIN = "The person stopped this teammate's work on this request. It isn't handed out again until the person asks again: tell them what you still wanted done, and don't send it another way.";
 /** The person's request a tree traces to, as one key: their own words, harness-quoted. Empty when no person's line started it. */
 const requestKey = (root: Assignment): string => root.origin.kind === "person" ? (root.origin.quote ?? "").replace(/\s+/g, " ").trim().toLowerCase() : "";
@@ -440,6 +441,15 @@ export class RuntimeCoordinator implements Coordinator {
     return a !== undefined && isBlocked(a) && this.runtime.answer(id, undefined);
   }
 
+  closeBlocked(id: string): void {
+    this.ready();
+    const a = this.store.get(id);
+    const root = a && isBlocked(a) ? this.store.get(a.rootId) : undefined;
+    if (!a || !root) return;
+    this.stopFor(CLOSED_BY_PERSON, () => this.runtime.cancel(id, CLOSED_BY_PERSON, "stopped"));
+    this.rememberStop(root, [a]);
+  }
+
   answerRoot(id: string, text: string): boolean {
     return this.answerNode(id, text);
   }
@@ -622,7 +632,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   answer(threadId: string, text: string): boolean {
     this.ready();
-    const parked = this.live().find(n => n.parentId !== undefined && n.status === "needs_input" && !(n.cards && n.cards.length > 0) &&
+    const parked = this.live().find(n => n.parentId !== undefined && n.status === "needs_input" && !isBlocked(n) && !(n.cards && n.cards.length > 0) &&
       n.assignee.destination.threadId === threadId);
     return parked ? this.runtime.answer(parked.id, text) : false;
   }
@@ -645,7 +655,7 @@ export class RuntimeCoordinator implements Coordinator {
           a.origin.kind === "person" ? "user" : "outside");
         if (limited) return limited;
         const source = parent && this.project(parent);
-        host.lowerLevel?.(this.project(a), source, a.handedLevel !== undefined);
+        host.lowerLevel?.(this.project(a), source, a.handedLevel);
         const { level, chief, driverKind } = host.levelOf(address(a), source);
         return { levels: { own: level, ...(chief !== undefined ? { chief } : {}) }, ...(driverKind !== undefined ? { driverKind } : {}) };
       },

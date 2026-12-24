@@ -3893,7 +3893,7 @@ function followupAtBoot(threadId: string): "dispatched" | "pending" | undefined 
 }
 const followupEndedRoots = new Map<string, string | undefined>();
 
-const askCards = createAskCards({ store, node: (id) => coordinator.node(id), delegatorOf, notify, answerCard: respondToCard, answerNode: (id, text) => coordinator.answerNode(id, text), startBlocked: (id) => coordinator.startBlocked(id), closeBlocked: (id) => coordinator.releaseParked(id, "The person closed it before it started"),
+const askCards = createAskCards({ store, node: (id) => coordinator.node(id), delegatorOf, notify, answerCard: respondToCard, answerNode: (id, text) => coordinator.answerNode(id, text), startBlocked: (id) => coordinator.startBlocked(id), closeBlocked: (id) => coordinator.closeBlocked(id),
   answeredIn: (threadId, requestId) => automationReports.answeredIn(teamMessages.inbox.answeredIn(threadId, requestId), requestId), live: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`),
   copiedInto: (inboxThreadId, botId, threadId) => Boolean(CLOUD_TEAM) && teamMessages.inbox.isHomeOf(inboxThreadId, teamOwners.routing.askedPerson(botId, threadId)) });
 const questionRouting = createQuestionRouting({ store, handedInUnproven, active: () => coordinator.active(), node: (id) => coordinator.node(id), parkedFor: (botId) => coordinator.parkedFor(botId), answerNode: (id, text, by) => coordinator.answerNode(id, text, by), live: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), hasLive: (threadId) => { for (const key of askMessageByRequest.keys()) if (key.startsWith(`${threadId}:`)) return true; return false; },
@@ -4084,7 +4084,7 @@ const botLink = createBotLinkHost({ roomLine: (threadId, key, params) => serverL
       };
     },
     park: (node, question, restored) => askCards.park(node, question, restored), remind: (node, closesAt) => askCards.remind(node, closesAt),
-    levelOf: (target, source) => delegatedLevel.levelOf(target, source), ...waitingWork({ store, lower: delegatedLevel.lower, turnLevel: approvalModeForTurn, sourceLevel: sourceApprovalMode, handedInUnproven }),
+    levelOf: (target, source) => delegatedLevel.levelOf(target, source), ...waitingWork({ store, lower: delegatedLevel.lower, turnLevel: approvalModeForTurn, sourceLevel: sourceApprovalMode, handedInUnproven, shared: () => Boolean(CLOUD_TEAM) || sharedMembership() || guestsHere() }),
     chiefOf: address => chiefLevel(store.bot(address.botId)),
     // A person's cut root never reruns after a follow-up in its thread: that would hand the person's words to a model again, or redo an older request.
     outward: node => {

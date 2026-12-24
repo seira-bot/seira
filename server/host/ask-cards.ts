@@ -209,8 +209,19 @@ export function createAskCards(deps: AskCardsDeps) {
     store.patchMessage(node.threadId, card.id, { card: { ...card.card, answeredBy: { kind: "bot", name: answerer }, answeredText: node.answer?.trim() ?? "" } });
   }
 
+  const nodeOf = (requestId: string): HandoffView | undefined =>
+    requestId.startsWith(OPEN_QUESTION) ? deps.node(requestId.slice(OPEN_QUESTION.length).replace(/-\d+$/, "")) : undefined;
+
+  /** The open card that a typed line decides: `target`'s, or the last one while no ordinary question waits there. */
+  function blockedCard(threadId: string, target: Message | undefined): Message | undefined {
+    const rows = target ? [target] : openQuestionIn(threadId) ? [] : store.messagesFor(threadId);
+    return rows.findLast((message) => !message.inbox && answerableInWords(message.card) && nodeOf(message.card.requestId)?.blocked);
+  }
+
+  const plain = (text: string): string => text.trim().replace(/[.!]+$/, "").toLowerCase();
+
   const openQuestionIn = (threadId: string): Message | undefined => store.messagesFor(threadId).findLast((message) =>
-    message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
+    message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card) && !nodeOf(message.card.requestId)?.blocked);
 
   /** The person's own words answered the teammate parked in this conversation: its card says what they answered. */
   function answeredInWords(threadId: string, text: string): void {
@@ -249,17 +260,16 @@ export function createAskCards(deps: AskCardsDeps) {
   /** The person answered a parked question's card, or its copy: the work it waits on carries their answer, whether it waits
    * in a room or a bot's conversation. False when no work waits on that card. */
   function answerParked(threadId: string, requestId: string, text: string): boolean {
-    const id = requestId.startsWith(OPEN_QUESTION) ? requestId.slice(OPEN_QUESTION.length).replace(/-\d+$/, "") : "";
-    const node = id ? deps.node(id) : undefined;
+    const node = nodeOf(requestId);
     const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && !candidate.inbox);
     if (!node || node.status !== "waiting" || node.question === undefined || node.cards?.length || !message?.card) return false;
     const [start, close] = node.blocked ? message.card.options : [];
-    if (close !== undefined && text === close) {
+    if (close !== undefined && plain(text) === plain(close)) {
       store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "answer", answeredText: text, answeredBy: undefined } });
       deps.closeBlocked(node.id);
       return true;
     }
-    if (!(start !== undefined && text === start ? deps.startBlocked(node.id) : deps.answerNode(node.id, text))) return false;
+    if (!(start !== undefined && plain(text) === plain(start) ? deps.startBlocked(node.id) : deps.answerNode(node.id, text))) return false;
     store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "answer", answeredText: text, answeredBy: undefined } });
     return true;
   }
@@ -271,13 +281,15 @@ export function createAskCards(deps: AskCardsDeps) {
     if (store.groupByThread(threadId) || isStopCommand(text)) return null;
     const delegator = delegatorOf(threadId);
     const handedOn = Boolean(delegator && delegator.threadId !== threadId);
-    const asked = target
+    // Security invariant: a typed line starts or closes blocked work only through its card, with the check of who may answer.
+    const blocked = blockedCard(threadId, target);
+    const asked = blocked ?? (target
       ? answerableInWords(target.card) ? target : undefined
-      : handedOn ? store.messagesFor(threadId).findLast((message) => answerableInWords(message.card) && deps.live(threadId, message.card!.requestId!)) : undefined;
+      : handedOn ? store.messagesFor(threadId).findLast((message) => answerableInWords(message.card) && deps.live(threadId, message.card!.requestId!)) : undefined);
     if (!asked?.card?.requestId) return null;
     const requestId = asked.card.requestId;
     const origin = deps.answeredIn(threadId, requestId);
-    if (origin === threadId && !(handedOn && deps.live(threadId, requestId))) return null;
+    if (!blocked && origin === threadId && !(handedOn && deps.live(threadId, requestId))) return null;
     const again = line.sendId ? store.messagesFor(threadId).find((message) => message.sendId === line.sendId) : undefined;
     if (again) return { status: 202, message: again };
     const answered = await deps.answerCard({ auth, threadId, requestId, behavior: "answer", message: typedAnswer(asked.card, text) });
