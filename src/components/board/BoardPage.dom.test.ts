@@ -17,6 +17,7 @@ const server = vi.hoisted(() => ({
   todos: [] as unknown[],
   picker: "cleo" as string | null,
   todoFails: false,
+  todoWait: null as Promise<void> | null,
 }));
 const toasts = vi.hoisted(() => ({ list: [] as Array<{ text: string; actions?: Array<{ label: string; run: () => void }> }> }));
 vi.mock("@/lib/power", async (importOriginal) => ({
@@ -32,7 +33,7 @@ vi.mock("@/state/api", () => ({
     if (path === "/api/board/close") { if (server.closeFails) throw new Error("down"); return { ok: true }; }
     if (path === "/api/auth/session") return {};
     if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
-    if (path === "/api/todos" && init?.method === "POST") { if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
+    if (path === "/api/todos" && init?.method === "POST") { await server.todoWait; if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
     if (path === "/api/todos/picker") return { ok: true };
     if (path.startsWith("/api/todos/") && init?.method === "PATCH") return { todo: server.todos.find((one) => (one as { id: string }).id === path.split("/").pop()) ?? {} };
     if (path.startsWith("/api/todos/")) return { ok: true };
@@ -98,7 +99,7 @@ const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEven
 
 beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
+  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
   inboxFixture.view = () => inboxView([questionRow]);
   dispatch.mockClear();
   resetBoardForTest();
@@ -1089,6 +1090,35 @@ describe("the Board with todos", () => {
       await pressN(field);
       expect($("[data-board-new-todo]")).toBeNull();
     });
+  });
+
+  it("cannot send a todo twice when the form leaves the screen while the todo is on its way", async () => {
+    let arrive = () => {};
+    server.todoWait = new Promise((resolve) => { arrive = resolve; });
+    media(true);
+    await mount(); await settle();
+    await click(buttonNamed("New todo"));
+    await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Write the brief");
+    await click(buttonNamed("Add todo"));
+    await click($("[data-board-card='handoff:h']"));
+    expect($("[data-board-new-todo]")).toBeNull();
+    await key($("[data-board-panel]")!, "Escape");
+    expect(($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value).toBe("Write the brief");
+    await click($("[data-board-new-todo] button[type=submit]"));
+    await act(async () => arrive()); await settle();
+    expect(server.calls.filter((call) => call.path === "/api/todos" && call.body)).toHaveLength(1);
+    expect($("[data-board-new-todo]")).toBeNull();
+  });
+
+  it("starts a follow-up in place of a half-typed todo", async () => {
+    server.todos = [todo("d", { status: "done" })];
+    server.cards = [todoCard("d", { column: "done", state: "completed", group: undefined, place: undefined })];
+    await mount(); await settle();
+    await click(buttonNamed("New todo"));
+    await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Half typed");
+    await click($("[data-board-card='todo:d']"));
+    await click(buttonNamed("Make a follow-up todo"));
+    expect(($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value).toContain("Todo d");
   });
 
   it("keeps the text and offers a retry when adding fails", async () => {

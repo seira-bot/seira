@@ -6,7 +6,9 @@ import { draftFromFields, emptyTodoFields, TodoFields, type TodoFieldValues } fr
 import { writeLastTodoBot } from "./new-todo-bot";
 import { addTodoWithUndo } from "./todo-actions";
 
-export function NewTodoForm({ bots, picker, botId, title = "", kept, wantsFocus, onClose }: {
+export type TodoSendStatus = "typing" | "sending" | "failed";
+
+export function NewTodoForm({ bots, picker, botId, title = "", kept, wantsFocus, status, onStatus, onClose }: {
   bots: readonly Bot[];
   picker: string | null;
   botId: string | null;
@@ -16,26 +18,26 @@ export function NewTodoForm({ bots, picker, botId, title = "", kept, wantsFocus,
   kept: RefObject<TodoFieldValues | null>;
   /** Whether the form takes the focus when it shows. It asks once. */
   wantsFocus: RefObject<boolean>;
+  /** Held by the page, so that a form that comes back while its todo is on the way cannot send it twice. */
+  status: TodoSendStatus;
+  onStatus: (status: TodoSendStatus) => void;
   onClose: () => void;
 }) {
   const [values, setValues] = useState<TodoFieldValues>(() => kept.current ?? emptyTodoFields(botId, title));
   const [autoFocus] = useState(() => wantsFocus.current);
   useEffect(() => { wantsFocus.current = false; }, [wantsFocus]);
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const sending = status === "sending", failed = status === "failed";
   const draft = draftFromFields(values);
 
   const submit = async () => {
     if (!draft || sending) return;
-    setSending(true);
-    setFailed(false);
+    onStatus("sending");
     try {
       await addTodoWithUndo(draft);
       if (draft.botId) writeLastTodoBot(draft.botId);
       onClose();
     } catch {
-      setFailed(true);
-      setSending(false);
+      onStatus("failed");
     }
   };
 

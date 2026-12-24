@@ -25,7 +25,7 @@ import { ComingUpStrip } from "./ComingUpStrip";
 import { ByBotView } from "./ByBotView";
 import { GoalCard } from "./GoalCard";
 import { GoalLink, GoalScreen } from "./GoalScreen";
-import { NewTodoForm } from "./NewTodoForm";
+import { NewTodoForm, type TodoSendStatus } from "./NewTodoForm";
 import { chiefFirst, defaultTodoBotId, isNewTodoKey, readLastTodoBot } from "./new-todo-bot";
 import { PickerMenu } from "./PickerMenu";
 import { TodoBotMenu } from "./TodoBotMenu";
@@ -63,6 +63,7 @@ export function BoardPage() {
   const opener = useRef<HTMLElement | null>(null);
   const newTodo = useRef<HTMLButtonElement>(null);
   const asked = useRef<string | null>(null);
+  const [todoStatus, setTodoStatus] = useState<TodoSendStatus>("typing");
   const typedTodo = useRef<TodoFieldValues | null>(null);
   const focusTodoForm = useRef(false);
   const goalBack = useRef<HTMLButtonElement>(null);
@@ -140,12 +141,12 @@ export function BoardPage() {
     return next;
   });
   const startAdding = (followUp?: NewTodo) => {
-    if (followUp) typedTodo.current = null;
+    if (followUp) { typedTodo.current = null; setTodoStatus("typing"); }
     if (followUp || !adding || goal) focusTodoForm.current = true;
     setAdding(followUp ?? adding ?? { title: "", botId: filterBot?.id ?? defaultTodoBotId(bots, readLastTodoBot()) });
     setGoalId(null);
   };
-  const stopAdding = () => { typedTodo.current = null; setAdding(null); };
+  const stopAdding = () => { typedTodo.current = null; setTodoStatus("typing"); setAdding(null); };
   const formInUse = Boolean(adding) && !goal;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -178,7 +179,7 @@ export function BoardPage() {
       <Plus size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.addTodo")}
     </button>
   );
-  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} onClose={stopAdding} />;
+  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} status={todoStatus} onStatus={setTodoStatus} onClose={stopAdding} />;
 
   const chooseBot = (card: BoardCard) => isOpenTodo(card) && (card.state === "unassigned" || !picker) ? (
     <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={menuBots} current={null} allowAny={false} caret={false}
