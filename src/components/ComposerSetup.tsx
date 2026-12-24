@@ -79,7 +79,7 @@ export function ComposerSetupSheet({ onClose, ...props }: ComposerSetupProps & {
     <>
       <div aria-hidden="true" data-setup-scrim onClick={onClose} className="fixed inset-0 z-[59] animate-fade-in bg-black/40" />
       <SetupPanel {...props} onClose={onClose} touch
-        className={cn(MENU_SHEET, "animate-sheet-up fixed inset-x-0 bottom-0 z-[60] max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[20px] rounded-b-none px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2")} />
+        className={cn(MENU_SHEET, "animate-sheet-up fixed left-[var(--rail-beside,0px)] right-0 bottom-0 z-[60] max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[20px] rounded-b-none px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2")} />
     </>,
     document.body,
   );
