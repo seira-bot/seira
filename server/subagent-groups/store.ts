@@ -19,7 +19,7 @@ const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled", 
 const TASK_OUTCOMES = ["done", "provider_error", "stalled", "denied", "refused", "model_not_allowed", "interrupted", "expired", "stopped"] as const satisfies readonly (Outcome | "model_not_allowed")[];
 
 /** What became of the files a task changed. "gone": nobody decided in time, or they are not here any more. */
-const CHANGES_STATES = ["kept", "not_kept", "no_room", "ignored", "brought", "discarded", "gone"] as const satisfies readonly SubagentGroupChangesState[];
+const CHANGES_STATES = ["kept", "not_kept", "no_room", "ignored", "undoing", "brought", "discarded", "gone"] as const satisfies readonly SubagentGroupChangesState[];
 
 export interface GroupTask {
   plan: PlannedTask;

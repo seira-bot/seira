@@ -61,30 +61,42 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
     return { ...task.changes!, state: "brought", ...(skipped ? { skipped } : {}) };
   }
 
-  function remember(id: string, taskId: string, paths: readonly string[]): void {
-    const left = named(paths);
-    if (!left) return;
-    try {
-      const group = groups.change(id, (current) => { const task = current.tasks.find(({ plan }) => plan.id === taskId); if (task?.changes) task.changes = { ...task.changes, left }; return Boolean(task?.changes); });
-      if (group) changed(group);
-    } catch (error) { log(`files of ${taskId} in group ${id} that were not put back were not stored: ${String(error)}`); }
+  /** Adds the files that were not put back to a task's row, and says what became of its changes once a cut try is undone. */
+  function undone(id: string, taskId: string, state: "discarded" | "gone", paths: readonly string[]): void {
+    const group = groups.change(id, (current) => {
+      const task = current.tasks.find(({ plan }) => plan.id === taskId), was = task?.changes;
+      if (!was || (was.state !== "undoing" && !paths.length)) return false;
+      const more = paths.filter((path) => !was.left?.paths.includes(path)), known = was.left ?? { files: 0, paths: [] };
+      task.changes = { ...was, state: was.state === "undoing" ? state : was.state, ...(more.length ? { left: { files: known.files + more.length, paths: [...known.paths, ...more].slice(0, NAMED) } } : {}) };
+      return true;
+    });
+    if (group) changed(group);
   }
 
   /** Undoes a try that was cut. Returns the files that can't be put back now. */
   async function putBack(id: string, taskId: string): Promise<string[]> {
-    const { left, failed } = await workspaces.putBack(id, taskId);
-    remember(id, taskId, left);
+    const { left, failed, cause } = await workspaces.putBack(id, taskId);
+    if (cause) log(`the changes of ${taskId} in group ${id} were not undone: ${String(cause)}`);
+    // The earlier versions are safe by now, so what is asked for goes on without the note.
+    try { undone(id, taskId, "gone", left); } catch (error) { log(`files of ${taskId} in group ${id} that were not put back were not stored: ${String(error)}`); }
     return failed;
   }
 
-  /** Whatever the caller says, changes that are in the folder are "brought". Stored first: files that could not be
-   * removed are removed with the group's other files, at the latest after a restart. */
+  function endOf(id: string, task: GroupTask, state: "brought" | "discarded" | "gone"): NonNullable<GroupTask["changes"]> {
+    let stand: ReturnType<typeof workspaces.standOf>;
+    try { stand = workspaces.standOf(id, task.plan.id); } catch { stand = "cut"; }
+    return state === "brought" || stand === "brought" ? asBrought(id, task) : { ...task.changes!, state: stand === "cut" ? "undoing" : state };
+  }
+
+  /** Whatever the caller says, changes that are in the folder are "brought", and ones of a cut try are "undoing" until it
+   * is undone. Stored first, so that nobody can decide on them any more: files that could not be removed are removed with
+   * the group's other files, at the latest after a restart. */
   async function settle(id: string, state: "brought" | "discarded" | "gone", which: (task: GroupTask) => boolean): Promise<void> {
     const ids: string[] = [];
     const group = groups.change(id, (current) => {
       for (const task of current.tasks) {
         if (!waiting(task) || !which(task)) continue;
-        task.changes = state === "brought" || workspaces.standOf(id, task.plan.id) === "brought" ? asBrought(id, task) : { ...task.changes!, state };
+        task.changes = endOf(id, task, state);
         ids.push(task.plan.id);
       }
       return ids.length > 0;
@@ -92,7 +104,7 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
     if (!group) return;
     try { changed(group); } catch (error) { log(`the line of group ${id} was not changed: ${String(error)}`); }
     for (const taskId of ids) {
-      try { remember(id, taskId, await workspaces.dropChanges(id, taskId)); } catch (error) { log(`the changes of ${taskId} in group ${id} were not removed: ${String(error)}`); }
+      try { undone(id, taskId, state === "brought" ? "gone" : state, await workspaces.dropChanges(id, taskId)); } catch (error) { log(`the changes of ${taskId} in group ${id} were not removed: ${String(error)}`); }
     }
   }
 
@@ -172,13 +184,14 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
       return new Map(group.tasks.flatMap((task): Array<[string, SubagentGroupChangesView]> => {
         const { plan, changes } = task;
         if (!changes) return [];
-        if (changes.state !== "kept") return [[plan.id, changes]];
-        const ends = isOver(group) ? { until: until(group) } : {};
+        if (changes.state !== "kept" && changes.state !== "undoing") return [[plan.id, changes]];
+        const ends = isOver(group) && changes.state === "kept" ? { until: until(group) } : {};
         try {
           const stand = workspaces.standOf(group.id, plan.id);
+          if (changes.state === "undoing") return [[plan.id, stand === "cut" ? changes : { ...changes, state: "gone" }]];
           if (stand === "brought") return [[plan.id, asBrought(group.id, task)]];
           const list = isOver(group) && now() >= until(group) ? null : workspaces.changesOf(group.id, plan.id);
-          if (!list) return [[plan.id, { ...changes, state: "gone" }]];
+          if (!list) return [[plan.id, { ...changes, state: stand === "cut" ? "undoing" : "gone" }]];
           return [[plan.id, { ...changes, list, ...ends, ...(stand === "cut" && !underWay.has(`${group.id}/${plan.id}`) ? { cut: true } : {}) }]];
         } catch (error) {
           log(`the list of ${plan.id} in group ${group.id} was not read: ${String(error)}`);
@@ -188,6 +201,7 @@ export function createGroupChanges({ groups, workspaces, approver, standing, has
     },
 
     drop,
+    undone,
     /** Ends what nobody can decide on any more: too old, its chat deleted, or its files not here. The first look after a
      * start also undoes what a crash cut. */
     sweep(): void {

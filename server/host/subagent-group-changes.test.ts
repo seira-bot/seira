@@ -279,6 +279,17 @@ describe.skipIf(process.platform !== "linux")("the file changes of a group", () 
     await expect.poll(() => [states(id), kept(id)], { timeout: 10_000 }).toEqual([["gone"], false]);
   });
 
+  it("stay while another task of the group still runs, however long ago it was made", async () => {
+    boot();
+    const id = await running(chat(), "a", "b");
+    await writes(id, "a");
+    await expect.poll(() => states(id), { timeout: 10_000 }).toEqual(["kept", undefined]);
+    now += 8 * DAY;
+    await expect.poll(() => group(id).tasks[1]!.status, { timeout: 10_000 }).not.toBe("running");
+    expect(states(id)[0]).toBe("kept");
+    ends.get("b")!({ ok: false, outcome: "provider_error", text: "Stopped." });
+  });
+
   it("go away alone when their list is damaged, and stay when it can't be read now", async () => {
     boot();
     const id = await running(chat(), "a", "b");
@@ -367,6 +378,70 @@ describe.skipIf(process.platform !== "linux")("the file changes of a group", () 
       renameSync(`${folder}-away`, folder);
       expect(await decide(id, "discard")).toEqual({ ok: true });
       expect(text()).toBe("a\n");
+    });
+
+    it("are never called discarded or gone while a file is not put back, and are once it is, with the files that stay named", async () => {
+      boot();
+      const id = await waiting(), journal = join(FILES, id, "kept", "a", "undo", "journal.json");
+      cut(id);
+      const was = readFileSync(journal, "utf8");
+      writeFileSync(journal, was.replace('"version":1', '"version":9'));
+      expect(await decide(id, "discard")).toEqual({ ok: false, reason: "partly", files: ["a.txt"] });
+      expect(states(id)).toEqual(["kept"]);
+      world.host.approverLeft(ADA);
+      await expect.poll(() => world.log.join(), { timeout: 10_000 }).toContain("were not removed");
+      expect([states(id), text(), world.host.changes(group(id)).get("a")]).toEqual([["undoing"], "a by the task\n", { state: "undoing", files: 1 }]);
+      expect(await decide(id)).toEqual({ ok: false, reason: "no_changes" });
+      crash();
+      writeFileSync(journal, was);
+      writeFileSync(join(folder, "a.txt"), "newer\n");
+      boot();
+      await expect.poll(() => world.host.changes(group(id)).get("a"), { timeout: 10_000 }).toEqual({ state: "gone", files: 1, left: { files: 1, paths: ["a.txt"] } });
+      expect([states(id), kept(id), text()]).toEqual([["gone"], false, "newer\n"]);
+    });
+
+    it("are not called gone when their time is up before they are undone", async () => {
+      boot();
+      const id = await waiting();
+      cut(id);
+      now += 8 * DAY;
+      expect(world.host.changes(group(id)).get("a")).toEqual({ state: "undoing", files: 1 });
+    });
+
+    it("add the files of a later try to the ones that are named already", async () => {
+      boot();
+      const id = await waiting();
+      world.runtime.groups.change(id, ({ tasks }) => { tasks[0]!.changes!.left = { files: 30, paths: ["earlier.txt"] }; return true; });
+      cut(id);
+      writeFileSync(join(folder, "a.txt"), "newer\n");
+      expect(await decide(id, "discard")).toEqual({ ok: true });
+      expect(world.host.changes(group(id)).get("a")!.left).toEqual({ files: 31, paths: ["earlier.txt", "a.txt"] });
+    });
+
+    it("are undone by the first look alone, as a later one can come while the files are written", async () => {
+      boot();
+      const id = await waiting(), others = [await waiting(), await waiting()];
+      cut(id);
+      for (const [index, task] of ["b", "c"].entries()) {
+        // A look that finds this one came past the cut one too.
+        rmSync(join(FILES, others[index]!), { recursive: true });
+        await over(await running(chat(), task).then((run) => { world.host.cancel(run); ends.get(task)?.({ ok: false, outcome: "provider_error", text: "Stopped." }); return run; }));
+        await expect.poll(() => states(others[index]!), { timeout: 10_000 }).toEqual(["gone"]);
+        expect(text()).toBe("a by the task\n");
+      }
+    });
+
+    it("are not taken for the ones that are on their way into the folder now", async () => {
+      let id = "";
+      const seen: unknown[] = [];
+      boot({ approver: () => {
+        if (id && existsSync(join(FILES, id, "kept", "a", "undo", "journal.json"))) seen.push(world.host.changes(group(id)).get("a")!.cut);
+        return ADA;
+      } });
+      const waits = await waiting();
+      id = waits;
+      expect(await decide(id)).toEqual({ ok: true });
+      expect(seen).toEqual([undefined]);
     });
 
     it.each<[string, (id: string) => unknown, string]>([["discards them", (id) => decide(id, "discard"), "discarded"], ["is gone", () => world.host.approverLeft(ADA), "discarded"]])("leave a file that the person changed since, name it and keep its old version when the person %s", async (_what, act, state) => {

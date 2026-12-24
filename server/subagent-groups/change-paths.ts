@@ -1,5 +1,5 @@
-import { WORKING_FOLDER_DIRS, WORKING_FOLDER_FILES } from "../lending-memory.ts";
 import { inSecretFolder } from "../secret-folder.ts";
+import { ENGINE_PLACES } from "./engine-places.ts";
 import { writeSegments } from "./proposal.ts";
 
 export const trimSlash = (path: string) => path.replace(/\/$/, "");
@@ -8,12 +8,10 @@ export const inScope = (task: { writes: readonly string[] }, path: string) => ta
 
 export type BlockedPath = "link" | "git" | "engine" | "name" | "replaced";
 
-/** Where AI engines look in a project for programs to start and for instructions to follow. A file like AGENTS.md is
- * part of a project like any other. In the form that `writeSegments` gives. */
-const ENGINE_NAMES = new Set([
-  ...[...WORKING_FOLDER_FILES, ...WORKING_FOLDER_DIRS].map((path) => path.split("/")[0]!),
-  ".codex", ".cursor", ".gemini", ".kimi-code", ".opencode", "opencode.json", "opencode.jsonc", ".pi", ".qwen",
-].map((name) => name.toUpperCase()));
+/** In the form that `writeSegments` gives. */
+const PLACES = [...new Set(Object.values(ENGINE_PLACES).flat())].map((place) => `/${place.toUpperCase()}/`);
+/** Whether an engine that works in some folder above the path takes it as its own. */
+const ofEngine = (segments: readonly string[]) => { const path = `/${segments.join("/")}/`; return PLACES.some((place) => path.includes(place)); };
 
 /** Why a changed path is never written to the person's folder, or null. Security invariant: git runs programs that its
  * hidden files name, and AI engines those that their project settings name, so none of them is written, in whatever case or
@@ -21,6 +19,6 @@ const ENGINE_NAMES = new Set([
 export function blockedPath(path: string): Extract<BlockedPath, "git" | "engine" | "name"> | null {
   if (path.split("/").some((name) => name.normalize("NFKC").toLowerCase().startsWith(".git"))) return "git";
   const segments = path === "." || path.endsWith("/") ? null : writeSegments(path);
-  if (segments?.some((name) => ENGINE_NAMES.has(name))) return "engine";
+  if (segments && ofEngine(segments)) return "engine";
   return !segments || segments.some((name) => name.startsWith(".GIT")) || inSecretFolder(path) ? "name" : null;
 }

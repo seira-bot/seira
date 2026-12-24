@@ -14,7 +14,7 @@ import { execFileInGroup } from "../group-exec.ts";
 import { clip } from "../runtime/tree.ts";
 import { inSecretFolder } from "../secret-folder.ts";
 import { covers, inScope, trimSlash } from "./change-paths.ts";
-import { createKeptChanges, type BringResult, type KeptChange, type KeptLimits, type RawChange, type TaskChanges } from "./kept-changes.ts";
+import { createKeptChanges, type BringResult, type KeptChange, type KeptLimits, type RawChange, type TaskChanges, type PutBack, type Undone } from "./kept-changes.ts";
 import type { PlannedTask } from "./plan.ts";
 
 export interface WorkspaceLimits { files: number; bytes: number }
@@ -93,14 +93,14 @@ export interface GroupWorkspaces {
   standOf(groupId: string, taskId: string): "brought" | "cut" | null;
   /** Undoes a `bring` that was cut, which has to come before the next one. `left`: files that stay, as they are not what
    * the task wrote any more. `failed`: files that can't be put back now, so it is not undone yet. */
-  putBack(groupId: string, taskId: string): Promise<{ left: string[]; failed: string[] }>;
+  putBack(groupId: string, taskId: string): Promise<PutBack>;
   /** Removes a task's kept changes, after it undid a `bring` that was cut. Returns the files that it could not put back. */
   dropChanges(groupId: string, taskId: string): Promise<string[]>;
   /** Removes everything stored for a group. */
   remove(groupId: string): Promise<void>;
   /** Removes everything stored for the groups that are there now, but for `keep`. Of a group in `changes`, what the named
-   * tasks changed stays. */
-  removeOthers(keep: readonly string[], changes?: ReadonlyMap<string, readonly string[]>): Promise<void>;
+   * tasks changed stays. `undone` hears of each cut `bring` that it undid, with the files that it could not put back. */
+  removeOthers(keep: readonly string[], changes?: ReadonlyMap<string, readonly string[]>, undone?: Undone): Promise<void>;
 }
 
 export interface GroupWorkspacesOptions {
@@ -494,8 +494,8 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     if (task.access !== "write" || !task.writes.length) throw new Error(`task ${task.id} does not write`);
   }
 
-  const trim = (groupId: string, taskIds: readonly string[]) => inTurn(groupId, async () => {
-    try { removeTree(join(workspacesDir, part(groupId))); } finally { await kept.trim(groupId, taskIds); }
+  const trim = (groupId: string, taskIds: readonly string[], undone?: Undone) => inTurn(groupId, async () => {
+    try { removeTree(join(workspacesDir, part(groupId))); } finally { await kept.trim(groupId, taskIds, undone); }
   });
   const remove = (groupId: string) => trim(groupId, []);
 
@@ -569,7 +569,7 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
         const unused = untouched(cwd, task);
         const listed = await listFiles(groupId, cwd, { index });
         // The copy holds nothing that git ignores, so the task made these. A folder counts once.
-        const ignored = nul((await git(groupId, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { tree: cwd, index })).out).filter((path) => !unused.has(path)).length;
+        const ignored = nul((await git(groupId, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory"], { tree: cwd, index })).out).filter((path) => !unused.has(path)).length;
         return { ...await store(groupId, cwd, { ...listed, paths: listed.paths.filter((path) => known.has(path) || !unused.has(path)) }), ignored };
       });
       if (leftOut.length) throw new WorkspaceRefusal("cannot_keep", "The task made something that cannot be copied (a nested repository, a link out of the folder, or an unreadable file)", leftOut.map(({ path }) => path));
@@ -638,10 +638,10 @@ export function createGroupWorkspaces({ storeDir, workspacesDir, dataDir, box, .
     putBack: (groupId, taskId) => inTurn(groupId, () => kept.putBack(groupId, taskId)),
     dropChanges: (groupId, taskId) => inTurn(groupId, async () => kept.drop(groupId, taskId)),
     remove,
-    async removeOthers(keep, changes = new Map()) {
+    async removeOthers(keep, changes = new Map(), undone) {
       const open = new Set(keep);
       const over = new Set([workspacesDir, storeDir].flatMap(groupsIn).filter((id) => !open.has(id)));
-      const ends = await Promise.allSettled([...over].map((id) => { const tasks = changes.get(id); return trim(id, tasks ?? []); }));
+      const ends = await Promise.allSettled([...over].map((id) => { const tasks = changes.get(id); return trim(id, tasks ?? [], undone); }));
       const failed = ends.find((end) => end.status === "rejected");
       if (failed) throw failed.reason;
     },

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { isModelVariant } from "../contracts.ts";
+import { blockedPath, trimSlash } from "./change-paths.ts";
 
 export const MAX_GROUP_TASKS = 5;
 const MAX_MODEL_CHOICES = 5;
@@ -75,6 +76,7 @@ export type ProposalProblem =
   | { code: "writes_without_access"; taskId: string }
   | { code: "writes_missing"; taskId: string }
   | { code: "invalid_write_path"; taskId: string; path: string }
+  | { code: "blocked_write_path"; taskId: string; path: string }
   | { code: "overlapping_writes"; taskIds: [string, string]; paths: [string, string] };
 
 /** The path's segments as every file system Seira runs on would compare them, or null for a path that is not a plain
@@ -160,6 +162,7 @@ export function checkProposal(raw: unknown): ProposalResult {
     writes: [...new Set(task.writes)],
     after: [...new Set(task.after)],
   }));
-  const problems = groupProblems(tasks);
+  const never = tasks.flatMap(({ id, writes }) => writes.flatMap((path) => (writeSegments(path)?.length && blockedPath(trimSlash(path)) !== null ? [{ code: "blocked_write_path" as const, taskId: id, path }] : [])));
+  const problems = [...groupProblems(tasks), ...never];
   return problems.length ? { ok: false, problems } : { ok: true, tasks };
 }

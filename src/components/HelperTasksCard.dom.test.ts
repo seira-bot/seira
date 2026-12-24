@@ -246,6 +246,9 @@ it("says what became of changes that are not kept, and asks again when they were
   f.answer = async () => over({ state: "no_room", files: 1, ignored: 2 });
   await show(finished({ kept: 6 }));
   expect(row("a").textContent).toContain("Other changes that wait took all the room, so only its result remains.2 files or folders were left out, because the folder's .gitignore covers them.");
+  f.answer = async () => over({ state: "undoing", files: 1 });
+  await show(finished({ kept: 8 }));
+  expect(row("a").textContent).toContain("some of them can still be in the folder");
   f.answer = async () => over({ state: "ignored", files: 1 });
   await show(finished({ kept: 7 }));
   expect(row("a").textContent).toContain("The folder's .gitignore covers everything that it made");

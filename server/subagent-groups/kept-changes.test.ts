@@ -60,6 +60,7 @@ it.each<[string, ReturnType<typeof blockedPath>]>([
   [".mcp.json", "engine"], ["api/.MCP.json", "engine"], [".claude/settings.json", "engine"], [".claude/settings.team.json", "engine"], ["api/.Claude/hooks/x.sh", "engine"], [".claude/skills/a/SKILL.md", "engine"], [".agents/skills/a/SKILL.md", "engine"],
   ["\uff0eclaude/settings.json", "engine"], [".codex/config.toml", "engine"], [".gem\u0131ni/settings.json", "engine"], ["opencode.json", "engine"], [".claude", "engine"],
   ["AGENTS.md", null], ["CLAUDE.md", null], ["claude/settings.json", null], [".vscode/settings.json", null], ["package.json", null], [".claude.md", null],
+  [".zed/settings.json", "engine"], [".zed/tasks.json", null], [".vscode/mcp.json", "engine"], ["api/.clinerules/hooks/x", "engine"], ["mcp.json.md", null], ["kiro/settings.json", null],
 ])("says of %j that it is blocked: %s", (path, reason) => { expect(blockedPath(path)).toBe(reason); });
 
 // No other system has a box that a task may change files in.
@@ -240,6 +241,13 @@ describe.skipIf(process.platform !== "linux")("the changes that a task leaves", 
     expect(workspaces.changesOf(GROUP, "one")).toEqual([{ path: "n.md", change: "added" }]);
     expect(await changed(all, ignored)).toEqual({ state: "ignored", files: 2 });
     expect(workspaces.changesOf(GROUP, "one")).toBeNull();
+  });
+
+  it("count nothing that Seira itself made: an empty folder or file for the task to write to", async () => {
+    writeFileSync(join(folder, ".gitignore"), "*.log\ndist/\n");
+    const only = writer("one", "dist/", "out.log");
+    expect(await changed(only, () => {})).toBeUndefined();
+    expect(await changed(only, (cwd) => put(cwd, "dist/a.js", "x\n"))).toEqual({ state: "ignored", files: 1 });
   });
 
   it("are not kept above the limits: files or bytes of a task, or room on this server", async () => {

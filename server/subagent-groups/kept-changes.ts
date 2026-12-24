@@ -1,6 +1,6 @@
 // What a task changed in its copy of the person's folder, kept until the person brings it into the folder or discards it.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -38,6 +38,10 @@ export interface KeptChange { path: string; change: "added" | "changed" | "remov
 
 /** A changed path with git's mode and id of both versions. A mode of zeros: not there. */
 export interface RawChange { path: string; modes: [before: string, after: string]; ids: [before: string, after: string] }
+
+export type Undone = (groupId: string, taskId: string, left: string[]) => void;
+/** `left`: files that stay as they are. `failed`: files that can't be put back now. */
+export interface PutBack { left: string[]; failed: string[]; cause?: unknown }
 
 export type BringResult = BringInResult | { ok: false; reason: "gone" | "folder_changed" };
 
@@ -80,21 +84,27 @@ export function createKeptChanges({ storeDir, storeOf, removeTree, ...options }:
   /** Undoes a try that was cut, so that nothing of it is left but the files in `left`: they are not as the task wrote
    * them any more, and the person's versions from before are in `saved`. When some can't be written now it says so and
    * can be asked again, or with `last` keeps the person's versions of those too. */
-  async function putBack(place: string, last: boolean): Promise<{ left: string[]; failed: string[] }> {
+  async function putBack(place: string, last: boolean): Promise<PutBack> {
     const undoDir = join(place, "undo");
     if (standOf(undoDir) !== "cut") return { left: [], failed: [] };
-    const { newer, failed } = await undo(undoDir, (folder) => isStill(folder, folder), (path) => blockedPath(path) === null);
+    let undone: Awaited<ReturnType<typeof undo>>;
+    try { undone = await undo(undoDir, (folder) => isStill(folder, folder), (path) => blockedPath(path) === null); } catch (cause) {
+      if (last) throw cause;
+      // Which of them were replaced is not known, so each may be.
+      return { left: [], failed: readAt(place)?.changes.map(({ path }) => path) ?? [], cause };
+    }
+    const { newer, failed } = undone;
     if (failed.length && !last) return { left: [], failed: failed.map(({ path }) => path) };
     const left = [...newer, ...failed];
-    if (left.some(({ saved }) => saved)) {
-      mkdirSync(join(storeDir, SAVED), { recursive: true, mode: 0o700 });
-      const to = mkdtempSync(join(storeDir, SAVED, "files-"));
-      for (const { path, saved } of left) {
-        if (!saved) continue;
-        // A forged list could name a path outside.
-        const at = blockedPath(path) === null ? join(to, path) : join(to, saved);
-        mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
-        renameSync(join(undoDir, saved), at);
+    // One that is not there was moved by a try that was cut here.
+    const moving = left.flatMap(({ path, saved }) => (saved && lstatSync(join(undoDir, saved), { throwIfNoEntry: false }) ? [{ from: join(undoDir, saved), to: blockedPath(path) === null ? path : saved }] : []));
+    if (moving.length) {
+      const name = join(storeDir, SAVED, `${basename(dirname(dirname(place)))}-${basename(place)}`);
+      let folder = name;
+      for (let next = 2; moving.some(({ to }) => lstatSync(join(folder, to), { throwIfNoEntry: false })); next += 1) folder = `${name}-${next}`;
+      for (const { from, to } of moving) {
+        mkdirSync(dirname(join(folder, to)), { recursive: true, mode: 0o700 });
+        renameSync(from, join(folder, to));
       }
     }
     removeTree(undoDir);
@@ -175,13 +185,16 @@ export function createKeptChanges({ storeDir, storeOf, removeTree, ...options }:
     /** Returns the files that an earlier try changed and that could not be put back. */
     drop,
 
-    /** Leaves of a group that is over only what these tasks changed. */
-    async trim(groupId: string, taskIds: readonly string[]): Promise<void> {
+    /** Leaves of a group that is over only what these tasks changed. `undone` hears of each cut try that it undid. */
+    async trim(groupId: string, taskIds: readonly string[], undone?: Undone): Promise<void> {
       const store = storeOf(groupId);
       if (!lstatSync(store, { throwIfNoEntry: false })?.isDirectory()) return removeTree(store);
       for (const name of readdirSync(store)) if (name !== "kept") removeTree(join(store, name));
       const tasks = existsSync(folderOf(groupId)) ? readdirSync(folderOf(groupId)) : [], over = tasks.filter((taskId) => !taskIds.includes(taskId));
-      for (const taskId of over) await remove(join(folderOf(groupId), taskId));
+      for (const taskId of over) {
+        const place = join(folderOf(groupId), taskId), cut = standOf(join(place, "undo")) === "cut", left = await remove(place);
+        if (cut) undone?.(groupId, taskId, left);
+      }
       if (over.length === tasks.length) removeTree(store);
     },
   };

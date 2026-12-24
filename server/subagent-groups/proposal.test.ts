@@ -59,6 +59,13 @@ describe("prerequisites", () => {
 });
 
 describe("write scopes", () => {
+  it("refuses a path of which nothing can ever be brought into the folder", () => {
+    for (const path of [".claude/skills/", ".github/", "api/.Mcp.json", ".factory/hooks.json"]) {
+      expect(problems(writer("a", ["src/", path])), path).toEqual([{ code: "blocked_write_path", taskId: "a", path }]);
+    }
+    expect(problems(writer("a", ["."]))).toEqual([]);
+  });
+
   it("accepts neighbours, also ones that share a prefix or have brackets", () => {
     expect(problems(writer("a", ["src/api", "src/api/v2"]), writer("b", ["src/api-docs", "app/[id].tsx"]))).toEqual([]);
   });

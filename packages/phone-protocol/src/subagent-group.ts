@@ -18,8 +18,9 @@ export interface SubagentGroupField {
 }
 
 /** `kept`: they wait for the person. `gone`: nobody decided in time. `not_kept`: there were too many of them. `no_room`:
- * other changes that wait took all the room. `ignored`: git ignores all that the task made. */
-export type SubagentGroupChangesState = "kept" | "brought" | "discarded" | "gone" | "not_kept" | "no_room" | "ignored";
+ * other changes that wait took all the room. `ignored`: git ignores all that the task made.
+ * `undoing`: nobody can decide any more, and what a cut try replaced is not put back yet. */
+export type SubagentGroupChangesState = "kept" | "brought" | "discarded" | "gone" | "not_kept" | "no_room" | "ignored" | "undoing";
 
 /** How many files, and the paths of the first of them. */
 export interface SubagentGroupNamedFiles { files: number; paths: string[] }

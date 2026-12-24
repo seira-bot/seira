@@ -13,7 +13,7 @@ const SMALL = "break-words text-[12px] leading-4";
 const CHANGE = { added: "helperTasks.changes.added", changed: "helperTasks.changes.changed", removed: "helperTasks.changes.removed" } as const satisfies Record<string, LocaleKey>;
 const BLOCKED = { link: "helperTasks.changes.blocked.link", git: "helperTasks.changes.blocked.git", engine: "helperTasks.changes.blocked.engine", name: "helperTasks.changes.blocked.name", replaced: "helperTasks.changes.blocked.replaced" } as const satisfies Record<string, LocaleKey>;
 const DECIDED: Record<Exclude<SubagentGroupChangesState, "kept">, LocaleKey> = {
-  brought: "helperTasks.changes.brought", discarded: "helperTasks.changes.discarded", gone: "helperTasks.changes.gone", not_kept: "helperTasks.changes.notKept", no_room: "helperTasks.changes.noRoom", ignored: "helperTasks.changes.onlyIgnored",
+  brought: "helperTasks.changes.brought", discarded: "helperTasks.changes.discarded", gone: "helperTasks.changes.gone", not_kept: "helperTasks.changes.notKept", no_room: "helperTasks.changes.noRoom", ignored: "helperTasks.changes.onlyIgnored", undoing: "helperTasks.changes.undoing",
 };
 
 /** File names that matter for the decision, so they are never behind a control. */

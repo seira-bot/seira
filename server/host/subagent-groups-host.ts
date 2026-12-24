@@ -215,7 +215,7 @@ export function createSubagentGroupsHost(deps: SubagentGroupsHostDeps): Subagent
         say(bot, threadId, serverLine(deps.language(threadId), "server.subagentGroup.unreadable"), { kind: "subagent-group.unreadable", key: groupId });
         return "told";
       },
-      clean: async (keep) => workspaces.removeOthers(keep, changes.waiting()),
+      clean: async (keep) => workspaces.removeOthers(keep, changes.waiting(), (groupId, taskId, left) => changes.undone(groupId, taskId, "gone", left)),
     },
   });
 

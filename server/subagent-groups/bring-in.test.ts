@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { undo } from "./bring-in.ts";
 import { createKeptChanges, type RawChange } from "./kept-changes.ts";
 
 type Op = "renameSync" | "linkSync" | "unlinkSync" | "rmSync" | "rmdirSync" | "fchownSync";
@@ -129,6 +130,61 @@ describe.skipIf(process.platform !== "linux")("bringing changes in", () => {
       for (const path of [join(storeDir, "saved"), join(storeDir, "saved", name!), join(storeDir, "saved", name!, "api/a.txt")]) expect(lstatSync(path).mode & 0o077, path).toBe(0);
     });
 
+    it.each<[string, () => void]>([
+      ["wrote as many bytes into", () => writeFileSync(join(folder, "api/a.txt"), "a by the t4sk\n")],
+      ["made a program of", () => chmodSync(join(folder, "api/a.txt"), 0o755)],
+    ])("leaves a file that the person %s since", async (_what, meanwhile) => {
+      meanwhile();
+      const now = [tree()["api/a.txt"], lstatSync(join(folder, "api/a.txt")).mode];
+      expect(await kept.drop(GROUP, TASK.id)).toEqual(["api/a.txt"]);
+      expect([tree()["api/a.txt"], lstatSync(join(folder, "api/a.txt")).mode]).toEqual(now);
+      expect(saved()).toEqual([{ "api/a.txt": "a\n" }]);
+    });
+
+    it("goes on with versions that were on their way to a safe place when it stopped, and names them all", async () => {
+      put("api/a.txt", "a, newer\n");
+      put("api/z.txt", "z, newer\n");
+      let moved = 0;
+      disk.before = (op, args) => { if (op === "renameSync" && String(args[1]).startsWith(join(storeDir, "saved")) && ++moved > 1) throw failure("EIO"); };
+      for (let tries = 0; tries < 2; tries += 1) await expect(kept.drop(GROUP, TASK.id)).rejects.toThrow("EIO");
+      disk.before = undefined;
+      const heard = vi.fn();
+      await kept.trim(GROUP, [], heard);
+      expect(heard.mock.calls).toEqual([[GROUP, TASK.id, ["api/z.txt", "api/a.txt"]]]);
+      expect(saved()).toEqual([BEFORE]);
+      expect(existsSync(join(storeDir, GROUP))).toBe(false);
+    });
+
+    it("never writes over a version that it kept before", async () => {
+      const earlier = join(storeDir, "saved", `${GROUP}-${TASK.id}`, "api/a.txt");
+      mkdirSync(dirname(earlier), { recursive: true });
+      writeFileSync(earlier, "from an earlier try\n");
+      put("api/a.txt", "a, newer\n");
+      await kept.drop(GROUP, TASK.id);
+      expect(saved()).toEqual([{ "api/a.txt": "from an earlier try\n" }, { "api/a.txt": "a\n" }]);
+    });
+
+    it("removes no folder outside, whatever the list of made ones says", async () => {
+      const journal = JSON.parse(readFileSync(join(undoDir(), "journal.json"), "utf8"));
+      journal.made.push("../empty");
+      writeFileSync(join(undoDir(), "journal.json"), JSON.stringify(journal));
+      mkdirSync(join(root, "empty"));
+      expect((await kept.putBack(GROUP, TASK.id)).failed).toHaveLength(3);
+      expect(existsSync(join(root, "empty"))).toBe(true);
+    });
+
+    it("writes nothing when a folder above became a link after it was looked at", async () => {
+      const home = join(root, "home");
+      mkdirSync(home);
+      fs.renameSync(folder, join(home, "project"));
+      fs.symlinkSync(home, join(root, "linked"));
+      const journal = JSON.parse(readFileSync(join(undoDir(), "journal.json"), "utf8")), before = tree(home);
+      journal.folder = join(root, "linked", "project");
+      writeFileSync(join(undoDir(), "journal.json"), JSON.stringify(journal));
+      expect((await undo(undoDir(), () => true, () => true)).failed).toHaveLength(3);
+      expect(tree(home)).toEqual(before);
+    });
+
     it("keeps the person's versions when their folder is gone or another one by the time the changes go away", async () => {
       fs.renameSync(folder, `${folder}-moved`);
       expect((await kept.putBack(GROUP, TASK.id)).failed).toEqual(["api/a.txt", "api/new/n.txt", "api/z.txt"]);
@@ -141,7 +197,8 @@ describe.skipIf(process.platform !== "linux")("bringing changes in", () => {
 
     it("removes nothing when it can't read what was done", async () => {
       writeFileSync(join(undoDir(), "journal.json"), "{");
-      for (const act of [() => kept.drop(GROUP, TASK.id), () => kept.trim(GROUP, []), () => kept.putBack(GROUP, TASK.id)]) await expect(act()).rejects.toThrow();
+      expect(await kept.putBack(GROUP, TASK.id)).toMatchObject({ left: [], failed: ["api/a.txt", "api/new/n.txt", "api/z.txt"], cause: expect.any(Error) });
+      for (const act of [() => kept.drop(GROUP, TASK.id), () => kept.trim(GROUP, [])]) await expect(act()).rejects.toThrow();
       expect(readFileSync(join(undoDir(), "0"), "utf8")).toBe("a\n");
     });
 
@@ -201,6 +258,14 @@ describe.skipIf(process.platform !== "linux")("bringing changes in", () => {
     disk.before = (op) => { if (op === "linkSync") throw failure("EPERM"); };
     expect(await bring()).toEqual({ ok: true });
     expect(tree()).toEqual(DONE);
+  });
+
+  it("leaves one name of a new file, also when the other could not be removed at first", async () => {
+    await three();
+    let failed = false;
+    disk.before = (op, args) => { if (op === "unlinkSync" && String(args[0]).endsWith("-1.tmp") && existsSync(join(folder, "api/new/n.txt")) && !failed) { failed = true; throw failure("EBUSY"); } };
+    expect(await bring()).toEqual({ ok: true });
+    expect([failed, lstatSync(join(folder, "api/new/n.txt")).nlink, tree()]).toEqual([true, 1, DONE]);
   });
 
   it("reads no pipe, not even one that looks like an empty file", async () => {

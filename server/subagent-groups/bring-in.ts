@@ -171,8 +171,7 @@ function place(temp: string, name: string): boolean {
     renameSync(temp, name);
     return true;
   }
-  // Left behind it does no harm, and it is tried again at the end.
-  try { unlinkSync(temp); } catch { /* see above */ }
+  try { unlinkSync(temp); } catch { /* `tidy` tries it again */ }
   return true;
 }
 
@@ -225,7 +224,7 @@ export function standOf(undoDir: string): "brought" | "cut" | null {
 export async function undo(undoDir: string, isFolder: (folder: string) => boolean, may: (path: string) => boolean): Promise<Record<"newer" | "failed", Array<{ path: string; saved?: string }>>> {
   const journal = journalSchema.parse(JSON.parse(readFileSync(join(undoDir, JOURNAL), "utf8")));
   const named = (steps: readonly Step[]) => steps.map(({ path, before, saved }) => ({ path, ...(before ? { saved } : {}) }));
-  if (!isFolder(journal.folder) || !journal.steps.every(({ path }) => may(path))) return { newer: [], failed: named(journal.steps) };
+  if (!isFolder(journal.folder) || ![...journal.steps.map(({ path }) => path), ...journal.made].every(may)) return { newer: [], failed: named(journal.steps) };
   const root = openSync(journal.folder, FOLDER);
   try {
     if (realpathSync(`/proc/self/fd/${root}`) !== journal.folder) return { newer: [], failed: named(journal.steps) };
@@ -290,7 +289,7 @@ export async function bringIn({ folder, changes, source, undoDir, writes, key, s
 
     let result: BringInResult | undefined, failure: unknown;
     try { result = await attempt(); } catch (error) { failure = error; }
-    if (result?.ok) { removeEmptied(); return result; }
+    if (result?.ok) { tidy(root, { steps, made: [] }); removeEmptied(); return result; }
     rmSync(join(undoDir, BROUGHT), { force: true });
     const { newer, failed } = await putBack(root, touched, undoDir), left = [...newer, ...failed];
     tidy(root, journal);
