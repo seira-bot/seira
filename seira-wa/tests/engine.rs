@@ -84,6 +84,22 @@ impl Rig {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_backend_gets_each_list_of_numbers_in_its_order() {
+    let mut rig = Rig::start(idle()).await;
+    assert_eq!(rig.backend.calls(), []);
+    let lists: [&[&str]; 3] = [&["n1", "n2"], &["n2"], &[]];
+    for numbers in lists {
+        rig.send(json!({ "type": "numbers", "numbers": numbers }));
+    }
+    let backend = Arc::clone(&rig.backend);
+    rig.shutdown().await;
+    let wanted = lists.map(|numbers| Call::ServeOnly {
+        numbers: numbers.iter().map(|&number| number.into()).collect(),
+    });
+    assert_eq!(backend.calls(), wanted);
+}
+
 fn idle() -> FakeBackend {
     FakeBackend::linking(&[])
 }

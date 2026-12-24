@@ -6,6 +6,8 @@ pub mod backend;
 pub mod client;
 pub mod command;
 #[cfg(feature = "client")]
+mod connections;
+#[cfg(feature = "client")]
 mod device;
 pub mod engine;
 pub mod event;

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
+import type { ChatAddresses } from "./chat-address.ts";
 
 /**
  * What the server remembers to give each chat to one bot: the messages that no bot has got yet, the bot that has the
@@ -116,8 +117,16 @@ function toWire(row: Row): WaMessage {
   };
 }
 
-export function openDeliveryState(db: DatabaseSync, options: { keepPrivate: (numberId: string, chat: string) => boolean; now: () => number }): DeliveryState & DeliveryWrites {
+export type DeliveryStateOptions = {
+  keepPrivate: (numberId: string, chat: string) => boolean;
+  now: () => number;
+  addresses: Pick<ChatAddresses, "chatOf" | "addressesOf">;
+};
+
+/** Every method takes any known address of a chat: two chats can become one while a turn runs. */
+export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOptions): DeliveryState & DeliveryWrites {
   const { keepPrivate, now } = options;
+  const { chatOf, addressesOf } = options.addresses;
   const add = (table: string, column: string, type: string): void => {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!columns.some(({ name }) => name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
@@ -169,13 +178,14 @@ export function openDeliveryState(db: DatabaseSync, options: { keepPrivate: (num
       (dueChats.all(now()) as { number_id: string; chat_jid: string }[])
         .map((row) => ({ numberId: row.number_id, chat: row.chat_jid }))
         .filter(({ numberId, chat }) => !keepPrivate(numberId, chat)),
-    due: (numberId, chat) => (keepPrivate(numberId, chat) ? [] : (dueRows.all(numberId, chat, now()) as Row[]).map((row) => ({ seq: Number(row.seq), message: toWire(row) }))),
+    due: (numberId, chat) => (keepPrivate(numberId, chat) ? [] : (dueRows.all(numberId, chatOf(numberId, chat), now()) as Row[]).map((row) => ({ seq: Number(row.seq), message: toWire(row) }))),
     settle(numberId, chat, upTo) {
-      settle.run(numberId, chat, upTo);
+      settle.run(numberId, chatOf(numberId, chat), upTo);
     },
-    chat(numberId, chat) {
+    chat(numberId, named) {
+      const chat = chatOf(numberId, named);
       const row = chatRow.get(numberId, chat) as Row | undefined;
-      const addresses = row?.kind === "direct" ? (people.all(numberId, chat) as Row[]).flatMap((person) => [person.sender, person.sender_alt]) : [];
+      const addresses = row?.kind === "direct" ? (people.all(numberId, chat) as Row[]).flatMap((person) => [person.sender, person.sender_alt]).concat(addressesOf(numberId, chat)) : [];
       return {
         isNew: row?.is_new === 1,
         waiting: row?.waiting === 1,
@@ -187,7 +197,7 @@ export function openDeliveryState(db: DatabaseSync, options: { keepPrivate: (num
     },
     context(numberId, chat, upTo, limit) {
       if (keepPrivate(numberId, chat)) return [];
-      return (contextRows.all(numberId, chat, now(), upTo, limit) as Row[]).reverse().map((row) => ({
+      return (contextRows.all(numberId, chatOf(numberId, chat), now(), upTo, limit) as Row[]).reverse().map((row) => ({
         seq: Number(row.seq),
         sender: String(row.sender),
         fromMe: row.from_me === 1,
@@ -198,15 +208,15 @@ export function openDeliveryState(db: DatabaseSync, options: { keepPrivate: (num
       }));
     },
     setOwner(numberId, chat, bot, at) {
-      setOwner.run(bot, at, numberId, chat);
+      setOwner.run(bot, at, numberId, chatOf(numberId, chat));
     },
     setWaiting(numberId, chat, waiting) {
-      setWaiting.run(waiting ? 1 : 0, numberId, chat);
+      setWaiting.run(waiting ? 1 : 0, numberId, chatOf(numberId, chat));
     },
-    endQuiet: (numberId, chat) => Number(endQuiet.run(numberId, chat).changes) > 0,
-    thread: (numberId, chat, bot) => (thread.get(numberId, chat, bot) as { thread_id: string } | undefined)?.thread_id,
+    endQuiet: (numberId, chat) => Number(endQuiet.run(numberId, chatOf(numberId, chat)).changes) > 0,
+    thread: (numberId, chat, bot) => (thread.get(numberId, chatOf(numberId, chat), bot) as { thread_id: string } | undefined)?.thread_id,
     setThread(numberId, chat, bot, id) {
-      setThread.run(numberId, chat, bot, id);
+      setThread.run(numberId, chatOf(numberId, chat), bot, id);
     },
     lastPicked: (numberId) => new Map((picks.all(numberId) as { holder: string; bot: string }[]).map((row) => [row.holder, row.bot])),
     setLastPicked(numberId, holder, bot) {
