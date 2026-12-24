@@ -1,5 +1,5 @@
 import {
-  ArrowUpRight, Circle, Cloud, Database, Diamond, Eraser, Frame, Hand, Image, MousePointer2, Pencil, Shapes, Square, StickyNote, Triangle, Type, type LucideIcon,
+  ArrowUpRight, Circle, Cloud, Database, Diamond, Eraser, Frame, Hand, Image, MousePointer2, Pencil, Shapes, Square, StickyNote, Type, type LucideIcon,
 } from "lucide-react";
 import { useId } from "react";
 
@@ -37,7 +37,7 @@ export const TOOLS: readonly ToolDef[] = [
   { id: "image", key: "i", icon: Image, label: "whiteboard.tool.image", edits: true },
 ] as const;
 
-const SHAPE_ICONS: Record<ShapeChoice, LucideIcon> = { rounded: Square, ellipse: Circle, diamond: Diamond, triangle: Triangle, database: Database, cloud: Cloud };
+const SHAPE_ICONS: Record<ShapeChoice, LucideIcon> = { rounded: Square, ellipse: Circle, diamond: Diamond, database: Database, cloud: Cloud };
 const PANEL = "popover-surface pointer-events-auto rounded-xl p-1.5";
 const CHOICE = "rounded-lg text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-ink/[0.09] aria-pressed:text-ink";
 

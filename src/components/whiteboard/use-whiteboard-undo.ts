@@ -7,7 +7,8 @@ import { arrowsOn, byZ, newElementId, topKeys } from "./whiteboard-model";
 
 type Patch = Record<string, unknown>;
 
-/** What a person does to the whiteboard. Each call is one write, and one step for Undo. */
+/** What a person does to the whiteboard. Each call is one write and one step for Undo, or more when it has more ops than
+ * one write can hold. */
 export interface WhiteboardEditor {
   add(inputs: readonly WhiteboardElementInput[]): string[];
   patch(items: ReadonlyArray<{ id: string; set: Patch }>): void;
@@ -109,8 +110,9 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
       };
       return { outcome: writeWhiteboard(boardId, ops), settled };
     };
-    const run = (ops: WhiteboardOp[]): void => {
-      if (ops.length === 0) return;
+    const run = (all: WhiteboardOp[]): void => {
+      if (all.length === 0) return;
+      const ops = all.slice(0, WHITEBOARD_LIMITS.opsPerWrite);
       const { outcome, settled } = send(ops);
       const ids = ops.flatMap((op) => (op.op === "add" ? op.element.id ?? [] : op.id));
       const sending = (by: number) => { for (const id of ids) history.sending.set(id, (history.sending.get(id) ?? 0) + by); };
@@ -122,6 +124,7 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
         history.redo = [];
         changed();
       });
+      run(all.slice(ops.length));
     };
     const usable = (step: Step): WhiteboardOp[] => {
       const { elements } = whiteboardView(boardId);
@@ -183,7 +186,8 @@ export function useWhiteboardEditor(boardId: string): WhiteboardEditor {
         const elements = whiteboardView(boardId).elements;
         const wanted = new Set(ids.filter((id) => elements.has(id)));
         const attached = arrowsOn(elements, wanted).filter((id) => !wanted.has(id));
-        run([...wanted, ...attached].map((id): WhiteboardOp => ({ op: "delete", id })));
+        const isArrow = (id: string) => elements.get(id)?.type === "arrow";
+        run([...wanted, ...attached].sort((a, b) => Number(isArrow(b)) - Number(isArrow(a))).map((id): WhiteboardOp => ({ op: "delete", id })));
       },
       duplicate(ids) {
         const { elements } = whiteboardView(boardId);

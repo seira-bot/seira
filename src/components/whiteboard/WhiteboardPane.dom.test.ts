@@ -397,10 +397,10 @@ describe("whiteboard pane", () => {
     await act(async () => tool("shape").click());
     await key(tool("shape"), "Enter");
     expect(writes()).toEqual([]);
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-wb-shape="triangle"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-wb-shape="diamond"]')!.click());
     expect(document.activeElement).toBe(canvas());
     await key(canvas(), "Enter");
-    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "shape", kind: "triangle" } }]);
+    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "shape", kind: "diamond" } }]);
   });
 
   it("keeps the keys on the board after Escape ends typing, and never starts a text drag of the browser", async () => {

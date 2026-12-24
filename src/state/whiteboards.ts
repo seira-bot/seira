@@ -333,7 +333,7 @@ function accept(entry: Entry, write: Pending, result: WhiteboardWriteResult): vo
     const server = new Map(entry.server);
     for (const [id, rev] of Object.entries(result.revs)) {
       const el = shown.get(id);
-      if (el) server.set(id, { ...el, rev });
+      if (el) server.set(id, { ...el, rev, by: SELF });
     }
     for (const id of result.removed) server.delete(id);
     for (const id of [...Object.keys(result.revs), ...result.removed]) entry.at.set(id, result.seq);

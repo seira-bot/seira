@@ -179,6 +179,22 @@ describe("Undo steps of the person (AC-33)", () => {
     expect(board.elements.size).toBe(5);
   });
 
+  it("splits a copy or a delete of more items than one write holds, arrows never without their items", async () => {
+    const count = WHITEBOARD_LIMITS.opsPerWrite + 10;
+    for (let i = 0; i < count; i += 1) put(`n${i}`, i);
+    board.elements.set("line", { id: "line", type: "arrow", from: { id: "n0" }, to: { id: `n${count - 1}` }, rev: 1, z: "V", by: { kind: "person", id: "ana" } });
+    let copies: string[] = [];
+    await act(async () => { copies = editor.duplicate([...board.elements.keys()]); });
+    await settle();
+    expect(board.writes.map((ops) => ops.length)).toEqual([200, 11]);
+    expect(copies.every((id) => board.elements.has(id))).toBe(true);
+    board.writes = [];
+    await act(async () => { editor.remove([...board.elements.keys()]); });
+    await settle();
+    expect(board.elements.size).toBe(0);
+    expect(board.writes.flat().slice(0, 2).map((op) => (op as { id: string }).id)).toContain("line");
+  });
+
   it("lets a change made right after Undo stand", async () => {
     put("a");
     put("b");

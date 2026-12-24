@@ -430,11 +430,24 @@ describe("refusals", () => {
 });
 
 describe("sizes and shapes", () => {
-  it("takes a text size on a sticky and a triangle, and refuses an unknown size or kind", () => {
-    const add = (element: Record<string, unknown>) => run([{ op: "add", element: { x: 0, y: 0, w: 100, h: 80, text: "hi", ...element } }]).ok;
+  it("takes a text size on a sticky and a triangle from a person, and refuses an unknown size or kind", () => {
+    const add = (element: Record<string, unknown>) => run([{ op: "add", element: { x: 0, y: 0, w: 100, h: 80, text: "hi", ...element } }], board(), { kind: "person", id: "ana" }).ok;
     expect(add({ type: "sticky", size: "l" })).toBe(true);
     expect(add({ type: "shape", kind: "triangle" })).toBe(true);
     expect(add({ type: "sticky", size: "huge" })).toBe(false);
     expect(add({ type: "shape", kind: "star" })).toBe(false);
+  });
+
+  it("lets a bot keep what the release before cannot read, and not bring it in", () => {
+    const state = board([
+      sticky("n", 0, 0, { size: "l" }), sticky("p", 0, 0),
+      { id: "t", page: "p1", z: "V", rev: 1, by: BOT, updatedAt: 1, type: "shape", kind: "triangle", x: 0, y: 0, w: 100, h: 80 },
+    ]);
+    const ok = (op: Record<string, unknown>) => run([op], state, BOT).ok;
+    expect(ok(add({ type: "shape", kind: "triangle", x: 0, y: 0, w: 100, h: 80 }))).toBe(false);
+    expect(ok(add(stickyInput({ size: "l" })))).toBe(false);
+    expect(ok({ op: "update", id: "p", set: { size: "l" } })).toBe(false);
+    expect(ok({ op: "update", id: "n", set: { x: 5, size: "s" } })).toBe(true);
+    expect(ok({ op: "update", id: "t", set: { x: 5 } })).toBe(true);
   });
 });

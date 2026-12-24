@@ -13,7 +13,7 @@ export const WHITEBOARD_TOOL_DEFINITION = {
   description:
     "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. rename: a new title. "
     + `Batch every change into ONE write, up to ${L.opsPerWrite} ops. ops: {op:"add",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:"update",id,set:{...}} (null removes a field), {op:"delete",id}. `
-    + "Colours: sticky color and shape fill are yellow, peach, pink, green, blue, purple or white; text, arrow and stroke color are ink, red, blue, green or purple. shape kind: rounded, rect, ellipse, diamond (a choice), triangle, database, cloud, hexagon. size on sticky, shape and text: s, m, l, xl. "
+    + "Colours: sticky color and shape fill are yellow, peach, pink, green, blue, purple or white; text, arrow and stroke color are ink, red, blue, green or purple. shape kind: rounded, rect, ellipse, diamond (a choice), database, cloud, hexagon. size on shape and text: s, m, l, xl. "
     + "Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. "
     + "Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. "
     + "Read first before you change a board that a person changed. The result lists layout problems: fix them.",

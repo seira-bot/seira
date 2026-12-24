@@ -26,7 +26,7 @@ export function WhiteboardStyleBar({ ref, elements, editing, editor, onSelect }:
 }) {
   const filled = elements.flatMap((el) => (el.type === "sticky" ? [{ id: el.id, key: "color", value: el.color }] : el.type === "shape" ? [{ id: el.id, key: "fill", value: el.fill ?? "white" }] : []));
   const inked = filled.length > 0 ? [] : elements.flatMap((el) => (el.type === "text" || el.type === "arrow" || el.type === "stroke" ? [{ id: el.id, value: el.color ?? "ink" }] : []));
-  const sized = elements.flatMap((el) => (el.type === "sticky" || el.type === "shape" || el.type === "text" ? [{ el, value: el.size ?? "m" }] : []));
+  const sized = elements.flatMap((el) => ((el.type === "sticky" && el.size) || el.type === "shape" || el.type === "text" ? [{ el, value: el.size ?? "m" }] : []));
   const fill = shared(filled.map((one) => one.value));
   const ink = shared(inked.map((one) => one.value));
   const size = shared(sized.map((one) => one.value));
@@ -72,7 +72,7 @@ export function WhiteboardStyleBar({ ref, elements, editing, editor, onSelect }:
       {(filled.length > 0 || inked.length > 0) && line}
       <button type="button" data-wb-duplicate aria-label={t("whiteboard.duplicate")} title={t("whiteboard.duplicate")} onMouseDown={stay}
         onClick={() => onSelect(editor.duplicate(ids))} className="ui-icon-button shrink-0"><Copy size={16} aria-hidden /></button>
-      <button type="button" data-wb-delete aria-label={t("whiteboard.delete")} title={t("whiteboard.delete")} onMouseDown={(event) => event.preventDefault()}
+      <button type="button" data-wb-delete aria-label={t("whiteboard.delete")} title={t("whiteboard.delete")} onMouseDown={stay}
         onClick={() => { editor.remove(ids); onSelect([]); }} className="ui-icon-button shrink-0"><Trash2 size={16} aria-hidden /></button>
     </div>
   );
