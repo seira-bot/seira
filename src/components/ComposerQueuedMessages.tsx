@@ -1,9 +1,11 @@
-import { CornerDownRight, Pencil, Trash2 } from "lucide-react";
+import { Clock, Pencil, Trash2 } from "lucide-react";
 
 import type { SteerQueueReason } from "../../shared/wire";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { replySnippet } from "@/lib/replies";
 import { splitTranscriptCitations } from "@/lib/citations";
+import { BAR_PILL } from "./composer-simple";
 
 const ATTACHMENT_TAG = /<attached-(?:image|file)\s/;
 
@@ -46,58 +48,50 @@ export function doubleEnterSteersQueue(
   return !hasContent && pendingCount > 0 && now < windowExpiresAt;
 }
 
+/** The messages that wait for the bot. Each has its own Add now; an engine that takes nothing mid-turn, and a room's
+ * queue, act on the one at the front. */
 export function QueuedComposerMessages({
   items,
+  name,
+  working,
   onSteer,
-  steerMode = "all",
-  steering = false,
+  nextOnly = false,
+  steering = null,
   steerInterrupts = false,
-  held = false,
   onCancel,
   onEdit,
   oneThreadPerBot = false,
   onSeePlans,
+  dock = false,
 }: {
   items: Array<{ queueId: string; text: string; reason?: SteerQueueReason }>;
+  name: string;
+  working: boolean;
+  /** Above a phone's dock, where the strip is a card of its own instead of tucking under the box. */
+  dock?: boolean;
   oneThreadPerBot?: boolean;
   onSeePlans?: () => void;
-  onSteer?: () => void;
-  steerMode?: "all" | "next";
-  steering?: boolean;
+  onSteer?: (queueId: string) => void;
+  nextOnly?: boolean;
+  /** The message on its way into the turn, or "all". */
+  steering?: string | null;
   steerInterrupts?: boolean;
-  held?: boolean;
   onCancel: (queueId: string) => void;
   onEdit?: (queueId: string) => void;
 }) {
   if (!items.length) return null;
 
   const multiple = items.length > 1;
-  const steerLabel = steering
-    ? t("composer.queued.steering")
-    : steerInterrupts
-      ? multiple
-        ? t(steerMode === "all" ? "composer.queued.stopAndSendAll" : "composer.queued.stopAndSendNext")
-        : t("composer.queued.stopAndSend")
-      : multiple
-        ? steerMode === "all"
-          ? t("composer.queued.steerAll")
-          : t("composer.queued.steerNext")
-        : t("composer.queued.steer");
-  const steerDescription = steerInterrupts
-    ? multiple
-      ? steerMode === "all"
-        ? t("composer.queued.steerAllInterruptHint", { count: items.length })
-        : t("composer.queued.steerNextInterruptHint")
-      : t("composer.queued.steerInterruptHint")
-    : multiple
-      ? steerMode === "all"
-        ? t("composer.queued.steerAllHint", { count: items.length })
-        : t("composer.queued.steerNextHint")
-      : t("composer.queued.steerHint");
+  const interruptLabel = t(multiple ? "composer.queued.stopAndSendAll" : "composer.queued.stopAndSend");
+  const interruptHint = multiple ? t("composer.queued.steerAllInterruptHint", { count: items.length }) : t("composer.queued.steerInterruptHint");
+  const held = items.some((item) => item.reason === "group-turn" || item.reason === "capacity");
 
   return (
     <div
-      className="relative z-[1] mx-3 -mb-3 max-h-36 overflow-y-auto rounded-t-2xl border border-b-0 border-hairline/40 bg-raised/95 pb-3 shadow-sm backdrop-blur-sm"
+      className={cn(
+        "relative z-[1] max-h-40 overflow-y-auto border border-hairline/60 bg-[color-mix(in_srgb,var(--color-app),var(--color-ink)_4%)]",
+        dock ? "mb-2 rounded-2xl pb-1" : "mx-3 -mb-3 rounded-t-2xl border-b-0 pb-3",
+      )}
       aria-label={
         items.length === 1
           ? t("composer.queued.regionOne")
@@ -105,45 +99,35 @@ export function QueuedComposerMessages({
       }
       aria-live="polite"
     >
-      {held && <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.roomHeld")}</p>}
+      {!held && <p className="px-3.5 pt-2 text-[12px] font-medium leading-4 text-ink-secondary">{working ? t("composer.queued.waits", { name }) : t("composer.queued.notSent")}</p>}
       {items.some((item) => item.reason === "group-turn") && (
-        <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.groupTurn")}</p>
+        <p className="px-3.5 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.groupTurn")}</p>
       )}
       {items.some((item) => item.reason === "capacity") && (
-        <p className="px-3 pt-2 text-[12px] text-ink-secondary">
+        <p className="px-3.5 pt-2 text-[12px] text-ink-secondary">
           {t(oneThreadPerBot ? "composer.queued.capacityStarter" : "composer.queued.capacity")}
           {oneThreadPerBot && onSeePlans && <>{" "}<button type="button" className="underline" onClick={onSeePlans}>{t("composer.queued.seePlans")}</button></>}
         </p>
       )}
-      <ul className="divide-y divide-hairline/25" aria-label={t("composer.queued.list")}>
+      <ul aria-label={t("composer.queued.list")}>
         {items.map((item, index) => {
           const label = queuedMessageLabel(item.text);
-          return <li key={item.queueId} className="flex min-h-10 min-w-0 items-center gap-2 px-2.5 py-1.5">
-            <CornerDownRight
-              size={14}
-              strokeWidth={1.8}
-              className="shrink-0 text-ink-secondary"
-              aria-hidden="true"
-            />
+          const moving = steering === "all" || steering === item.queueId;
+          return <li key={item.queueId} className="flex min-h-9 min-w-0 items-center gap-1.5 ps-3.5 pe-2 py-1">
+            <Clock size={16} strokeWidth={1.75} className="shrink-0 text-ink-secondary" aria-hidden="true" />
             <span dir="auto" className="min-w-0 flex-1 truncate text-[14px] text-ink" title={label}>
               {label}
             </span>
-            {index === 0 && onSteer && (
+            {onSteer && (index === 0 || !(nextOnly || steerInterrupts)) && (
               <button
                 type="button"
-                onClick={onSteer}
-                disabled={steering}
-                aria-label={steering ? t("composer.queued.steeringAria") : steerInterrupts ? steerLabel : steerDescription}
-                title={steerDescription}
-                className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-ink-secondary outline-none hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-wait disabled:opacity-60"
+                onClick={() => onSteer(item.queueId)}
+                disabled={steering !== null}
+                aria-label={steerInterrupts ? interruptLabel : t("composer.queued.addNowAria", { index: index + 1, count: items.length })}
+                title={steerInterrupts ? interruptHint : t("composer.when.steerHint", { name })}
+                className={cn(BAR_PILL, "h-7 px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-default disabled:opacity-60")}
               >
-                <CornerDownRight
-                  size={13}
-                  strokeWidth={2}
-                  className={steering ? "animate-pulse" : undefined}
-                  aria-hidden="true"
-                />
-                {steerLabel}
+                {moving && !steerInterrupts ? t("composer.queued.adding") : steerInterrupts ? interruptLabel : t("composer.when.steer")}
               </button>
             )}
             {onEdit && (

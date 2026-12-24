@@ -1,5 +1,5 @@
 // A Team Cloud's bot owners, wired for the server: the people a bot can report to, whose a bot's asks are, and what a
-// notification or Chief notice reaches. Off a team every answer here is the unrouted one.
+// notification or Chief notice reaches. Off a team no ask is routed.
 import { botOwner } from "../../shared/bot-owner.ts";
 import { createAskRouting, type AskViewer } from "../ask-routing.ts";
 import type { Audience } from "../audience.ts";
@@ -20,6 +20,8 @@ export interface TeamOwnersDeps {
   store(): Pick<Store, "bots" | "bot" | "patchBot">;
   audienceOf(threadId: string): Audience;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
+  /** Off a team: the person behind a request, as a notification's `forPerson` names them. */
+  placePerson?(auth: RequestAuth): string | null;
 }
 
 const keyOf = (email: string) => personKey({ id: "", email });
@@ -43,7 +45,7 @@ export function createTeamOwners(deps: TeamOwnersDeps) {
     gone: (email) => people?.gone(email) ?? false });
   /** Whose a session's asks are: its person's, and an Admin's too when nobody owns the bot. */
   const viewer = (auth: RequestAuth): AskViewer => ({
-    person: auth.kind === "session" && auth.session.email ? personKey(auth.session) : null,
+    person: !team && deps.placePerson ? deps.placePerson(auth) : auth.kind === "session" && auth.session.email ? personKey(auth.session) : null,
     admin: auth.kind === "loopback" || auth.scopes.includes("admin"),
   });
 

@@ -105,6 +105,20 @@ describe("every event under For your info", () => {
     expect(all("[data-inbox-section]").map((label) => label.textContent)).toEqual(["Needs your decision", "For your info"]);
   });
 
+  it("shows a reply in a group chat's thread under its writer's name and opens that thread", async () => {
+    setInboxEveryEvent(true);
+    state = { ...state, groups: [{ id: "room", name: "Launch", threadId: "room-thread", memberIds: ["scout"], messages: [], tasks: [] }] as unknown as AppState["groups"],
+      notifications: [event("replied", "thread-reply", 1, { threadId: "room-thread", groupId: "room", threadRootId: "root", fromPerson: "Ada", title: "Ada replied in a thread in Launch", body: "Ready." })] };
+    await draw();
+    const row = document.querySelector<HTMLElement>('[data-inbox-event="replied"]')!;
+    expect(row.textContent).toContain("Ada");
+    expect(row.textContent).not.toContain("Scout");
+    expect(row.textContent).toContain("Thread reply");
+    await click('[data-inbox-event="replied"]');
+    expect(state.roomThreadRoot).toEqual({ threadId: "room-thread", rootId: "root" });
+    expect(server.calls).toContain("POST /api/notifications/replied/read");
+  });
+
   it("never changes what needs the person", async () => {
     const row = () => createElement(SidebarInboxRow, { icons: false, large: false, running: false });
     const count = () => document.querySelector<HTMLElement>("[data-sidebar-inbox]")!.dataset.sidebarInbox;

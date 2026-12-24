@@ -68,9 +68,9 @@ afterEach(() => {
 });
 
 describe("a queued message in a working room", () => {
-  it("steers when no bot is marked busy, instead of stopping the room", () => {
+  it("adds it now when no bot is marked busy, instead of stopping the room", () => {
     render(room(null));
-    const steer = [...container.querySelectorAll("button")].find((button) => button.textContent === "Steer");
+    const steer = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add now");
     expect(container.textContent).not.toContain("Stop and send");
     flushSync(() => steer!.click());
     expect(dispatched()).toContain("steerGroupQueued");
@@ -80,8 +80,8 @@ describe("a queued message in a working room", () => {
   it("stays queued and says so when the busy bot cannot take a steer", () => {
     render(room(member.id));
     expect(container.textContent).not.toContain("Stop and send");
-    expect(container.textContent).not.toMatch(/\bSteer\b/);
-    expect(container.textContent).toContain("Queued. Sends when the room's current turn finishes.");
+    expect(container.textContent).not.toContain("Add now");
+    expect(container.textContent).toContain("Sends when Launch planning is done");
     expect(dispatched()).not.toContain("interruptGroup");
   });
 });

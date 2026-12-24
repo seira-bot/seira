@@ -11,6 +11,7 @@
 //   --account=a,b           the addresses of the number itself, sent before `connected`. Without it they are made up, and
 //                           `none` sends none
 //   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
+//   --push=<path>           sends the frames of this JSON file and deletes it, each time that the file appears
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
 //   --link=fail             answers link commands with an error
 //   --send=<error>          answers `send` with this error, or never with `silent`
@@ -25,7 +26,7 @@
 //                           "silent" for no answer, or an error
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 import { parseWaCommand } from "../../shared/whatsapp-wire.ts";
@@ -68,6 +69,17 @@ const readUnconfirmed = () => JSON.parse(readFileSync(unconfirmedPath, "utf8"));
 if (unconfirmedPath && !existsSync(unconfirmedPath)) writeFileSync(unconfirmedPath, options.get("emit") ?? "[]");
 const first = unconfirmedPath ? readUnconfirmed() : JSON.parse(options.get("emit") ?? "[]");
 for (const frame of first) send(frame);
+if (options.has("push")) {
+  const path = options.get("push");
+  setInterval(() => {
+    if (!existsSync(path)) return;
+    // The next file can come at any time, so this one gets out of its way first.
+    renameSync(path, `${path}.taken`);
+    const frames = JSON.parse(readFileSync(`${path}.taken`, "utf8"));
+    unlinkSync(`${path}.taken`);
+    for (const frame of frames) send(frame);
+  }, 20);
+}
 if (options.has("exit-after")) setTimeout(() => process.exit(1), Number(options.get("exit-after")));
 
 /** Issues each code when the one before it ran out, and looks for the file that stands for the phone. */

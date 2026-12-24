@@ -104,6 +104,18 @@ describe("native dictation in the real composer", () => {
     expect(container.textContent).not.toContain(t("composer.dictation.failed"));
   });
 
+  it("starts and keeps running while the bot works, and gives its place to the choice of when to send", () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    expect(button(t("composer.dictation.stop"))).not.toBeNull();
+    hear("Also check the price.");
+    expect(button(t("composer.dictation.stop")), "still listening").not.toBeNull();
+    click(t("composer.dictation.stop"));
+    expect(button(t("composer.dictation.start"))).toBeNull();
+    expect(input().value).toBe("Also check the price.");
+    click(t("composer.send.message"));
+    expect(button(t("composer.dictation.start"))).not.toBeNull();
+  });
+
   it("also stops on keyboard Send", () => {
     hear("Enterで送信。");
     flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));

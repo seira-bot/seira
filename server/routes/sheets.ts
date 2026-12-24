@@ -13,6 +13,7 @@ const BODY_BYTES = 4_000_000;
  * can see are sent. */
 const RECENT_READ = 2_000;
 const RECENT_SENT = 200;
+const UNDO_ROUTE = /^\/api\/sheets\/writes\/(shw_[0-9a-f]{24})\/undo$/;
 const ROUTE = /^\/api\/sheets(?:\/(sht_[0-9a-z]{16})(?:\/(write|csv|xlsx))?)?$/;
 
 export interface SheetRoutesDeps {
@@ -24,6 +25,8 @@ export interface SheetRoutesDeps {
   person(auth: RequestAuth): string;
   /** A sheet changed or went away: tell the open windows. */
   changed(input: { state: SheetState } | { removed: SheetSummary }): void;
+  /** A bot's change was taken back: its card in the chat says so. */
+  undone?(input: { writeId: string; threadId: string; restored: number; skipped: number }): void;
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
@@ -36,7 +39,8 @@ const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice
  * its conversation, and changed only by someone who may chat in it. */
 export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
-    const match = ROUTE.exec(path);
+    const undoMark = UNDO_ROUTE.exec(path);
+    const match = undoMark ?? ROUTE.exec(path);
     if (!match) return PASS;
     const store = deps.store();
     if (!store) return json(res, 503, { error: "Sheets are unavailable." });
@@ -57,6 +61,24 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
       }
       return true;
     };
+
+    if (undoMark) {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      const writeId = undoMark[1]!, sheet = store.writeOf(writeId);
+      // Security: a change of a sheet the person can't see answers as one that is gone.
+      if (!sheet || !visible.thread(sheet.threadId)) return json(res, 404, { error: "This change is too old to undo.", code: "sheet_not_found" });
+      if (!allowWrite(sheet.threadId)) return;
+      const outcome = store.undoWrite(writeId, author);
+      if (!outcome.ok) {
+        const error = outcome.code === "already_undone" ? "This change was already undone."
+          : outcome.code === "sheet_changed" ? "This change added or moved rows, columns or tabs that were changed since. Nothing was undone." : "This change is too old to undo.";
+        return json(res, outcome.code === "sheet_not_found" ? 404 : 409, { error, code: outcome.code });
+      }
+      const { restored, skipped } = outcome;
+      if (outcome.state.seq > sheet.seq) deps.changed({ state: outcome.state });
+      deps.undone?.({ writeId, threadId: sheet.threadId, restored, skipped });
+      return json(res, 200, { restored, skipped, seq: outcome.state.seq });
+    }
 
     if (!sheetId) {
       if (method === "GET") {

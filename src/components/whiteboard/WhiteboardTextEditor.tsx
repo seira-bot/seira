@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
+import type { WhiteboardPoint } from "../../../shared/whiteboard-geometry";
 import { textHeight, WHITEBOARD_LINE_HEIGHT, WHITEBOARD_PADDING, WHITEBOARD_TEXT_PX } from "../../../shared/whiteboard-geometry";
 import { shapeTextBox } from "../../../shared/whiteboard-shape";
+import { WHITEBOARD_LIMITS } from "../../../shared/whiteboard";
 import type { WhiteboardBrand, WhiteboardElement, WhiteboardTextSize } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
 import { hintOnCss, textOfElement, textOnCss } from "./whiteboard-model";
@@ -19,7 +21,10 @@ interface Layout {
   single: boolean;
 }
 
-function layoutOf(el: WhiteboardElement, value: string): Layout {
+const LABEL_WIDTH = 160;
+const LABEL_HEIGHT = 24;
+
+function layoutOf(el: WhiteboardElement, value: string, at?: WhiteboardPoint): Layout {
   switch (el.type) {
     case "sticky":
       return { size: el.size ?? "m", centered: false, single: false, style: { left: el.x, top: el.y, width: el.w, height: el.h, padding: WHITEBOARD_PADDING } };
@@ -36,14 +41,21 @@ function layoutOf(el: WhiteboardElement, value: string): Layout {
       const size = el.size ?? "m";
       return { size, centered: el.align === "center", single: false, style: { left: el.x, top: el.y, width: el.w, minHeight: WHITEBOARD_TEXT_PX[size] * WHITEBOARD_LINE_HEIGHT, padding: 0, textAlign: el.align ?? "left" } };
     }
+    case "arrow":
+      return {
+        size: "s", centered: true, single: true,
+        style: { left: (at?.x ?? 0) - LABEL_WIDTH / 2, top: (at?.y ?? 0) - LABEL_HEIGHT / 2, width: LABEL_WIDTH, height: LABEL_HEIGHT, padding: "2px 6px", background: "var(--wb-bg)" },
+      };
     default:
       return { size: "m", centered: false, single: false, style: { left: 0, top: 0, width: 0, height: 0 } };
   }
 }
 
 /** The one text field over the element being edited. The hint shows muted until the person types. */
-export function WhiteboardTextEditor({ el, brand, onDone, onType }: {
+export function WhiteboardTextEditor({ el, at, brand, onDone, onType }: {
   el: WhiteboardElement;
+  /** The middle of an arrow, where its label stands. */
+  at?: WhiteboardPoint;
   brand?: WhiteboardBrand;
   onDone: (edit: TextEdit | null) => void;
   onType: () => void;
@@ -51,7 +63,7 @@ export function WhiteboardTextEditor({ el, brand, onDone, onType }: {
   const field = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
   const [value, setValue] = useState(() => textOfElement(el));
-  const layout = layoutOf(el, value);
+  const layout = layoutOf(el, value, at);
 
   useLayoutEffect(() => {
     const node = field.current;
@@ -88,6 +100,7 @@ export function WhiteboardTextEditor({ el, brand, onDone, onType }: {
       aria-label={t("whiteboard.editor")}
       dir="auto"
       rows={1}
+      {...(layout.single ? { maxLength: WHITEBOARD_LIMITS.label } : {})}
       value={value}
       placeholder={hint}
       spellCheck

@@ -108,7 +108,7 @@ export function useSheetEditor(sheet: SheetState | null, replace: (sheet: SheetS
         if (!saved.refused) {
           own.current.add(saved.sheet.seq);
           // Changes that this window never saw came first, and this write may hide that one of them moved cells.
-          if (saved.sheet.seq > current.seq + 1) undos.current = [];
+          if (saved.sheet.seq > current.seq + 1) undos.current = redos.current = [];
         }
         replace(saved.sheet);
         if (saved.refused) {

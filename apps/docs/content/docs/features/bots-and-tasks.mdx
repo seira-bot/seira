@@ -127,7 +127,11 @@ A bot can also split one job into 1 to 5 helper tasks that run beside its chat, 
 - While the tasks run, the card shows the state of each one. You can stop one task or all of them, and go on using the chat.
 - To add something to a task that works, select **Write to it**, type, and send it with your send key. The helper gets it while it works, and the model, the files and the time stay as you approved them. When the AI provider takes no messages while it works, the card says so. A message is not sent once a spending limit is reached, and you can always stop the task. The words show on the card for everyone who sees the chat.
 - To go on from a task that is done, select **Follow up** and say what should happen next. This makes a new plan in the chat, which waits for your approval like any other. A new helper gets your words with the instructions and the result of the earlier task. It uses the same model and account, and you can give it less file access but never more. A task that changes files starts again from a new copy of the chat's folder. If the new helper needs the changes of the earlier task, bring them in first.
-- At the end, **Open results** goes to the one message with all results. When a task fails, the results of the others stay, and the card says why a later task did not start.
+- Up to 3 tasks of a plan work at the same time. A task may take 1 hour and the whole plan 4 hours, unless the card shows less.
+- When you stop a task, the tasks that wait for it do not start, and the others go on. Nothing that a stopped task still answers counts.
+- When an AI provider is signed out, has another account or fails, no other provider takes over the task. The results say what happened. Ask the bot for a new plan if you want to use another model.
+- At the end, **Open results** goes to the one message with all results, in the order of the plan. When a task fails, the results of the others stay, and the card says why a later task did not start.
+- When Seira stops and starts again while tasks work, it goes on with the plan by itself. A task that was cut off and changes no files runs once more. One that changes files does not, because it may have done a part already: ask the bot for a new plan. Finished tasks do not run again, a plan that waits for you still waits, and you get the results once.
 
 #### Bring the changes of a helper task into your folder
 
@@ -164,4 +168,7 @@ In Advanced or Panel, open **Settings → You and your bots → Models for helpe
 | An independent conversation and running state | Thread |
 | Several bots sharing context | Group |
 | A specialist handling one branch of work | Delegation |
+| A few different jobs at once, each on a model that you choose and approve | [Helper tasks](#helper-tasks) |
+| The same job for many items | `/burst` |
+| Another model's view of the same work | [A second opinion](/docs/features/chat-and-teams#a-second-opinion-from-another-model) |
 | Repeated work at a known time | Schedule |

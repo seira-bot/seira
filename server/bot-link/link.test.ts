@@ -62,7 +62,7 @@ function place(label: string, bots: Bot[], version?: number) {
    * what the store keeps on disk, so they outlive `boot()`. */
   type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; threadRootId?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
-  const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
+  const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [], answered: string[] = [];
   let rooms!: LinkedRooms, lines = 0;
   /** Room threads a routine is running in now. */
   const routineThreads = new Set<string>();
@@ -91,7 +91,8 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: () => link.wanted(),
       window: (threadId, reader, scope) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader, scope),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); },
+      answered: (threadId, messageId) => { answered.push(words.get(threadId)!.find((one) => one.id === messageId)!.text!); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
@@ -185,7 +186,7 @@ function place(label: string, bots: Bot[], version?: number) {
     attach: (id: string, name: string, words: string) => { const batch = ledger.get(`${id}:returned`) ?? { from: { botId: "x", name: "x" }, files: [] }; batch.files.push(keep(name, Buffer.from(words))); ledger.set(`${id}:returned`, batch); },
     /** The files still waiting in this place's spool folder. */
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
-    followed, routineThreads, get rooms() { return rooms; },
+    followed, answered, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
     post(groupId: string, line: Omit<Line, "id">) { return roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line).id; },
     /** A room of this place; its members may live in either. */
@@ -881,6 +882,7 @@ describe("the link between a computer and its Cloud", () => {
       expect.objectContaining({ text: "Orders checked. @Writer confirm.", threadRootId: orders }),
       expect.objectContaining({ text: "Returns checked. @Writer confirm.", threadRootId: returns }),
     ]);
+    expect(computer.answered).toHaveLength(2);
     expect(computer.followed).toEqual([
       `Analyst at 0: Orders checked. @Writer confirm. [${orders}]`,
       `Analyst at 0: Returns checked. @Writer confirm. [${returns}]`,

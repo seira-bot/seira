@@ -156,7 +156,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
-    does: "Shows the bot list and your last chat (50 messages, text only) from this device at once, with a Syncing… chip, until the live data is there. Read only. Kept for five servers. Sign out and Remove from list delete it.",
+    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there. Read only, for five servers. Sign out and Remove from list delete it. A workspace on this computer says Starting… first.",
   },
   {
     id: "hide-this-computer",
@@ -224,7 +224,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "sheets",
     name: "Sheets",
     place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
-    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Downloads as .xlsx or .csv. A person's newer edit is kept.",
+    does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), and tools for formats, bold, fill, alignment, Undo and Redo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
   },
@@ -281,6 +281,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "The : list",
     place: "the chat box: a colon and two letters of an emoji name, such as :fi",
     does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
+  },
+  {
+    id: "while-a-bot-works",
+    name: "Add now, Send after and Start over with this",
+    place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
+    does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
   },
   {
     id: "format-toolbar",
@@ -381,7 +387,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "room-message-replies",
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
-    does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. It is the only reply action in a group chat.",
+    does: "Opens a pane with the message, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. The only reply action in a group chat. New replies notify the thread.",
     releaseNotes: ["roomThreadReply", "oneReplyAction"],
   },
   {

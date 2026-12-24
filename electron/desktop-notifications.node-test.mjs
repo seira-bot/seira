@@ -45,6 +45,16 @@ test("a click with the place on screen raises the window and opens the thread", 
   assert.deepEqual(w.log, ["show", "reveal", "open scout/work-thread"]);
 });
 
+test("a click on a thread's reply names the thread, and one with a bad id only the chat", async () => {
+  const w = world();
+  const opened = [];
+  w.webContents.send = (_channel, target) => { opened.push(target); };
+  await w.show({ ...NOTE, threadRootId: "root-1" });
+  await w.show({ ...NOTE, threadRootId: "../root" });
+  for (const banner of w.banners) banner.emit("click");
+  assert.deepEqual(opened, [{ botId: "scout", threadId: "work-thread", threadRootId: "root-1" }, { botId: "scout", threadId: "work-thread" }]);
+});
+
 test("a click after the page reloaded still lands: main holds the banner, not the page that asked", async () => {
   const w = world();
   await w.show();

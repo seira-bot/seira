@@ -91,6 +91,8 @@ export interface LinkedRoomsDeps {
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
   follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, threadRootId?: string): void;
+  /** A member's answer was posted, once for each answer. */
+  answered?(threadId: string, messageId: string): void;
   maxHops?: number;
   now?: () => number;
   log?(line: string): void;
@@ -292,9 +294,10 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const said = group && child.status === "completed" ? redactSecretsInText(child.result.trim()) : "";
       const threadRootId = turn?.root;
       const lines = said ? store.activePath(at.threadId).length : 0;
+      let posted: { id: string } | undefined;
       if (said) {
         const from = { botId: at.linked, name: nameOf(at.linked, name), color: member?.color ?? kept.members[at.linked]?.color ?? "blue" };
-        store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from, ...(threadRootId === undefined ? {} : { threadRootId }) },
+        posted = store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from, ...(threadRootId === undefined ? {} : { threadRootId }) },
           { kind: "bot-link.room-reply", key: child.id });
       }
       if (turn) {
@@ -309,6 +312,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       if (said) {
         if (store.activePath(at.threadId).length === lines) return true;
         store.markGroupThreadUnread(group.id, at.threadId, true);
+        if (posted) deps.answered?.(at.threadId, posted.id);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
         if (member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? 3)) {
           try { deps.follow?.(group.id, at.threadId, member, said, hop, threadRootId); } catch (error) { deps.log?.(`bot link: the mentions in ${member.name}'s answer were not followed (${String(error)})`); }

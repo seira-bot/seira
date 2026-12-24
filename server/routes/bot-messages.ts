@@ -429,8 +429,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      // Hold the whole queue atomically: a racing settle drains it or this request steers it, never both.
-      const held = holdSteeredQueue(bot.id, bot.threadId, m[2]);
+      // Held atomically: a racing settle drains these words or this request steers them, never both. Without `only`, the
+      // whole queue goes in.
+      const held = holdSteeredQueue(bot.id, bot.threadId, m[2], body?.only === true);
       if (!held) return json(res, 404, { error: "no such queued message" });
       const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, held.items.map((item) => item.sender), held.items.map((item) => item.owner === true));
       if (waitsItsTurn) {
@@ -490,6 +491,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);
+        if (!current?.busy) drainQueuedSends();
         const lastOwnerRow = ownerRows.at(-1);
         if (lastOwnerRow) deps.ownerMessage?.(bot.id, bot.threadId, lastOwnerRow.at, ownerRows.length);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });

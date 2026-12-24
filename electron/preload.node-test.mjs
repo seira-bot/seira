@@ -189,3 +189,13 @@ test("a Cloud link arriving before React subscriptions is delivered exactly once
   assert.deepEqual(calls, ["cloud"], "later subscriptions must not reopen Settings");
   late();
 });
+
+test("onStarting tells a page that starts to listen late what is already starting", () => {
+  emit("environments:starting", { name: "Work" });
+  const heard = [];
+  const stop = exposed.api.environments.onStarting((place) => heard.push(place));
+  emit("environments:starting", null);
+  stop();
+  emit("environments:starting", { name: "Other" });
+  assert.deepEqual(heard, [{ name: "Work" }, null]);
+});

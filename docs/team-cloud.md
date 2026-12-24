@@ -1126,6 +1126,11 @@ person has not opened and that still wait (`kind: "message"`); the app opens the
 the day when something waits there. The state is ids, names and short excerpts, in `person-inbox.json`; a member who
 leaves takes their inbox with them.
 
+**Replies in a group chat's thread.** Whoever wrote the thread's first message or a reply in it gets a `thread-reply`
+notification for each new reply, a person's or a bot's final answer, with `forPerson` set, so it reaches nobody else, an
+Admin included (`server/host/thread-replies.ts`). Who may see the group chat is asked as it is sent and again when the
+feed is read. A person the reply tags gets the tag alone. It files no inbox line and sends no email.
+
 On a My Cloud and on a desktop there are no team people: the @ list shows bots, `@you` and the profile name tag the one
 person as before, and `message_person` and the inbox do not exist.
 

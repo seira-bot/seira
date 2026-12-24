@@ -27,6 +27,8 @@ export interface PaletteFacts {
   learn: boolean;
   threadsInSidebar: boolean;
   chat: PaletteChat | null;
+  /** the open chat has a bot at work */
+  working: boolean;
   settings: SettingsContext;
   placeName: string;
 }
@@ -46,6 +48,8 @@ export const ONLY_PREDICATES: Readonly<Record<string, (facts: PaletteFacts) => b
   "not in a one-on-one chat with a person": (facts) => !(facts.chat?.kind === "group" && facts.chat.dm),
   "where the message box offers /learn": (facts) => facts.learn,
   "a bot with a voice or Live call set up": (facts) => facts.chat?.kind === "bot",
+  "while a bot works in the open chat": (facts) => facts.working,
+  "a chat with one bot, while it works": (facts) => facts.working && facts.chat?.kind === "bot",
   "where workflows are available": (facts) => facts.workflows,
 };
 

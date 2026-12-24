@@ -69,4 +69,10 @@ describe("whose a bot's ask is on a Team Cloud", () => {
     expect([ada, bob, olive].map((viewer) => route.asks(viewer, "fox", "fox-main"))).toEqual([true, true, true]);
     expect(route.notificationReaches(ada, { kind: "question", botId: "fox", threadId: "fox-olive" })).toBe(true);
   });
+
+  it("keeps a notification for one person theirs off a team too", () => {
+    const route = routing(false);
+    const reply = { kind: "thread-reply", botId: "fox", threadId: "fox-main", forPerson: BOB };
+    expect([ada, bob, olive, { person: null, admin: true }].map((viewer) => route.notificationReaches(viewer, reply))).toEqual([false, true, false, false]);
+  });
 });

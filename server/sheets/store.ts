@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { SHEET_LIMITS as L, SHEET_TAB_ID_PATTERN, type SheetAuthor, type SheetOp, type SheetState, type SheetSummary, type SheetTab } from "../../shared/sheet.ts";
 import { applySheetOps, type Refusal } from "./ops.ts";
+import { cardChange, joinChanges, undoCard, type CardChange } from "./card-undo.ts";
 import { undoOps } from "./undo.ts";
 
 // Sheets live beside documents, in documents.db, so a backup, a move and a team export carry them with no list of their own.
@@ -27,12 +28,28 @@ CREATE TABLE IF NOT EXISTS sheets (
 );
 CREATE INDEX IF NOT EXISTS sheets_thread ON sheets(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS sheets_updated ON sheets(updated_at);
+CREATE TABLE IF NOT EXISTS sheet_writes (
+  write_id TEXT PRIMARY KEY,
+  sheet_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  change TEXT NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS sheet_writes_sheet ON sheet_writes(sheet_id, seq);
 `;
 
 export type SheetWrite =
-  | { ok: true; state: SheetState; seen: number | null; cells: number; shape: number; addedTabs: string[]; undo: SheetOp[] | null }
+  | { ok: true; state: SheetState; seen: number | null; cells: number; shape: number; addedTabs: string[]; undo: SheetOp[] | null; made: SheetMade }
   | { ok: false; code: "sheet_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
 
+/** What a write did, for `keep`. */
+export interface SheetMade { before: SheetTab[]; inverse: SheetOp[]; title?: [was: string, left: string] }
+export type SheetUndone =
+  | { ok: true; state: SheetState; restored: number; skipped: number }
+  | { ok: false; code: "sheet_not_found" | "already_undone" | "sheet_changed" };
+
+/** Changes of bots one sheet keeps for Undo: the newest this many, and no more than this many characters together. */
+const KEPT_WRITES = 50, KEPT_CHARS = 8_000_000;
 type Writer = [number, SheetAuthor["kind"], string];
 const WRITERS_KEPT = 200;
 const same = (a: SheetAuthor, b: SheetAuthor) => a.kind === b.kind && a.id === b.id;
@@ -63,6 +80,13 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
     insert: db.prepare("INSERT INTO sheets (id, thread_id, title, seq, next_t, tab_count, tabs, creator, created_at, updated_at) VALUES (?, ?, ?, 0, 2, 1, ?, ?, ?, ?)"),
     update: db.prepare("UPDATE sheets SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_t = ?, tab_count = ?, tabs = ?, writers = ?, cleared_floor = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM sheets WHERE id = ?"),
+    putWrite: db.prepare("INSERT OR REPLACE INTO sheet_writes (write_id, sheet_id, seq, change) VALUES (?, ?, ?, ?)"),
+    getWrite: db.prepare("SELECT * FROM sheet_writes WHERE write_id = ?"),
+    writeSizes: db.prepare("SELECT write_id, length(change) AS chars FROM sheet_writes WHERE sheet_id = ? ORDER BY seq DESC"),
+    dropWrite: db.prepare("DELETE FROM sheet_writes WHERE write_id = ?"),
+    markUndone: db.prepare("UPDATE sheet_writes SET undone = 1, change = '' WHERE write_id = ?"),
+    removeWrites: db.prepare("DELETE FROM sheet_writes WHERE sheet_id = ?"),
+    dropThreadWrites: db.prepare("DELETE FROM sheet_writes WHERE sheet_id IN (SELECT id FROM sheets WHERE thread_id = ?)"),
     dropThread: db.prepare("DELETE FROM sheets WHERE thread_id = ?"),
   };
 
@@ -159,14 +183,75 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
           ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: input.base === null ? null : othersWrote ? input.base : seq,
           cells: applied.cells, shape: applied.shape + (titleChanged ? 1 : 0), addedTabs: applied.addedTabs,
           undo: input.undo ? undoOps(before, applied.tabs, applied.inverse, { author, seq }) : null,
+          made: { before, inverse: applied.inverse, ...(titleChanged ? { title: [row.title as string, renamed] as [string, string] } : {}) },
         };
       });
     },
+    /** Keeps a write so that a person can take it back later, and answers its id. With `join`, it goes on the write with that
+     * id, when nobody else wrote between the two. Null when it can't be kept. */
+    keep(state: SheetState, made: SheetMade, join?: string): string | null {
+      return transaction(() => {
+        let change: CardChange | null;
+        if (join === undefined) change = cardChange(made.before, state.tabs, made.inverse, made.title);
+        else {
+          const row = q.getWrite.get(join) as Record<string, unknown> | undefined;
+          if (!row || row.sheet_id !== state.id || row.undone || row.seq !== state.seq - 1) return null;
+          change = joinChanges(JSON.parse(row.change as string) as CardChange, { before: made.before, after: state.tabs, inverse: made.inverse, ...(made.title ? { title: made.title } : {}) });
+        }
+        const text = change && JSON.stringify(change);
+        if (!text || text.length > KEPT_CHARS) return null;
+        const id = join ?? `shw_${randomBytes(12).toString("hex")}`;
+        q.putWrite.run(id, state.id, state.seq, text);
+        let chars = 0;
+        (q.writeSizes.all(state.id) as Array<{ write_id: string; chars: number }>).forEach((one, index) => {
+          chars += one.chars;
+          if (index >= KEPT_WRITES || chars > KEPT_CHARS) q.dropWrite.run(one.write_id);
+        });
+        return id;
+      });
+    },
+    /** The sheet a kept write belongs to. */
+    writeOf(writeId: string): SheetSummary | null {
+      const row = q.getWrite.get(writeId) as Record<string, unknown> | undefined;
+      const sheet = row && (q.get.get(row.sheet_id as string) as Record<string, unknown> | undefined);
+      return sheet ? summaryOf(sheet) : null;
+    },
+    /** Takes a kept write back. What someone changed after it stays, and is counted in `skipped`. */
+    undoWrite(writeId: string, author: SheetAuthor): SheetUndone {
+      return transaction((): SheetUndone => {
+        const kept = q.getWrite.get(writeId) as Record<string, unknown> | undefined;
+        const row = kept && (q.get.get(kept.sheet_id as string) as Record<string, unknown> | undefined);
+        if (!kept || !row) return { ok: false, code: "sheet_not_found" };
+        if (kept.undone) return { ok: false, code: "already_undone" };
+        const change = JSON.parse(kept.change as string) as CardChange;
+        const current = row.seq as number, seq = current + 1;
+        const done = undoCard(JSON.parse(row.tabs as string) as SheetTab[], change, { author, seq, last: kept.seq as number });
+        const tabs = done.ok ? JSON.stringify(done.tabs) : "";
+        if (!done.ok || tabs.length > L.bytes) return { ok: false, code: "sheet_changed" };
+        const titleBack = change.title !== undefined && change.title[1] === row.title ? change.title[0] : null;
+        const skipped = done.skipped + (change.title && titleBack === null ? 1 : 0), restored = done.restored + (titleBack === null ? 0 : 1);
+        q.markUndone.run(writeId);
+        if (restored === 0) return { ok: true, state: stateOf(row), restored, skipped };
+        const writers = JSON.parse(row.writers as string) as Writer[];
+        q.update.run(
+          titleBack ?? (row.title as string), titleBack === null ? (row.title_seq as number) : seq, titleBack === null ? (row.title_by as string) : JSON.stringify(author),
+          seq, row.next_t as number, done.tabs.length, tabs, JSON.stringify([...writers, [seq, author.kind, author.id]].slice(-WRITERS_KEPT)),
+          Math.max(row.cleared_floor as number, done.pruned), now(), row.id as string, current,
+        );
+        return { ok: true, state: stateOf(q.get.get(row.id as string) as Record<string, unknown>), restored, skipped };
+      });
+    },
     remove(id: string): boolean {
-      return q.remove.run(id).changes > 0;
+      return transaction(() => {
+        q.removeWrites.run(id);
+        return q.remove.run(id).changes > 0;
+      });
     },
     dropThread(threadId: string): void {
-      q.dropThread.run(threadId);
+      transaction(() => {
+        q.dropThreadWrites.run(threadId);
+        q.dropThread.run(threadId);
+      });
     },
     close(): void {
       db.close();

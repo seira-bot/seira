@@ -9,11 +9,11 @@ import { PASS, type RouteHandler } from "./table.ts";
 export type NotificationListing = ((entry: NotificationLogEntry) => boolean) & { reader?: string };
 
 /** Opening a conversation reads the notifications its opener's list shows, so every open app of theirs drops them too:
- * on a Team Cloud only the opener's. */
+ * on a Team Cloud only the opener's. A group chat does not show the replies in its threads, so those stay unread. */
 export function readThreadNotifications(threadId: string, broadcast: (payload: Record<string, unknown>, options?: { person?: string }) => void,
   listed: NotificationListing): void {
   const { reader } = listed;
-  const ids = recentNotificationLog(undefined, reader).filter((entry) => entry.threadId === threadId && !entry.read && listed(entry)).map((entry) => entry.id);
+  const ids = recentNotificationLog(undefined, reader).filter((entry) => entry.threadId === threadId && entry.kind !== "thread-reply" && !entry.read && listed(entry)).map((entry) => entry.id);
   if (!ids.length) return;
   const payload = { kind: "notifications.read", threadId, ids };
   if (reader === undefined) {

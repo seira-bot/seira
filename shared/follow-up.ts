@@ -20,18 +20,21 @@ export function resolveFollowUp(input: {
   /** Ctrl/⌘ held with the send key, or with the click. */
   alternate: boolean;
   preferred?: FollowUpDefault;
+  /** Picked beside Send for this piece of work: it stands in for the setting. */
+  chosen?: FollowUp;
   canSteer: boolean;
 }): FollowUp | null {
   if (!input.running) return null;
+  if (input.chosen === "restart" && !input.alternate) return "restart";
   if (!input.canSteer) return "queue";
-  const preferred = input.preferred ?? DEFAULT_FOLLOW_UP;
+  const chosen = input.chosen === "restart" ? undefined : input.chosen;
+  const preferred = chosen ?? input.preferred ?? DEFAULT_FOLLOW_UP;
+  if (input.chosen === "restart") return preferred;
   if (input.alternate) return preferred === "queue" ? "steer" : "queue";
   return preferred;
 }
 
-/** The send menu while a turn runs: what Enter does first, then the other one where the turn can be steered, then restart. */
-export function followUpChoices(preferred: FollowUpDefault, canSteer: boolean): FollowUp[] {
-  const first = resolveFollowUp({ running: true, alternate: false, preferred, canSteer })!;
-  const other = resolveFollowUp({ running: true, alternate: true, preferred, canSteer })!;
-  return [...new Set<FollowUp>([first, other, "restart"])];
+/** The menu beside Send while a turn runs, always in this order; a turn that takes no steering input leaves out the first. */
+export function followUpChoices(canSteer: boolean): FollowUp[] {
+  return canSteer ? [...FOLLOW_UPS] : ["queue", "restart"];
 }

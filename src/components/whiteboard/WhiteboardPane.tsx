@@ -12,12 +12,12 @@ import { PageChangeBar } from "../page/PageChangeBar";
 import { usePageChanges } from "../page/use-page-changes";
 import { WhiteboardCanvas } from "./WhiteboardCanvas";
 import { WhiteboardEmpty } from "./WhiteboardEmpty";
+import { useWhiteboardStart, WhiteboardStart } from "./WhiteboardStart";
 import { WhiteboardExportMenu } from "./WhiteboardExportMenu";
 import { WhiteboardOutline } from "./WhiteboardOutline";
 import { toolForKey, toolUsable } from "./WhiteboardToolbar";
 import { useWhiteboardEditor } from "./use-whiteboard-undo";
 import { useHandFont } from "./whiteboard-hand-font";
-import { newElement } from "./whiteboard-model";
 import type { ToolId } from "./whiteboard-model";
 
 const PICK_LIMIT = 20;
@@ -42,6 +42,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
   const selected = useMemo(() => picked.filter((id) => view.elements.has(id)), [picked, view.elements]);
   const selectedKey = selected.slice(-PICK_LIMIT).join("|");
   const ready = view.status === "ready";
+  const [starting, closeStart] = useWhiteboardStart(ready && !readOnly ? `${boardId}:${view.page}` : null, view.elements.size === 0);
   useHandFont(view.elements);
 
   useEffect(() => {
@@ -60,6 +61,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
 
   const changes = usePageChanges(threadId, "whiteboard", boardId, ready ? view.seq : undefined);
   const bots = state.bots ?? [];
+  const partner = bots.find((bot) => bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId));
   const botName = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? t("whiteboard.someBot");
   const avatar = (botId: string, size: number) => {
     const bot = bots.find((one) => one.id === botId);
@@ -120,16 +122,15 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
       )}
       {ready && !outline && (
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <WhiteboardCanvas
-            boardId={boardId} page={view.page} seq={view.seq} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
-            claims={view.claims} marks={view.marks} tool={tool} readOnly={readOnly} selected={selected} onSelect={setPicked}
-            editing={editing} onEdit={setEditing} onTool={choose} editor={editor} avatar={avatar} botName={botName} announce={setAnnouncement} />
-          {view.elements.size === 0 && (
-            <WhiteboardEmpty readOnly={readOnly} onAdd={() => {
-              const [added] = editor.add([newElement("sticky", { x: 0, y: 0 })]);
-              if (added !== undefined) { setPicked([added]); setEditing(added); }
-            }} />
+          {starting ? (
+            <WhiteboardStart threadId={threadId} cameraKey={`${boardId}:${view.page}`} title={title} bot={partner?.name ?? t("whiteboard.someBot")} editor={editor} onClose={closeStart} />
+          ) : (
+            <WhiteboardCanvas
+              boardId={boardId} page={view.page} seq={view.seq} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
+              claims={view.claims} marks={view.marks} tool={tool} readOnly={readOnly} selected={selected} onSelect={setPicked}
+              editing={editing} onEdit={setEditing} onTool={choose} editor={editor} avatar={avatar} botName={botName} {...(partner ? { askName: partner.name } : {})} announce={setAnnouncement} />
           )}
+          {readOnly && view.elements.size === 0 && <WhiteboardEmpty />}
           {exportFailed && !noted && (
             <div role="status" data-wb-note className="absolute left-3 top-3 z-[1] flex max-w-[60%] items-center gap-2 rounded-xl border border-hairline/60 bg-panel py-1.5 pe-1.5 ps-3 text-[13px] leading-[18px] text-ink">
               <span>{t("whiteboard.export.failed")}</span>

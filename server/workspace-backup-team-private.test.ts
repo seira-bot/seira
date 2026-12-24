@@ -118,7 +118,8 @@ function teamData(root: string): void {
   try {
     for (const [threadId, text] of [["main", "team budget"], ["bob-chat", "Bob budget secret"]] as const) {
       const sheet = sheets.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
-      sheets.write(sheet.id, { ops: [{ op: "set", tab: "t1", at: "A1", values: [[text]] }], author: { kind: "person", id: "p" }, base: 0 });
+      const wrote = sheets.write(sheet.id, { ops: [{ op: "set", tab: "t1", at: "A1", values: [[text]] }], author: { kind: "person", id: "p" }, base: 0 });
+      if (wrote.ok) sheets.keep(wrote.state, wrote.made);
     }
   } finally { sheets.close(); }
 }
@@ -284,6 +285,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
     expect(table(join(team.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(1);
+    expect(table(join(team.data, "documents.db"), "SELECT write_id FROM sheet_writes")).toHaveLength(1);
     expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
     expect(textOf(join(team.data, "workflows.db")).toLowerCase()).not.toContain("secret");

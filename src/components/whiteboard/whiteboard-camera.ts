@@ -31,6 +31,9 @@ export function resetCamerasForTest(): void {
   lastMove = -Infinity;
 }
 
+/** An empty page has nothing to come back to: its first drawing is shown whole. */
+export const forgetCamera = (key: string): void => { cameras.delete(key); };
+
 export function saveCamera(key: string, view: View): void {
   lastMove = performance.now();
   cameras.set(key, view);

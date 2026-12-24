@@ -45,6 +45,11 @@ export async function writeSheet(sheetId: string, seq: number, ops: readonly unk
   }
 }
 
+/** Takes a bot's change back. What someone changed since stays, and is counted in `skipped`. */
+export function undoSheetWrite(writeId: string): Promise<{ restored: number; skipped: number }> {
+  return api(`/api/sheets/writes/${encodeURIComponent(writeId)}/undo`, { method: "POST" });
+}
+
 const concerns = (frame: ServerFrame, sheetId: string) => (frame.kind === "sheet.changed" || frame.kind === "sheet.deleted") && frame.sheetId === sheetId;
 
 /** One sheet, loaded again whenever another window or a bot changes it. `replace` puts in the answer of a save. */

@@ -36,8 +36,13 @@ export function pastedRows(text: string): string[][] {
 }
 
 /** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
- * and a formula bar above it, and the tabs and the sum of the selection below. */
-export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; editor: SheetEditor; canWrite: boolean }) {
+ * and a formula bar above it, and the tabs and the sum of the selection below. With `since`, the cells a bot changed after
+ * that change number are marked. */
+export function SheetBody({ sheet, editor, canWrite, since, onSelection }: {
+  sheet: SheetState; editor: SheetEditor; canWrite: boolean; since?: number;
+  /** The selected cells, such as "B2:C9" ("B2:B2" for one), and the id of their tab. */
+  onSelection?: (selection: { tab: string; range: string }) => void;
+}) {
   const [tabId, setTabId] = useState(sheet.tabs[0]!.id);
   const tab = sheet.tabs.find((one) => one.id === tabId) ?? sheet.tabs[0]!;
   useEffect(() => { if (tab.id !== tabId) setTabId(tab.id); }, [tab.id, tabId]);
@@ -75,6 +80,10 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
 
   const active = selection.focus;
   const box = bounds(selection);
+  const range = boxRange(box);
+  const report = useRef(onSelection);
+  useEffect(() => { report.current = onSelection; });
+  useEffect(() => { report.current?.({ tab: tab.id, range }); }, [tab.id, range]);
   const shown = (at: CellPosition): { text: string; value: CellValue } => {
     const typed = raw(at);
     const value = typed === "" ? null : evaluator.value(tab.id, cellAddress(at));
@@ -259,17 +268,19 @@ export function SheetBody({ sheet, editor, canWrite }: { sheet: SheetState; edit
           {rows.getVirtualItems().map((row) => cols.getVirtualItems().map((col) => {
             const at = { row: row.index, col: col.index };
             const { text, value } = shown(at);
-            const inside = inBox(box, at), style = tab.styles?.[cellAddress(at)];
+            const inside = inBox(box, at), style = tab.styles?.[cellAddress(at)], cell = tab.cells[cellAddress(at)];
+            const marked = since !== undefined && cell !== undefined && cell.seq > since && cell.by.kind === "bot";
             const isActive = row.index === active.row && col.index === active.col;
             return (
               <div key={`${row.index}:${col.index}`} id={`sheet-cell-${cellAddress(at)}`} role="gridcell" aria-selected={inside}
-                data-cell={cellAddress(at)}
+                data-cell={cellAddress(at)} data-changed={marked || undefined}
                 onPointerDown={(event) => { if (event.button !== 0) return; if (editing) commit(); select(at, event.shiftKey); focusGrid(); dragging.current = event.pointerType === "mouse"; }}
                 onPointerEnter={() => { if (dragging.current) select(at, true); }}
                 onDoubleClick={() => startEdit()}
                 style={{ top: row.start, left: col.start, width: col.size, height: row.size, backgroundColor: fillColor(style?.fill), color: fillText(style?.fill) }}
                 className={cn("absolute select-none truncate border-b border-e border-hairline/30 px-1.5 text-[13px] leading-[27px] text-ink",
                   alignClass(style?.align, alignsRight(value)), alignsRight(value) && "tabular-nums", style?.bold && "font-semibold",
+                  marked && !isActive && "shadow-[inset_0_0_0_2px_var(--color-success)]",
                   inside && !isActive && "bg-[linear-gradient(color-mix(in_srgb,var(--color-accent)_12%,transparent),color-mix(in_srgb,var(--color-accent)_12%,transparent))]", isActive && "z-[1] outline outline-2 -outline-offset-1 outline-accent")}>
                 {text}
               </div>

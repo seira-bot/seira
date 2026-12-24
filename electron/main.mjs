@@ -115,7 +115,7 @@ import { cloudPageSenderAllowed, cloudPlanDisk, cloudUnreachableText, createClou
 import { installCloudFiles } from "./cloud-sync-main.mjs";
 import { createCloudEntry } from "./cloud-entry.mjs"; import { installTeamJoin } from "./team-join-main.mjs";
 import { installDeleteEverything, settleReset } from "./delete-everything.mjs"; import { createLendingTarget } from "./lending-target.mjs"; import { createOpenAtLogin, installOpenAtLogin } from "./open-at-login.mjs";
-import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installServerRename } from "./server-rename.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { reopenSavedServer, serverOpens } from "./saved-server.mjs"; import { createSavedCopies } from "./saved-copies.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
+import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installServerRename } from "./server-rename.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { reopenSavedServer, serverOpens } from "./saved-server.mjs"; import { createSavedCopies } from "./saved-copies.mjs"; import { createWorkspaceStarting } from "./workspace-starting.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
 import { askForMicrophone, openPrivacySettings } from "./privacy-settings.mjs";
 import { createHomeWindow, installHomeWindowIpc, HOME_SCREEN_PATH } from "./home-window.mjs";
 import { createTeamProfileSeeds } from "./team-profile-seed.mjs";
@@ -1511,7 +1511,7 @@ function navigateMainWindow(url, keepingRecovery = false) {
   return localServer.load(url, at => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.loadURL(at).then(() => true, () => false) : Promise.resolve(false)));
 }
 
-let rememberedHome = null;
+const workspaceStarting = createWorkspaceStarting({ page: () => (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents }) ? mainWindow.webContents : null), inFront: () => mainWindow.isFocused() }); let rememberedHome = null;
 
 function acquireDataDirLeaseFor(dir) {
   return dir === desktopDataDir()
@@ -1526,14 +1526,14 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
   // A second switch would be un-paused by the first's finally mid-handoff.
   if (localSwitchInFlight) return { ok: false, error: "busy" };
   const previousDir = runningDataDir ?? startupEnvironmentDir(environmentsState, desktopDataDir()), asked = placeSwitch.turn(), windowFollows = () => placeSwitch.turn() === asked || (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents }));
-  let startedProc = null;
-  let switchSucceeded = false;
+  let startedProc = null, switchSucceeded = false, messageOver = () => {};
   const failedSwitch = () => {
+    if (serverProc && serverSupervisor.isCurrent(serverProc)) messageOver();
     if (!quiet) dialog.showErrorBox(nativeT("native.dialog.switchEnv.title"), nativeT("native.dialog.switchEnv.body"));
     return { ok: false, error: "switch-failed" };
   };
   localSwitchInFlight = true;
-  serverSupervisor.pause(); launchReady.starting();
+  serverSupervisor.pause(); launchReady.starting(); if (!quiet) messageOver = workspaceStarting.show(savedPlace(environmentsState, targetId));
   try {
     const result = await switchLocalEnvironment({
       targetDir,
@@ -1592,7 +1592,7 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
       return failedSwitch();
     }
     switchSucceeded = true;
-    if (windowFollows()) navigateMainWindow(rendererOrigin());
+    if (!quiet) workspaceStarting.leaving(); void Promise.resolve(windowFollows() ? navigateMainWindow(rendererOrigin()) : null).then(messageOver, messageOver);
     return { ok: true };
   } catch (error) {
     slog(`environment switch to ${targetDir} failed (${error?.message ?? error})`);
@@ -1609,7 +1609,7 @@ async function switchLocalEnvironmentTo(targetDir, targetId, quiet = false) {
       });
     }
     // Held through the revive, so a second switch cannot start while the previous folder is being taken back.
-    localSwitchInFlight = false;
+    localSwitchInFlight = false; if (!switchSucceeded) messageOver();
   }
 }
 
@@ -2028,7 +2028,7 @@ function createWindow({ deferNavigation = false } = {}) {
     deliverPackageInstall(win);
     deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived();
   });
-  win.webContents.on("did-finish-load", () => void serverLending.offer(win));
+  win.webContents.on("did-finish-load", () => void serverLending.offer(win)); win.webContents.on("dom-ready", () => { if (win === mainWindow) workspaceStarting.pageReady(); });
 
   // Electron has no default context menu.
   win.webContents.on("context-menu", (_event, params) => {

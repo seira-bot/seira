@@ -62,7 +62,7 @@ function arrowHead(tip: WhiteboardPoint, from: WhiteboardPoint): string {
   return `${tip.x},${tip.y} ${bx + nx},${by + ny} ${bx - nx},${by - ny}`;
 }
 
-function midpoint(line: readonly WhiteboardPoint[]): WhiteboardPoint {
+export function midpoint(line: readonly WhiteboardPoint[]): WhiteboardPoint {
   let total = 0;
   for (let i = 1; i < line.length; i += 1) total += Math.hypot(line[i]!.x - line[i - 1]!.x, line[i]!.y - line[i - 1]!.y);
   let walk = total / 2;
@@ -77,12 +77,12 @@ function midpoint(line: readonly WhiteboardPoint[]): WhiteboardPoint {
   return line[0]!;
 }
 
-function Arrow({ el, line, brand }: { el: WhiteboardArrow; line: readonly WhiteboardPoint[]; brand?: WhiteboardBrand }) {
+function Arrow({ el, line, brand, editing }: { el: WhiteboardArrow; line: readonly WhiteboardPoint[]; brand?: WhiteboardBrand; editing?: boolean }) {
   if (line.length < 2) return null;
   const color = inkCss(el.color, brand);
   const heads = el.head ?? "end";
   const points = line.map((p) => `${p.x},${p.y}`).join(" ");
-  const mid = el.label ? midpoint(line) : null;
+  const mid = el.label && !editing ? midpoint(line) : null;
   return (
     <>
       <svg width={1} height={1} className="absolute left-0 top-0 overflow-visible" style={{ pointerEvents: "none" }} aria-hidden="true">
@@ -181,7 +181,7 @@ function Body({ el, line, brand, editing }: WhiteboardElementProps) {
     case "table":
       return <WhiteboardTable el={el} {...(brand ? { brand } : {})} />;
     case "arrow":
-      return <Arrow el={el} line={line ?? []} {...(brand ? { brand } : {})} />;
+      return <Arrow el={el} line={line ?? []} {...(brand ? { brand } : {})} {...(editing ? { editing } : {})} />;
   }
 }
 

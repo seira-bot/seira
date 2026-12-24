@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { AlertTriangle, AtSign, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, RotateCcw, Wallet, type LucideIcon } from "lucide-react";
+import { AlertTriangle, AtSign, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, MessagesSquare, Newspaper, RotateCcw, Wallet, type LucideIcon } from "lucide-react";
 import type { NotificationLogEntry, NotifyKind } from "../../../shared/notification";
 import { plainPreviewText } from "../../../shared/plain-preview";
 import { cn } from "@/lib/cn";
@@ -17,6 +17,7 @@ const KIND_LOOK: Record<NotifyKind, { Icon: LucideIcon; className: string; statu
   "sign-in": { Icon: LogIn, className: "text-warning", status: "notifications.status.signIn" },
   secret: { Icon: KeyRound, className: "text-warning", status: "notifications.status.secret" },
   mention: { Icon: AtSign, className: "text-accent", status: "notifications.status.mention" },
+  "thread-reply": { Icon: MessagesSquare, className: "text-accent", status: "notifications.status.threadReply" },
   incident: { Icon: AlertTriangle, className: "text-danger", status: "notifications.status.problem" },
   "turn-failed": { Icon: AlertTriangle, className: "text-danger", status: "notifications.status.failed" },
   "routine-failed": { Icon: AlertTriangle, className: "text-danger", status: "notifications.status.failed" },
@@ -48,11 +49,11 @@ export const InboxEventRow = memo(function InboxEventRow({ entry, bot, thread, n
         entry.read ? "text-ink-secondary" : "text-ink")}>
       {!entry.read && <span data-inbox-unread-dot="" aria-hidden="true" className="mt-[7px] size-1.5 shrink-0 rounded-full bg-accent" />}
       <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
-        {bot ? <BotAvatar bot={bot} state="happy" size={24} animated={false} /> : <Icon size={16} className={className} />}
+        {bot && !entry.fromPerson ? <BotAvatar bot={bot} state="happy" size={24} animated={false} /> : <Icon size={16} className={className} />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
-          <span className={cn("min-w-0 truncate", entry.read ? "font-medium" : "font-semibold")}>{thread ? entry.botName : entry.title}</span>
+          <span className={cn("min-w-0 truncate", entry.read ? "font-medium" : "font-semibold")}>{thread ? entry.fromPerson ?? entry.botName : entry.title}</span>
           {thread && <span className="min-w-0 flex-1 truncate text-[12px] text-ink-tertiary">{t("inbox.in", { title: thread })}</span>}
           <span className="ms-auto shrink-0 ps-1 text-[11px] tabular-nums text-ink-tertiary">{threadUpdatedLabel(entry.at, now)}</span>
         </span>
