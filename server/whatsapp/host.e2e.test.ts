@@ -132,6 +132,21 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
 
 const settled = () => new Promise((done) => setTimeout(done, 80));
 
+it("gives the person the chats that come in, and none after a stop or when the server may not have them", async () => {
+  let available = true;
+  const { host, answered } = setup({ emit: [event("A1")], available: () => available });
+  host.start();
+  await answered("A1").toEqual(["stored"]);
+  const { chats } = host.inbox()!.list("n1", "all", 50)!;
+  expect(chats).toMatchObject([{ phoneEnd: "0001", last: expect.anything() }]);
+  expect(host.inbox()!.read("n1", chats[0]!.id, 50)!.messages[0]).toMatchObject({ side: "in", text: "words of A1" });
+  available = false;
+  expect(host.inbox()).toBeUndefined();
+  available = true;
+  await host.stop();
+  expect(host.inbox()).toBeUndefined();
+});
+
 describe("start and stop", () => {
   it.each([
     ["the preview variable", { enabled: () => false }],

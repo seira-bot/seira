@@ -1,0 +1,316 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { WhatsAppChatsTab } from "@/components/WhatsAppChats";
+import type { WhatsAppChatRecord, WhatsAppMessageRecord } from "../../shared/whatsapp-chats";
+import { setLocale } from "./i18n";
+import { useWhatsAppChats, WHATSAPP_CHATS_POLL_MS, whatsappMessageView } from "./whatsapp-chats";
+
+const BOTS = [{ id: "b1", name: "Kiri" }];
+const NUMBERS = [{ id: "n1", name: "Shop" }];
+const NAMES = { bots: BOTS, number: "Shop" };
+const LIST = "/api/whatsapp/numbers/n1/chats";
+const NOW = 1_800_000_000_000;
+
+let host: HTMLDivElement;
+let root: Root;
+let requests: { method: string; path: string; body: unknown }[];
+let chats: WhatsAppChatRecord[];
+let messages: Record<string, WhatsAppMessageRecord[]>;
+let refuse: { status: number; body: unknown } | null;
+
+const chat = (id: string, more: Partial<WhatsAppChatRecord> = {}): WhatsAppChatRecord => ({ id, kind: "direct", phoneEnd: "0001", at: NOW, unread: 0, waiting: false, private: false, ...more });
+const said = (id: string, more: Partial<WhatsAppMessageRecord> = {}): WhatsAppMessageRecord => ({ id, side: "in", phoneEnd: "0001", kind: "text", text: `words ${id}`, at: NOW, ...more });
+
+function Probe({ number }: { number: string }) {
+  const controls = useWhatsAppChats(BOTS, NUMBERS);
+  return number === "" ? null : createElement(WhatsAppChatsTab, { key: number, numberId: number, controls, handlers: [] });
+}
+const render = (number = "n1") => act(async () => { root.render(createElement(Probe, { number })); });
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const text = () => host.textContent ?? "";
+const row = (id: string) => host.querySelector<HTMLElement>(`[data-whatsapp-chat="${id}"]`);
+const button = (label: string) => [...host.querySelectorAll<HTMLElement>("button")].find((node) => node.textContent === label || node.getAttribute("aria-label") === label);
+const click = (node: HTMLElement | null | undefined) => act(async () => { node!.click(); });
+const reads = () => requests.filter(({ method }) => method === "GET").map(({ path }) => path);
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setLocale("en");
+  vi.useFakeTimers({ now: NOW });
+  requests = [];
+  refuse = null;
+  chats = [chat("c_1", { unread: 2, last: said("9"), bot: "b1" }), chat("c_2", { kind: "group", title: "Buyers", waiting: true, last: said("8", { phoneEnd: "0002" }) })];
+  messages = { c_1: [said("1"), said("9")], c_2: [said("8", { phoneEnd: "0002" })] };
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    requests.push({ method, path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
+    const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (refuse) return answer(refuse.status, refuse.body);
+    const url = new URL(path, "http://localhost"), limit = Number(url.searchParams.get("limit")), filter = url.searchParams.get("filter");
+    const id = /chats\/([^/]+)\/(messages|seen)$/.exec(url.pathname)?.[1];
+    const found = chats.find((one) => one.id === id);
+    if (id !== undefined && !found) return answer(404, { error: "No such chat.", code: "no_chat" });
+    if (found && method === "POST") {
+      chats = chats.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
+      return answer(200, { ok: true });
+    }
+    if (found) return answer(200, { chat: found, messages: (messages[id!] ?? []).slice(-limit), more: (messages[id!] ?? []).length > limit, seen: 9 });
+    const shown = chats.filter((one) => filter === "all" || (filter === "waiting" && one.waiting) || (filter === "groups" && one.kind === "group") || (filter === "channels" && one.kind === "channel"));
+    return answer(200, { chats: shown.slice(0, limit), more: shown.length > limit });
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("the list", () => {
+  it("shows the real chats of the number and asks for nothing when it is not on the screen", async () => {
+    await render("");
+    await pass(WHATSAPP_CHATS_POLL_MS * 2);
+    expect(requests).toEqual([]);
+    await render();
+    expect(reads()).toEqual([`${LIST}?filter=all&limit=50`]);
+    expect(row("c_1")?.textContent).toContain("Phone …0001");
+    expect(row("c_1")?.textContent).toContain("words 9");
+    expect(row("c_1")?.querySelector("[role=img]")?.getAttribute("aria-label")).toBe("Handled by Kiri");
+    expect(row("c_2")?.textContent).toContain("Phone …0002: words 8");
+    await render("");
+    await pass(WHATSAPP_CHATS_POLL_MS * 2);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("waits for the first answer before it says that there are no chats", async () => {
+    let done!: () => void;
+    const real = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => { await new Promise<void>((ready) => { done = ready; }); return real(path, init); });
+    chats = [];
+    await render();
+    expect(host.querySelector("[role=status]")).not.toBeNull();
+    expect(text()).not.toContain("No chats yet.");
+    await act(async () => done());
+    await pass(0);
+    expect(text()).toContain("No chats yet.");
+  });
+
+  it("shows a message that comes in", async () => {
+    await render();
+    chats = [chat("c_3", { phoneEnd: "0003", at: NOW + 1, unread: 1, last: said("10", { text: "Hello there" }) }), ...chats];
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(host.querySelector("[data-whatsapp-chat]")?.textContent).toContain("Hello there");
+  });
+
+  it("asks the server for each chip", async () => {
+    await render();
+    await click(button("Waiting for you"));
+    await click(button("Channels"));
+    await pass(0);
+    expect(reads()).toEqual(["all", "waiting", "channels"].map((filter) => `${LIST}?filter=${filter}&limit=50`));
+    expect(text()).toContain("No channels yet.");
+  });
+
+  it("shows more chats, and starts again at the first page under another chip", async () => {
+    chats = Array.from({ length: 120 }, (_, i) => chat(`c_${i}`, { at: NOW - i }));
+    await render();
+    expect(host.querySelectorAll("[data-whatsapp-chat]")).toHaveLength(50);
+    await click(button("Show more chats"));
+    await click(button("Show more chats"));
+    expect(host.querySelectorAll("[data-whatsapp-chat]")).toHaveLength(120);
+    expect(button("Show more chats")).toBeUndefined();
+    await click(button("Groups"));
+    expect(reads().at(-1)).toBe(`${LIST}?filter=groups&limit=50`);
+  });
+
+  it("keeps what it has when a read fails, says so, and tries again", async () => {
+    await render();
+    refuse = { status: 409, body: { error: "WhatsApp is not running.", code: "not_running" } };
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("Seira can't load the chats now. It keeps trying.");
+    expect(row("c_1")).not.toBeNull();
+    refuse = null;
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+});
+
+describe("an open chat", () => {
+  it("shows its messages, the ones that come in, and tells the server what the person saw", async () => {
+    await render();
+    await click(row("c_1"));
+    expect(text()).toContain("words 1");
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([{ method: "POST", path: `${LIST}/c_1/seen`, body: { seen: 9 } }]);
+    messages.c_1!.push(said("10", { text: "One more" }));
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(text()).toContain("One more");
+    expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+    await click(button("Back to chats"));
+    expect(row("c_1")?.textContent).not.toContain("unread");
+  });
+
+  it("stays open when the chip does not list the chat any more", async () => {
+    await render();
+    await click(button("Waiting for you"));
+    await click(row("c_2"));
+    chats = chats.map((one) => ({ ...one, waiting: false }));
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(host.querySelector("[data-whatsapp-chat-view=c_2]")?.textContent).toContain("words 8");
+  });
+
+  it("goes back to the list when the chat is gone", async () => {
+    await render();
+    await click(row("c_2"));
+    chats = chats.slice(0, 1);
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    await pass(0);
+    expect(host.querySelector("[data-whatsapp-chat-view]")).toBeNull();
+    expect(row("c_1")).not.toBeNull();
+    expect(row("c_2")).toBeNull();
+  });
+
+  it("can be opened again when it comes back", async () => {
+    await render();
+    await click(row("c_2"));
+    const all = chats;
+    chats = chats.slice(0, 1);
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    chats = all;
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    await click(row("c_2"));
+    expect(host.querySelector("[data-whatsapp-chat-view=c_2]")).not.toBeNull();
+  });
+
+  it("is not read while the page is hidden", async () => {
+    await render();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await click(row("c_1"));
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([]);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+  });
+
+  it("reads as often as before after the page was hidden for long", async () => {
+    await render();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await pass(600_000);
+    expect(reads()).toHaveLength(1);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await pass(0);
+    expect(reads()).toHaveLength(2);
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(reads()).toHaveLength(3);
+  });
+
+  it("drops the messages at once when the chat goes to Keep private", async () => {
+    await render();
+    await click(row("c_1"));
+    chats = [chat("c_1", { private: true })];
+    messages = {};
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(text()).toContain("Seira does not save the messages of this chat.");
+    expect(text()).not.toContain("words");
+  });
+
+  it("shows earlier messages", async () => {
+    messages.c_1 = Array.from({ length: 70 }, (_, i) => said(String(i)));
+    await render();
+    await click(row("c_1"));
+    expect(host.querySelectorAll("ul > li [dir=auto]")).toHaveLength(50);
+    await click(button("Show earlier messages"));
+    expect(host.querySelectorAll("ul > li [dir=auto]")).toHaveLength(70);
+    expect(button("Show earlier messages")).toBeUndefined();
+  });
+
+  it("says that bots are quiet, and offers nothing that does not work yet", async () => {
+    chats = [chat("c_1", { quietUntil: NOW + 60_000 })];
+    messages.c_1 = [said("1", { side: "out", bot: "b1" })];
+    await render();
+    await click(row("c_1"));
+    expect(host.querySelector("[data-whatsapp-quiet]")?.textContent).toContain("Bots stay quiet in this chat until");
+    expect(text()).toContain("Kiri");
+    for (const label of ["Let bots answer now", "Hand to…", "Unsend"]) expect(button(label)).toBeUndefined();
+  });
+});
+
+describe("a slow answer", () => {
+  /** Answers wait until the test lets them go, and do not end when the page stops waiting for them. */
+  function hold() {
+    const real = fetch, held: { path: string; go: () => Promise<void> }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const answer = await real(path, init);
+      await new Promise<void>((ready) => held.push({ path, go: () => act(async () => { ready(); await vi.advanceTimersByTimeAsync(0); }) }));
+      return answer;
+    });
+    return (part: string) => held.splice(held.findIndex(({ path }) => path.includes(part)), 1)[0]!.go();
+  }
+
+  it("of another chip or another chat changes nothing", async () => {
+    await render();
+    const go = hold();
+    await click(button("Groups"));
+    await click(button("All"));
+    await go("filter=all");
+    await go("filter=groups");
+    expect(row("c_1")).not.toBeNull();
+    expect(host.querySelector("[aria-busy=true]")).toBeNull();
+    await click(row("c_1"));
+    await click(button("Back to chats"));
+    await click(row("c_2"));
+    await go("c_2/messages");
+    expect(text()).toContain("words 8");
+    await go("c_1/messages");
+    expect(text()).toContain("words 8");
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([]);
+  });
+
+  it("is asked for less often", async () => {
+    await render();
+    const go = hold();
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(reads()).toHaveLength(2);
+    await pass(500);
+    await go("filter=all");
+    await pass(9_000);
+    expect(reads()).toHaveLength(2);
+    await pass(1_000);
+    expect(reads()).toHaveLength(3);
+  });
+});
+
+describe("one message", () => {
+  const view = (more: Partial<WhatsAppMessageRecord>) => whatsappMessageView(said("1", more), NAMES);
+
+  it("has names in place of the digits that a mention has", () => {
+    const text = "@111 @222 @333 @444 hi";
+    expect(view({ text, mentions: [{ digits: "111", own: true }, { digits: "222", phoneEnd: "0002" }, { digits: "333" }] })).toMatchObject({
+      text: "@Shop @…0002 @Unknown person @444 hi", mentions: ["Shop", "…0002", "Unknown person"],
+    });
+  });
+
+  it("says what it is when it has no text", () => {
+    const { text: _text, ...bare } = said("1");
+    const body = (more: Partial<WhatsAppMessageRecord>) => whatsappMessageView({ ...bare, ...more }, NAMES);
+    expect(body({ deleted: true }).body).toBe("deleted");
+    expect(body({ kind: "image", viewOnce: true }).body).toBe("viewOnce");
+    expect(body({ kind: "call" })).toMatchObject({ body: "missedCall" });
+    expect(body({ kind: "call" })).not.toHaveProperty("author");
+    expect(body({ kind: "unsupported" }).body).toBe("unreadable");
+    expect(body({ kind: "document", file: { name: "list.pdf" } })).toMatchObject({ body: "text", file: { kind: "document", name: "list.pdf" } });
+  });
+
+  it("has a bot as its author, or nobody when the person wrote it", () => {
+    expect(view({ side: "out", bot: "b1" }).author).toBe("Kiri");
+    expect(view({ side: "out", bot: "gone" }).author).toBe("Removed bot");
+    expect(view({ side: "out", phoneEnd: undefined })).not.toHaveProperty("author");
+  });
+});
