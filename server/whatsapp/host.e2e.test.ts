@@ -132,6 +132,17 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
   return { host, programs, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
 }
 
+const ID = chatId("n1", ANN);
+/** The place of a message in the store, which names it for the person. */
+function seqOf({ wa }: { wa: string }, id: string): number {
+  const db = new DatabaseSync(join(wa, "chats.db"), { readOnly: true });
+  try {
+    return Number((db.prepare("SELECT seq FROM wa_message WHERE id = ?").get(id) as { seq: number }).seq);
+  } finally {
+    db.close();
+  }
+}
+
 const settled = () => new Promise((done) => setTimeout(done, 80));
 
 it("gives the person the chats that come in, and none after a stop or when the server may not have them", async () => {
@@ -458,7 +469,7 @@ it("sends and unsends nothing before WhatsApp told whose phone the number has", 
   await eventually(() => s.turns.length).toBe(1);
   await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
   expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
-  expect(await s.host.unsend("n1", ANN, "SENT")).toBe("failed");
+  expect(await s.host.person()!.unsend("n1", ID, seqOf(s, "SENT"))).toBe("not_running");
   await settled();
   expect(s.received().filter(({ type }) => ["send", "revoke", "typing"].includes(type))).toEqual([]);
 });
@@ -490,17 +501,88 @@ describe("takeover", () => {
 
   it("ends at once with Let bots answer now (AC-15)", async () => {
     const { host, turns, answered, push, look } = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW + 3_600_000 })] });
-    expect(host.endQuiet("n1", ANN)).toBe("not_running");
+    expect(host.person()).toBeUndefined();
     host.start();
     await answered("ME").toEqual(["stored"]);
     // A phone that is ahead does not make the period longer.
     expect(look((chats) => chats.delivery.chat("n1", ANN).quietUntil)).toBe(NOW + WA_QUIET_MS);
-    expect(host.endQuiet("n1", "nobody@lid")).toBe("no_chat");
-    expect(host.endQuiet("n1", ANN)).toBe("ended");
+    expect(host.person()!.endQuiet("n1", chatId("n1", "nobody@lid"))).toBe("no_chat");
+    expect(host.person()!.endQuiet("n1", ID)).toBe("ended");
     await host.stop();
     push(event("A1"));
     host.start();
     await eventually(() => turns.length).toBe(1);
+  });
+});
+
+it("gives a bot the message that came in the quiet period, when the person lets bots answer now", async () => {
+  const s = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW }), event("A1", { at: NOW + 1 })], auto: false, number: { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })) } });
+  s.host.start();
+  await s.answered("A1").toEqual(["stored"]);
+  await settled();
+  expect(s.turns).toEqual([]);
+  expect(s.host.person()!.endQuiet("n1", ID)).toBe("ended");
+  await eventually(() => s.turns.length).toBe(1);
+  expect(s.turns[0]!.prompt).toContain("words of A1");
+  // That bot can still give the chat and the message to another one.
+  expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+  await eventually(() => s.turns.length).toBe(2);
+  expect(s.turns[1]).toMatchObject({ bot: "b2", prompt: expect.stringContaining("words of A1") });
+});
+
+describe("the person gives a chat to another bot", () => {
+  const two = { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })) };
+
+  it("which has it when the person lets bots answer again", async () => {
+    const s = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW })], number: two });
+    s.host.start();
+    await s.answered("ME").toEqual(["stored"]);
+    expect(s.host.person()!.handTo("n1", ID, { kind: "bot", id: "b2" })).toBe("handed");
+    expect(s.host.activity("n1")).toEqual([{ at: NOW, event: "given", to: "b2" }]);
+    // It is still quiet: the person did not say that bots may write.
+    await settled();
+    expect(s.turns).toEqual([]);
+    expect(s.host.person()!.endQuiet("n1", ID)).toBe("ended");
+    await s.host.stop();
+    s.push(event("A1", { at: NOW + 1 }));
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(s.turns[0]!.bot).toBe("b2");
+    expect(s.logged.join()).not.toMatch(/words|1555/u);
+  });
+
+  it("while the first one works: the new one gets the message, and the first one can't answer any more", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: two });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(s.host.person()!.handTo("n1", ID, { kind: "bot", id: "b2" })).toBe("handed");
+    await eventually(() => s.turns.length).toBe(2);
+    expect(s.turns[1]).toMatchObject({ bot: "b2", prompt: expect.stringContaining("words of A1") });
+    expect(await s.answer(s.turns[0]!, "too late")).toMatchObject({ ok: false });
+    expect(await s.answer(s.turns[1]!)).toMatchObject({ ok: true });
+  });
+
+  it.each([["starts", true], ["cannot start", false]])("while the turn of the first one %s: the new one still gets the message", async (_name, starts) => {
+    const began: string[] = [];
+    let go = () => {};
+    const s = setup({
+      emit: [event("A1")], number: two,
+      startTurn: async (bot) => {
+        began.push(bot);
+        if (bot === "b2") return;
+        await new Promise<void>((done) => { go = done; });
+        if (!starts) throw Object.assign(new Error("paused"), { code: "bot_held" });
+      },
+    });
+    s.host.start();
+    await eventually(() => began).toEqual(["b1"]);
+    expect(s.host.person()!.handTo("n1", ID, { kind: "bot", id: "b2" })).toBe("handed");
+    go();
+    await eventually(() => began).toEqual(["b1", "b2"]);
+    await settled();
+    expect(began).toHaveLength(2);
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).owner?.bot)).toBe("b2");
+    expect(s.look((chats) => chats.delivery.dueChats())).toEqual([]);
   });
 });
 
@@ -762,17 +844,17 @@ describe("what a bot does with its tools", () => {
     s.host.start();
     await eventually(() => s.look((chats) => chats.delivery.chat("n1", ANN).waiting === false && chats.messages("n1", ANN).length)).toBe(2);
     const sent = s.look((chats) => chats.messages("n1", ANN)).find((message) => message.by === "b1")!;
-    expect(await s.host.unsend("n1", ANN, "A1")).toBe("no_message");
-    expect(await s.host.unsend("n1", "other@lid", sent.id)).toBe("no_message");
+    expect(await s.host.person()!.unsend("n1", ID, seqOf(s, "A1"))).toBe("no_message");
+    expect(await s.host.person()!.unsend("n1", chatId("n1", "other@lid"), seqOf(s, sent.id))).toBe("no_message");
     const at = s.clock.now;
     s.clock.now = sent.at + WHATSAPP_UNSEND_WINDOW_MS;
-    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("too_late");
+    expect(await s.host.person()!.unsend("n1", ID, seqOf(s, sent.id))).toBe("too_late");
     expect(s.received().filter((row) => row.type === "revoke")).toEqual([]);
     s.clock.now = at;
-    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("unsent");
+    expect(await s.host.person()!.unsend("n1", ID, seqOf(s, sent.id))).toBe("unsent");
     expect(s.received().filter((row) => row.type === "revoke")).toHaveLength(1);
     expect(s.look((chats) => chats.messages("n1", ANN)).find((message) => message.id === sent.id)).toMatchObject({ deleted: true, text: null });
-    expect(await s.host.unsend("n1", ANN, sent.id)).toBe("no_message");
+    expect(await s.host.person()!.unsend("n1", ID, seqOf(s, sent.id))).toBe("no_message");
     expect(s.look((chats) => chats.outbox.activity("n1")).map(({ event: name, detail }) => [name, detail])).toEqual([["unsent", "b1"], ["sent", "b1"]]);
     expect(s.host.activity("n1")).toEqual([{ at, event: "unsent", bot: "b1" }, { at: expect.any(Number), event: "sent", bot: "b1" }]);
     expect(s.host.activity("n2")).toBe("no_number");
@@ -823,7 +905,7 @@ describe("what a bot does with its tools", () => {
     available = false;
     expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
     expect(s.host.handles("b1")).toBe(false);
-    expect(await s.host.unsend("n1", ANN, "A1")).toBe("not_running");
+    expect(s.host.person()).toBeUndefined();
     available = true;
     await s.host.stop();
     expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });

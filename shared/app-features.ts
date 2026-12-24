@@ -888,7 +888,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-activity",
     name: "WhatsApp activity",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
-    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat handed to another bot, each with its time. It shows no words and no names of chats.",
+    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat that a bot or you handed over, each with its time. It shows no words and no names of chats.",
   },
   {
     id: "whatsapp-chats",
@@ -898,9 +898,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "whatsapp-chat-actions",
-    name: "Quiet bots in a WhatsApp chat",
+    name: "Answer, hand over or unsend in a WhatsApp chat",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "After the person writes from the phone, a banner in the chat says until when bots stay quiet there. That is 30 minutes after the last message from the phone.",
+    does: "After you write from the phone, bots stay quiet in that chat for 30 minutes. A banner says until when, with Let bots answer now and Hand to… for another bot or department. Unsend deletes a bot message for everyone, for about two days.",
   },
   {
     id: "whatsapp-bot-tools",
