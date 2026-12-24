@@ -208,7 +208,7 @@ import {
   type RequestOutcome,
   type RuntimeEvent,
   type SteerOutcome,
-  newId,
+  newId, TURN_NOT_ENDED,
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { checksChainCatalog, chosenRecoveryBackups, dropRecoveryBackups, nextRecoveryIndex, offersModel, recoveryCapabilityError, startupBackups, walksRecoveryChain, withTried } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
@@ -2226,7 +2226,8 @@ function requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord {
   return task;
 }
 
-async function interruptDirectThread(botId: string, threadId: string, cause?: string): Promise<void> {
+/** `notInterrupted` hears when the engine could not end the turn, which may still be going. */
+async function interruptDirectThread(botId: string, threadId: string, cause?: string, notInterrupted?: (error: unknown) => void): Promise<void> {
   if (store.taskByThread(botId, threadId)?.activity === "parked.computer") store.setTaskActivity(botId, threadId, "idle");
   const requestOwner = directRequestOwners.get(threadId);
   if (requestOwner) {
@@ -2240,7 +2241,8 @@ async function interruptDirectThread(botId: string, threadId: string, cause?: st
   cancelDirectTurnDispatch(botId, threadId);
   revokeInternalCapabilitiesForThread(threadId);
   // Keep the generation fence so a replacement turn's approvals are never closed here.
-  await (owner ? runningTurnInstance(owner, threadId) : null)?.adapter.interruptTurn(threadId);
+  const ended = await (owner ? runningTurnInstance(owner, threadId) : null)?.adapter.interruptTurn(threadId);
+  if (ended === false) notInterrupted?.(new Error(TURN_NOT_ENDED));
   if (directTurnGenerationByThread.get(threadId) === generation) closeOpenApprovals(threadId);
 }
 
@@ -4295,7 +4297,8 @@ async function interruptHeldMember(groupId: string, botId: string): Promise<void
   for (const threadId of roomThreadIds(group)) {
     if (groupSpeakers.get(threadId)?.botId !== botId) continue;
     heldInterrupts.add(`${threadId}:${botId}`);
-    await runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId).catch((error: unknown) => { failures.push(error); });
+    const ended = await runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId).catch((error: unknown) => { failures.push(error); });
+    if (ended === false) failures.push(new Error(TURN_NOT_ENDED));
     closeOpenApprovals(threadId);
   }
   if (failures.length) throw failures[0];
@@ -8623,7 +8626,7 @@ routines = new RoutineManager(routineHooks = {
     stopParkedCards(threadId);
     coordinator.stopAwaitingDirect(threadId);
     try {
-      await runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId);
+      return await runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId);
     } finally {
       closeOpenApprovals(threadId);
     }

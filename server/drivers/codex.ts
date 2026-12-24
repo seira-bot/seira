@@ -1633,7 +1633,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       sendTurn,
       interruptTurn: async (threadId) => {
-        await active.get(threadId)?.stop();
+        if ((await active.get(threadId)?.stop()) === false) return false;
       },
       endSession: async (threadId) => {
         const left = unstopped.get(threadId);

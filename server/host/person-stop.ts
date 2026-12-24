@@ -15,7 +15,7 @@ export interface PersonStopDeps {
   store: Pick<Store, "appendMessage" | "bot" | "botByThread" | "groupByThread" | "taskByThread" | "tasks">;
   routines(): Pick<RoutineManager, "activeBotRunForBot" | "cancelRun"> | null;
   handoffs(): Pick<Handoffs, "stoppedByPerson">;
-  interruptDirectThread(botId: string, threadId: string): Promise<void>;
+  interruptDirectThread(botId: string, threadId: string, cause?: string, notInterrupted?: (error: unknown) => void): Promise<void>;
   /** Read before the interrupt: what frees the thread once it is interrupted, when no turn's end will. */
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
@@ -63,7 +63,7 @@ export function createPersonStop(deps: PersonStopDeps) {
     if (!onlyGroups) await stopTurn(botId, threadId, by);
   }
 
-  /** Stops all work here for a pause, and rejects when a routine's turn could not be interrupted, which a Stop leaves unsaid. */
+  /** Stops all work here for a pause, and rejects when a turn could not be interrupted, which a Stop leaves unsaid. */
   async function stopThreadForPause(botId: string, threadId: string): Promise<void> {
     deps.stopGroups(threadId, "server");
     const failures: unknown[] = [];
@@ -80,7 +80,7 @@ export function createPersonStop(deps: PersonStopDeps) {
       deps.handoffs().stoppedByPerson(threadId);
       deps.markStopped(threadId, by);
       deps.stopGoal(threadId);
-      await deps.interruptDirectThread(botId, threadId);
+      await deps.interruptDirectThread(botId, threadId, undefined, notInterrupted);
     }
     free();
   }

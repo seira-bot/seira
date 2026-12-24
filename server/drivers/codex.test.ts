@@ -3846,6 +3846,24 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(instance.adapter.hasSession("t-uncertain-stop")).toBe(false);
   });
 
+  it("answers false to an interrupt while the process does not end, and nothing once it does", async () => {
+    process.env.FAKE_CODEX_INTERRUPT_GRACE_MS = "60";
+    await create({ mode: "approval" });
+    await instance.adapter.sendTurn({ threadId: "t-stop-survives", text: "one" });
+    await recorder.until((e) => e.type === "request.opened");
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    try {
+      expect(await instance.adapter.interruptTurn("t-stop-survives")).toBe(false);
+      expect(instance.adapter.hasSession("t-stop-survives")).toBe(true);
+      expect(processIsAlive(stopping.mock.calls[0]![0].pid!)).toBe(true);
+    } finally {
+      stopping.mockRestore();
+      expect(await instance.adapter.interruptTurn("t-stop-survives")).toBeUndefined();
+    }
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(instance.adapter.hasSession("t-stop-survives")).toBe(false);
+  });
+
   it("a missing binary surfaces as a failed turn, and snapshot says unavailable", async () => {
     instance = await CodexDriver.create({
       instanceId: "codex-missing",

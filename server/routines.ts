@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { DATA_DIR } from "./config.ts";
-import type { RuntimeEvent } from "./contracts.ts";
+import { TURN_NOT_ENDED, type RuntimeEvent } from "./contracts.ts";
 import { OwnedFile } from "./atomic.ts"; import { saveSoon } from "./save-batch.ts"; import { RunProgressSave } from "./routine-progress-save.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { activeRunsOf, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
@@ -277,7 +277,8 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTa
     runId: string,
     onDispatchError: (message: string) => void,
   ) => Promise<void>;
-  interruptTurn?: (botId: string, threadId: string) => Promise<void>;
+  /** `false` when the turn may still be going. */
+  interruptTurn?: (botId: string, threadId: string) => Promise<void | false>;
   interruptGoal?: (
     groupId: string | undefined,
     threadId: string,
@@ -862,7 +863,8 @@ export class RoutineManager {
       if (run.target === "room-goal") {
         await this.options.interruptGoal?.(run.groupId, run.threadId).catch(notInterrupted);
       } else {
-        await this.options.interruptTurn?.(run.botId, run.threadId).catch(notInterrupted);
+        const ended = await this.options.interruptTurn?.(run.botId, run.threadId).catch((error: unknown) => { notInterrupted(error); });
+        if (ended === false) notInterrupted(new Error(TURN_NOT_ENDED));
       }
     }
     queueMicrotask(() => this.tickInBackground());
