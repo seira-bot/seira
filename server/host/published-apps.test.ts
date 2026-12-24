@@ -114,6 +114,16 @@ describe("the list on a person's own server", () => {
       ["invited", `https://cloud.example/e/share?page=${PAGE_ADA}`], ["team", `https://cloud.example/e/share?page=${PAGE_TEAM}`], ["tailnet", undefined]]);
   });
 
+  it("says who can open a Seira link now when the service answers, and never a narrower access it could not confirm", async () => {
+    pages = [{ ...page(PAGE_ADA, "mira", "ada-chat", 300), access: "invited" }, { ...page(PAGE_TEAM, "mira", "main", 200), access: "team" },
+      { ...page(PAGE_BEN, "mira", "ben-chat", 100), audience: "tailnet" }];
+    const pageAccess = async () => new Map([[PAGE_ADA, "link" as const], [PAGE_TEAM, "unknown" as const]]);
+    const listed = (await apps({ pageAccess }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
+    expect(listed.map((app) => app.access)).toEqual(["link", "unknown", "tailnet"]);
+    const failed = (await apps({ pageAccess: async () => { throw new Error("x"); } }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.source === "page");
+    expect(failed.map((app) => app.access)).toEqual(["unknown", "unknown", "tailnet"]);
+  });
+
   it("has every bot's Netlify sites and published pages, newest first, each under the bot whose folder or page it is", async () => {
     const listed = await apps().list(visibleFor(OWNER, false), OWNER);
     expect(listed.map((app) => app.title)).toEqual(["team-site site", "adas-shop site", "bens-plan site", "room-site site", "adas-diary site", "Page ada", "Page tea", "Page ben"]

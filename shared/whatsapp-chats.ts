@@ -133,9 +133,17 @@ export interface WhatsAppMessagePage {
   chat: WhatsAppChatRecord;
   messages: readonly WhatsAppMessageRecord[];
   more: boolean;
+  /** The phone can be asked for messages that are older than all of the stored ones. */
+  older?: true;
   /** Send this back to say that the person opened the chat and saw what is in it now. */
   seen: number;
 }
+
+/** How many older messages the phone is asked for at a time. */
+export const WHATSAPP_OLDER = 50;
+
+/** `none`: the phone answered, and there is nothing older to show. `no_answer`: it is offline, or too slow. */
+export type WhatsAppOlderResult = "loaded" | "none" | "no_answer";
 
 /** How many chats or messages one request gives when it does not say, and the most that it can ask for. */
 export const WHATSAPP_PAGE = 50;

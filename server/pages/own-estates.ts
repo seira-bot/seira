@@ -122,6 +122,7 @@ export function createOwnEstates(options: { dir: string; address: OwnEstatesAddr
   }
 
   const client: PagesClient = {
+    currentAccess: async () => null,
     async publish(input, call = {}) {
       if (!address) return fail("unavailable", SELF_HOSTED_MESSAGE);
       if (input.access && input.access !== "link") return fail("refused", "This server can't limit an Estate to chosen people, so nothing was published.");

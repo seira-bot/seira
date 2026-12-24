@@ -160,6 +160,110 @@ it("gives the person the chats that come in, and none after a stop or when the s
   expect(host.inbox()).toBeUndefined();
 });
 
+describe("older messages of a chat (AC-45)", () => {
+  const older = (id: string, at: number, more: Record<string, unknown> = {}) => ({ ...text(id, { at, ...more }) });
+  async function opened(history: unknown[], more: Options = {}) {
+    const app = setup({ emit: [event("A2"), event("A1", { at: NOW - 5_000 })], args: [`--history=${JSON.stringify(history)}`], olderTimeoutMs: 300, number: { holders: [] }, ...more });
+    app.host.start();
+    await app.answered("A1").toEqual(["stored"]);
+    await app.answered("A2").toEqual(["stored"]);
+    const id = app.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id;
+    return { ...app, id, ask: () => app.host.older()!.ask("n1", id), page: () => app.host.inbox()!.read("n1", id, 50)! };
+  }
+  const requests = (received: { type: string }[]) => received.filter(({ type }) => type === "history_request");
+
+  it("come from the phone, 50 before the oldest one, and start no turn and are not unread", async () => {
+    const { ask, page, turns, received, look, logged } = await opened([[older("O2", NOW - 20_000), older("O1", NOW - 30_000, { from_me: true, sender: SELF })], [older("O0", NOW - 40_000)]]);
+    const before = page();
+    expect(before).toMatchObject({ older: true, more: false });
+    expect(await ask()).toBe("loaded");
+    expect(page().messages.map(({ text }) => text)).toEqual(["words of O1", "words of O2", "words of A1", "words of A2"]);
+    expect(await ask()).toBe("loaded");
+    expect(requests(received())).toMatchObject([{ before: "A1", count: 50 }, { before: "O1", count: 50 }]);
+    expect(page()).toMatchObject({ seen: before.seen, chat: { unread: before.chat.unread, at: before.chat.at } });
+    expect(page().chat.quietUntil).toBeUndefined();
+    await settled();
+    expect(turns).toEqual([]);
+    expect(look((chats) => chats.imports.list())).toEqual([]);
+    expect(logged.join()).not.toMatch(/words|1555/);
+  });
+
+  it("start no turn for a bot that has the chat", async () => {
+    const { ask, turns } = await opened([[older("O1", NOW - 30_000)]], { number: {} });
+    await eventually(() => turns.length).toBeGreaterThan(0);
+    await settled();
+    const had = turns.length;
+    expect(await ask()).toBe("loaded");
+    await settled();
+    expect(turns).toHaveLength(had);
+  });
+
+  it("are none when the phone answers with nothing, or with nothing older", async () => {
+    const { ask, page } = await opened([[], [text("A1", { at: NOW - 5_000 })]]);
+    expect(await ask()).toBe("none");
+    expect(await ask()).toBe("none");
+    expect(page().messages).toHaveLength(2);
+  });
+
+  it("can be asked for again after the phone did not answer", async () => {
+    const { ask, page } = await opened(["silent", [older("O1", NOW - 30_000)]]);
+    expect(await ask()).toBe("no_answer");
+    expect(await ask()).toBe("loaded");
+    expect(page().messages).toHaveLength(3);
+  });
+
+  it("are not waited for when the request is refused", async () => {
+    const { ask } = await opened(["failed", [older("O1", NOW - 30_000)]], { olderTimeoutMs: 60_000 });
+    expect(await ask()).toBe("no_answer");
+    expect(await ask()).toBe("loaded");
+  });
+
+  it("leave a new chat new when the phone sends only what is stored, and not when it sends an older message", async () => {
+    const A1 = text("A1", { at: NOW - 5_000 });
+    const app = setup({ number: { holders: [] }, emit: [event("A1", { at: NOW - 5_000 }), event("A1", { at: NOW - 4_000, change: "edit", text: "changed" }), event("A2")].map((frame, i) => ({ ...frame, eid: `e-${i}` })), args: [`--history=${JSON.stringify([[A1], [older("O1", NOW - 30_000)]])}`] });
+    app.clock.now -= 3 * WA_HISTORY_WAIT_MS;
+    app.look((chats) => chats.delivery.numberSeen("n1"));
+    app.clock.now = NOW;
+    app.host.start();
+    await app.answered("2").toEqual(["stored"]);
+    const id = app.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id, isNew = () => app.look((chats) => chats.delivery.chat("n1", ANN).isNew);
+    expect(isNew()).toBe(true);
+    expect(await app.host.older()!.ask("n1", id)).toBe("none");
+    expect(isNew()).toBe(true);
+    expect(await app.host.older()!.ask("n1", id)).toBe("loaded");
+    expect(isNew()).toBe(false);
+  });
+
+  it("are asked for once when two windows ask together, and a stop ends the wait", async () => {
+    const { ask, host, received } = await opened(["silent"], { olderTimeoutMs: 60_000 });
+    const both = [ask(), ask()];
+    await eventually(() => requests(received()).length).toBe(1);
+    await host.stop();
+    expect(await Promise.all(both)).toEqual(["no_answer", "no_answer"]);
+    expect(requests(received())).toHaveLength(1);
+    expect(host.older()).toBeUndefined();
+  });
+
+  it("are not asked for in a chat that is in Keep private or that does not exist", async () => {
+    const { ask, page, host, id, received } = await opened([[older("O1", NOW - 30_000)]]);
+    expect(host.older()!.ask("n1", "c_00000000000000000000")).toBeUndefined();
+    expect(host.settings()!.keepPrivate("n1", id, true)).toBe("saved");
+    expect(page()).not.toHaveProperty("older");
+    expect(ask()).toBeUndefined();
+    expect(requests(received())).toEqual([]);
+  });
+
+  it("are not saved when the chat goes to Keep private while the phone answers", async () => {
+    const { ask, page, host, id, look } = await opened([[older("O1", NOW - 30_000)]]);
+    const asked = ask();
+    expect(host.settings()!.keepPrivate("n1", id, true)).toBe("saved");
+    expect(await asked).toBe("none");
+    expect(page().messages).toEqual([]);
+    expect(host.settings()!.keepPrivate("n1", id, false)).toBe("saved");
+    expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
+  });
+});
+
 describe("start and stop", () => {
   it.each([
     ["the preview variable", { enabled: () => false }],
@@ -198,6 +302,20 @@ describe("start and stop", () => {
     await stopped;
     await answered("A2").toEqual(["stored"]);
     expect(starts.count).toBe(2);
+  });
+
+  it("writes down when a number was last connected as it stops", async () => {
+    const { host, clock, answered, look } = setup({ emit: [event("A1")] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    await eventually(() => host.connection("n1")).toMatchObject({ lastSeenAt: NOW });
+    expect(host.connection("n9")).toBe("no_number");
+    clock.now = NOW + 60_000;
+    const stopped = host.stop();
+    clock.now = NOW + 120_000;
+    await stopped;
+    expect(look((chats) => chats.delivery.lastSeen("n1"))).toBe(NOW + 60_000);
+    expect(host.connection("n1")).toBe("not_running");
   });
 
   it("does not start again after it was closed", async () => {
@@ -387,6 +505,33 @@ describe("one turn for a new message", () => {
     expect(host.settings()).toBeUndefined();
   });
 
+  it("follows a changed order of the rules for the next message, and passes over a bot that may only read", async () => {
+    const both = { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })), rules: [{ holder: "b1", mentions: ["lamp"] }, { holder: "b2", mentions: ["words"] }] };
+    const chat = (end: string) => ({ chat: `155501000${end}@s.whatsapp.net`, sender: `155501000${end}@s.whatsapp.net`, text: "words about a lamp" });
+    const { host, turns, answered, push, busy } = setup({ number: both, emit: [event("P1", chat("1"))] });
+    const next = async (id: string, end: string) => {
+      await host.stop();
+      push(event(id, chat(end)));
+      host.start();
+      await answered(id).toEqual(["stored"]);
+      await eventually(() => busy.size).toBe(0);
+    };
+    host.start();
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1"]);
+    const [first, second] = host.numbers()!.list()[0]!.rules;
+    expect(host.settings()!.rule("n1", { action: "move", rule: second!.id, before: first!.id })).toBe("saved");
+    await next("P2", "2");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2"]);
+    expect(host.settings()!.holder("n1", { action: "change", kind: "bot", id: "b2", role: "read", scope: "all" })).toBe("saved");
+    expect(host.numbers()!.list()[0]!.rules.map(({ skipped }) => skipped)).toEqual([true, undefined]);
+    await next("P3", "3");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2", "b1"]);
+    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number) });
+    expect(host.connection("n9")).toBe("no_number");
+    await host.stop();
+    expect(host.connection("n1")).toBe("not_running");
+  });
+
   it("finds a mention of the number in a group only by the addresses that the program reports", async () => {
     const group = [{ type: "group", number: "n1", chat: GROUP, kind: "group", admins_only: false }];
     const said = event("G1", { chat: GROUP, sender: ANN }), called = event("G2", { chat: GROUP, sender: ANN, mentions: [SELF] }), after = event("G3", { chat: GROUP, sender: ANN });
@@ -429,8 +574,9 @@ it("sends and unsends nothing before WhatsApp told whose phone the number has", 
   await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
   expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
   expect(await s.host.person()!.unsend("n1", ID, seqOf(s, "SENT"))).toBe("not_running");
+  expect(await s.host.older()!.ask("n1", s.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id)).toBe("no_answer");
   await settled();
-  expect(s.received().filter(({ type }) => ["send", "revoke", "typing"].includes(type))).toEqual([]);
+  expect(s.received().filter(({ type }) => ["send", "revoke", "typing", "history_request"].includes(type))).toEqual([]);
 });
 
 describe("takeover", () => {

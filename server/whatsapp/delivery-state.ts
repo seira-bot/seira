@@ -80,6 +80,10 @@ export interface DeliveryState {
   ownAddresses(numberId: string): string[] | undefined;
   /** Call it after `numberSeen`. */
   setOwnAddresses(numberId: string, addresses: readonly string[]): void;
+  /** When the number was last connected, or undefined when nobody wrote it down. */
+  lastSeen(numberId: string): number | undefined;
+  /** The number is connected now, or was until now. */
+  setLastSeen(numberId: string): void;
 }
 
 /** The part that the chat store calls inside its own transactions. */
@@ -115,7 +119,7 @@ const TABLES = `
     history_done INTEGER NOT NULL DEFAULT 0
   );
 `;
-const NUMBER_COLUMNS = { own_addresses: "TEXT" };
+const NUMBER_COLUMNS = { own_addresses: "TEXT", last_seen: "INTEGER" };
 
 type Row = Record<string, string | number | null>;
 
@@ -176,7 +180,9 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const threadChat = db.prepare("SELECT number_id, chat_jid FROM wa_thread WHERE bot = ? AND thread_id = ?");
   const lastReceived = db.prepare(`SELECT MAX(seq) AS seq FROM wa_message WHERE ${live} AND from_me = 0 AND source = 'live' AND kind NOT IN ('system', 'call')
     AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(mentions) said JOIN json_each(?) own ON own.value = said.value))`);
-  const lastOwn = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 1 AND kind NOT IN ('system', 'call')");
+  // A message from the history gets its `seq` when it is stored, so only its time tells if it came after the received one.
+  const answered = db.prepare(`SELECT 1 FROM wa_message own JOIN wa_message received ON received.seq = ? WHERE own.number_id = received.number_id AND own.chat_jid = received.chat_jid
+    AND own.from_me = 1 AND own.kind NOT IN ('system', 'call') AND CASE own.source WHEN 'history' THEN own.at > received.at ELSE own.seq > received.seq END LIMIT 1`);
   const setGivenAgain = db.prepare("UPDATE wa_chat SET given_again = ? WHERE number_id = ? AND chat_jid = ? AND COALESCE(given_again, 0) < ?");
   const picks = db.prepare("SELECT holder, bot FROM wa_pick WHERE number_id = ?");
   const setPick = db.prepare("INSERT OR REPLACE INTO wa_pick (number_id, holder, bot) VALUES (?, ?, ?)");
@@ -185,6 +191,8 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const setHistoryDone = db.prepare("UPDATE wa_number SET history_done = 1 WHERE number_id = ?");
   const ownAddresses = db.prepare("SELECT own_addresses FROM wa_number WHERE number_id = ?");
   const setOwnAddresses = db.prepare("UPDATE wa_number SET own_addresses = ? WHERE number_id = ?");
+  const lastSeen = db.prepare("SELECT last_seen FROM wa_number WHERE number_id = ?");
+  const setLastSeen = db.prepare("UPDATE wa_number SET last_seen = ? WHERE number_id = ?");
   const setNew = db.prepare("UPDATE wa_chat SET is_new = ? WHERE number_id = ? AND chat_jid = ?");
   const setDue = db.prepare("UPDATE wa_message SET due = 1 WHERE seq = ?");
 
@@ -259,7 +267,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       const own = mentioning === undefined ? null : JSON.stringify(mentioning);
       const { seq } = lastReceived.get(numberId, chat, now(), own, own) as { seq: number | null };
       if (seq === null) return false;
-      if (unanswered ? seq < ((lastOwn.get(numberId, chat) as { seq: number | null }).seq ?? 0) : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
+      if (unanswered ? answered.get(seq) !== undefined : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
       setDue.run(seq);
       return true;
     },
@@ -282,6 +290,10 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
     ownAddresses: (numberId) => strings((ownAddresses.get(numberId) as Row | undefined)?.own_addresses),
     setOwnAddresses(numberId, addresses) {
       setOwnAddresses.run(JSON.stringify(addresses), numberId);
+    },
+    lastSeen: (numberId) => (lastSeen.get(numberId) as { last_seen: number | null } | undefined)?.last_seen ?? undefined,
+    setLastSeen(numberId) {
+      setLastSeen.run(now(), numberId);
     },
   };
 }

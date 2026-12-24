@@ -50,7 +50,7 @@ async function show(link: WhatsAppLinkControls, onClose: () => void = () => {}, 
   await act(async () => { root.render(createElement(WhatsAppLinkDialog, { open, link, onClose, onDone, ...(again === undefined ? {} : { again }) })); });
 }
 
-const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const satisfies WhatsAppNumberView;
+const linked = { id: "n-linked-1", name: "Corner shop", phone: "+1 555 0100 505", status: { state: "connected" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 } as const satisfies WhatsAppNumberView;
 const whoLink = (over: Partial<WhatsAppLinkControls> = {}) => baseLink({ stage: "who", finish: async () => linked, ...over });
 const radios = () => [...body().querySelectorAll<HTMLInputElement>("input[type=radio]")];
 

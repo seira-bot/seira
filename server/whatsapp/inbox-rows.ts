@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
-import type { ChatAddresses } from "./chat-address.ts";
+import { type ChatAddresses, isSetApart } from "./chat-address.ts";
 import type { ChatKind } from "./chat-store.ts";
 
 /**
@@ -53,6 +53,13 @@ export interface InboxRows {
   chatOf(numberId: string, address: string): string;
   /** The newest `limit` messages of a chat, oldest first. */
   messages(numberId: string, chat: string, limit: number): InboxMessage[];
+  /**
+   * The oldest message by which the phone finds its place in the chat. Undefined when there is none, for a chat in Keep
+   * private, for a channel, and for a chat that was set apart, because nobody knows its person.
+   */
+  oldest(numberId: string, chat: string): { seq: number; id: string; at: number; fromMe: boolean } | undefined;
+  /** The `seq` of the last message that the phone sent as history. 0 when there is none. */
+  lastFromHistory(numberId: string, chat: string): number;
   /** The `seq` of the newest unread message, also when it is older than the newest messages. 0 when all are read. */
   newestUnread(numberId: string, chat: string): number;
   /** The person saw the messages of a chat up to `seq`. */
@@ -89,6 +96,14 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
     `SELECT seq, sender, sender_alt, from_me, at, kind, text, media_mime, media_name, mentions, deleted, "by" FROM wa_message m
      WHERE number_id = ? AND chat_jid = ? AND ${kept} AND NOT (kind = 'system' AND text IS NULL) ORDER BY at DESC, seq DESC LIMIT ?`,
   );
+  // A live edit or delete of a message that Seira never had is stored at its own time, and not at that of the message. A
+  // request from there would leave a gap, so it comes last. The id of a call names no message.
+  const oldest = db.prepare(
+    `SELECT m.seq, m.id, m.at, m.from_me FROM wa_message m JOIN wa_chat c ON c.number_id = m.number_id AND c.chat_jid = m.chat_jid
+     WHERE m.number_id = ? AND m.chat_jid = ? AND ${kept} AND m.kind <> 'call' AND c.kind IN ('direct', 'group', 'announcement')
+     ORDER BY (m.source = 'live' AND (m.deleted = 1 OR m.edited = 1)), m.at, m.seq LIMIT 1`,
+  );
+  const lastFromHistory = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND source = 'history'");
   const newestUnread = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE unseen = 1 AND number_id = ? AND chat_jid = ?");
   const mark = db.prepare("UPDATE wa_message SET unseen = 1 WHERE seq = ?");
   const see = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND seq <= ?");
@@ -126,6 +141,13 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
         by: row.by as string | null,
       }));
     },
+    oldest(numberId, named) {
+      const chat = addresses.chatOf(numberId, named);
+      if (keepPrivate(numberId, chat) || isSetApart(chat)) return undefined;
+      const row = oldest.get(numberId, chat, now()) as Row | undefined;
+      return row && { seq: Number(row.seq), id: String(row.id), at: Number(row.at), fromMe: row.from_me === 1 };
+    },
+    lastFromHistory: (numberId, chat) => Number((lastFromHistory.get(numberId, addresses.chatOf(numberId, chat)) as Row).seq ?? 0),
     newestUnread: (numberId, chat) => Number((newestUnread.get(numberId, addresses.chatOf(numberId, chat)) as Row).seq ?? 0),
     see(numberId, chat, seq) {
       see.run(numberId, addresses.chatOf(numberId, chat), seq);

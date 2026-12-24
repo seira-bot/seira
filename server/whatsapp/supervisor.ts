@@ -507,7 +507,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
     status: (numberId) => numbers.get(numberId),
     statuses: () => numbers,
 
-    request(command: WhatsAppRequest) {
+    request(command: WhatsAppRequest, sent) {
       if (stopped) return refuse("shutting_down");
       const run = current;
       if (!run || !run.ready) return refuse("unavailable");
@@ -527,6 +527,7 @@ export function createWhatsAppSupervisor(options: WhatsAppSupervisorOptions): Wh
       const written = write(run, encoded.line);
       if (written === "busy") return refuse("busy");
       if (written === "closed") return refuse("unavailable");
+      sent?.(id);
 
       return new Promise<WhatsAppRequestResult>((resolve) => {
         const timer = setTimeout(() => {

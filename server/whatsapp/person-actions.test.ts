@@ -213,6 +213,22 @@ describe("a message that came in the quiet period", () => {
     expect([due(s.chats), due(s.chats, BEN), s.state.runs]).toEqual([[], [], 0]);
   });
 
+  it("still goes to a bot after older messages were loaded, and not when the history shows a later answer", () => {
+    const own = (name: string, at: number): WaMessage => ({ chat: ANN, id: name, sender: SELF, from_me: true, at, kind: "text", text: "x" });
+    for (const [at, given] of [[NOW - 90_000, ["A1"]], [NOW + 2_000, []]] as const) {
+      const s = setup();
+      s.fromPhone();
+      s.say(ANN, "A1", { at: NOW + 1_000 });
+      passed(s);
+      s.chats.storeMany("n1", [own("O1", at)], "history");
+      // What the person writes in another chat is no answer, and a call is not one either.
+      s.fromPhone(BEN);
+      s.say(ANN, "CALL", { from_me: true, sender: SELF, at: NOW + 3_000, kind: "call" });
+      expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
+      expect(due(s.chats)).toEqual(given);
+    }
+  });
+
   it("is the last mention in a group where bots answer mentions only", () => {
     const s = setup({ groups: "mentioned" });
     s.chats.delivery.numberSeen("n1");

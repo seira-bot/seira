@@ -236,6 +236,8 @@
   "server.tracking.tracked": "Das wird jetzt als Arbeit verfolgt.",
   "server.tracking.untracked": "Das wird nicht mehr als Arbeit verfolgt.",
   "server.tracking.renamed": "Diese Arbeit heißt jetzt „{title}“.",
+  "server.goal.done": "Fertig: {title}",
+  "server.goal.doneUntitled": "Die hier verteilte Arbeit ist fertig.",
   "tracking.track": "Als Arbeit verfolgen",
   "tracking.untrack": "Nicht verfolgen",
   "tracking.rename": "Umbenennen",

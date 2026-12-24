@@ -7,7 +7,8 @@ providers are supported: Cloudflare's Clef on
 [Workers AI](https://developers.cloudflare.com/workers-ai/) (free tier),
 TypeSafe's [Jev](https://typesafe.ai) (the default), a model of your choice
 on [OpenRouter](https://openrouter.ai), and a custom endpoint of your own that
-speaks System One or OpenAI Decisions.
+speaks System One or OpenAI Decisions. When none of these can decide, Seira uses
+a Gemini key that you saved for speech or images (see "Whose key decides").
 
 In Advanced or Panel, open **Settings → AI → Routing and extraction**.
 The section reads from top to bottom:
@@ -15,7 +16,9 @@ The section reads from top to bottom:
 1. **What it decides**: one master switch (**Use fast decisions and
    extraction**) and a switch for room routing (**Who answers in rooms**). The
    line under the master switch says whose key makes decisions and whose key
-   reads.
+   reads, for example *Decisions: your Gemini key · Extraction: not set up*. On a
+   Cloud home it also names your own key that gets the jobs your plan does not
+   take: *Decisions: your Cloud plan and your Gemini key*.
 2. **Provider**: one list with one row for each provider: **Included with your
    Cloud plan** (only when your Cloud plan gives decisions), **Cloudflare
    Workers AI (free tier)**, **TypeSafe Jev**, **OpenRouter** and **Custom
@@ -33,16 +36,37 @@ to save it or check its status.
 ### Whose key decides
 
 The provider you pick decides first, when its key is saved and usable. When
-it is not, one fixed order picks whose key decides: your own Jev key, then
-your own Workers AI key, then Cloud's included decisions, then OpenRouter. So
-you can pick a provider before you save its key, and decisions keep working
+it is not, or when you picked none, Seira uses the first of these that it finds:
+
+1. your own Jev key;
+2. your own Workers AI token, with its account ID;
+3. Cloud's included decisions, but only for room routing, inbox triage, a bot's
+   own `decide` call and the key check;
+4. an OpenRouter key: the one saved here, or else the shared **OpenRouter API
+   key**;
+5. a Gemini key that you saved for something else: the **Gemini speech API key**
+   (**Settings → AI → Other services**) or, without one, the Gemini key in
+   **Settings → AI → Images**.
+
+So you can pick a provider before you save its key, and decisions keep working
 with another key until you do.
+
+The Gemini key has no row under **Provider**, so you cannot pick it. It goes to
+Google's Decisions API with the model `gemini-decision-1`. It only decides: it does
+not read mail or a bot's `extract` calls.
+
+The shared OpenRouter key and a Gemini key do not switch decisions on by
+themselves. Cloud's included decisions are on until you switch them off, so on a
+Cloud home such a key gets the jobs in "Sorting the Inbox" and "Noticing tracked
+work" as soon as you save it.
 
 **Custom endpoint** is different: with it picked, only the custom endpoint
 decides, and nothing decides until its base URL and key are saved. A custom
 endpoint's key is never part of the fixed order.
 
 An `SEIRA_JEV_API_KEY` in the environment replaces the Jev key saved here.
+`SEIRA_GEMINI_API_KEY` and `SEIRA_GEMINI_IMAGE_KEY` do the same for the Gemini
+keys for speech and images.
 
 **One change from earlier versions.** Before, picking OpenRouter did not
 choose whose key decides: a saved Jev or Workers AI key still came first. Now,
@@ -159,8 +183,8 @@ the decision model. The message is appended and the send returns straight away; 
 is awaited only when the room's turn starts, within 1.5 seconds.
 
 A reply whose speaker the decision model picked shows a small line under it:
-*Picked by Jev · 94%*, *Picked by OpenRouter · 94%* or
-*Picked by Clef · 94%* or *Picked by your decision endpoint · 94%*.
+*Picked by Jev · 94%*, *Picked by OpenRouter · 94%*, *Picked by Clef · 94%*,
+*Picked by Gemini · 94%* or *Picked by your decision endpoint · 94%*.
 
 New rooms start on Auto while the decider and its room job are on. Existing
 rooms keep their mode. With the decision model off, an Auto room shows a
@@ -207,7 +231,8 @@ from the approvals log in `decisions/`.
 With OpenRouter, `provider` is `"openrouter"` and the row also has a `model`
 field with the model id that was asked; a custom endpoint's rows say
 `"custom"` and carry its model ID the same way. With Workers AI, `provider` is
-`"workersai"` and a successful row has `model`, the model that answered. A row
+`"workersai"` and a successful row has `model`, the model that answered. With a
+Gemini key it is `"gemini"`, also with `model` on a successful row. A row
 never holds the message text, the bots' descriptions or the key; a
 16-character hash of the state is enough to spot repeats. The rows of a check of
 annoyed messages (`annoyance`) leave the hash out, because a short message could be
@@ -242,7 +267,8 @@ The log stays on this machine: workspace backups leave it out.
      sharing keeps working;
   2. the shared **OpenRouter API key** (`openrouter.key` or
      `SEIRA_OPENROUTER_API_KEY`);
-  3. none: it is off until one is saved.
+  3. none: OpenRouter does not decide, and the next key in "Whose key decides"
+     is used.
 
   With the shared key, Settings says **Using your OpenRouter API key** and links
   to **API keys**; the master switch is available without pasting anything, and
@@ -252,22 +278,26 @@ The log stays on this machine: workspace backups leave it out.
   Decisions spend from the same OpenRouter account as your OpenRouter
   models. The shared key is sent only to OpenRouter's own address: with an
   `openrouterBaseUrl` set to anything else, only a key saved here is used. If
-  the shared key is later removed, a switch left on stops having any effect
-  until a key is saved again.
+  the shared key is later removed and no other key can decide, a switch left on
+  stops having any effect until a key is saved again.
+- **The Gemini key is the one for speech or images.** The decision model has no
+  Gemini key of its own. It uses `tts.geminiKey` (speech) or, without one,
+  `imageGen.geminiKey` (images). It is sent only to Google's own address.
 - **Cloud Pro:** decisions are included, with no key to paste. With no key of
   the person's own, the Cloud home uses its relay token
   (`SEIRA_CLOUD_DECIDER_TOKEN`), sent only to the Admin's relay, never to Jev or
   `baseUrl`, and only for the requests the relay accepts: room routing, inbox
   triage, a bot's own `decide` call and the key check, plus extraction for inbox
-  reading, a bot's own `extract` call and the extraction key check (other jobs
-  need a key of the person's own). Settings says **Included with your Cloud
-  plan**, and the master switch is on until someone switches it off. A Jev or
+  reading, a bot's own `extract` call and the extraction key check. The other jobs
+  need a key of the person's own; the shared OpenRouter key or a saved Gemini key
+  is enough. Settings says **Included with your Cloud plan**, and the master
+  switch is on until someone switches it off. A Jev or
   Workers AI key saved here wins for decisions (for reading, only a Workers AI
   key does); clearing it falls back to the included decisions. For decisions the
   relay speaks Jev's API only, so the included decisions are Jev's. Pick
   **Included with your Cloud plan** to make them decide first, even while a key
   of your own is saved. Otherwise they come before an OpenRouter key, unless
-  OpenRouter is picked and its key is usable. See
+  OpenRouter is picked and its key is usable, and always before a Gemini key. See
   [cloud-pro.md](cloud-pro.md), "Included voice and decisions".
 
 The keys are write-only: `GET /api/config` reports only whether one is saved,
@@ -295,8 +325,9 @@ Cloudflare, or the server `workersAiBaseUrl` points to, which also receives the
 token. With OpenRouter that is OpenRouter and the host it routes the model to,
 under OpenRouter's privacy settings and your account's data policy, or the
 server `openrouterBaseUrl` points to, which also receives the key;
-Seira does not set a data-collection preference. With a custom endpoint
-it is the server at its base URL, which also receives its key.
+Seira does not set a data-collection preference. With a Gemini key it is
+Google, which also receives the key. With a custom endpoint it is the server at
+its base URL, which also receives its key.
 
 Inbox triage first has each new email read, when a reading provider is set:
 the first of your own Workers AI key (Clairic and Clef-flash each get the
@@ -330,9 +361,9 @@ The job sends the sender's name, the message text (up to 1,200 characters) and
 your counter-examples to the provider whose key decides.
 
 The job never adds a line to the Inbox. If it is off, times out, or fails, the
-message stays as news. Cloud's included account does not take this job. Add
-your own decision-model key to use it. To turn it off, set
-`"jobs": { "inboxSort": false }` in `config.json`.
+message stays as news. Cloud's included decisions do not take this job. The shared
+OpenRouter key or a saved Gemini key is enough for it: see "Whose key decides". To
+turn it off, set `"jobs": { "inboxSort": false }` under `decider` in `config.json`.
 
 ## Noticing tracked work
 
@@ -380,20 +411,35 @@ all. When it is off, late or fails, the conversation stays as it was.
 
 The job does not run on a server that a team shares (a team's Cloud or a hosted
 one), in a conversation that a guest drives, for a line that a guest wrote on your
-Cloud, or for a bot that may not use the helper model. Cloud's included account does not
-take this job: add your own decision-model key to use it. To turn it off, set
-`"jobs": { "threadTracking": false }` in `config.json`. Strong signals still
-count then.
+Cloud, or for a bot that may not use the helper model.
+
+Cloud's included decisions do not take this job. The shared OpenRouter key or a saved
+Gemini key is enough for it, and you do not need a separate decision-model key. The
+line under **Use fast decisions and extraction** then names that key beside your
+Cloud plan.
+
+Settings has no switch for this job alone. To turn it off, do one of these:
+
+- As the owner, ask a bot in your own chat: "Set the `threadTracking` job to false in
+  Decision and extraction." The other jobs stay as they are. The card **Changed
+  Decision and extraction** in the chat shows that it is done.
+- Set `"jobs": { "threadTracking": false }` under `decider` in `config.json`, and
+  restart Seira.
+- To stop every decision and all extraction, open **Settings → AI → Routing and
+  extraction** and switch off **Use fast decisions and extraction**.
+
+Strong signals still count then.
 
 ## Turning it off
 
 Switch off **Use fast decisions and extraction** to stop every decision.
 Clearing a key hands over to the next key in the order above (another key of yours,
-Cloud's included decisions, or the OpenRouter key under **Settings → AI → Other
-services**); decisions stop only when no key is left. To keep the decision model
-on but stop room routing, switch off **Who answers in rooms**. To stop one
-room asking, set its responder to a lead, **Everyone responds** or **Only when
-mentioned**.
+Cloud's included decisions, the OpenRouter key under **Settings → AI → Other
+services**, or a Gemini key saved for speech or images); decisions stop only when no
+key is left. To keep the decision model on but stop room routing, switch off **Who
+answers in rooms**. To stop only the `threadTracking` job, see "Noticing tracked
+work". To stop one room asking, set its responder to a lead, **Everyone responds**
+or **Only when mentioned**.
 
 ## Configuration reference
 

@@ -108,14 +108,22 @@ export function deciderBorrowedKey(cfg: AppConfig): boolean {
   return deciderSharedKeyUsable(cfg) || Boolean(geminiAccount(cfg));
 }
 
+/** The account behind the jobs that Cloud's relay does not take, while one of them is on. */
+function besidePlanAccount(cfg: AppConfig): HelperAccount | null {
+  const job = DECIDER_JOBS.find((one) => !relaySeam(one) && deciderJobOn(cfg, one));
+  return job ? deciderAccount(cfg, job) : null;
+}
+
 /** Never a key, nor an operator base URL with no UI; a custom gateway's `baseUrl` is the person's own setting. `provider` is the one in use, else the one chosen
  * (so Settings shows its key field); `model`, `api` and `sharedKey` are OpenRouter's, while it is in use or picked; `keySource` is OpenRouter's, while it is in use. `chosen` is the
  * person's pick whenever one is saved, so Settings keeps the pick and its fields while another key stands in.
- * `includedAvailable`: Cloud's included decisions can be picked here while another key decides. Which own keys are on file is `describeHelpers`'s. */
+ * `includedAvailable`: Cloud's included decisions can be picked here while another key decides. `besidePlan`: the provider of the person's key that gets
+ * the jobs the included decisions do not take. Which own keys are on file is `describeHelpers`'s. */
 export function describeDecider(cfg: AppConfig) {
   const account = deciderAccount(cfg);
   const provider = account?.provider ?? draftProvider(cfg);
   const chosen = pickOf(cfg);
+  const besidePlan = account?.included ? besidePlanAccount(cfg) : null;
   return {
     provider,
     ...(chosen ? { chosen } : {}),
@@ -129,6 +137,7 @@ export function describeDecider(cfg: AppConfig) {
     ...(account?.keySource ? { keySource: account.keySource } : {}),
     ...((provider === "openrouter" || chosen === "openrouter") && deciderSharedKeyUsable(cfg) ? { sharedKey: true as const } : {}),
     ...(account?.included ? { included: true as const } : {}),
+    ...(besidePlan ? { besidePlan: besidePlan.provider } : {}),
     ...(!account?.included && deciderIncludedHere() ? { includedAvailable: true as const } : {}),
     enabled: deciderEnabled(cfg),
     jobs: { roomRouting: deciderJobOn(cfg, "roomRouting") },

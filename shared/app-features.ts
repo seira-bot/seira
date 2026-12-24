@@ -322,7 +322,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "handoffs",
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
-    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server names it.",
+    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. A Done line in the chat says when all of it is done. Work from a linked server names it.",
     releaseNotes: ["linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
@@ -867,6 +867,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Adds, changes or removes a bot or a department: the role (Answers chats, Can send, Can read), which chats, and for a department Whoever is free or Take turns. In groups and the daily limit for new chats are here too.",
   },
   {
+    id: "whatsapp-rules",
+    name: "Who answers first on WhatsApp, and the connection",
+    place: "In Advanced: Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
+    does: "Who answers first is a list of rules by chat or by a name in the message, to add, change, move or remove. The last rule also gets the rest. Connection shows Linked as, Last seen and Storage.",
+  },
+  {
     id: "whatsapp-keep-private",
     name: "Keep a WhatsApp chat private",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
@@ -889,6 +895,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
     does: "Lists the chats of one number, with the chips All, Waiting for you, Groups and Channels. A row shows who handles the chat, what is unread, and a lock when it is private. A community is one folder. New messages show by themselves.",
+  },
+  {
+    id: "whatsapp-older-messages",
+    name: "Older messages of a WhatsApp chat",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then the top of one chat (Advanced, and only while the WhatsApp preview is on)",
+    does: "Load older messages asks the phone for up to 50 messages from before the oldest one in Seira. The phone must be on and have internet. They start no bot and don't count as unread. A channel or a chat in Keep private has no button.",
   },
   {
     id: "whatsapp-chat-actions",

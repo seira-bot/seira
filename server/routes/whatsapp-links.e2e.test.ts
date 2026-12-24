@@ -100,11 +100,22 @@ it.skipIf(process.platform === "win32")("links a number for the person who asked
   expect((await call("PATCH", `/api/whatsapp/numbers/${number}`, { groups: "never" }, member)).status).toBe(403);
   expect((await call("POST", `/api/whatsapp/numbers/${number}/chats/c_${"0".repeat(20)}/private`, { on: true }, member)).status).toBe(403);
   expect(await call("POST", holders, { action: "add", ...holder })).toMatchObject({ status: 409, body: { code: "taken" } });
+  const rules = `/api/whatsapp/numbers/${number}/rules`, rule = { action: "add", holder: bot.id, mentions: ["Mandolin"] };
+  expect((await call("POST", rules, rule, member)).status).toBe(403);
+  expect((await call("GET", `/api/whatsapp/numbers/${number}/connection`, undefined, member)).status).toBe(403);
+  expect(await call("POST", rules, { ...rule, holder: "gone" })).toMatchObject({ status: 409, body: { code: "no_holder" } });
+  expect((await call("POST", rules, rule)).status).toBe(200);
+  expect((await call("GET", "/api/whatsapp/numbers")).body.numbers[0].rules).toEqual([{ id: expect.stringMatching(/^r_/), holder: bot.id, mentions: ["Mandolin"] }]);
+  expect((await call("GET", `/api/whatsapp/numbers/${number}/connection`)).body).toEqual({ lastSeenAt: expect.any(Number), storageBytes: expect.any(Number) });
   // Two changes at the same time both stay.
   const both = await Promise.all([call("POST", holders, { action: "change", ...holder }), call("PATCH", `/api/whatsapp/numbers/${number}`, { groups: "never", dailyLimit: 5 })]);
   expect(both.map(({ status }) => status)).toEqual([200, 200]);
   expect(numbers()).toMatchObject([{ name: "Night desk", groups: "never", dailyLimit: 5, holders: [{ id: bot.id, role: "read", scope: "all" }] }]);
   expect(await call("POST", `/api/whatsapp/numbers/${number}/chats/c_${"0".repeat(20)}/private`, { on: true })).toMatchObject({ status: 404, body: { code: "no_chat" } });
+
+  // With Can read only, the bot answers nothing.
+  expect((await call("GET", "/api/whatsapp/numbers")).body.numbers[0].rules).toMatchObject([{ holder: bot.id, skipped: true }]);
+  expect(written(/numbers\.json$/) + events).not.toContain("Mandolin");
 
   const everything = written() + events;
   expect(everything).toContain("whatsapp.link");
