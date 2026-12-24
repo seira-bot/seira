@@ -22,6 +22,9 @@ export type InboxRow = {
   at: number;
   unread: number;
   waiting: boolean;
+  /** The bot that had the chat last, and when it was active there. */
+  owner: { bot: string; activeAt: number } | null;
+  quietUntil: number | null;
 };
 
 export type InboxMessage = {
@@ -50,6 +53,8 @@ export interface InboxRows {
   chatOf(numberId: string, address: string): string;
   /** The newest `limit` messages of a chat, oldest first. */
   messages(numberId: string, chat: string, limit: number): InboxMessage[];
+  /** The `seq` of the newest unread message, also when it is older than the newest messages. 0 when all are read. */
+  newestUnread(numberId: string, chat: string): number;
   /** The person saw the messages of a chat up to `seq`. */
   see(numberId: string, chat: string, seq: number): void;
 }
@@ -74,7 +79,7 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
 
   const kept = "(m.expires_at IS NULL OR m.expires_at > ?)";
   const chats = db.prepare(
-    `SELECT c.chat_jid, c.kind, c.title, c.parent_jid, c.last_at, c.waiting,
+    `SELECT c.chat_jid, c.kind, c.title, c.parent_jid, c.last_at, c.waiting, c.owner_bot, c.owner_at, c.quiet_until,
        (SELECT COUNT(*) FROM wa_message m WHERE m.unseen = 1 AND m.number_id = c.number_id AND m.chat_jid = c.chat_jid AND m.deleted = 0 AND ${kept}) AS unread
      FROM wa_chat c WHERE c.number_id = ? AND c.last_at IS NOT NULL AND c.kind <> 'community'`,
   );
@@ -84,6 +89,7 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
     `SELECT seq, sender, sender_alt, from_me, at, kind, text, media_mime, media_name, mentions, deleted, "by" FROM wa_message m
      WHERE number_id = ? AND chat_jid = ? AND ${kept} AND NOT (kind = 'system' AND text IS NULL) ORDER BY at DESC, seq DESC LIMIT ?`,
   );
+  const newestUnread = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE unseen = 1 AND number_id = ? AND chat_jid = ?");
   const mark = db.prepare("UPDATE wa_message SET unseen = 1 WHERE seq = ?");
   const see = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND seq <= ?");
   const seeUntil = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND at <= ?");
@@ -98,6 +104,8 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
         at: Number(row.last_at),
         unread: Number(row.unread),
         waiting: row.waiting === 1,
+        owner: typeof row.owner_bot === "string" ? { bot: row.owner_bot, activeAt: Number(row.owner_at) } : null,
+        quietUntil: row.quiet_until as number | null,
       })),
     title: (numberId, chat) => (title.get(numberId, chat) as { title: string | null } | undefined)?.title ?? null,
     addressesOf: addresses.addressesOf,
@@ -118,6 +126,7 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
         by: row.by as string | null,
       }));
     },
+    newestUnread: (numberId, chat) => Number((newestUnread.get(numberId, addresses.chatOf(numberId, chat)) as Row).seq ?? 0),
     see(numberId, chat, seq) {
       see.run(numberId, addresses.chatOf(numberId, chat), seq);
     },

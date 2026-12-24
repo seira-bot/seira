@@ -110,13 +110,17 @@ describe("a chat in Keep private", () => {
     const { store, number, inbox, say, list, open } = setup();
     say(ANN_LID, { sender: ANN_LID, sender_alt: ANN, text: "secret" });
     store.delivery.setOwner("n1", ANN_LID, "b1", NOW);
+    say(ANN_LID, { id: "PHONE", sender: SELF, from_me: true, at: NOW, text: "secret too" });
+    say(ANN_LID, { sender: ANN_LID, sender_alt: ANN, text: "secret" });
     store.delivery.setWaiting("n1", ANN_LID, true);
-    expect(list().chats[0]).toMatchObject({ private: false, bot: "b1", unread: 1, waiting: true });
+    expect(list().chats[0]).toMatchObject({ private: false, bot: "b1", unread: 1, waiting: true, quietUntil: NOW + WA_QUIET_MS });
+    expect(store.inbox.messages("n1", ANN_LID, 50)).toHaveLength(3);
     // Before the stored messages are removed too.
     number.privateChats = [address];
     expect(list().chats).toEqual([{ id: expect.any(String), kind: "direct", phoneEnd: "0001", at: expect.any(Number), unread: 0, waiting: false, private: true }]);
     expect(open()).toMatchObject({ chat: { private: true }, messages: [], more: false, seen: 0 });
     expect(JSON.stringify([list(), open()])).not.toContain("secret");
+    expect(store.inbox.messages("n1", ANN_LID, 50)).toEqual([]);
     expect(list("waiting").chats).toEqual([]);
     expect(inbox.read("n1", list().chats[0]!.id, 50)!.chat).not.toHaveProperty("last");
   });
@@ -192,6 +196,17 @@ describe("what is unread", () => {
     expect(list().chats[0]!.unread).toBe(0);
   });
 
+  it("ends for a message that came late and is not among the newest ones", () => {
+    const { inbox, say, list, open } = setup();
+    for (let i = 0; i < 3; i += 1) say(ANN, {}, "history");
+    say(ANN, { at: NOW - 900_000 });
+    const { chat, messages, seen } = open(0, 2);
+    expect(chat.unread).toBe(1);
+    expect(messages.map(({ text }) => text)).toEqual(["words 2", "words 3"]);
+    inbox.see("n1", chat.id, seen);
+    expect(list().chats[0]!.unread).toBe(0);
+  });
+
   it("stays with the messages when two chats of one person become one", () => {
     const { say, list } = setup();
     say(ANN);
@@ -228,6 +243,25 @@ describe("the messages of a chat", () => {
     const [ann, ben, cleo] = open().messages;
     expect([ann!.phoneEnd, ben!.phoneEnd, cleo!.phoneEnd]).toEqual(["0001", "0002", undefined]);
     expect(ben!.mentions).toEqual([{ digits: "900000000000009", own: true }, { digits: "900000000000001", phoneEnd: "0001" }, { digits: "900000000000003" }]);
+  });
+
+  it("give no digits of a person that the text does not name", () => {
+    const { say, list, open } = setup();
+    say(GROUP, { sender: ANN, text: "hello all", mentions: [BEN, ANN] });
+    expect(JSON.stringify([list(), open()])).not.toContain("155501");
+    expect(open().messages[0]).not.toHaveProperty("mentions");
+    say(GROUP, { sender: ANN, text: `${"x".repeat(300)} @1555010002`, mentions: [BEN] });
+    expect(JSON.stringify(list())).not.toContain("155501");
+    expect(open().messages[1]!.mentions).toEqual([{ digits: "1555010002", phoneEnd: "0002" }]);
+  });
+
+  it("end at their time", () => {
+    const { clock, say, open } = setup();
+    say(ANN);
+    say(ANN, { expires_at: NOW + 1_000 });
+    expect(open().messages).toHaveLength(2);
+    clock.now = NOW + 1_000;
+    expect(open().messages.map(({ text }) => text)).toEqual(["words 1"]);
   });
 
   it("say what a message is that has no text", () => {

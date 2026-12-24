@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { pageHidden, pageShown } from "@/lib/cloud-power";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import {
@@ -17,6 +18,9 @@ import {
 } from "../../shared/whatsapp-chats";
 
 export const WHATSAPP_CHATS_POLL_MS = 2_000;
+/** A read that takes long is asked for less often, so thousands of chats do not keep the server busy. */
+const REST_PER_READ = 20;
+const LONGEST_REST_MS = 15_000;
 const TIMEOUT_MS = 15_000;
 
 /** What the person can do in a chat. */
@@ -159,6 +163,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
       messages: before?.chatId === next?.chatId ? now.messages : WHATSAPP_PAGE,
     }));
     setFailed(false);
+    setChat((now) => (now?.page ? now : null));
     setPlace(next);
   }, []);
 
@@ -179,14 +184,18 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
       const page = await api<WhatsAppMessagePage>(`${base}/${chatId}/messages?limit=${wanted}`, init);
       if (stop.signal.aborted) return;
       setChat({ numberId, id: chatId, page });
-      if (page.chat.unread === 0) return;
+      // The next read says it when nobody can see the page now.
+      if (page.chat.unread === 0 || pageHidden()) return;
       // The list shows no count for the chat that the person just read, also before it is read again.
       setList((now) => now && { ...now, page: { ...now.page, chats: now.page.chats.map((one) => (one.id === chatId ? { ...one, unread: 0 } : one)) } });
       // When this fails, the next read tries it again.
       void api(`${base}/${chatId}/seen`, { method: "POST", body: JSON.stringify({ seen: page.seen }), timeoutMs: TIMEOUT_MS }).catch(() => {});
     };
     const follow = async (background: boolean) => {
+      let asked = Date.now();
       try {
+        if (background) await pageShown(stop.signal);
+        asked = Date.now();
         await read(background);
         if (!stop.signal.aborted) setFailed(false);
       } catch (error) {
@@ -194,7 +203,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
         if (chatId !== null && error instanceof ApiError && error.body?.code === "no_chat") return setChat({ numberId, id: chatId, page: null });
         setFailed(true);
       }
-      if (!stop.signal.aborted) timer = setTimeout(() => void follow(true), WHATSAPP_CHATS_POLL_MS);
+      if (!stop.signal.aborted) timer = setTimeout(() => void follow(true), Math.max(WHATSAPP_CHATS_POLL_MS, Math.min((Date.now() - asked) * REST_PER_READ, LONGEST_REST_MS)));
     };
     void follow(false);
     return () => {

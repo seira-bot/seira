@@ -18,7 +18,7 @@ import { WA_OWNER_ACTIVE_MS } from "./router.ts";
  *
  * Rules that this file keeps:
  * - A chat has an id that is made from its address, so no phone number is in a path or an answer. A person is the last
- *   digits of the phone number. The words of a message go out as they are.
+ *   digits of the phone number. The words of a message go out as they are, and a mention only when they name it.
  * - A chat in Keep private is a row with its name and its time. It gives no message, no bot, no count and no quiet period.
  * - The bot of a chat is the one that the router would give the next message to because it has the chat.
  */
@@ -29,7 +29,7 @@ const PREVIEW_CHARS = 200;
 const FILES: ReadonlySet<string> = new Set(["image", "video", "audio", "voice", "document", "sticker"]);
 
 export interface WhatsAppInboxDeps {
-  chats: Pick<ChatStore, "inbox" | "delivery" | "chat" | "chatsOf">;
+  chats: Pick<ChatStore, "inbox" | "delivery" | "chatsOf">;
   number(id: string): WaNumber | undefined;
   departments(): Departments;
   now(): number;
@@ -78,7 +78,9 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
     const base = { id: String(seq), side: fromMe ? "out" as const : "in" as const, ...(fromMe && by !== null ? { bot: by } : {}), ...(end === undefined ? {} : { phoneEnd: end }), kind, at };
     if (deleted) return { ...base, deleted: true };
     if (FILES.has(kind) && message.file === null && message.text === null) return { ...base, viewOnce: true };
-    const mentions = message.mentions.map((address) => {
+    // A message can mention people that its text does not name. Their digits can be a phone number.
+    const named = new Set(Array.from((message.text ?? "").matchAll(/@(\d+)/gu), ([, digits]) => digits!));
+    const mentions = message.mentions.filter((address) => named.has(digitsOf(address))).map((address) => {
       const digits = digitsOf(address);
       if (own.has(digits)) return { digits, own: true as const };
       const person = who([address]);
@@ -110,10 +112,10 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
   }
 
   /** The bot that has the chat, while it may still answer there. */
-  function botOf(number: WaNumber, { chat }: InboxRow): string | undefined {
-    const stored = chats.chat(number.id, chat), state = delivery.chat(number.id, chat), { owner } = state;
-    if (!stored || !owner || now() - owner.activeAt >= WA_OWNER_ACTIVE_MS) return undefined;
-    const facts = { kind: stored.kind, addresses: [chat, ...state.otherAddresses], isNew: state.isNew };
+  function botOf(number: WaNumber, { chat, kind, owner }: InboxRow): string | undefined {
+    if (!owner || now() - owner.activeAt >= WA_OWNER_ACTIVE_MS) return undefined;
+    const state = delivery.chat(number.id, chat);
+    const facts = { kind, addresses: [chat, ...state.otherAddresses], isNew: state.isNew };
     return roleIn(number, owner.bot, facts, departments()) === "answers" ? owner.bot : undefined;
   }
 
@@ -136,11 +138,10 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
     if (row.private) return base;
     const last = inbox.messages(number.id, row.chat, 1)[0];
     const bot = botOf(number, row);
-    const { quietUntil } = delivery.chat(number.id, row.chat);
     return {
       ...base,
       ...(bot === undefined ? {} : { bot }),
-      ...(quietUntil !== undefined && quietUntil > now() ? { quietUntil } : {}),
+      ...(row.quietUntil !== null && row.quietUntil > now() ? { quietUntil: row.quietUntil } : {}),
       ...(last === undefined ? {} : { last: toRecord({ ...last, text: last.text === null ? null : Array.from(last.text.slice(0, 2 * PREVIEW_CHARS)).slice(0, PREVIEW_CHARS).join("") }, who, own) }),
     };
   }
@@ -168,7 +169,7 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
         chat,
         messages: shown.map((message) => toRecord(message, who, own)),
         more: messages.length > limit,
-        seen: shown.reduce((most, { seq }) => Math.max(most, seq), 0),
+        seen: chat.private ? 0 : inbox.newestUnread(numberId, row.chat),
       };
     },
     see(numberId, id, seen) {

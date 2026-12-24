@@ -175,6 +175,42 @@ describe("an open chat", () => {
     expect(row("c_2")).toBeNull();
   });
 
+  it("can be opened again when it comes back", async () => {
+    await render();
+    await click(row("c_2"));
+    const all = chats;
+    chats = chats.slice(0, 1);
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    chats = all;
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    await click(row("c_2"));
+    expect(host.querySelector("[data-whatsapp-chat-view=c_2]")).not.toBeNull();
+  });
+
+  it("is not read while the page is hidden", async () => {
+    await render();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await click(row("c_1"));
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([]);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+  });
+
+  it("reads as often as before after the page was hidden for long", async () => {
+    await render();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await pass(600_000);
+    expect(reads()).toHaveLength(1);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await pass(0);
+    expect(reads()).toHaveLength(2);
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(reads()).toHaveLength(3);
+  });
+
   it("drops the messages at once when the chat goes to Keep private", async () => {
     await render();
     await click(row("c_1"));
@@ -203,6 +239,51 @@ describe("an open chat", () => {
     expect(host.querySelector("[data-whatsapp-quiet]")?.textContent).toContain("Bots stay quiet in this chat until");
     expect(text()).toContain("Kiri");
     for (const label of ["Let bots answer now", "Hand to…", "Unsend"]) expect(button(label)).toBeUndefined();
+  });
+});
+
+describe("a slow answer", () => {
+  /** Answers wait until the test lets them go, and do not end when the page stops waiting for them. */
+  function hold() {
+    const real = fetch, held: { path: string; go: () => Promise<void> }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const answer = await real(path, init);
+      await new Promise<void>((ready) => held.push({ path, go: () => act(async () => { ready(); await vi.advanceTimersByTimeAsync(0); }) }));
+      return answer;
+    });
+    return (part: string) => held.splice(held.findIndex(({ path }) => path.includes(part)), 1)[0]!.go();
+  }
+
+  it("of another chip or another chat changes nothing", async () => {
+    await render();
+    const go = hold();
+    await click(button("Groups"));
+    await click(button("All"));
+    await go("filter=all");
+    await go("filter=groups");
+    expect(row("c_1")).not.toBeNull();
+    expect(host.querySelector("[aria-busy=true]")).toBeNull();
+    await click(row("c_1"));
+    await click(button("Back to chats"));
+    await click(row("c_2"));
+    await go("c_2/messages");
+    expect(text()).toContain("words 8");
+    await go("c_1/messages");
+    expect(text()).toContain("words 8");
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([]);
+  });
+
+  it("is asked for less often", async () => {
+    await render();
+    const go = hold();
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(reads()).toHaveLength(2);
+    await pass(500);
+    await go("filter=all");
+    await pass(9_000);
+    expect(reads()).toHaveLength(2);
+    await pass(1_000);
+    expect(reads()).toHaveLength(3);
   });
 });
 

@@ -130,7 +130,7 @@ export interface WhatsAppMessagePage {
   chat: WhatsAppChatRecord;
   messages: readonly WhatsAppMessageRecord[];
   more: boolean;
-  /** Send this back to say that the person saw these messages. */
+  /** Send this back to say that the person opened the chat and saw what is in it now. */
   seen: number;
 }
 
