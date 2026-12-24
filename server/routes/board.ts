@@ -2,7 +2,7 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { BOARD_CLOSE_REASON_CHARS, type BoardCard, type BoardColumn } from "../../shared/board.ts";
 import { startRunVisible, type VisibleSet } from "../bot-visibility.ts";
-import { boardView, waitingCards, type BoardSources, type BoardViewer } from "../board.ts";
+import { boardView, waitingCards, withStatusLines, type BoardSources, type BoardViewer } from "../board.ts";
 import type { BoardClosures } from "../board-closed.ts";
 import { TodoError } from "../host/todos-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -125,6 +125,6 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       return json(res, 200, { ok: true });
     }
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-    return json(res, 200, view(deps.visibleFor(auth), auth));
+    return json(res, 200, withStatusLines(view(deps.visibleFor(auth), auth), deps.sources().progress));
   };
 }

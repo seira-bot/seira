@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BOARD_COMING_UP_MS, BOARD_DONE_MAX, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS, BOARD_STATUS_CHARS, BOARD_TITLE_CHARS } from "../shared/board.ts";
 import type { BoardClosure } from "./board-closed.ts";
-import { boardView, botMayClose, type BoardSources, type BoardViewer, latestProgress, waitingCards } from "./board.ts";
+import { boardView, botMayClose, type BoardSources, type BoardViewer, latestProgress, waitingCards, withStatusLines } from "./board.ts";
 import type { Message } from "./store.ts";
 import { WORKFLOW_TIME_WAIT, workflowBotWait } from "./workflows/rest-text.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
@@ -144,14 +144,36 @@ describe("conversation cards", () => {
     expect(at(NOW - 2 * HOUR)).not.toHaveProperty("idle");
     expect(at(NOW - 2 * HOUR, { activity: "working" })).toMatchObject({ column: "working" });
     expect(at(NOW - 1)).toMatchObject({ column: "working", idle: true });
+    // Longer ago than the days after which an idle conversation goes to Done by itself.
+    expect(at(NOW - 4 * 24 * HOUR)).toMatchObject({ column: "done", state: "closed", updatedAt: NOW - HOUR, closedBy: { kind: "person", name: "Ada" } });
+  });
+
+  it("drops a conversation closed by hand from Done with the day it was closed, not with its last message", () => {
+    const day = 24 * HOUR;
+    const at = (closedAt: number) => boardView({
+      handoffs: () => [], runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: closedAt - 1 })),
+      closed: () => ({ at: closedAt, by: { kind: "person", name: "Ada" } }),
+    }, everyone, NOW).cards;
+    expect(at(NOW - 6 * day)).toMatchObject([{ state: "closed", updatedAt: NOW - 6 * day }]);
+    expect(at(NOW - 8 * day)).toEqual([]);
+  });
+
+  it("keeps a conversation in Working while its bot waits for a page, a file or a program", () => {
+    const row = thread({ threadId: "i", updatedAt: NOW - 5 * 24 * HOUR });
+    const at = (waits: string[]) => boardView({ handoffs: () => [], runs: () => [], threads: threads(row), openWaits: () => waits.map((threadId) => ({ threadId })) }, everyone, NOW).cards[0];
+    expect(at(["i"])).toMatchObject({ column: "working", idle: true });
+    expect(at(["other"])).toMatchObject({ column: "done", state: "completed" });
   });
 
   it("asks for the newest words only for the conversations it shows", () => {
     const asked: string[] = [];
-    const cards = boardView({
-      handoffs: () => [handoff({ id: "h" })], runs: () => [], progress: (id) => { asked.push(id); return id === "a" ? "Comparing prices" : undefined; },
+    const progress = (id: string) => { asked.push(id); return id === "a" ? "Comparing prices" : undefined; };
+    const view = boardView({
+      handoffs: () => [handoff({ id: "h" })], runs: () => [], progress,
       threads: threads(thread({ threadId: "a", activity: "working" }), thread({ threadId: "b", updatedAt: NOW - HOUR }), thread({ threadId: "x", tracked: undefined }), thread({ threadId: "hid" })),
-    }, { ...everyone, thread: (id) => id !== "hid" }, NOW).cards;
+    }, { ...everyone, thread: (id) => id !== "hid" }, NOW);
+    expect(asked).toEqual([]);
+    const { cards } = withStatusLines(view, progress);
     expect(asked.sort()).toEqual(["a", "b"]);
     expect(cards.find((c) => c.id === "thread:a")).toMatchObject({ statusLine: "Comparing prices" });
     expect(cards.filter((c) => "statusLine" in c)).toHaveLength(1);
@@ -186,6 +208,11 @@ describe("the newest words of a bot", () => {
       .toBe("Comparing 3 pages");
     expect(latestProgress(rows({ text: "x".repeat(500) }))).toHaveLength(BOARD_STATUS_CHARS);
     expect(latestProgress(rows({ text: "<!--seira-citation hidden-->Sent" }))).toBe("Sent");
+  });
+
+  it("takes neither a notice about a wait nor a teammate's words", () => {
+    expect(latestProgress(rows({ text: "Watching the page" }, { text: "The page is up", wait: { id: "w", status: "fired" } }, { text: "From Cleo", from: { botId: "b2", name: "Cleo", avatarUrl: null } as never })))
+      .toBe("Watching the page");
   });
 
   it("has none before the bot answers what the person wrote last, and none in an empty conversation", () => {
