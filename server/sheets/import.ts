@@ -38,6 +38,8 @@ export const IMPORT_BYTES = 10_000_000;
 const UNPACKED_BYTES = 40_000_000;
 const PARTS = 5_000;
 const TAG_CHARS = 20_000;
+/** Tags and character codes in all parts together. A full sheet has some 700,000; each one costs time, and nothing else runs on the server meanwhile. */
+const MARKS = 3_000_000;
 const SMALLEST = { rows: 100, columns: 26 };
 const unreadable = () => new SheetImportError("file_unreadable");
 const tooBig = () => new SheetImportError("file_too_big");
@@ -430,7 +432,7 @@ function tabOf(xml: string, name: string, book: Book): ImportedTab {
 }
 
 async function importXlsx(file: Buffer): Promise<ImportedTab[]> {
-  let left = UNPACKED_BYTES;
+  let left = UNPACKED_BYTES, marks = MARKS;
   const parts = partsOf(file);
   const read = async (name: string): Promise<string | null> => {
     const part = parts.get(name.toLowerCase());
@@ -451,6 +453,8 @@ async function importXlsx(file: Buffer): Promise<ImportedTab[]> {
     }
     left -= data.length;
     if (left < 0) throw tooBig();
+    for (const byte of data) if (byte === 0x3c || byte === 0x26) marks--;
+    if (marks < 0) throw tooBig();
     return data.toString("utf8").replace(/^\uFEFF/, "");
   };
   const relations = async (name: string, folder: string) => {

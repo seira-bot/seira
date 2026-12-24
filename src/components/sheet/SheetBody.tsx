@@ -1,6 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { ListFilter, MoreHorizontal, Plus } from "lucide-react";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type Ref } from "react";
+import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { createEvaluator, FormulaError, formulaParses, isFormula, type CellValue } from "../../../shared/sheet-formula";
@@ -37,6 +37,7 @@ export function SheetBody(props: Parameters<typeof SheetGrid>[0]) {
 const HINT_H = 200, HINT_W = 288;
 /** Cells looked through for where an error comes from. */
 const SOURCE_CELLS = 2_000;
+const NOW_STEPS = 200_000;
 const ERROR_TINT = "color-mix(in srgb, var(--color-danger) 14%, transparent)";
 const SELECTED_TINT = "color-mix(in srgb, var(--color-accent) 12%, transparent)";
 /** The rows or columns to draw: those in view, and the first ones that stay there. */
@@ -220,13 +221,16 @@ function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: 
     startEdit(text);
     if (range) setPicked({ start: text.length - range.length, end: text.length });
   };
+  // After the letter shows, and with few steps, so that typing stays quick in a sheet with many formulas.
+  const settled = useDeferredValue(editing);
   const nowShows = useMemo(() => {
-    if (!editing || editing.tab !== tab.id || !isFormula(editing.text)) return null;
-    const text = closed(editing.text), address = cellAddress(editing.at);
+    if (!settled || settled.tab !== tab.id || !isFormula(settled.text)) return null;
+    const text = closed(settled.text), address = cellAddress(settled.at);
     if (!formulaParses(text)) return null;
-    const { value } = createEvaluator(tabs.map((one) => (one.id === tab.id ? { ...one, cells: { ...one.cells, [address]: { v: text, seq: 0, by: one.by } } } : one)));
-    return formatCellValue(value(tab.id, address), tab.formats?.[columnName(editing.at.col)], locale) || null;
-  }, [editing, tabs, tab, locale]);
+    const { value, used } = createEvaluator(tabs.map((one) => (one.id === tab.id ? { ...one, cells: { ...one.cells, [address]: { v: text, seq: 0, by: one.by } } } : one)), { steps: NOW_STEPS });
+    const result = value(tab.id, address);
+    return used().spent ? null : formatCellValue(result, tab.formats?.[columnName(settled.at.col)], locale) || null;
+  }, [settled, tabs, tab, locale]);
   const used = useMemo(() => (editing ? usedBoxes(editing.text, { id: editing.tab }, tab) : []), [editing, tab]);
   const commit = (move?: { row: number; col: number }) => {
     if (!editing) return;

@@ -80,6 +80,7 @@ describe("opening an Excel file", () => {
   it("stays fast on text made to be slow to read", async () => {
     const started = performance.now();
     for (const data of [`<${"a".repeat(19_000)}>`.repeat(500), "&#".repeat(3_000_000), `<c ${"a ".repeat(9_000)}>`.repeat(300), '<c r="'.repeat(1_000_000)]) await refusal(workbook({ A: `<sheetData>${data}</sheetData>` }));
+    for (const data of ["<c/>".repeat(9_000_000), `<c t="inlineStr"><t>${"&#1;".repeat(9_000_000)}</t></c>`]) expect(await refusal(workbook({ A: `<sheetData>${data}</sheetData>` }))).toBe("file_too_big");
     await refusal('"'.repeat(5_000_001), "x.csv");
     expect(performance.now() - started).toBeLessThan(8_000);
   });
