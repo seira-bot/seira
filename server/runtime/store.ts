@@ -328,7 +328,8 @@ export function openRuntimeStore(path: string): RuntimeStore {
         where.push("assignee_bot_id = ? AND assignee_thread_id = ?");
         params.push(filter.assignee.botId, filter.assignee.threadId);
       }
-      if (filter.assigneeThreadId !== undefined) { where.push("assignee_thread_id = ?"); params.push(filter.assigneeThreadId); }
+      // The unary plus keeps SQLite on assignments_live: a chat has few live rows and can have thousands of ended ones.
+      if (filter.assigneeThreadId !== undefined) { where.push(`${filter.nonTerminal ? "+" : ""}assignee_thread_id = ?`); params.push(filter.assigneeThreadId); }
       if (filter.roots) where.push("parent_id IS NULL");
       if (filter.openSince !== undefined) { where.push("(finished_at IS NULL OR finished_at >= ?)"); params.push(filter.openSince); }
       const sql = `SELECT id, json FROM assignments${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at, rowid`;
