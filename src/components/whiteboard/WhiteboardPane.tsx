@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Bot, List, X } from "lucide-react";
 
+import { WHITEBOARD_LIMITS } from "../../../shared/whiteboard";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
@@ -92,7 +93,8 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           choose(next);
         }
       }}>
-      <PageBar threadId={threadId} kind="whiteboard" id={boardId} title={title} onClose={onClose}>
+      <PageBar threadId={threadId} kind="whiteboard" id={boardId} title={title} maxTitle={WHITEBOARD_LIMITS.title} onClose={onClose}
+        {...(ready && !readOnly ? { onRename: editor.rename, history: editor } : {})}>
         {pages.length > 1 && (
           <div role="group" aria-label={t("whiteboard.pages")} className="flex max-w-[40%] items-center gap-1 overflow-x-auto">
             {pages.map((one) => (
@@ -119,9 +121,9 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
         <WhiteboardOutline elements={view.elements} selected={selected} onPick={(id) => { setPicked([id]); setOutline(false); }} />
       )}
       {ready && !outline && (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="@container/board relative flex min-h-0 flex-1 flex-col">
           <WhiteboardCanvas
-            boardId={boardId} page={view.page} seq={view.seq} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
+            boardId={boardId} page={view.page} seq={view.seq} since={changes.since} status={view.status} elements={view.elements} {...(view.summary?.brand ? { brand: view.summary.brand } : {})}
             claims={view.claims} marks={view.marks} tool={tool} readOnly={readOnly} selected={selected} onSelect={setPicked}
             editing={editing} onEdit={setEditing} onTool={choose} editor={editor} avatar={avatar} botName={botName} announce={setAnnouncement} />
           {view.elements.size === 0 && (
@@ -130,6 +132,8 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
               if (added !== undefined) { setPicked([added]); setEditing(added); }
             }} />
           )}
+          {/* At the top, since the tools and their options lie at the foot, and below a note or, where it is narrow, the zoom buttons. */}
+          <PageChangeBar changes={changes} canUndo={!readOnly} className={cn("bottom-auto top-16", !noted && !exportFailed && "@min-[40rem]/board:top-3")} />
           {exportFailed && !noted && (
             <div role="status" data-wb-note className="absolute left-3 top-3 z-[1] flex max-w-[60%] items-center gap-2 rounded-xl border border-hairline/60 bg-panel py-1.5 pe-1.5 ps-3 text-[13px] leading-[18px] text-ink">
               <span>{t("whiteboard.export.failed")}</span>
@@ -144,7 +148,7 @@ export function WhiteboardPane({ threadId, boardId, page, canWrite, onClose }: {
           )}
         </div>
       )}
-      {ready && <PageChangeBar changes={changes} canUndo={!readOnly} className="bottom-20" />}
+      {ready && outline && <PageChangeBar changes={changes} canUndo={!readOnly} />}
     </div>
   );
 }
