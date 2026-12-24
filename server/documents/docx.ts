@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
+import { INLINE_MARKDOWN } from "../../shared/document-inline.ts";
 import { xml } from "../office-xml.ts";
 import { zipFiles } from "../zip-write.ts";
 
@@ -23,9 +24,6 @@ interface Node { type: string; value?: string; url?: string; children?: Node[] }
 const BLOCK_MARKS = 1_000;
 const PARSE_MS = 1_000;
 const MARK = /[*_~`[\]<>!\\&\n]/g;
-
-// The block's type says what it is, so only inline Markdown is read: "1986. A year" stays a sentence, not a list.
-const INLINE_ONLY = { extensions: [{ disable: { null: ["list", "blockQuote", "codeFenced", "codeIndented", "definition", "headingAtx", "htmlFlow", "setextUnderline", "thematicBreak"] } }] };
 
 class Links {
   readonly list: string[] = [];
@@ -81,7 +79,7 @@ function inline(text: string, links: Links, marks: Marks = {}): string {
   if (!text) return "";
   const count = text.match(MARK)?.length ?? 0;
   if (count > BLOCK_MARKS || performance.now() > links.parseUntil) return run(text, marks);
-  return runs((fromMarkdown(text, INLINE_ONLY) as Node).children ?? [], marks, links);
+  return runs((fromMarkdown(text, INLINE_MARKDOWN) as Node).children ?? [], marks, links);
 }
 
 const paragraph = (props: string, body: string) => `<w:p>${props ? `<w:pPr>${props}</w:pPr>` : ""}${body}</w:p>`;

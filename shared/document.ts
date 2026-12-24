@@ -19,6 +19,8 @@ export const DOCUMENT_LIMITS = {
   readBlocks: 400,
   /** A bot's change can be taken back until the document has changed this many times since. */
   keptChanges: 5_000,
+  /** What the bots' changes to one document may keep for that, the oldest dropped first. */
+  keptBytes: 8_000_000,
   /** Documents in one conversation. */
   perThread: 100,
   tableRows: 200,

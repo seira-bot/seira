@@ -27,6 +27,12 @@ describe("documentDocx", () => {
     expect(rels).toContain('Id="rIdL1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://a.example/?x=1&amp;y=2" TargetMode="External"');
   });
 
+  it("writes struck text struck, and a bare web address as a link", () => {
+    const out = body([{ type: "paragraph", text: "~~old~~ see https://seira.bot/docs" }]);
+    expect(out).toContain("<w:strike/>");
+    expect(out).toMatch(/<w:hyperlink r:id="rIdL1"/);
+  });
+
   it("numbers each list from 1, nests list items, and keeps to-dos, quotes, code, dividers and tables", () => {
     const files = parts([
       { type: "numbered", text: "one" }, { type: "numbered", text: "two", indent: 1 }, { type: "paragraph", text: "break" }, { type: "numbered", text: "again" },

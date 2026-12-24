@@ -1,0 +1,383 @@
+// @vitest-environment happy-dom
+import { TextSelection, type Command } from "prosemirror-state";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
+import { applyDocumentOps } from "../../../server/documents/ops";
+import { pastedText, withoutIds } from "./document-clipboard";
+import { blockCommands, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, slashKey, turnInto } from "./document-commands";
+import { DocumentSession } from "./document-session";
+import { addColumn, addRow, cellAt, deleteColumn, deleteRow } from "./document-tables";
+
+const by = { kind: "person", id: "p" } as const, bot = { kind: "bot", id: "mira" } as const;
+const block = (id: string, seq: number, rest: Partial<DocumentBlock>): DocumentBlock => ({ id, seq, by, type: "paragraph", ...rest });
+const text = (...lines: string[]) => lines.map((line, index) => block(`b${index + 1}`, 1, { text: line }));
+
+let doc: DocumentState;
+let made: number;
+let writes: { seq: number; ops: readonly DocumentOp[]; title?: string }[];
+/** What happens to the next writes in place of the server just taking them. */
+let mishaps: ("offline" | "lost" | "too big")[];
+let slow: boolean;
+let held: (() => void)[];
+let session: DocumentSession;
+
+/** The server: its own code for the ops, and the same answers. */
+function serverTakes(seq: number, ops: readonly DocumentOp[], author: DocumentBlock["by"] = by) {
+  const result = applyDocumentOps(doc.blocks, ops, { author, base: seq, seq: doc.seq + 1, newId: () => `b${++made}` });
+  if (!result.ok) return { doc, added: [], refused: result.refused.map(({ id, code }) => ({ ...(id ? { id } : {}), code })) };
+  doc = { ...doc, seq: doc.seq + 1, blocks: result.blocks };
+  return { doc, added: result.added, refused: null };
+}
+const botWrites = (...ops: DocumentOp[]) => { expect(serverTakes(doc.seq, ops, bot).refused).toBeNull(); };
+
+function open(blocks: DocumentBlock[] = []) {
+  doc = { id: "doc_0000000000000001", threadId: "t", title: "Brief", seq: 3, blockCount: blocks.length, createdBy: by, createdAt: 0, updatedAt: 0, blocks };
+  session = new DocumentSession(doc, {
+    write: async (seq, ops, title) => {
+      writes.push({ seq, ops, ...(title === undefined ? {} : { title }) });
+      const mishap = mishaps.shift();
+      if (slow) await new Promise<void>((resolve) => held.push(resolve));
+      if (mishap === "offline") throw new Error("offline");
+      if (mishap === "too big") return { doc, added: [], refused: [{ code: "too_big" }] };
+      const answer = serverTakes(seq, ops);
+      if (title !== undefined) doc = { ...doc, title, seq: doc.seq + 1 };
+      if (mishap === "lost") throw new Error("lost");
+      return title === undefined ? answer : { ...answer, doc };
+    },
+    read: async () => doc,
+    saved: () => {},
+  });
+}
+const settle = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); while (held.length) { held.shift()!(); await vi.advanceTimersByTimeAsync(0); } };
+const lines = () => doc.blocks.map((one) => [one.type, one.text ?? ""]);
+const shown = () => { const list: string[] = []; session.state.doc.forEach((node) => list.push(node.textContent)); return list; };
+const ids = () => { const list: string[] = []; session.state.doc.forEach((node) => list.push(node.attrs.id as string)); return list; };
+
+/** Puts the caret in a block, or selects from it to another place. */
+function at(index: number, offset: number, toIndex = index, toOffset = offset) {
+  const place = (i: number, o: number) => { let pos = 0; for (let n = 0; n < i; n += 1) pos += session.state.doc.child(n).nodeSize; return pos + 1 + o; };
+  session.dispatch(session.state.tr.setSelection(TextSelection.create(session.state.doc, place(index, offset), place(toIndex, toOffset))));
+}
+/** Types as the browser does: each letter passes the plugins first. */
+function type(letters: string) {
+  for (const letter of letters) {
+    if (letter === "\n") { press("Enter"); continue; }
+    const view = { state: session.state, dispatch: (tr: never) => { session.dispatch(tr); view.state = session.state; }, composing: false };
+    const { from, to } = session.state.selection;
+    const taken = session.state.plugins.some((plugin) => (plugin.props.handleTextInput as ((...args: unknown[]) => boolean) | undefined)?.call(plugin, view, from, to, letter));
+    if (!taken) session.dispatch(session.state.tr.insertText(letter));
+  }
+}
+const run = (command: Command) => session.run(command);
+const press = (key: string) => run(blockCommands[key]!);
+
+beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; slow = false; held = []; made = 100; });
+afterEach(() => { session.close(); vi.useRealTimers(); });
+
+describe("typing", () => {
+  it("shows headings, lists and marks as they are typed, and saves them as Markdown", async () => {
+    open();
+    type("# Launch plan\n**Who** does ~~what~~ `when`\n- one\ntwo\n\nend");
+    await settle(700);
+    expect(lines()).toEqual([["heading", "Launch plan"], ["paragraph", "**Who** does ~~what~~ `when`"], ["bullet", "one"], ["bullet", "two"], ["paragraph", "end"]]);
+    expect(shown()[1]).toBe("Who does what when");
+  });
+
+  it("puts letters typed after Enter in the new block while the server has not answered", async () => {
+    slow = true;
+    open();
+    type("# Launch");
+    await vi.advanceTimersByTimeAsync(700);
+    type(" plan\nSecond line\nThird");
+    await settle(700);
+    await settle(700);
+    expect(lines()).toEqual([["heading", "Launch plan"], ["paragraph", "Second line"], ["paragraph", "Third"]]);
+    expect(writes).toHaveLength(2);
+    expect(session.saving).toBe(false);
+  });
+
+  it("makes a link of a typed address, and only of a web or mail address", async () => {
+    open();
+    type("see https://seira.bot/docs. ok");
+    expect(linkAt((at(0, 6), session.state))?.href).toBe("https://seira.bot/docs");
+    expect(run(setLink({ from: 1, to: 4 }, "javascript:alert(1)"))).toBe(false);
+    await settle(700);
+    expect(lines()).toEqual([["paragraph", "see https://seira.bot/docs. ok"]]);
+  });
+
+  it("leaves an empty list item, and turns a heading back into text, with the keys people expect", () => {
+    open([block("b1", 1, { type: "bullet", text: "one", indent: 1 }), block("b2", 1, { type: "heading", level: 1, text: "Two" })]);
+    at(0, 3); press("Enter");
+    press("Enter");
+    expect(session.state.doc.child(1).attrs.indent).toBe(0);
+    press("Enter");
+    expect(session.state.doc.child(1).type.name).toBe("paragraph");
+    at(2, 0); press("Backspace");
+    expect(session.state.doc.child(2).type.name).toBe("paragraph");
+    press("Backspace");
+    expect(shown()).toEqual(["one", "Two"]);
+  });
+
+  it("turns several selected lines into a list at once, and deletes across blocks", async () => {
+    open(text("one", "two", "three"));
+    at(0, 1, 2, 2);
+    run(turnInto({ type: "todo" }));
+    run(indent(1));
+    await settle(700);
+    expect(doc.blocks.map((one) => [one.type, one.indent])).toEqual([["todo", 1], ["todo", 1], ["todo", 1]]);
+    session.dispatch(session.state.tr.deleteSelection());
+    await settle(700);
+    expect(lines()).toEqual([["todo", "oree"]]);
+  });
+
+  it("opens the insert menu for a slash, and leaves no slash behind", async () => {
+    open(text("one"));
+    at(0, 3); type("\n/tab");
+    const slash = slashKey.getState(session.state)!;
+    expect(slash.query).toBe("tab");
+    run(instead(slash.from, session.state.selection.from, insertBlock({ type: "table", rows: [["", ""], ["", ""]] })));
+    type("Name");
+    await settle(700);
+    expect(doc.blocks.map((one) => one.type)).toEqual(["paragraph", "table", "paragraph"]);
+    expect(doc.blocks[1]!.rows).toEqual([["Name", ""], ["", ""]]);
+    session.undo(); session.undo();
+    expect(shown()).toEqual(["one", "/tab"]);
+    open(text("either"));
+    at(0, 6); type("/or");
+    expect(slashKey.getState(session.state)).toBeNull();
+  });
+
+  it("stops what is too long for a block and says so", async () => {
+    open(text("one"));
+    at(0, 3);
+    session.dispatch(session.state.tr.insertText("x".repeat(20_001)));
+    expect(shown()).toEqual(["one"]);
+    expect(session.note).toBe("limit");
+  });
+});
+
+describe("moving blocks and tables", () => {
+  it("moves a block with the keys and by dropping it", async () => {
+    open(text("one", "two", "three"));
+    run(moveBlock(0, 1));
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["two", "one", "three"]);
+    run(dropBlock(0, session.state.doc.content.size));
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one", "three", "two"]);
+    expect(writes.at(-1)!.ops).toEqual([{ op: "move", id: "b2", after: "b3" }]);
+  });
+
+  it("adds, copies and deletes rows and columns", async () => {
+    open([block("b1", 1, { type: "table", rows: [["Name", "Role"], ["Ada", "**Lead**"]] }), block("b2", 1, { text: "" })]);
+    session.dispatch(session.state.tr.setSelection(TextSelection.create(session.state.doc, 3)));
+    const cell = () => cellAt(session.state)!;
+    session.dispatch(addColumn(session.state.tr, cell(), 2, 1));
+    session.dispatch(addRow(session.state.tr, cell(), 1, 1));
+    await settle(700);
+    expect(doc.blocks[0]!.rows).toEqual([["Name", "Role", "Role"], ["Ada", "**Lead**", "**Lead**"], ["Ada", "**Lead**", "**Lead**"]]);
+    session.dispatch(deleteRow(session.state.tr, cell()));
+    session.dispatch(deleteColumn(session.state.tr, cell()));
+    await settle(700);
+    expect(doc.blocks[0]!.rows).toEqual([["Name", "Role"], ["Ada", "**Lead**"]]);
+    for (let left = 2; left; left -= 1) session.dispatch(deleteColumn(session.state.tr, cell()));
+    await settle(700);
+    expect(doc.blocks.map((one) => one.type)).toEqual(["paragraph"]);
+  });
+});
+
+describe("saving", () => {
+  it("undoes and redoes only the person's own changes", async () => {
+    open(text("one", "two"));
+    at(0, 3); type("!");
+    await settle(700);
+    botWrites({ op: "update", id: "b2", set: { text: "two, by Mira" } });
+    session.receive(doc);
+    session.undo();
+    expect(shown()).toEqual(["one", "two, by Mira"]);
+    expect([session.canUndo, session.canRedo]).toEqual([false, true]);
+    session.redo();
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one!", "two, by Mira"]);
+  });
+
+  it("brings a deleted block back with Undo", async () => {
+    open(text("one", "two"));
+    at(0, 0, 1, 3);
+    session.dispatch(session.state.tr.deleteSelection());
+    await settle(700);
+    session.undo();
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one", "two"]);
+  });
+
+  it("keeps typing in one block when a bot changes another, and shows the bot's version of the same block", async () => {
+    open(text("one", "two"));
+    at(0, 3); type("!");
+    at(1, 3); type("!");
+    botWrites({ op: "update", id: "b1", set: { text: "one, by Mira" } });
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one, by Mira", "two!"]);
+    expect(shown()).toEqual(["one, by Mira", "two!"]);
+    expect(session.note).toBe("conflict");
+    expect([...session.changedByBots(3)]).toEqual(["b1"]);
+  });
+
+  it("keeps new blocks when someone else changed the block before them", async () => {
+    open(text("one"));
+    at(0, 3); type("!\na whole new paragraph\nand one more");
+    botWrites({ op: "update", id: "b1", set: { text: "one, by Mira" } });
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one, by Mira", "a whole new paragraph", "and one more"]);
+  });
+
+  it("saves a table over a newer one only when nobody else changed it", async () => {
+    open([block("b1", 2, { type: "table", rows: [["Name", "Role"], ["Ada", ""]] })]);
+    session.dispatch(session.state.tr.insertText("Who", 3, 7));
+    botWrites({ op: "update", id: "b1", set: { rows: [["Name", "Team"], ["Ada", "Ops"]] } });
+    await settle(700);
+    expect(doc.blocks[0]!.rows).toEqual([["Name", "Team"], ["Ada", "Ops"]]);
+    expect(session.note).toBe("conflict");
+  });
+
+  it("keeps one copy of a new block when the news comes before the answer", async () => {
+    slow = true;
+    open(text("one"));
+    at(0, 3); type("\ntwo");
+    await vi.advanceTimersByTimeAsync(700);
+    const before = doc;
+    serverTakes(3, writes[0]!.ops);
+    const early = doc;
+    doc = before; made = 100;
+    session.receive(early);
+    expect(shown()).toEqual(["one", "two"]);
+    type("!");
+    await settle(0);
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one", "two!"]);
+  });
+
+  it("keeps everything typed through a lost connection, and makes no block twice", async () => {
+    open(text("one"));
+    mishaps = ["lost", "offline"];
+    at(0, 3); type("\ntwo");
+    await settle(700);
+    expect(session.note).toBe("failed");
+    type("!");
+    await settle(700);
+    await settle(10_000);
+    expect(lines().map(([, line]) => line)).toEqual(["one", "two!"]);
+    expect(session.note).toBeNull();
+    expect(session.saving).toBe(false);
+  });
+
+  for (const mishap of ["offline", "lost"] as const) {
+    for (const [what, blocks] of [["an empty document", []], ["a document that holds only a divider", [block("b1", 1, { type: "divider" })]]] as const) {
+      it(`keeps the first text of ${what} when its save fails (${mishap})`, async () => {
+        open([...blocks]);
+        if (blocks.length) run(insertBlock({ type: "paragraph" }));
+        mishaps = [mishap, "offline", "offline"];
+        type("first words");
+        await settle(700);
+        expect(session.note).toBe("failed");
+        expect(shown().filter(Boolean)).toEqual(["first words"]);
+        type(" and more");
+        await settle(60_000);
+        expect(lines()).toEqual([...blocks.map((one) => [one.type, ""]), ["paragraph", "first words and more"]]);
+        expect(session.note).toBeNull();
+      });
+    }
+
+    it(`keeps pasted Markdown when its save fails (${mishap})`, async () => {
+      open(text("one", ""));
+      mishaps = [mishap, "offline"];
+      at(1, 0);
+      session.dispatch(session.state.tr.replaceSelection(withoutIds(pastedText("# Title\nA line\n- an item\nThe end", session.state.selection.$from, false))));
+      await settle(700);
+      expect(session.note).toBe("failed");
+      expect(shown()).toEqual(["one", "Title", "A line", "an item", "The end"]);
+      type("!");
+      await settle(60_000);
+      expect(lines()).toEqual([["paragraph", "one"], ["heading", "Title"], ["paragraph", "A line"], ["bullet", "an item"], ["paragraph", "The end!"]]);
+    });
+  }
+
+  it("keeps text joined into a block that a bot deleted meanwhile, and writes it once", async () => {
+    open(text("one", "two", "three"));
+    mishaps = ["offline"];
+    at(1, 0); press("Backspace");
+    expect(shown()).toEqual(["onetwo", "three"]);
+    await settle(700);
+    botWrites({ op: "delete", id: "b1" });
+    await settle(60_000);
+    expect(lines().map(([, line]) => line)).toEqual(["onetwo", "three"]);
+    expect(shown()).toEqual(["onetwo", "three"]);
+  });
+
+  it("does not send a refused document again until the person changes it", async () => {
+    open(text("one"));
+    mishaps = ["too big"];
+    at(0, 3); type("!");
+    await settle(700);
+    expect(session.note).toBe("refused");
+    await settle(60_000);
+    expect(writes).toHaveLength(1);
+    expect(shown()).toEqual(["one!"]);
+    type("?");
+    await settle(700);
+    expect(lines().map(([, line]) => line)).toEqual(["one!?"]);
+  });
+
+  it("renames from the change the person began typing at, not the newest", async () => {
+    open(text("one"));
+    await session.rename("New title", 1);
+    expect(writes).toEqual([{ seq: 1, ops: [], title: "New title" }]);
+  });
+
+  it("sends what is typed when the page closes", async () => {
+    open();
+    type("last words");
+    session.close();
+    await settle(0);
+    expect(lines()).toEqual([["paragraph", "last words"]]);
+  });
+
+  it("never rewrites a block the person did not touch", async () => {
+    open(text("odd *  markdown __here_ \\ \\*", "two"));
+    at(1, 3); type("!");
+    await settle(700);
+    expect(writes[0]!.ops).toEqual([{ op: "update", id: "b2", set: { text: "two!" } }]);
+  });
+
+  it("ends with the server's document after any mix of edits, a bot's changes and lost answers", async () => {
+    for (let seed = 1; seed <= 60; seed += 1) {
+      let state = seed * 7919;
+      const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+      made = 100; writes = []; mishaps = [];
+      open(text("alpha", "beta", "gamma", "delta"));
+      const typed: string[] = [];
+      for (let step = 0; step < 40; step += 1) {
+        const count = session.state.doc.childCount, index = random(count), size = session.state.doc.child(index).content.size;
+        const deed = random(9);
+        if (deed <= 2) { at(index, random(size + 1)); const word = `w${step}e`; typed.push(word); type(word); }
+        else if (deed === 3) { at(index, random(size + 1)); type("\n"); }
+        else if (deed === 4) { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; run(moveBlock(pos, random(2) ? 1 : -1)); }
+        else if (deed === 5) botWrites({ op: "insert", after: doc.blocks.length ? doc.blocks[random(doc.blocks.length)]!.id : null, block: { type: "bullet", text: `bot${step}` } });
+        else if (deed === 6 && doc.blocks.length > 1) botWrites({ op: "move", id: doc.blocks[0]!.id, after: doc.blocks.at(-1)!.id });
+        else if (deed === 7) mishaps.push(random(2) ? "lost" : "offline");
+        else if (random(2)) session.undo();
+        if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(doc); }
+      }
+      mishaps = [];
+      for (let wait = 0; wait < 4; wait += 1) await settle(31_000);
+      session.receive(doc);
+      const local = shown().filter(Boolean), remote = doc.blocks.map((one) => one.text ?? "").filter(Boolean);
+      expect({ seed, lines: local }).toEqual({ seed, lines: remote });
+      expect(new Set(ids()).size).toBe(ids().length);
+      expect(documentMarkdown(doc).split("bot").length).toBeGreaterThan(0);
+      for (const word of typed) expect(remote.join("\n").split(word).length, `${seed} ${word}`).toBeLessThanOrEqual(2);
+      session.close();
+    }
+  });
+});

@@ -114,6 +114,15 @@ describe("taking back a bot's write", () => {
     expect(store.writtenDocument("dw_none")).toBeNull();
   });
 
+  it("keeps as many changes as fit the byte limit, the newest ones", () => {
+    const text = (char: string) => char.repeat(DOCUMENT_LIMITS.text);
+    write(ADA, Array.from({ length: 45 }, () => insert(text("a"))));
+    const ids = Array.from({ length: 12 }, (_, round) => write(BOT, Array.from({ length: 45 }, (_block, index) => set(`b${(index + 1).toString(36)}`, text(String.fromCharCode(98 + round))))));
+    const kept = ids.map((id) => store.writtenDocument(id) !== null);
+    expect(kept).toEqual(ids.map((_, index) => index >= 4));
+    expect(store.undo(ids.at(-1)!, ADA)).toMatchObject({ ok: true, restored: 45, skipped: 0 });
+  });
+
   it("leaves out a deleted block that no longer fits, but never loses a moved one", () => {
     const all = Array.from({ length: DOCUMENT_LIMITS.blocks }, (_, index) => insert(String(index)));
     write(ADA, all);
@@ -205,6 +214,20 @@ describe("the kept writes in the file", () => {
     expect(keptFor().sort()).toEqual([two, three].sort());
     disk.dropThread("t1");
     expect(keptFor()).toEqual([three]);
+    disk.close();
+  });
+
+  it("go when the store opens and an older version of the app deleted their document", () => {
+    let disk = openDocumentStore(dir);
+    const [gone, stays] = ["t1", "t1"].map((threadId) => {
+      const doc = disk.create({ threadId, title: "", creator: BOT })!;
+      disk.write(doc.id, { author: BOT, base: 0, ops: [insert("a")] });
+      return doc.id;
+    });
+    disk.close();
+    raw((db) => db.prepare("DELETE FROM documents WHERE id = ?").run(gone!));
+    disk = openDocumentStore(dir);
+    expect(keptFor()).toEqual([stays]);
     disk.close();
   });
 

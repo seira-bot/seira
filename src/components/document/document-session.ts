@@ -1,0 +1,342 @@
+import { baseKeymap } from "prosemirror-commands";
+import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
+import { keymap } from "prosemirror-keymap";
+import type { Node } from "prosemirror-model";
+import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
+import { ReplaceStep } from "prosemirror-transform";
+import { tableEditing } from "prosemirror-tables";
+
+import type { DocumentOp, DocumentState } from "../../../shared/document";
+import { DOCUMENT_LIMITS } from "../../../shared/document";
+import { blockCommands, slashMenu, typingShortcuts } from "./document-commands";
+import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
+import { afterOps, changesFrom, rebase, sameContent, savedBlocks, stays, type SavedBlock } from "./document-sync";
+
+export type EditorNote = "conflict" | "refused" | "failed" | "limit" | null;
+export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
+export interface SessionServer {
+  write(seq: number, ops: readonly DocumentOp[], title?: string): Promise<WriteAnswer>;
+  read(): Promise<DocumentState>;
+  /** The server took a write or sent a newer document. */
+  saved(doc: DocumentState): void;
+}
+
+const TYPING_MS = 600;
+const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
+const REMOTE = "document-remote";
+
+/** Every block has an id of its own: a new one gets an id here, and so does the second half of a split. */
+function ownIds(fresh: () => string): Plugin {
+  return new Plugin({
+    appendTransaction(transactions, _before, state) {
+      if (!transactions.some((tr) => tr.docChanged)) return null;
+      const seen = new Set<string>();
+      let tr: Transaction | null = null;
+      state.doc.forEach((node, offset) => {
+        const id = node.attrs.id as string | null;
+        if (id && !seen.has(id)) return void seen.add(id);
+        const next = fresh();
+        seen.add(next);
+        tr = (tr ?? state.tr).setNodeAttribute(offset, "id", next);
+      });
+      return tr;
+    },
+  });
+}
+
+/** What the server would refuse for its size is stopped here, so the rest of the page still saves. */
+function withinLimits(over: () => void): Plugin {
+  const L = DOCUMENT_LIMITS;
+  const fits = (node: Node): boolean => {
+    if (node.type !== N.table) return node.content.size <= L.text;
+    let ok = node.childCount <= L.tableRows && node.child(0).childCount <= L.tableColumns;
+    node.descendants((one) => { if (one.type === N.table_cell && one.content.size > L.cell) ok = false; return ok && one.type !== N.table_cell; });
+    return ok;
+  };
+  return new Plugin({
+    filterTransaction(tr, state) {
+      if (!tr.docChanged || tr.getMeta(REMOTE)) return true;
+      const before = new Set(blocksOf(state.doc));
+      const grew = tr.doc.childCount > state.doc.childCount && tr.doc.childCount > L.blocks;
+      if (!grew && blocksOf(tr.doc).every((node) => before.has(node) || fits(node))) return true;
+      over();
+      return false;
+    },
+  });
+}
+
+/** Turns the document in the editor into `target`, block by block, so the caret and an unfinished word stay. */
+function showBlocks(state: EditorState, target: readonly Node[]): Transaction | null {
+  const now = blocksOf(state.doc), wanted = target.length ? target : [N.paragraph!.create({ id: null })];
+  if (now.length === wanted.length && now.every((node, index) => node.attrs.id === wanted[index]!.attrs.id && sameBlock(node, wanted[index]!))) return null;
+  if (!target.length && isBlank(state.doc)) return null;
+  const tr = state.tr;
+  const place = new Map(wanted.map((node, index) => [node.attrs.id as string, index]));
+  const common = now.filter((node) => place.has(node.attrs.id as string));
+  if (!common.length) return tr.replaceWith(0, state.doc.content.size, wanted);
+  const still = stays(common.map((node) => place.get(node.attrs.id as string)!));
+  const kept = new Set(common.filter((_node, index) => still.has(index)).map((node) => node.attrs.id as string));
+  let end = state.doc.content.size;
+  for (const node of [...now].reverse()) {
+    const start = end - node.nodeSize;
+    if (!kept.has(node.attrs.id as string)) tr.delete(start, end);
+    end = start;
+  }
+  let at = 0;
+  for (const next of wanted) {
+    const here = kept.has(next.attrs.id as string) ? tr.doc.nodeAt(at) : null;
+    if (!here) tr.insert(at, next);
+    else if (!sameBlock(here, next)) {
+      if (here.type === next.type) {
+        const start = here.content.findDiffStart(next.content), stop = here.content.findDiffEnd(next.content);
+        if (start !== null && stop) {
+          const overlap = Math.max(0, start - Math.min(stop.a, stop.b));
+          const step = new ReplaceStep(at + 1 + start, at + 1 + stop.a + overlap, next.slice(start, stop.b + overlap));
+          if (tr.maybeStep(step).failed) tr.replaceWith(at + 1, at + 1 + here.content.size, next.content);
+        }
+        tr.setNodeMarkup(at, undefined, next.attrs);
+      } else tr.replaceWith(at, at + here.nodeSize, next);
+    }
+    at += next.nodeSize;
+  }
+  return tr;
+}
+
+/** One open document: what the person sees and types, the saved document under it, and the writes between the two. The
+ * difference between them is what is not saved yet, so nothing typed can get lost between two queues. */
+export class DocumentSession {
+  state: EditorState;
+  note: EditorNote = null;
+  private base: SavedBlock[];
+  private seq: number;
+  private server: SessionServer;
+  private listeners = new Set<() => void>();
+  private view: { show(state: EditorState): void; composing(): boolean } | null = null;
+  private serverIds = new Map<string, string>();
+  private localIds = new Map<string, string>();
+  private made = 0;
+  private busy: Promise<unknown> | null = null;
+  private waiting: DocumentState | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private failures = 0;
+  /** A write whose answer never came: the server may have its new blocks already. */
+  private unsure: { nodes: Map<string, Node>; added: string[] } | null = null;
+  /** The document the server refused as a whole. It goes again only once the person changes it. */
+  private refusedDoc: Node | null = null;
+  private closed = false;
+
+  readonly documentId: string;
+
+  constructor(doc: DocumentState, server: SessionServer, options: { plugins?: Plugin[] } = {}) {
+    this.server = server;
+    this.documentId = doc.id;
+    this.seq = doc.seq;
+    this.base = savedBlocks(doc.blocks, (id) => id);
+    const fresh = () => `new${++this.made}`;
+    this.state = EditorState.create({
+      schema: documentSchema,
+      doc: documentSchema.node("doc", null, this.base.length ? this.base.map((block) => block.node) : [N.paragraph!.create({ id: fresh() })]),
+      plugins: [
+        ...(options.plugins ?? []),
+        typingShortcuts(),
+        tableEditing(),
+        keymap(blockCommands),
+        keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }),
+        keymap(baseKeymap),
+        history(),
+        slashMenu,
+        ownIds(fresh),
+        withinLimits(() => { this.note = "limit"; }),
+      ],
+    });
+  }
+
+  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  private tell() { for (const listener of this.listeners) listener(); }
+
+  /** The view that shows this document. Only one at a time. */
+  attach(view: { show(state: EditorState): void; composing(): boolean }): () => void {
+    this.view = view;
+    return () => { if (this.view === view) this.view = null; };
+  }
+  /** The keyboard's word is done, so news that waited for it can show. */
+  composed = (): void => { const news = this.waiting; if (news && !this.busy) { this.waiting = null; this.receive(news); } };
+
+  dispatch = (tr: Transaction): void => {
+    this.state = this.state.apply(tr);
+    this.view?.show(this.state);
+    if (tr.docChanged && !tr.getMeta(REMOTE)) this.schedule(TYPING_MS);
+    this.tell();
+  };
+
+  run(command: Command): boolean { return command(this.state, this.dispatch); }
+  undo = (): void => { this.run(undo); };
+  redo = (): void => { this.run(redo); };
+  get canUndo(): boolean { return undoDepth(this.state) > 0; }
+  get canRedo(): boolean { return redoDepth(this.state) > 0; }
+
+  private pending() {
+    if (!this.base.length && isBlank(this.state.doc)) return { ops: [], added: [] };
+    return changesFrom(this.base, blocksOf(this.state.doc));
+  }
+  private get refused() { return this.refusedDoc !== null && this.refusedDoc.eq(this.state.doc); }
+  /** Something is on its way to the server or waits to go. */
+  get saving(): boolean { return this.busy !== null || (!this.refused && this.note !== "failed" && this.pending().ops.length > 0); }
+  /** The ids that the server and the bots use for these blocks. A block that is not saved yet has none. */
+  savedIds(ids: readonly string[]): string[] {
+    const known = new Set(this.base.map((block) => block.id));
+    return ids.filter((id) => known.has(id)).map(this.toServer);
+  }
+  /** Blocks that a bot changed after this change of the document. */
+  changedByBots(since: number): Set<string> {
+    return new Set(this.base.filter((block) => block.by?.kind === "bot" && block.seq > since).map((block) => block.id));
+  }
+  clearNote = (): void => { this.note = null; this.tell(); };
+
+  private toServer = (id: string) => this.serverIds.get(id) ?? id;
+  private toLocal = (id: string) => this.localIds.get(id) ?? id;
+  private name(local: string, server: string) {
+    const old = this.serverIds.get(local);
+    if (old) this.localIds.delete(old);
+    this.serverIds.set(local, server);
+    this.localIds.set(server, local);
+  }
+
+  /** A document from the server: the answer of a write, or news of a change made elsewhere. */
+  receive(doc: DocumentState): void {
+    if (doc.seq <= this.seq) return;
+    if (this.busy || this.view?.composing()) { if (!this.waiting || doc.seq > this.waiting.seq) this.waiting = doc; return; }
+    this.take(doc);
+  }
+
+  private take(doc: DocumentState): void {
+    if (this.unsure) this.recognise(doc, this.unsure);
+    this.unsure = null;
+    const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
+    const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
+    const { blocks, conflict } = rebase(this.base, now, newer);
+    this.base = newer;
+    this.seq = doc.seq;
+    if (conflict) this.note = "conflict";
+    const tr = showBlocks(this.state, blocks);
+    if (tr) this.dispatch(tr.setMeta("addToHistory", false).setMeta(REMOTE, true));
+    else this.tell();
+    if (this.pending().ops.length) this.schedule(TYPING_MS);
+  }
+
+  /** Finds the new blocks of a write whose answer got lost, so they are not made a second time. */
+  private recognise(doc: DocumentState, lost: { nodes: Map<string, Node>; added: string[] }): void {
+    const known = new Set(this.base.map((block) => this.toServer(block.id)));
+    const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
+    let from = 0;
+    for (const id of lost.added) {
+      const content = blockContent(lost.nodes.get(id)!);
+      const at = strangers.findIndex((block, index) => index >= from && sameContent(content, block));
+      if (at < 0) continue;
+      this.name(id, strangers[at]!.id);
+      this.base = [...this.base, { id, content, node: lost.nodes.get(id)!, seq: 0, by: null }];
+      from = at + 1;
+    }
+  }
+
+  private schedule(ms: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      // Text on its way through an input method is not finished, and an answer would disturb it.
+      if (this.view?.composing()) this.schedule(ms);
+      else void this.save();
+    }, ms);
+  }
+
+  /** Sends what is not saved yet, one write at a time, until nothing is left. */
+  save(): Promise<boolean> { return this.send(); }
+
+  /** `base`: the document's change when the person began to type the title, so a newer title is not written over. */
+  rename(title: string, base: number): Promise<boolean> { return this.send(title, base); }
+
+  private async send(title?: string, titleBase?: number): Promise<boolean> {
+    while (this.busy) await this.busy;
+    const job = this.exchange(title, titleBase);
+    this.busy = job;
+    this.tell();
+    try {
+      return await job;
+    } finally {
+      this.busy = null;
+      const news = this.waiting;
+      this.waiting = null;
+      if (news && news.seq > this.seq) this.take(news);
+      this.tell();
+    }
+  }
+
+  private async exchange(title?: string, titleBase?: number): Promise<boolean> {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    let lost: DocumentSession["unsure"] = null;
+    try {
+      if (this.failures) {
+        const doc = await this.server.read();
+        if (doc.seq > this.seq) { this.take(doc); this.server.saved(doc); }
+        this.unsure = null;
+      }
+      while (!this.refused) {
+        const doc = this.state.doc, { ops: all, added: allAdded } = this.pending();
+        if (!all.length) break;
+        const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
+        const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
+        const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
+        lost = { nodes, added };
+        const answer = await this.server.write(this.seq, ops.map(this.forServer));
+        lost = null;
+        if (answer.refused === null) {
+          added.forEach((id, index) => { if (answer.added[index]) this.name(id, answer.added[index]!); });
+          this.base = afterOps(this.base, ops, added, nodes);
+        } else if (answer.doc.seq <= this.seq) {
+          this.refusedDoc = doc;
+          this.note = "refused";
+        }
+        if (answer.doc.seq > this.seq) this.take(answer.doc);
+        this.server.saved(answer.doc);
+        this.reached();
+        if (answer.refused === null && ops.length === all.length) break;
+      }
+      if (title !== undefined) {
+        const answer = await this.server.write(Math.min(this.seq, titleBase ?? this.seq), [], title);
+        if (answer.doc.seq > this.seq) this.take(answer.doc);
+        this.server.saved(answer.doc);
+        this.reached();
+        if (answer.refused !== null) { this.note = "conflict"; return false; }
+      }
+      return !this.refused;
+    } catch (error) {
+      this.note = "failed";
+      this.unsure = lost;
+      const wait = RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]!;
+      this.failures += 1;
+      const status = (error as { status?: unknown }).status;
+      const final = typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+      if (!final && !this.closed) this.schedule(wait);
+      return false;
+    }
+  }
+
+  private forServer = (op: DocumentOp): DocumentOp => ({
+    ...op, ...("id" in op ? { id: this.toServer(op.id) } : {}), ...("after" in op && op.after ? { after: this.toServer(op.after) } : {}),
+  } as DocumentOp);
+
+  private reached(): void {
+    this.failures = 0;
+    if (this.note === "failed") this.note = null;
+  }
+
+  /** The page closes: what is typed still goes out, once. */
+  close(): void {
+    this.closed = true;
+    if (this.pending().ops.length) void this.save();
+    else if (this.timer) clearTimeout(this.timer);
+  }
+
+  /** The page opens again on the same document. */
+  reopen(): void { this.closed = false; }
+}

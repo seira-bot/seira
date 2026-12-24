@@ -25,6 +25,10 @@ export function recentDocuments(): Promise<DocumentSummary[]> {
   return api<{ documents: DocumentSummary[] }>("/api/documents?recent=1").then((body) => body.documents);
 }
 
+export function readDocument(documentId: string): Promise<DocumentState> {
+  return api<DocumentState>(`/api/documents/${encodeURIComponent(documentId)}`);
+}
+
 /** Saves a batch of ops. A refusal because someone else changed a block answers with the newer document instead. */
 export type DocumentSaved =
   | { doc: DocumentState; added: string[]; refused: null }

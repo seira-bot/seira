@@ -66,6 +66,8 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec(SCHEMA);
+  // An older version of the app does not know these rows, so a document it deleted left them behind.
+  db.exec("DELETE FROM document_writes WHERE document_id NOT IN (SELECT id FROM documents)");
   const q = {
     get: db.prepare("SELECT * FROM documents WHERE id = ?"),
     byThread: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, created_at, updated_at FROM documents WHERE thread_id = ? ORDER BY created_at, id"),
@@ -85,6 +87,9 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     open: db.prepare("SELECT write_id, kept FROM document_writes WHERE document_id = ? AND undone = 0"),
     keep: db.prepare("UPDATE document_writes SET kept = ? WHERE write_id = ?"),
     pruneWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ? AND run_id NOT IN (SELECT run_id FROM document_writes WHERE document_id = ? AND seq > ?)"),
+    // A run is dropped whole, and only once its newest write is past the limit.
+    pruneBytes: db.prepare(`DELETE FROM document_writes WHERE document_id = ?1 AND run_id NOT IN (
+      SELECT run_id FROM (SELECT run_id, SUM(LENGTH(CAST(kept AS BLOB))) OVER (ORDER BY seq DESC) AS total FROM document_writes WHERE document_id = ?1) WHERE total <= ?2)`),
   };
 
   const summaryOf = (row: Record<string, unknown>): DocumentSummary => ({
@@ -164,6 +169,7 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
           writeId = `dw_${randomBytes(12).toString("hex")}`;
           const kept = keepWrite({ seq, before, ops: input.ops, added: applied.added, changed: applied.changed, removed: applied.removed, title: titleChanged ? titled : null });
           q.putWrite.run(writeId, writeId, id, seq, JSON.stringify(kept), now());
+          q.pruneBytes.run(id, L.keptBytes);
         }
         // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
         // its next write is still checked against the change it never read.
