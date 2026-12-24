@@ -4,6 +4,7 @@ import type { RoutineRunRef } from "./bot-visibility.ts";
 import type { Routine } from "./routines.ts";
 import type { Todo } from "../shared/todo.ts";
 import { isClientCancellation } from "../shared/client-cancel.ts";
+import { replaceUntilStable } from "../shared/replace-until-stable.ts";
 import type { Message } from "./store.ts";
 import { readyQueue, todoVisible } from "./todos.ts";
 import { upcomingRunsOf } from "./routine-due.ts";
@@ -150,7 +151,7 @@ export function latestProgress(tail: { messages: readonly Message[]; activeLeafI
     if (row.role === "user") return undefined;
     // A notice about a wait and a teammate's words are not this bot's progress.
     if (row.kind !== "text" || !row.text || row.wait || row.from || row.relay || row.inbox || isClientCancellation(row.text)) continue;
-    const words = plainLine(row.text.replace(/<!--[\s\S]*?-->/g, ""), BOARD_STATUS_CHARS);
+    const words = plainLine(replaceUntilStable(row.text, /<!--[\s\S]*?-->/g, ""), BOARD_STATUS_CHARS);
     if (words) return words;
   }
   return undefined;

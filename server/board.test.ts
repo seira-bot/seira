@@ -208,6 +208,7 @@ describe("the newest words of a bot", () => {
       .toBe("Comparing 3 pages");
     expect(latestProgress(rows({ text: "x".repeat(500) }))).toHaveLength(BOARD_STATUS_CHARS);
     expect(latestProgress(rows({ text: "<!--seira-citation hidden-->Sent" }))).toBe("Sent");
+    expect(latestProgress(rows({ text: "<!<!-- a -->-- b -->Sent" }))).toBe("Sent");
   });
 
   it("takes neither a notice about a wait nor a teammate's words", () => {
