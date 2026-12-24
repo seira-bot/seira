@@ -184,6 +184,10 @@ it("offers nothing to press in a chat that was forked from the one where the tas
   await show(line("proposed"));
   expect(words()).toContain("These helper tasks belong to the chat that this one was made from.");
   expect(host.querySelectorAll("button:not([aria-expanded])")).toHaveLength(0);
+  f.answer = async () => plan({ threadId: "first", phase: "done" });
+  await show(line("done", { reportId: "m9" }));
+  expect(words()).toContain("These helper tasks belong to the chat");
+  expect(host.querySelectorAll("button:not([aria-expanded])")).toHaveLength(0);
 });
 
 it("says that a plan can't be read, without a retry that can't help", async () => {

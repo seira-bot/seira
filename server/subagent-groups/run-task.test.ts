@@ -191,6 +191,7 @@ describe("running a task that changes files", () => {
     expect(spaces.holds).toHaveBeenCalledWith("group", opened, {});
     expect(one.turns).toHaveLength(1);
     expect(one.turns[0]).toMatchObject({ ...opened, approvalMode: "full", sessionReset: true, system: expect.stringContaining('["api"]') });
+    expect(one.turns[0]!.system).toContain("put every change that they should have in your last message, as a diff");
     expect(one.turns[0]).not.toHaveProperty("guestConfined");
   });
 

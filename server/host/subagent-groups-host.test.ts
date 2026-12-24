@@ -204,7 +204,10 @@ it("says with the results that the person's own files did not change, only when 
   await approved(host, at, task("a"));
   live.get("a")!.end({ ok: true, text: "Found it." });
   await wait();
-  expect(results()).toEqual([true, false]);
+  await approved(host, at, task("f", { job: "write", access: "write", writes: ["src/"], approvalMode: "full" }));
+  live.get("f")!.end({ ok: false, outcome: "provider_error", text: "It broke." });
+  await wait();
+  expect(results()).toEqual([true, false, false]);
 });
 
 describe("what the person allows", () => {
