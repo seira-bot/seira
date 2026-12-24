@@ -44,6 +44,11 @@ export async function writeDocument(documentId: string, seq: number, ops: readon
   }
 }
 
+/** Takes back everything a bot's document card counts. */
+export function undoDocumentWrite(writeId: string): Promise<{ restored: number; skipped: number }> {
+  return api(`/api/documents/writes/${encodeURIComponent(writeId)}/undo`, { method: "POST" });
+}
+
 export function deleteDocument(documentId: string): Promise<unknown> {
   return api(`/api/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
 }

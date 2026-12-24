@@ -269,6 +269,7 @@ describe("scopes", () => {
       ["POST", "/api/threads/t/messages/m/workflow-draft"],
       ["POST", "/api/whiteboards"], ["POST", "/api/whiteboards/b1/write"], ["POST", "/api/whiteboards/b1/typing"], ["POST", "/api/whiteboards/b1/restore"],
       ["PATCH", "/api/whiteboards/b1"], ["DELETE", "/api/whiteboards/b1"], ["POST", "/api/whiteboards/writes/w1/undo"],
+      ["POST", "/api/documents/writes/w1/undo"],
       ["GET", "/api/whiteboards/b1/write"], ["GET", "/api/whiteboards/b1/pages/p1/svg/extra"], ["GET", "/api/whiteboards/b1/pages//svg"],
       ["POST", "/api/tts/voices/add"], ["GET", "/api/inbox/read-all"], ["PUT", "/api/inbox/read-all"], ["POST", "/api/inbox/read-all/extra"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");

@@ -136,6 +136,58 @@ describe("the document routes", () => {
   });
 });
 
+describe("undoing a bot's change over the routes", () => {
+  const MIRA = { kind: "bot", id: "mira" } as const;
+  function written(threadId = "t-1") {
+    const doc = store.create({ threadId, title: "Brief", creator: MIRA })!;
+    const wrote = store.write(doc.id, { author: MIRA, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }, { op: "insert", block: { type: "paragraph", text: "two" } }] });
+    if (!wrote.ok) throw new Error("not written");
+    return { id: doc.id, undo: `/api/documents/writes/${wrote.writeId}/undo` };
+  }
+
+  it("takes the write back once, says what stays, and tells the windows", async () => {
+    const { id, undo } = written();
+    await call("POST", `/api/documents/${id}/write`, { seq: 1, ops: [{ op: "update", id: "b2", set: { text: "mine" } }] });
+    changes = [];
+    expect(await call("POST", undo)).toEqual({ status: 200, body: { restored: 1, skipped: 1, seq: 3 } });
+    expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["mine"]);
+    expect(changes).toMatchObject([{ state: { id, seq: 3 } }]);
+    expect(await call("POST", undo)).toMatchObject({ status: 409, body: { code: "document_undone" } });
+    expect(store.get(id)?.seq).toBe(3);
+    expect((await call("GET", undo)).status).toBe(405);
+  });
+
+  it("sends no change when there was nothing left to take back", async () => {
+    const { id, undo } = written();
+    await call("POST", `/api/documents/${id}/write`, { seq: 1, ops: ["b1", "b2"].map((block) => ({ op: "update", id: block, set: { text: "mine" } })) });
+    changes = [];
+    expect(await call("POST", undo)).toEqual({ status: 200, body: { restored: 0, skipped: 2, seq: 2 } });
+    expect(changes).toEqual([]);
+  });
+
+  it("answers an unknown and an invisible write like a missing document, and refuses a person who may only look", async () => {
+    const theirs = written("t-2"), looked = written("t-3"), orphan = written("gone");
+    hidden = ["t-2"];
+    levels = { "bot-3": "view" };
+    const missing = await call("GET", "/api/documents/doc_0000000000000000");
+    expect(missing.status).toBe(404);
+    expect(await call("POST", "/api/documents/writes/dw_none/undo")).toEqual(missing);
+    expect(await call("POST", theirs.undo)).toEqual(missing);
+    expect(await call("POST", orphan.undo)).toMatchObject({ status: 404, body: { code: "document_not_found" } });
+    expect(await call("POST", looked.undo)).toMatchObject({ status: 403, body: { code: "document_read_only" } });
+    for (const one of [theirs, looked, orphan]) expect(store.get(one.id)?.seq).toBe(1);
+  });
+
+  it("gives a bot no way to undo, and no id of its write", async () => {
+    const { send } = agent();
+    const id = (await send({ action: "create", title: "Brief" })).body.document.id as string;
+    const wrote = await send({ action: "write", documentId: id, seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    expect(JSON.stringify(wrote.body)).not.toMatch(/writeId|dw_/);
+    expect((await send({ action: "undo", documentId: id })).status).toBe(400);
+    expect(requiredScope("POST", "/api/documents/writes/dw_1/undo")).toBe("admin");
+  });
+});
+
 describe("the document tool", () => {
   it("creates a document in the turn's conversation, writes a draft in one batch and reads it back as an outline", async () => {
     const { tool, posted } = agent();

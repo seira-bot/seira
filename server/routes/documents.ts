@@ -14,7 +14,7 @@ const BODY_BYTES = 2_000_000;
 const RECENT_READ = 2_000;
 const RECENT_SENT = 200;
 const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "document";
-const ROUTE = /^\/api\/documents(?:\/(doc_[0-9a-z]{16})(?:\/(write|markdown|docx))?)?$/;
+const ROUTE = /^\/api\/documents(?:\/(?:writes\/([\w-]+)\/undo|(doc_[0-9a-z]{16})(?:\/(write|markdown|docx))?))?$/;
 
 export interface DocumentRoutesDeps {
   store(): DocumentStore | null;
@@ -25,12 +25,14 @@ export interface DocumentRoutesDeps {
   person(auth: RequestAuth): string;
   /** A document changed or went away: tell the open windows. */
   changed(input: { state: DocumentState } | { removed: DocumentSummary }): void;
+  /** A person took a bot's change back: its chat card can show the outcome. */
+  undone?(input: { writeId: string; threadId: string; restored: number; skipped: number }): void;
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
 const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional() });
 
-/** The person's side of documents: list, open, create, edit, delete and download as Markdown. A document is seen only by
+/** The person's side of documents: list, open, create, edit, take a bot's change back, delete and download. A document is seen only by
  * someone who can see its conversation, and changed only by someone who may chat in it. */
 export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
@@ -39,7 +41,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     const store = deps.store();
     if (!store) return json(res, 503, { error: "Documents are unavailable." });
     const visible = deps.visible(auth);
-    const [, documentId, action] = match;
+    const [, writeId, documentId, action] = match;
     const author: DocumentAuthor = { kind: "person", id: deps.person(auth) };
     const notFound = () => json(res, 404, { error: "This document does not exist.", code: "document_not_found" });
     const writeRefusal = (threadId: string): { status: number; body: unknown } | null => {
@@ -54,6 +56,23 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       if (refused) json(res, refused.status, refused.body);
       return refused === null;
     };
+
+    if (writeId) {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      const written = store.writtenDocument(writeId);
+      if (!written || !visible.thread(written.threadId)) return notFound();
+      if (!allowWrite(written.threadId)) return;
+      const outcome = store.undo(writeId, author);
+      if (!outcome.ok) {
+        if (outcome.code === "document_not_found") return notFound();
+        const error = outcome.code === "document_undone" ? "This change was already undone." : "The document has no room for what this change removed.";
+        return json(res, 409, { error, code: outcome.code });
+      }
+      const { state, restored, skipped } = outcome;
+      if (outcome.changed) deps.changed({ state });
+      deps.undone?.({ writeId, threadId: written.threadId, restored, skipped });
+      return json(res, 200, { restored, skipped, seq: state.seq });
+    }
 
     if (!documentId) {
       if (method === "GET") {
