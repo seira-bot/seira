@@ -444,6 +444,27 @@ describe("steer-queue module", () => {
     }
   });
 
+  it("lifts one message and leaves the others waiting, then puts it back in its place or settles it alone", () => {
+    const botId = "bot-hold-only", threadId = "thread-hold-only";
+    const [first, second, third] = ["first", "second", "third"].map((text) => queueSteeredMessage(botId, threadId, text));
+    const texts = () => queuedSteerSnapshot(() => true)[threadId]?.map((item) => item.text);
+    const held = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    expect(held.items.map((item) => item.text)).toEqual(["second"]);
+    expect(texts()).toEqual(["first", "third"]);
+    restoreHeldSteeredQueue(held);
+    expect(texts()).toEqual(["first", "second", "third"]);
+
+    const again = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    cancelSteeredMessage(botId, first!.id, threadId);
+    restoreHeldSteeredQueue(again);
+    expect(texts(), "the message ahead of it left meanwhile").toEqual(["second", "third"]);
+
+    settleHeldSteeredQueue(holdSteeredQueue(botId, threadId, second!.id, true)!);
+    expect(texts()).toEqual(["third"]);
+    expect(isSteeredMessageQueued(botId, threadId, third!.id)).toBe(true);
+    cancelSteeredMessage(botId, third!.id, threadId);
+  });
+
   it("holds only the owning bot's queue by one of its own ids, and a held queue cannot drain", () => {
     const bot = fakeBot("bot-hold", "thread-hold", false);
     const store = fakeStore([bot]);

@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
-import { DEFAULT_FOLLOW_UP, type FollowUpDefault } from "../../shared/follow-up";
+import { DEFAULT_FOLLOW_UP, type FollowUp, type FollowUpDefault } from "../../shared/follow-up";
 import { isMacPlatform } from "./keyboard-shortcuts";
 import type { SendKey } from "./send-key";
 
@@ -69,4 +69,12 @@ export function setFollowUpDefault(choice: FollowUpDefault): void {
 
 export function useFollowUpDefault(): FollowUpDefault {
   return useSyncExternalStore(subscribe, readFollowUpDefault, () => DEFAULT_FOLLOW_UP);
+}
+
+/** The choice picked beside Send, for one conversation: it holds until the bot is done, then the setting counts again. */
+export function useChosenFollowUp(threadId: string, running: boolean): [FollowUp | undefined, (choice: FollowUp | undefined) => void] {
+  const [chosen, setChosen] = useState<{ threadId: string; choice: FollowUp }>();
+  if (chosen && (!running || chosen.threadId !== threadId)) setChosen(undefined);
+  const choose = useCallback((choice: FollowUp | undefined) => setChosen(choice && { threadId, choice }), [threadId]);
+  return [running && chosen?.threadId === threadId ? chosen.choice : undefined, choose];
 }

@@ -429,8 +429,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      // Hold the whole queue atomically: a racing settle drains it or this request steers it, never both.
-      const held = holdSteeredQueue(bot.id, bot.threadId, m[2]);
+      // Held atomically: a racing settle drains these words or this request steers them, never both. Without `only`, the
+      // whole queue goes in.
+      const held = holdSteeredQueue(bot.id, bot.threadId, m[2], body?.only === true);
       if (!held) return json(res, 404, { error: "no such queued message" });
       const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, held.items.map((item) => item.sender), held.items.map((item) => item.owner === true));
       if (waitsItsTurn) {

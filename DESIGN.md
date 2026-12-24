@@ -421,7 +421,10 @@ on. Simple is the default for new installs.
   lists what the bot did, grouped by day, newest first. Each item has an icon, the action, the app and time, and
   a mark: spinner, check, red cross or bell.
 - **Advanced uses Simple's composer card.** The field sits above one bar, and
-  the round slot is voice, Send or Stop. Advanced fills the bar with quiet 28px
+  the round slot is voice or Send. Stop is a 32px pill with its word, always the
+  last control while the bot works: it never trades places with Send. With text
+  in the field, a pill left of Send names when the message goes (Add now, Send
+  after, Start over); picking one never sends. Advanced fills the bar with quiet 28px
   chips (Goal, approval level, place, context) where Simple uses the + menu.
   The slash menu is a 360px text-only popover with 44px rows.
 - **Switching modes never loses data.**

@@ -29,11 +29,19 @@ describe("a message sent while a bot works", () => {
     }
   });
 
-  it("offers what Enter does first, then the other one where steering works, then restart", () => {
-    expect(followUpChoices("steer", true)).toEqual(["steer", "queue", "restart"]);
-    expect(followUpChoices("queue", true)).toEqual(["queue", "steer", "restart"]);
-    expect(followUpChoices("steer", false)).toEqual(["queue", "restart"]);
-    expect(followUpChoices("queue", false)).toEqual(["queue", "restart"]);
+  it("lets the choice beside Send stand in for the setting", () => {
+    const now = (chosen: "steer" | "queue" | "restart", alternate: boolean, canSteer = true) =>
+      resolveFollowUp({ running: true, alternate, preferred: "steer", chosen, canSteer });
+    expect([now("queue", false), now("queue", true)]).toEqual(["queue", "steer"]);
+    expect([now("restart", false), now("restart", true)]).toEqual(["restart", "steer"]);
+    expect([now("restart", false, false), now("restart", true, false)]).toEqual(["restart", "queue"]);
+    expect([now("steer", false, false), now("steer", true, false)]).toEqual(["queue", "queue"]);
+    expect(resolveFollowUp({ running: false, alternate: false, chosen: "restart", canSteer: true })).toBeNull();
+  });
+
+  it("offers the ways in one order, without the one a turn cannot take", () => {
+    expect(followUpChoices(true)).toEqual(["steer", "queue", "restart"]);
+    expect(followUpChoices(false)).toEqual(["queue", "restart"]);
   });
 
   it("reads the wire value: absent, one of the three, or refused", () => {

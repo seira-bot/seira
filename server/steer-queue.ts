@@ -62,6 +62,8 @@ export interface HeldSteerQueue {
   botId: string;
   threadId: string;
   items: QueueEntry["items"];
+  /** One message lifted out of a queue that stays: the ids that waited ahead of it, for putting it back in its place. */
+  ahead?: string[];
 }
 
 export function restoreSteeredMessages(): void {
@@ -316,10 +318,17 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
   return false;
 }
 
-/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it. */
-export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
+/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it.
+ * `only` lifts that one message and leaves the others waiting. */
+export function holdSteeredQueue(botId: string, threadId: string, queueId: string, only = false): HeldSteerQueue | null {
   const entry = queues.get(threadId);
-  if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
+  const at = entry?.botId === botId ? entry.items.findIndex((item) => item.messageId === queueId) : -1;
+  if (!entry || at < 0) return null;
+  if (only && entry.items.length > 1) {
+    queues.set(threadId, { botId, items: entry.items.filter((_, index) => index !== at) });
+    changed();
+    return { botId, threadId, items: [entry.items[at]!], ahead: entry.items.slice(0, at).map((item) => item.messageId) };
+  }
   queues.delete(threadId);
   changed();
   return { botId, threadId, items: entry.items };
@@ -328,10 +337,9 @@ export function holdSteeredQueue(botId: string, threadId: string, queueId: strin
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
-  queues.set(held.threadId, {
-    botId: held.botId,
-    items: existing ? [...held.items, ...existing.items] : held.items,
-  });
+  const waiting = existing?.items ?? [];
+  const place = waiting.findLastIndex((item) => held.ahead?.includes(item.messageId)) + 1;
+  queues.set(held.threadId, { botId: held.botId, items: [...waiting.slice(0, place), ...held.items, ...waiting.slice(place)] });
   changed();
 }
 
