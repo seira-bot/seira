@@ -10024,6 +10024,7 @@
   "burst.status.cancelled": "已取消",
   "burst.error.action": "操作没有成功，请稍后再试。",
   "activity.tool.team.burst": "并行处理",
+  "activity.tool.team.proposeHelpers": "辅助任务",
   "devices.computers.pairButton": "配对电脑",
   "devices.computers.title": "你的其他电脑",
   "devices.computers.pairTitle": "配对另一台电脑",

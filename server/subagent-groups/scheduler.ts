@@ -97,6 +97,8 @@ export interface GroupSchedulerOptions {
   store: GroupStore;
   runner: GroupRunner;
   limits?: Partial<GroupLimits>;
+  /** Called with each stored change of a group. What it throws is logged, and changes nothing. */
+  changed?(group: SubagentGroup): void;
   /** True while this server may start no work: nothing is approved, started or delivered then. */
   held?(): boolean;
   now?: () => number;
@@ -120,9 +122,14 @@ function expire(group: SubagentGroup, now: number): boolean {
 /** Two schedulers of one store would each take the other's runs for cut ones. */
 const scheduled = new WeakSet<GroupStore>();
 
-export function createGroupScheduler({ store, runner, held = () => false, now = Date.now, log = (line) => console.error("subagent groups:", line), ...options }: GroupSchedulerOptions): GroupScheduler {
-  if (scheduled.has(store)) throw new Error("this store has a scheduler already");
-  scheduled.add(store);
+export function createGroupScheduler({ store: stored, runner, changed = () => {}, held = () => false, now = Date.now, log = (line) => console.error("subagent groups:", line), ...options }: GroupSchedulerOptions): GroupScheduler {
+  if (scheduled.has(stored)) throw new Error("this store has a scheduler already");
+  scheduled.add(stored);
+  const store: GroupStore = { ...stored, change(id, edit) {
+    const group = stored.change(id, edit);
+    if (group) try { changed(group); } catch (error) { log(`the change of group ${id} was not shown: ${String(error)}`); }
+    return group;
+  } };
   const limits: GroupLimits = { ...DEFAULT_GROUP_LIMITS, ...options.limits };
   /** Every run that has not settled, a cancelled one too: its engine may still be stopping. */
   const runs = new Map<string, { groupId: string; taskId: string; abort: AbortController; cut?: true }>();

@@ -1,0 +1,125 @@
+import { z } from "zod";
+
+import type { SubagentGroupView } from "../../shared/subagent-group.ts";
+import type { GroupApproval, GroupStop, ProposeResult, SubagentGroupsHost } from "../host/subagent-groups-host.ts";
+import { shownPhase } from "../host/subagent-group-line.ts";
+import { bearerToken, type RequestAuth } from "../request-auth.ts";
+import { groupProblemText } from "../subagent-groups/problem-text.ts";
+import type { SubagentGroup } from "../subagent-groups/store.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+const approvalSchema = z.object({ digest: z.string().min(1).max(200) }).strict();
+const stopSchema = z.object({ taskId: z.string().min(1).max(100).optional() }).strict();
+
+const REFUSED: Record<Exclude<Extract<GroupApproval | GroupStop, { ok: false }>["reason"], "unknown">, [status: number, error: string]> = {
+  not_yours: [403, "Only the person whose chat this is can approve these helper tasks."],
+  unreadable: [409, "This version of Seira can't read this group of helper tasks."],
+  plan_changed: [409, "This is not the plan that waits for your approval. Look at it again."],
+  withdrawn: [409, "This proposal was withdrawn, so nothing can start."],
+  held: [409, "Nothing can start now. Try again later."],
+  provider_changed: [409, "An AI provider now uses another account or address than in this plan. Ask the bot to propose it again."],
+  over: [409, "There is nothing left to stop."],
+};
+const NOT_YOURS_TO_STOP = "Only the person who approved these helper tasks, or an admin, can stop them.";
+
+export function groupView(group: SubagentGroup, may: SubagentGroupView["may"]): SubagentGroupView {
+  const { id, chat, digest, limits, createdAt, approvedAt, deadlineAt, finishedAt } = group;
+  return {
+    id, ...chat, phase: shownPhase(group), digest, limits, createdAt,
+    ...(approvedAt === undefined ? {} : { approvedAt }), ...(deadlineAt === undefined ? {} : { deadlineAt }), ...(finishedAt === undefined ? {} : { finishedAt }),
+    tasks: group.tasks.map(({ plan, status, outcome, skippedFor, text }) => ({
+      id: plan.id, title: plan.title, instructions: plan.instructions, job: plan.job, access: plan.access, writes: plan.writes, after: plan.after,
+      selection: plan.selection, approvalMode: plan.approvalMode,
+      skipped: plan.skipped.map(({ choice, reason }) => ({ ...(choice.provider === undefined ? {} : { provider: choice.provider }), model: choice.model, reason })),
+      status, ...(outcome === undefined ? {} : { outcome }), ...(skippedFor === undefined ? {} : { skippedFor }), ...(text === undefined ? {} : { text }),
+    })),
+    may,
+  };
+}
+
+export interface SubagentGroupActionDeps {
+  groups: Pick<SubagentGroupsHost, "get" | "may" | "approve" | "stopGroup">;
+  /** The chat of a group, also of one that cannot be read. */
+  threadOf(id: string): string | undefined;
+  /** Whether this person may see the chat this group belongs to. */
+  sees(auth: RequestAuth, threadId: string): boolean;
+}
+
+/** GET /api/subagent-groups/:id, and POST its `approve` and `stop`. Security invariant: who may do either is asked of the
+ * host with the request itself, so no script's token or local service gets past it, and the token of a bot's turn is refused here. */
+export function createSubagentGroupActionRoutes({ groups, threadOf, sees }: SubagentGroupActionDeps): RouteHandler {
+  return async ({ req, res, path, method, auth, json, readBody }) => {
+    const match = /^\/api\/subagent-groups\/([\da-f-]{36})(?:\/(approve|stop))?$/.exec(path);
+    if (!match) return PASS;
+    const id = match[1]!, action = match[2] as "approve" | "stop" | undefined;
+    const gone = () => json(res, 404, { error: "Those helper tasks are gone." });
+    const hidden = () => { const threadId = threadOf(id); return threadId === undefined || !sees(auth, threadId); };
+    if (hidden()) return gone();
+    if (method !== (action ? "POST" : "GET")) return json(res, 405, { error: "method not allowed" });
+    const answer = (status = 200) => {
+      const group = groups.get(id);
+      if (!group) return gone();
+      return group === "unreadable" ? json(res, REFUSED.unreadable[0], { error: REFUSED.unreadable[1], reason: "unreadable" }) : json(res, status, groupView(group, groups.may(group, auth)));
+    };
+    if (!action) return answer();
+    // On loopback only a program sends a token, and the ones that hold one are the bots' tools.
+    if (auth.kind === "loopback" && bearerToken(req.headers.authorization) !== undefined) return json(res, 403, { error: "Only a person can do this, in Seira.", reason: "not_yours" });
+    const body = await readBody(req);
+    let result: GroupApproval | GroupStop;
+    if (action === "approve") {
+      const parsed = approvalSchema.safeParse(body);
+      if (!parsed.success) return json(res, 400, { error: "send { digest } of the plan that is approved" });
+      result = await groups.approve(id, parsed.data.digest, auth);
+    } else {
+      const parsed = stopSchema.safeParse(body ?? {});
+      if (!parsed.success) return json(res, 400, { error: "send { taskId } to stop one task, or {} to stop them all" });
+      result = groups.stopGroup(id, auth, parsed.data.taskId);
+    }
+    if (result.ok) return answer();
+    // They may have lost the chat while the body or a provider's answer arrived.
+    if (result.reason === "unknown" || hidden()) return gone();
+    const [status, error] = REFUSED[result.reason];
+    return json(res, status, { error: action === "stop" && result.reason === "not_yours" ? NOT_YOURS_TO_STOP : error, reason: result.reason, ...("tasks" in result ? { tasks: result.tasks } : {}) });
+  };
+}
+
+export const GROUP_REFUSAL = {
+  off: "Groups of helper tasks are not turned on here. Do the work in this chat.",
+  room: "A group of helper tasks is proposed in a bot's own chat, not a room. Do the work here.",
+  outside: "This work came in from outside, so it can't propose helper tasks. Finish it here.",
+  helper: "Only a person's own request can lead to a group of helper tasks, and this turn works on a teammate's hand-off or on a thread you opened yourself. Do the work here. Do not retry.",
+} as const;
+
+/** Why this turn may not propose a group, or null when it may. A task of a group is no chat of a bot, so it has no `owner`. */
+export function groupProposalRefusal(input: { on: boolean; owner: { group?: unknown } | null | undefined; outside: boolean; helper: boolean }): string | null {
+  if (!input.on) return GROUP_REFUSAL.off;
+  if (!input.owner) return "source conversation does not belong to sender";
+  if (input.owner.group) return GROUP_REFUSAL.room;
+  if (input.outside) return GROUP_REFUSAL.outside;
+  return input.helper ? GROUP_REFUSAL.helper : null;
+}
+
+export interface GroupProposalDeps {
+  /** Throws once the turn that calls has ended. */
+  requireActive(): void;
+  refusal(): string | null;
+  propose(proposal: unknown, asking: () => boolean): Promise<ProposeResult>;
+  readBody(): Promise<unknown>;
+}
+
+/** The propose_helpers tool: it stores a proposal and shows it. Nothing here approves one. */
+export function createGroupProposalRoutes(deps: GroupProposalDeps): RouteHandler {
+  return async ({ res, path, method, json }) => {
+    if (path !== "/api/internal/subagent-groups") return PASS;
+    if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+    deps.requireActive();
+    const refused = deps.refusal();
+    if (refused) return json(res, 403, { error: refused });
+    const asking = () => { try { deps.requireActive(); } catch { return false; } return deps.refusal() === null; };
+    const result = await deps.propose(await deps.readBody(), asking);
+    if (result.ok) return json(res, 201, { id: result.group.id, tasks: result.group.tasks.map(({ plan: { id, title, selection } }) => ({ id, title, instanceId: selection.instanceId, model: selection.model })) });
+    deps.requireActive();
+    if (result.reason === "problems") return json(res, 400, { error: result.problems.map(groupProblemText).join("\n") });
+    return json(res, result.reason === "held" ? 409 : 403, { error: result.reason === "held" ? "Nothing can be proposed now, because this server is on hold. Tell the person." : deps.refusal() ?? "Helper tasks can't be proposed in this chat now. Do the work here." });
+  };
+}

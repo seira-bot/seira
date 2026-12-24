@@ -1,0 +1,110 @@
+import { expect, it } from "vitest";
+
+import type { ProposeResult } from "../host/subagent-groups-host.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import type { SubagentGroup } from "../subagent-groups/store.ts";
+import { BINDING } from "../testing/provider-binding.ts";
+import { createGroupProposalRoutes, createSubagentGroupActionRoutes, GROUP_REFUSAL, groupProposalRefusal, type GroupProposalDeps, type SubagentGroupActionDeps } from "./subagent-group-actions.ts";
+import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
+
+const ID = "8f0f4b0e-6f0d-4b55-9d0c-3f6f4f0c2a11", auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
+const plan = { id: "a", title: "Look", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: { instanceId: "claude", model: "opus" }, approvalMode: "ask", provider: BINDING, skipped: [{ choice: { model: "x" }, reason: "signed_out" }] } as const;
+const group = { version: 1, id: ID, chat: { botId: "b", threadId: "t" }, phase: "proposed", limits: { group: 3, taskMs: 1, groupMs: 2 }, digest: "d", createdAt: 5, messageId: "m", tasks: [{ plan, status: "queued", starts: 0 }] } as unknown as SubagentGroup;
+
+async function ask(route: RouteHandler, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any } | typeof PASS> {
+  let answer!: { status: number; body: unknown };
+  const passed = await route({ req: { headers }, res: {}, path, method, auth, readBody: async () => body, json: (_res: unknown, status: number, sent: unknown) => { answer = { status, body: sent }; } } as unknown as RouteContext);
+  return passed === PASS ? PASS : answer;
+}
+const never = () => { throw new Error("must not be asked"); };
+const card = (over: Partial<SubagentGroupActionDeps["groups"]> = {}, deps: Partial<SubagentGroupActionDeps> = {}) =>
+  createSubagentGroupActionRoutes({ threadOf: (id) => (id === ID ? "t" : undefined), sees: () => true, ...deps, groups: { get: () => group, may: () => ({ approve: true, stop: true }), approve: never, stopGroup: never, ...over } });
+const at = `/api/subagent-groups/${ID}`;
+
+it("shows the plan with the digest an approval names, and neither whose approval it was nor what the provider reaches", async () => {
+  const approved = { ...group, phase: "delivered", approvedAt: 6, approvedBy: "p_secret", tasks: [{ ...group.tasks[0]!, status: "completed", text: "Found." }] } as SubagentGroup;
+  const answer = await ask(card({ get: () => approved }), "GET", at);
+  expect(answer).toEqual({ status: 200, body: {
+    id: ID, botId: "b", threadId: "t", phase: "done", digest: "d", limits: group.limits, createdAt: 5, approvedAt: 6, may: { approve: true, stop: true },
+    tasks: [{ id: "a", title: "Look", instructions: "Look.", job: "research", access: "none", writes: [], after: [], selection: plan.selection, approvalMode: "ask", skipped: [{ model: "x", reason: "signed_out" }], status: "completed", text: "Found." }],
+  } });
+  expect(JSON.stringify(answer)).not.toMatch(new RegExp(`p_secret|${BINDING.endpoint}|${BINDING.account}`));
+});
+
+it("is not there for someone who does not see the chat, nor when they lose it while the body arrives", async () => {
+  for (const [method, path] of [["GET", at], ["POST", `${at}/approve`], ["POST", `${at}/stop`]] as const) expect(await ask(card({ get: never }, { sees: () => false }), method, path, { digest: "d" })).toMatchObject({ status: 404 });
+  expect(await ask(card(), "GET", at.replace("8", "9"))).toMatchObject({ status: 404 });
+  let sees = true;
+  const leaves = card({ approve: async () => { sees = false; return { ok: false, reason: "plan_changed" }; } }, { sees: () => sees });
+  expect(await ask(leaves, "POST", `${at}/approve`, { digest: "d" })).toMatchObject({ status: 404 });
+});
+
+it("passes on every other path, the models among them, and refuses other methods", async () => {
+  for (const path of ["/api/subagent-groups/models", "/api/subagent-groups", `${at}/run`, `${at}/approve/x`]) expect(await ask(card(), "GET", path)).toBe(PASS);
+  for (const [method, path] of [["POST", at], ["GET", `${at}/approve`], ["DELETE", at], ["GET", `${at}/stop`]] as const) expect(await ask(card(), method, path)).toMatchObject({ status: 405 });
+});
+
+it("hands over the digest, the task and the request itself, and asks nothing for a body that names neither", async () => {
+  const asked: unknown[] = [];
+  const route = card({ approve: async (...args) => { asked.push(args); return { ok: true, duplicate: false }; }, stopGroup: (...args) => { asked.push(args); return { ok: true }; } });
+  for (const [action, body] of [["approve", { digest: "d" }], ["stop", { taskId: "a" }], ["stop", {}], ["stop", undefined]] as const) expect(await ask(route, "POST", `${at}/${action}`, body)).toMatchObject({ status: 200, body: { id: ID } });
+  expect(asked).toEqual([[ID, "d", auth], [ID, auth, "a"], [ID, auth, undefined], [ID, auth, undefined]]);
+  for (const [action, body] of [["approve", {}], ["approve", undefined], ["approve", { digest: "d", by: "p" }], ["stop", { taskId: "" }], ["stop", { task: "a" }]] as const) expect(await ask(card(), "POST", `${at}/${action}`, body)).toMatchObject({ status: 400 });
+});
+
+it("refuses the token of a bot's turn on the server's own computer before anything is asked", async () => {
+  for (const [action, body] of [["approve", { digest: "d" }], ["stop", {}]] as const) expect(await ask(card(), "POST", `${at}/${action}`, body, { authorization: "Bearer turn-token" })).toMatchObject({ status: 403, body: { reason: "not_yours" } });
+});
+
+it("says why an approval or a stop is refused", async () => {
+  for (const [reason, status] of [["not_yours", 403], ["withdrawn", 409], ["held", 409], ["plan_changed", 409], ["unreadable", 409], ["unknown", 404]] as const) {
+    const answer = await ask(card({ approve: async () => ({ ok: false, reason }) }), "POST", `${at}/approve`, { digest: "d" });
+    expect(answer).toMatchObject({ status, body: { error: expect.any(String), ...(status === 404 ? {} : { reason }) } });
+  }
+  expect(await ask(card({ approve: async () => ({ ok: false, reason: "provider_changed", tasks: [{ taskId: "a", reason: "account_changed" }] }) }), "POST", `${at}/approve`, { digest: "d" }))
+    .toMatchObject({ status: 409, body: { reason: "provider_changed", tasks: [{ taskId: "a" }] } });
+  expect(await ask(card({ stopGroup: () => ({ ok: false, reason: "not_yours" }) }), "POST", `${at}/stop`)).toMatchObject({ status: 403, body: { error: expect.stringContaining("or an admin") } });
+  expect(await ask(card({ stopGroup: () => ({ ok: false, reason: "over" }) }), "POST", `${at}/stop`)).toMatchObject({ status: 409, body: { reason: "over" } });
+  expect(await ask(card({ get: () => "unreadable" }), "GET", at)).toMatchObject({ status: 409, body: { reason: "unreadable" } });
+});
+
+const proposal = (over: Partial<GroupProposalDeps> = {}) => createGroupProposalRoutes({ requireActive: () => {}, refusal: () => null, readBody: async () => ({ tasks: [] }), propose: async () => ({ ok: true, group }), ...over });
+const INTERNAL = "/api/internal/subagent-groups";
+
+it("tells the bot which tasks wait for the person, with no way to approve them", async () => {
+  expect(await ask(proposal(), "POST", INTERNAL)).toEqual({ status: 201, body: { id: ID, tasks: [{ id: "a", title: "Look", instanceId: "claude", model: "opus" }] } });
+  expect(await ask(proposal(), "GET", INTERNAL)).toMatchObject({ status: 405 });
+  expect(await ask(proposal(), "POST", `${INTERNAL}/${ID}/approve`)).toBe(PASS);
+});
+
+it("names each problem and its task, and every model that was refused", async () => {
+  const problems: Extract<ProposeResult, { reason: "problems" }> = { ok: false, reason: "problems", problems: [
+    { code: "no_model", taskId: "a", refused: [{ choice: { provider: "codex", model: "gpt" }, reason: "signed_out" }, { choice: { model: "opus" }, reason: "ambiguous", matches: [{ instanceId: "claude", model: "opus" }, { instanceId: "work", model: "opus" }] }] },
+    { code: "unknown_prerequisite", taskId: "b", prerequisite: "z" },
+  ] };
+  expect(await ask(proposal({ propose: async () => problems }), "POST", INTERNAL)).toEqual({ status: 400, body: { error: [
+    'Task "a": it has no model to run on. codex / gpt: its provider is signed out; opus: more than one provider matches, so name the provider\'s instanceId (claude, work).',
+    'Task "b": it waits for "z", which is not in the group.',
+  ].join("\n") } });
+});
+
+it("stores nothing for a turn that ended or may not propose, also while the providers answered", async () => {
+  expect(await ask(proposal({ refusal: () => "No.", propose: never }), "POST", INTERNAL)).toEqual({ status: 403, body: { error: "No." } });
+  await expect(ask(proposal({ requireActive: () => { throw new Error("over"); }, propose: never }), "POST", INTERNAL)).rejects.toThrow("over");
+  let active = true, refused: string | null = null;
+  const seen: boolean[] = [];
+  const route = proposal({ requireActive: () => { if (!active) throw new Error("over"); }, refusal: () => refused, propose: async (_proposal, asking) => { seen.push(asking()); active = false; seen.push(asking()); active = true; refused = "No."; seen.push(asking()); return { ok: false, reason: "not_here" }; } });
+  expect(await ask(route, "POST", INTERNAL)).toEqual({ status: 403, body: { error: "No." } });
+  expect(seen).toEqual([true, false, false]);
+  expect(await ask(proposal({ propose: async () => ({ ok: false, reason: "held" }) }), "POST", INTERNAL)).toMatchObject({ status: 409 });
+});
+
+it("lets only a bot's own chat with a person propose, once it is turned on", () => {
+  const own = { on: true, owner: {}, outside: false, helper: false };
+  expect(groupProposalRefusal(own)).toBeNull();
+  expect(groupProposalRefusal({ ...own, on: false })).toBe(GROUP_REFUSAL.off);
+  expect(groupProposalRefusal({ ...own, owner: { group: {} } })).toBe(GROUP_REFUSAL.room);
+  expect(groupProposalRefusal({ ...own, outside: true })).toBe(GROUP_REFUSAL.outside);
+  expect(groupProposalRefusal({ ...own, helper: true })).toBe(GROUP_REFUSAL.helper);
+  expect(groupProposalRefusal({ ...own, owner: undefined }), "a task of a group").toContain("does not belong");
+});

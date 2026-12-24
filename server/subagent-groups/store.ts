@@ -58,6 +58,8 @@ export interface SubagentGroup {
   approvedBy?: string;
   deadlineAt?: number;
   finishedAt?: number;
+  /** Its line in the chat, once that is written. */
+  messageId?: string;
   /** In the proposal's order. */
   tasks: GroupTask[];
 }
@@ -88,6 +90,7 @@ const groupSchema = z.object({
   approvedBy: z.string().min(1).optional(),
   deadlineAt: at.optional(),
   finishedAt: at.optional(),
+  messageId: z.string().min(1).optional(),
   tasks: z.array(z.object({
     plan: z.custom<PlannedTask>((plan) => planSchema.safeParse(plan).success),
     status: z.enum(TASK_STATUSES),
