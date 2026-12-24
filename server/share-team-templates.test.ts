@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createShareGithubAccess } from "./host/share-github-access.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -251,6 +251,16 @@ describe("GitHub through the connection", () => {
     expect(await request(ADMIN, "POST", `/api/share/${card.id}/publish`)).toMatchObject({ status: 200, body: { status: "failed", error: "This folder is larger than 4 MB. (SEI-BOT-149)" } });
     rmSync(dir, { recursive: true });
     expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toMatchObject({ status: 410, body: { error: "This template's folder is gone. Make the template again." } });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a saved template that can't be opened keeps its place on disk out of the card after Publish", async () => {
+    const { request, made } = setup();
+    const { card, dir } = made();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    chmodSync(join(dir, "bot.md"), 0o000);
+    const answer = await request(ADMIN, "POST", `/api/share/${card.id}/publish`);
+    log.mockRestore();
+    expect(answer).toMatchObject({ status: 200, body: { status: "failed", error: "This template's folder can't be read." } });
   });
 
   it("an old team file is refused with its reason and code, in the preview and in the import", async () => {

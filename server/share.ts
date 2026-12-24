@@ -39,7 +39,7 @@ import type { Routine } from "./routines.ts";
 import { COMMUNITY_MAX_BYTES, COMMUNITY_MAX_FILES, type CommunityPublisher } from "./share-publish.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { parseTeamManifest } from "./team-manifest.ts";
-import { PUBLIC_ERROR_MARK, withheld, inheritingPublicDecision } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK, publicErrorBody, withheld, inheritingPublicDecision } from "./public-error.ts";
 
 export class ShareError extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
@@ -450,7 +450,7 @@ export function createShareHost(deps: ShareHostDeps) {
         document = folderPackage(record.dir, record.scope);
       } catch (error) {
         if (error instanceof PackageFormatError) return update(record, { status: "failed", error: `${error.message} (${packageFailureCode(error.code)})` });
-        if (error instanceof ShareError) return update(record, { status: "failed", error: error.message });
+        if (error instanceof ShareError) return update(record, { status: "failed", error: publicErrorBody(error, "POST /api/share/:id/publish", "This template's folder can't be read.").error });
         throw error;
       }
       const files = writeShareFolder(withoutSkillFiles(document), record.scope);

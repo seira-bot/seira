@@ -59,7 +59,7 @@ export function GrokMoveLines({ paused, files = null, apps, moved, unreadable, f
     <div className="flex flex-col gap-1">
       {lines.map((line) => <p key={line} className={LINE}>{line}</p>)}
       {leftOut.map(({ who, reason }) => (
-        <div key={who} data-grok-move-left-out>
+        <div key={`${who}\n${reason}`} data-grok-move-left-out>
           <p className={cn(LINE, "break-words text-ink")}>{who}</p>
           <p className={cn(LINE, "break-words")}>{reason}</p>
         </div>
