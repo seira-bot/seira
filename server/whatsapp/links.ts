@@ -16,6 +16,9 @@ export const WA_MAX_OPEN_LINKS = 4;
 const READY_WAIT_MS = 15_000;
 const READY_RETRY_MS = 250;
 
+/** The program starts to count the life of a code before the code is here, so it can end a link this much earlier. */
+const EXPIRY_SLACK_MS = 2_000;
+
 /**
  * Links new numbers.
  *
@@ -140,7 +143,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       if (isOpen()) result = await driver.request(command);
     }
     if (!isOpen() || link.state.phase !== "open") return;
-    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt ? "expired" : "failed");
+    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt - EXPIRY_SLACK_MS ? "expired" : "failed");
     // From here no reader gets a code any more.
     link.state = { phase: "linked" };
     try {

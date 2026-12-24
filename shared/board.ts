@@ -4,7 +4,7 @@
 /** Bots move cards between columns; a person never drops a card into "needs-you". */
 export type BoardColumn = "todo" | "working" | "needs-you" | "done";
 
-/** handoff: one bot handed work to another. thread: a conversation a bot is working in.
+/** handoff: one bot handed work to another. thread: a conversation tracked as work, or one that waits on the person.
  * routine: one run of an automation that failed or waits on the person. todo: a todo (shared/todo.ts). */
 export type BoardCardKind = "handoff" | "thread" | "routine" | "todo";
 
@@ -51,6 +51,10 @@ export interface BoardCard {
   brief?: string;
   /** The bot's result, when the state is completed. */
   result?: string;
+  /** A tracked conversation in Working whose bot does nothing now. Its state is still `running`, for an older app. */
+  idle?: true;
+  /** The bot's newest words since the person last wrote, for a conversation. Plain text, at most BOARD_STATUS_CHARS. */
+  statusLine?: string;
   /** Who moved the card to Done, when the state is closed that way. */
   closedBy?: { kind: "person"; name: string } | { kind: "bot"; botId: string };
   /** Why it was closed, at most BOARD_CLOSE_REASON_CHARS. */
@@ -101,9 +105,12 @@ export interface BoardView {
 }
 
 export const BOARD_TITLE_CHARS = 120;
+export const BOARD_STATUS_CHARS = 160;
 export const BOARD_CLOSE_REASON_CHARS = 200;
 /** Finished and failed work older than this leaves the Board. */
 export const BOARD_DONE_WINDOW_MS = 7 * 24 * 60 * 60_000;
+/** A tracked conversation with nothing open moves to Done after this long without a message. */
+export const BOARD_IDLE_DONE_MS = 3 * 24 * 60 * 60_000;
 /** The Done column keeps at most this many cards, newest first. */
 export const BOARD_DONE_MAX = 100;
 /** Coming up looks this far ahead. */

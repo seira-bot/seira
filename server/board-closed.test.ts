@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BOARD_CLOSE_REASON_CHARS, BOARD_DONE_WINDOW_MS } from "../shared/board.ts";
+import { BOARD_CLOSE_REASON_CHARS, BOARD_DONE_WINDOW_MS, BOARD_IDLE_DONE_MS } from "../shared/board.ts";
+import { boardView } from "./board.ts";
 import { createBoardClosures } from "./board-closed.ts";
 
 const NOW = 1_800_000_000_000;
@@ -36,12 +37,23 @@ describe("board closures", () => {
     expect(closures.get("b")).not.toHaveProperty("reason");
   });
 
-  it("drops what is older than the Done window when it writes", () => {
+  it("drops what is older than any card in Done when it writes", () => {
     open().close("old", { kind: "person", name: "Rama" });
-    clock = NOW + BOARD_DONE_WINDOW_MS + 1;
+    clock = NOW + BOARD_DONE_WINDOW_MS + BOARD_IDLE_DONE_MS + 1;
     const closures = open();
     closures.close("new", { kind: "person", name: "Rama" });
     expect(Object.keys(JSON.parse(readFileSync(join(dir, "board-closed.json"), "utf8")))).toEqual(["new"]);
+  });
+
+  it("does not bring a closed conversation back to Done when another card is closed after the Done window", () => {
+    const closures = open();
+    closures.close("thread:t", { kind: "person", name: "Rama" });
+    clock = NOW + BOARD_DONE_WINDOW_MS + 1;
+    closures.close("other", { kind: "person", name: "Rama" });
+    const task = { threadId: "t", title: "Plan", createdAt: NOW - 2, updatedAt: NOW - 1, activity: "idle", tracked: true as const };
+    const cards = boardView({ handoffs: () => [], runs: () => [], threads: [{ botId: "b", task }], closed: (id) => closures.get(id) },
+      { thread: () => true, bot: () => true, audience: () => true, routine: () => true }, clock).cards;
+    expect(cards).toEqual([]);
   });
 
   it("keeps at most 1000 entries, newest last", () => {
