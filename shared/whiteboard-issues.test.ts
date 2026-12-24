@@ -36,6 +36,7 @@ describe("boardIssues: text_overflow", () => {
   it("checks shapes with their text size and a word that is too wide", () => {
     expect(boardIssues([{ ...shape("h1", 0, 0, 100, 100, "x"), size: "xl" } as WhiteboardShape]).issues).toEqual([]);
     expect(boardIssues([{ ...shape("h2", 0, 0, 100, 60, "a b c d e f g h i j k l"), size: "xl" } as WhiteboardShape]).issues[0]?.kind).toBe("text_overflow");
+    expect(boardIssues([{ ...shape("h4", 0, 0, 120, 60, "two words"), kind: "triangle" } as WhiteboardShape]).issues[0]?.kind).toBe("text_overflow");
     expect(boardIssues([shape("h3", 0, 0, 80, 400, "Supercalifragilisticexpialidocious")]).issues[0]?.kind).toBe("text_overflow");
   });
 

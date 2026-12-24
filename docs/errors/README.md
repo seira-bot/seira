@@ -9,7 +9,8 @@ explanation without a server. `seira doctor --host` and `seira doctor --data` pr
 or warns. When a chat's turn fails because of its engine or AI provider, the failed turn shows a code such as
 `SEI-ENG-305` after its sentence. When a step fails because its MCP server does, the step's line ends with a code such as
 `SEI-TOOL-302`. When a bot package or an export from another AI app can't be imported, the reason ends with a code such
-as `SEI-BOT-147`.
+as `SEI-BOT-147`. When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as
+`SEI-VOICE-204` or `SEI-TOOL-304`.
 
 ## Reading a code
 
@@ -33,12 +34,12 @@ as `SEI-BOT-147`.
 | [ENG](eng.md) | Engines and AI providers: models, accounts, keys and limits | 39 |
 | [BOT](bot.md) | Bots, departments, bot defaults, presets and setup | 59 |
 | [CHAT](chat.md) | Chats, rooms, turns, questions, approvals, routines and the inbox | 36 |
-| [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 16 |
+| [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 24 |
 | [FILE](file.md) | Files, attachments, pages, backups and the data folder | 26 |
 | [SEC](sec.md) | Secrets, credentials and mailboxes | 25 |
 | [TEAM](team.md) | People, teams, sharing and who bots report to | 24 |
 | [PHONE](phone.md) | The phone app and paired phones | 3 |
-| [VOICE](voice.md) | Voice and speech providers | 5 |
+| [VOICE](voice.md) | Voice and speech providers | 16 |
 | [PLAN](plan.md) | Premium keys, Seira Cloud and plan limits | 5 |
 | [SYS](sys.md) | The Seira process and the computer it runs on | 12 |
 
@@ -74,3 +75,4 @@ An engine or provider failure that ends a turn has no `serverError.*` key. Its c
 keyed by `engine.<kind>` or `provider.<code>`, and the chat shows it after the failed turn's sentence. A failure of an
 MCP server is there too, keyed by `mcp.<kind>`. A tool's own error has no code, because the server answered. An import that
 stopped is keyed by `package.<kind>`, `grok.<kind>` or `import.<kind>` (`shared/import-error-codes.ts`).
+A failed OpenAI readout is keyed by `voice.<code>`, and a failed X or research call by `research.<code>`.

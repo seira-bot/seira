@@ -177,6 +177,34 @@ describe("the whiteboard host", () => {
       expect(frames).toHaveLength(1);
     });
 
+    it("takes several writes back, newest first, also when they changed the same element", () => {
+      write([add({ id: "a", text: "mine" })]);
+      const one = write([{ op: "update", id: "a", set: { text: "bot 1" } }, add({ id: "b", x: 400 })], BOT);
+      const two = write([{ op: "update", id: "a", set: { text: "bot 2" } }, { op: "delete", id: "b" }], BOT);
+      const three = write([{ op: "delete", id: "a" }], BOT);
+      expect(host.undo(three.writeId, PERSON)).toMatchObject({ ok: true, restored: 1, skipped: 0 });
+      expect(host.undo(two.writeId, PERSON)).toMatchObject({ ok: true, restored: 2, skipped: 0 });
+      expect(host.undo(one.writeId, PERSON)).toMatchObject({ ok: true, restored: 2, skipped: 0 });
+      expect(host.board(boardId)!.elements.map((el) => [el.id, (el as { text?: string }).text])).toEqual([["a", "mine"]]);
+    });
+
+    it("keeps a person's change made between two writes, or after an undo", () => {
+      write([add({ id: "a", text: "mine" })]);
+      const one = write([{ op: "update", id: "a", set: { text: "bot 1" } }], BOT);
+      write([{ op: "update", id: "a", set: { text: "person" } }], PERSON);
+      const two = write([{ op: "update", id: "a", set: { text: "bot 2" } }], BOT);
+      expect(host.undo(two.writeId, PERSON)).toMatchObject({ ok: true, restored: 1, skipped: 0 });
+      expect(host.undo(one.writeId, PERSON)).toMatchObject({ ok: true, restored: 0, skipped: 1 });
+      const text = () => (host.board(boardId)!.elements[0] as { text?: string }).text;
+      expect(text()).toBe("person");
+      const three = write([{ op: "update", id: "a", set: { text: "bot 3" } }], BOT);
+      const four = write([{ op: "update", id: "a", set: { text: "bot 4" } }], BOT);
+      host.undo(four.writeId, PERSON);
+      write([{ op: "update", id: "a", set: { text: "person again" } }], PERSON);
+      expect(host.undo(three.writeId, PERSON)).toMatchObject({ ok: true, restored: 0, skipped: 1 });
+      expect(text()).toBe("person again");
+    });
+
     it("skips the removal of an element that someone else's arrow now points at", () => {
       const bot = write([add({ id: "a" }), add({ id: "b", x: 400 })], BOT);
       write([{ op: "add", element: { type: "arrow", id: "ar", from: { id: "a" }, to: { id: "b" } } }], PERSON);

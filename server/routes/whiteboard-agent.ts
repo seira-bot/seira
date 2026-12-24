@@ -39,7 +39,7 @@ export interface WhiteboardAgentDeps {
 const id = z.string().regex(WHITEBOARD_ID_PATTERN);
 const box = z.strictObject({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const body = z.object({
-  action: z.enum(["list", "create", "claim", "read", "write"]),
+  action: z.enum(["list", "create", "claim", "read", "write", "rename"]),
   boardId: id.optional(),
   title: z.string().max(L.title * 4).optional(),
   page: id.optional(),
@@ -97,7 +97,7 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
     if (!context.ownsThread(context.from.id, context.threadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
     if (context.guestDriven) return json(res, 403, { error: GUEST_REFUSAL, code: "whiteboard_read_only" });
     const parsed = body.safeParse(await readBody(req, BODY_BYTES));
-    if (!parsed.success) return json(res, 400, { error: "Send an action (list, create, claim, read or write) and valid ids.", code: "whiteboard_shape" });
+    if (!parsed.success) return json(res, 400, { error: "Send an action (list, create, claim, read, write or rename) and valid ids.", code: "whiteboard_shape" });
     const input = parsed.data;
     const bot = context.from;
     const actor = { kind: "bot", id: bot.id } as const;
@@ -157,8 +157,16 @@ export function createWhiteboardAgentRoutes(deps: WhiteboardAgentDeps): (context
       return claimed;
     };
 
-    if ((input.action === "claim" || input.action === "write") && summary.threadId !== context.threadId && deps.guestDriven(summary.threadId)) {
+    if (summary.threadId !== context.threadId && deps.guestDriven(summary.threadId)) {
       return json(res, 403, { error: GUEST_REFUSAL, code: "whiteboard_read_only" });
+    }
+
+    if (input.action === "rename") {
+      const title = input.title?.trim();
+      if (!title || title.length > L.title) return json(res, 400, { error: `Send a title of 1 to ${L.title} characters.`, code: "whiteboard_text_too_long" });
+      const renamed = host.rename(summary.id, title);
+      if ("ok" in renamed) return json(res, renamed.code === "whiteboard_not_found" ? 404 : 409, { error: renamed.message, code: renamed.code });
+      return json(res, 200, { whiteboard: brief(renamed) });
     }
 
     if (input.action === "claim") {

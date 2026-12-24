@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { pageAsked } from "./page-asked";
+
 export interface WhiteboardPaneRef {
   boardId: string;
   page?: string;
@@ -14,6 +16,7 @@ function notify(): void {
 
 /** Shows a whiteboard in the page pane beside the chat. One page at a time per chat: it replaces what was open. */
 export function openWhiteboard(threadId: string, ref: WhiteboardPaneRef): void {
+  pageAsked(threadId);
   const known = open.get(threadId);
   if (known?.boardId === ref.boardId && known.page === ref.page) return;
   open.set(threadId, { boardId: ref.boardId, ...(ref.page === undefined ? {} : { page: ref.page }) });

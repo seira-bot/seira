@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { pageAsked } from "./page-asked";
+
 const open = new Map<string, string>();
 const listeners = new Set<() => void>();
 
@@ -9,6 +11,7 @@ function notify(): void {
 
 /** Shows a sheet in the page pane beside the chat. One page at a time per chat: it replaces what was open. */
 export function openSheet(threadId: string, sheetId: string): void {
+  pageAsked(threadId);
   if (open.get(threadId) === sheetId) return;
   open.set(threadId, sheetId);
   notify();

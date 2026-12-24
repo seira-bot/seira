@@ -18,6 +18,7 @@ import {
   type WhiteboardProblemCode,
   type WhiteboardRefusedOp,
 } from "../../shared/whiteboard.ts";
+import { DATA_FORMAT } from "../data-format.ts";
 
 const L = WHITEBOARD_LIMITS;
 const MAX_REFUSED = 50;
@@ -67,10 +68,10 @@ function elementSchema(form: "input" | "full") {
   const textSize = z.enum(["s", "m", "l", "xl"]);
   const base = { ...common, ...server };
   return z.discriminatedUnion("type", [
-    z.strictObject({ ...base, type: z.literal("sticky"), ...dims, text: input ? z.string().default("") : z.string(), color: input ? fillColor.default("yellow") : fillColor }),
+    z.strictObject({ ...base, type: z.literal("sticky"), ...dims, text: input ? z.string().default("") : z.string(), color: input ? fillColor.default("yellow") : fillColor, size: textSize.optional() }),
     z.strictObject({
       ...base, type: z.literal("shape"), ...dims,
-      kind: z.enum(["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon"]),
+      kind: z.enum(["rect", "rounded", "ellipse", "diamond", "pill", "database", "cloud", "hexagon", "triangle"]),
       text: z.string().optional(), fill: fillColor.optional(), stroke: inkColor.optional(), size: textSize.optional(),
     }),
     z.strictObject({
@@ -211,6 +212,14 @@ function limitProblem(el: Fields): { code: WhiteboardProblemCode; message: strin
   return null;
 }
 
+/** What the release before this one cannot read (format 2 in data-format.ts). A bot may keep it, not bring it in. */
+function tooNew(el: Fields, prior: Fields | null): { code: WhiteboardProblemCode; message: string } | null {
+  if (DATA_FORMAT.writes >= 2) return null;
+  if (el.kind === "triangle" && prior?.kind !== "triangle") return { code: "whiteboard_shape", message: 'The field "kind" is not valid.' };
+  if (el.type === "sticky" && el.size !== undefined && prior?.size === undefined) return { code: "whiteboard_shape", message: 'Unknown field "size".' };
+  return null;
+}
+
 const hasEnd = (point: unknown): point is { id: string } => Boolean(point) && typeof (point as { id?: unknown }).id === "string";
 
 export function parseWrite(raw: unknown): { ok: true; ops: unknown[]; layout?: WhiteboardLayout } | { ok: false; refused: WhiteboardRefusedOp[] } {
@@ -333,7 +342,7 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
         refuse(index, "whiteboard_page_missing", `The page "${page ?? ""}" does not exist.`, id);
         continue;
       }
-      const limit = limitProblem(input) ?? attachmentProblem(input, null) ?? prepareSvg(input, null);
+      const limit = (isBot ? tooNew(input, null) : null) ?? limitProblem(input) ?? attachmentProblem(input, null) ?? prepareSvg(input, null);
       if (limit) {
         refuse(index, limit.code, limit.message, id);
         continue;
@@ -421,7 +430,7 @@ export function applyWrite(raw: unknown, board: WriteBoard, options: WriteOption
       continue;
     }
     const next = result.data as Fields;
-    const limit = limitProblem(next) ?? attachmentProblem(next, known as unknown as Fields) ?? prepareSvg(next, known as unknown as Fields);
+    const limit = (isBot ? tooNew(next, known as unknown as Fields) : null) ?? limitProblem(next) ?? attachmentProblem(next, known as unknown as Fields) ?? prepareSvg(next, known as unknown as Fields);
     if (limit) {
       refuse(index, limit.code, limit.message, op.id);
       continue;

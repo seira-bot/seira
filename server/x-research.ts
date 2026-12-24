@@ -6,6 +6,7 @@
 // Each job calls the cheapest scraper treg lists for it, with its paging and sort options; when that one is down, it
 // falls back once to treg's routed endpoint, which works through the other scrapers in turn. Scrapers name the same
 // fields differently, so rows are read through short alias lists.
+import { ERROR_CODE_BY_FAILURE, type ErrorCode } from "../shared/error-codes.ts";
 import { parseXIncludedUsage, type XIncludedUsage } from "../shared/x-connector.ts";
 import type { ServiceCredential } from "./included-services.ts";
 
@@ -43,6 +44,7 @@ export const TREG_X_ENDPOINTS = {
 
 /** `off`: research is not on for this account (the plan's relay said so), not a failure a retry fixes. */
 export type XResearchErrorCode = "bad_input" | "bad_key" | "no_credit" | "rate_limited" | "not_found" | "unavailable" | "in_progress" | "off";
+export const researchFailureCode = (code: XResearchErrorCode): ErrorCode => ERROR_CODE_BY_FAILURE[`research.${code}`].code;
 export const TREG_TOP_UP_URL = "https://treg.to";
 
 /** Every sentence a bot or the Settings page can be shown about X research. */

@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.236 and its sheets and documents", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.236");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["sheets", "documentsEverywhere", "pdfPreview", "backupCompressed", "workNoticed", "pairPlainHttp", "teamFilesCap"]);
+  it("starts with 0.1.237 and its helper tasks and Board goals", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.237");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["helperTasks", "manyThreads", "boardGoals", "trackThread", "documentTyping", "inboxNumber", "roomGroups", "helperFollow", "handoffWaits", "waitingCardClear", "inboxUnread", "importReasons"]);
+  });
+  it("keeps the sheets and documents for 0.1.236", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.236")!.items.map(item => item.id)).toEqual(["sheets", "documentsEverywhere", "pdfPreview", "backupCompressed", "workNoticed", "pairPlainHttp", "teamFilesCap"]);
   });
   it("keeps the documents and Command Code accounts for 0.1.235", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.235")!.items.map(item => item.id)).toEqual(["documents", "commandCodeAccounts", "inboxNeedsYou", "boardComingUp", "panelPhoneActions", "cloneServer", "chatCleanup", "roomThreadFiles", "backupPasskeys", "formatToolbar", "deskStrip", "annoyedMessages"]);

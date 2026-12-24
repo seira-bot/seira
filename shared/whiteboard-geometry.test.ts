@@ -116,6 +116,14 @@ describe("resolveEnd", () => {
     expect(resolveEnd({ id: "a" }, byId, { x: 50, y: -500 })?.side).toBe("top");
   });
 
+  it("meets the slanted sides of a triangle, not the corners of its box", () => {
+    const triangle = { ...base, id: "t", type: "shape", kind: "triangle", x: 0, y: 0, w: 100, h: 80 } as WhiteboardElement;
+    const page = pageIndex([triangle]);
+    expect(resolveEnd({ id: "t", side: "left" }, page)).toMatchObject({ x: 25, y: 40 });
+    expect(resolveEnd({ id: "t", side: "right" }, page)).toMatchObject({ x: 75, y: 40 });
+    expect(resolveEnd({ id: "t", side: "top" }, page)).toMatchObject({ x: 50, y: 0 });
+  });
+
   it("returns a free point as it is", () => {
     expect(resolveEnd({ x: 7, y: 9 }, byId)).toEqual({ x: 7, y: 9 });
   });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { SheetState, SheetSummary } from "../../shared/sheet";
+import type { SheetOp, SheetState, SheetSummary } from "../../shared/sheet";
 import type { ServerFrame } from "../../shared/wire";
 import { openSheet } from "@/lib/sheet-open";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -27,15 +27,16 @@ export function recentSheets(): Promise<SheetSummary[]> {
 
 /** Saves a batch of ops. A refusal because someone else changed a cell answers with the newer sheet instead. */
 export type SheetSaved =
-  | { sheet: SheetState; refused: null }
+  /** `undo`: the ops that take this save back, or null when it can't be taken back. */
+  | { sheet: SheetState; refused: null; undo: SheetOp[] | null }
   | { sheet: SheetState; refused: { id?: string; code: string }[] };
 
 export async function writeSheet(sheetId: string, seq: number, ops: readonly unknown[], title?: string): Promise<SheetSaved> {
   try {
-    const { addedTabs: _added, ...sheet } = await api<SheetState & { addedTabs?: string[] }>(`/api/sheets/${encodeURIComponent(sheetId)}/write`, {
-      method: "POST", body: JSON.stringify({ seq, ops, ...(title !== undefined ? { title } : {}) }),
+    const { addedTabs: _added, undo, ...sheet } = await api<SheetState & { addedTabs?: string[]; undo?: SheetOp[] | null }>(`/api/sheets/${encodeURIComponent(sheetId)}/write`, {
+      method: "POST", body: JSON.stringify({ seq, ops, undo: true, ...(title !== undefined ? { title } : {}) }),
     });
-    return { sheet, refused: null };
+    return { sheet, refused: null, undo: undo ?? null };
   } catch (error) {
     const body = error instanceof ApiError && error.status === 409 ? error.body : undefined;
     const newer = body?.sheet as SheetState | undefined;

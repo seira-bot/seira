@@ -532,6 +532,16 @@ describe("X research tools", () => {
     }));
     expect(result).toEqual({ text: "X research is off for this bot. Turn it on in this bot's settings under Access.", isError: true });
   });
+
+  it("ends a coded failure with its code, so the step and the bot can name it", async () => {
+    const result = await callTool("x_search", { query: "seira" }, context({
+      client: {
+        api: async () => ({}),
+        apiResponse: async () => ({ ok: false, status: 502, body: { error: "X research is busy right now. Try again in a moment.", code: "rate_limited", errorCode: "SEI-TOOL-303" } }),
+      },
+    }));
+    expect(result).toEqual({ text: "X research is busy right now. Try again in a moment. (SEI-TOOL-303)", isError: true });
+  });
 });
 
 describe("page tools", () => {

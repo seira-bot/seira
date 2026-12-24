@@ -14,13 +14,26 @@ Use one for numbers and lists you want to keep and work on, such as a budget, a 
 - **The + button** of the message box, then **Sheet**. In Advanced mode, the sheet button next to the + button. An empty sheet opens beside the chat or the room.
 - **The bot panel**, **Library** tab, **Sheets** card, then **New sheet**.
 
-**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat. One page opens there at a time: opening a sheet closes a document, a whiteboard or a page that was open, and the other way round.
+**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat, so you can write to the bot and see the sheet change. One page is open at a time. The bar on top of it has the same buttons for documents, sheets and whiteboards:
+
+- The **name** opens a menu with every page of this chat. Pick one to switch to it, or use **Rename** and **Delete**.
+- **Saved** shows that your last change is stored.
+- **Full window** gives the page the space of the chat. **Show chat** brings the chat back.
+- Drag the edge between the chat and the page to make one of them wider.
+
+In a narrow window and on a phone's browser, **Chat** and **Page** at the top switch between the two. The message box stays under the page.
+
+While a sheet is open, its name shows above the message box: your next message is about it. Click the **X** there to send one message without it.
+
+When a bot changes the sheet while it is open, a bar at the foot of the page says how much changed. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
 
 ## Fill it in
 
 - Click a cell, or move with the arrow keys, and start typing. **Enter** saves and moves down, **Tab** saves and moves right, **Escape** cancels. **Enter** or **F2** on a cell edits what is in it.
 - The bar above the cells shows the cell's address and what you typed in it, the formula too.
-- **Shift** with a click or an arrow key selects a block of cells. **Delete** clears it. Copy and paste work with other spreadsheets: a block you copy elsewhere pastes into the cells from the selected one.
+- Drag over cells, or hold **Shift** with a click or an arrow key, to select a block of cells. **Delete** clears it. Copy and paste work with other spreadsheets: a block you copy elsewhere pastes into the cells from the selected one.
+- **Undo** and **Redo** above the cells take back and bring back your own changes in this window, one at a time: **Ctrl+Z** and **Ctrl+Shift+Z**, or **⌘Z** and **⌘⇧Z** on a Mac. A cell that someone else changed since is not undone.
+- Select two or more filled cells to see their sum, average and count at the bottom right.
 - The **⋯** of a column or a row header inserts or deletes columns and rows, and sets a column's format. Drag the edge of a column header to change its width. **Add 100 rows** at the bottom makes the sheet longer.
 - The tabs under the cells switch between tabs. **+** adds a tab; double-click a tab, or its **⋯**, to rename or delete it.
 - Click the title at the top to rename the sheet.
@@ -33,13 +46,18 @@ When you insert or delete rows and columns, or rename or delete a tab, the formu
 
 These functions are there: SUM, PRODUCT, AVERAGE, MIN, MAX, MEDIAN, COUNT, COUNTA, COUNTBLANK, ROUND, ROUNDUP, ROUNDDOWN, INT, ABS, SQRT, POWER, MOD, IF, IFERROR, AND, OR, NOT, CONCAT, CONCATENATE, TEXTJOIN, LEN, UPPER, LOWER, TRIM, LEFT, RIGHT, MID, SUBSTITUTE, SUMIF, COUNTIF, AVERAGEIF, VLOOKUP, HLOOKUP, INDEX, MATCH, TODAY, DATE, YEAR, MONTH, DAY, ISBLANK, ISNUMBER, ISTEXT and ISERROR.
 
-## Formats
+## Formats and looks
 
-A column's format sets how its numbers show: **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** or **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
+The tools above the cells change how the selected cells look:
+
+- The **format** menu sets how the numbers of a whole column show. The two buttons next to it show fewer or more decimals.
+- **Bold** (**Ctrl+B** or **⌘B**), **Fill color** and **Alignment** change only the selected cells. The Excel download keeps them.
+
+The formats are **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** and **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
 
 ## Working with the bot
 
-While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it.
+While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it, and it can set formats, bold, fill and alignment too: "make the header row bold" works.
 
 Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
 

@@ -1,7 +1,7 @@
 import { createEvaluator, FormulaError, isFormula, plainFormula, renameSheetIn, valueText, type CellValue } from "../../shared/sheet-formula.ts";
 import { xml } from "../office-xml.ts";
 import { zipFiles } from "../zip-write.ts";
-import { cellAddress, columnIndex, csvField, usedRange, type SheetFormat, type SheetState, type SheetTab } from "../../shared/sheet.ts";
+import { cellAddress, columnIndex, csvField, usedRange, type SheetFill, type SheetFormat, type SheetState, type SheetStyle, type SheetTab } from "../../shared/sheet.ts";
 
 /** Characters of text one download may hold. Many cells can show the same long text, so the sum is capped. */
 export const EXPORT_TEXT_LIMIT = 20_000_000;
@@ -49,6 +49,8 @@ function numberFormatCode(format: SheetFormat): string | null {
   return "@";
 }
 
+const FILL_RGB: Record<SheetFill, string> = { gray: "FFEDEDED", yellow: "FFFFF1A8", orange: "FFFFD9B8", pink: "FFFFD1DC", green: "FFCDEFC4", blue: "FFCFE3FF", purple: "FFE3D4FA" };
+
 /** Tab names as a workbook allows them: at most 31 characters, each different. */
 function sheetNames(tabs: readonly SheetTab[]): string[] {
   const names: string[] = [];
@@ -68,13 +70,15 @@ export function sheetXlsx(sheet: SheetState): Buffer {
   const tabNames = sheet.tabs.map((tab) => tab.name);
   const bookNames = sheetNames(sheet.tabs);
   const renamed = (formula: string) => sheet.tabs.reduce((text, tab, i) => (bookNames[i] === tab.name ? text : renameSheetIn(text, tab.name, bookNames[i]!)), formula);
-  const formats: string[] = [];
-  const styleOf = (format: SheetFormat | undefined): number => {
-    if (!format) return 0;
-    const code = numberFormatCode(format)!;
-    let index = formats.indexOf(code);
-    if (index < 0) index = formats.push(code) - 1;
-    return index + 1;
+  const formats: string[] = [], fills: SheetFill[] = [], looks: string[] = [];
+  const indexIn = <T>(list: T[], one: T): number => (list.includes(one) ? list.indexOf(one) : list.push(one) - 1);
+  const styleOf = (format: SheetFormat | undefined, style: SheetStyle | undefined): number => {
+    if (!format && !style) return 0;
+    const numFmt = format ? 164 + indexIn(formats, numberFormatCode(format)!) : 0;
+    const fill = style?.fill ? 2 + indexIn(fills, style.fill) : 0;
+    const look = `<xf numFmtId="${numFmt}" fontId="${style?.bold ? 1 : 0}" fillId="${fill}" borderId="0" xfId="0"${format ? ' applyNumberFormat="1"' : ""}${style?.bold ? ' applyFont="1"' : ""}${fill ? ' applyFill="1"' : ""}`
+      + (style?.align ? ` applyAlignment="1"><alignment horizontal="${style.align}"/></xf>` : "/>");
+    return indexIn(looks, look) + 1;
   };
   const sheets = sheet.tabs.map((tab) => {
     const used = usedRange(tab);
@@ -82,11 +86,15 @@ export function sheetXlsx(sheet: SheetState): Buffer {
     for (let row = 0; row <= used.row; row++) {
       const cells: string[] = [];
       for (let col = 0; col <= used.col; col++) {
-        const address = cellAddress({ row, col }), raw = tab.cells[address]?.v;
-        if (!raw) continue;
+        const address = cellAddress({ row, col }), raw = tab.cells[address]?.v, look = tab.styles?.[address];
+        if (!raw && !look) continue;
         const letter = address.replace(/[0-9]+$/, "");
-        const style = styleOf(tab.formats?.[letter]);
+        const style = styleOf(tab.formats?.[letter], look);
         const s = style ? ` s="${style}"` : "";
+        if (!raw) {
+          cells.push(`<c r="${address}"${s}/>`);
+          continue;
+        }
         // Security: another app runs any formula it gets, so one that Sheets can't compute goes out as its text.
         if (isFormula(raw) && !plainFormula(raw, tabNames)) {
           cells.push(`<c r="${address}"${s} t="inlineStr"><is><t xml:space="preserve">${xml(raw)}</t></is></c>`);
@@ -108,9 +116,10 @@ export function sheetXlsx(sheet: SheetState): Buffer {
   });
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
     + (formats.length ? `<numFmts count="${formats.length}">${formats.map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(code)}"/>`).join("")}</numFmts>` : "")
-    + `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>`
+    + `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>`
+    + `<fills count="${fills.length + 2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.map((fill) => `<fill><patternFill patternType="solid"><fgColor rgb="${FILL_RGB[fill]}"/><bgColor indexed="64"/></patternFill></fill>`).join("")}</fills>`
     + `<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
-    + `<cellXfs count="${formats.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${formats.map((_, i) => `<xf numFmtId="${164 + i}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    + `<cellXfs count="${looks.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${looks.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`
     + bookNames.map((name, i) => `<sheet name="${xml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets></workbook>`;
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`

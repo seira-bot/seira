@@ -11,8 +11,11 @@ import { withLogCode } from "./log-code.ts";
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
+ *
+ * Format 2: a whiteboard can hold a triangle and a note with a text `size`. While `writes` is 1 no screen offers them and
+ * a bot is refused (`tooNew` in whiteboards/validate.ts).
  */
-export const DATA_FORMAT = { writes: 1, reads: 1 } as const;
+export const DATA_FORMAT = { writes: 1, reads: 2 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 const DATA_FORMAT_CODE = ERROR_CODE_BY_CHECK["data.data-format"].code;

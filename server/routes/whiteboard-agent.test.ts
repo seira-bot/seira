@@ -108,6 +108,7 @@ describe("the whiteboard bot route", () => {
     const made = fixture.host.create({ threadId: "t2", creator: { kind: "person", id: "p" } });
     expect((await fixture.call({ action: "write", boardId: made.id, ops: [sticky("a", 0, 0)] }, { from: chief })).status).toBe(403);
     expect((await fixture.call({ action: "claim", boardId: made.id }, { from: chief })).status).toBe(403);
+    expect((await fixture.call({ action: "rename", boardId: made.id, title: "x" }, { from: chief })).status).toBe(403);
     expect(fixture.host.board(made.id)?.elements).toEqual([]);
   });
 
@@ -214,6 +215,19 @@ describe("the whiteboard bot route", () => {
       expect(refused.body.code, name).toBe("whiteboard_shape");
     }
     expect(fixture.host.board(boardId)?.elements).toHaveLength(1);
+  });
+
+  it("renames a board, and refuses an empty title, a missing board and a turn that ended", async () => {
+    start();
+    const boardId = await board("Draft");
+    const renamed = await fixture.call({ action: "rename", boardId, title: "  How we answer a refund " });
+    expect([renamed.status, renamed.body.whiteboard.title]).toEqual([200, "How we answer a refund"]);
+    expect((await fixture.call({ action: "rename", boardId, title: " " })).status).toBe(400);
+    expect((await fixture.call({ action: "rename", boardId })).status).toBe(400);
+    expect((await fixture.call({ action: "rename", boardId: "nope", title: "x" })).status).toBe(404);
+    expect((await fixture.call({ action: "rename", boardId, title: "x" }, { canCommit: () => false })).status).toBe(401);
+    expect(fixture.host.board(boardId)?.title).toBe("How we answer a refund");
+    expect(fixture.cards).toEqual([]);
   });
 
   it("refuses a body that is not an action", async () => {

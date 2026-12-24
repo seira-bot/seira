@@ -253,34 +253,36 @@
    come from shared/whiteboard-palette.ts, and the server draws the same ones. */
 :root,
 :is([data-skin="midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="aurora"]) {
-  --wb-fill-yellow: #5e4f14;
-  --wb-fill-peach: #613c1f;
-  --wb-fill-pink: #632b3e;
-  --wb-fill-green: #2f4f2b;
-  --wb-fill-blue: #284467;
-  --wb-fill-purple: #483664;
+  --wb-fill-yellow: #fbe38e;
+  --wb-fill-peach: #fbd0a6;
+  --wb-fill-pink: #f9c9d6;
+  --wb-fill-green: #bfe8c8;
+  --wb-fill-blue: #bcdcfb;
+  --wb-fill-purple: #dccdf8;
   --wb-fill-white: #2a2a2e;
   --wb-ink-ink: #f2f2f2;
   --wb-ink-red: #ff8a80;
   --wb-ink-blue: #82b1ff;
   --wb-ink-green: #81c784;
   --wb-ink-purple: #ce93d8;
+  --wb-on-fill: #1b1b1d;
   --wb-muted: #a0a0a8;
   --wb-bg: #1b1b1d;
 }
 :is([data-skin="atelier"], [data-skin="lagoon"], [data-skin="linen"], [data-skin="daylight"], [data-skin="meadow"], [data-skin="pop"]) {
-  --wb-fill-yellow: #fff1a8;
-  --wb-fill-peach: #ffd9b8;
-  --wb-fill-pink: #ffd1dc;
-  --wb-fill-green: #cdefc4;
-  --wb-fill-blue: #cfe3ff;
-  --wb-fill-purple: #e3d4fa;
+  --wb-fill-yellow: #fbe38e;
+  --wb-fill-peach: #fbd0a6;
+  --wb-fill-pink: #f9c9d6;
+  --wb-fill-green: #bfe8c8;
+  --wb-fill-blue: #bcdcfb;
+  --wb-fill-purple: #dccdf8;
   --wb-fill-white: #ffffff;
   --wb-ink-ink: #1b1b1d;
   --wb-ink-red: #c62828;
   --wb-ink-blue: #1565c0;
   --wb-ink-green: #2e7d32;
   --wb-ink-purple: #6a1b9a;
+  --wb-on-fill: #1b1b1d;
   --wb-muted: #6b6b70;
   --wb-bg: #fafaf8;
 }
@@ -2016,6 +2018,16 @@ body {
 .glass-scroller-content {
   padding-top: var(--glass-top, 0px);
   padding-bottom: calc(var(--glass-bottom, 0px) + var(--glass-bottom-reach, 0px));
+}
+/* Beside a page the chat's head is narrow: the bot's name stays readable, and the model shows as its maker's mark. */
+[data-page-split="beside"] [data-chathead-identity] [data-tour="model"] > span:not(:first-child) {
+  display: none;
+}
+/* A page over the chat (PageSplit) leaves the message box in use. What the page covers is out of sight and of reach. */
+[data-chat-covered] [data-glass-bar],
+[data-chat-covered] .glass-scroller,
+[data-chat-covered] [data-jump-latest] {
+  visibility: hidden;
 }
 /* The transcript and its composer share one centered column with a fixed cap. The transcript sits
    inside the scroller's px-5; the dock spans the pane and holds the composer's own px-5, so it adds
