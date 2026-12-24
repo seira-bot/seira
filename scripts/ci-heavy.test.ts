@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_INPUTS, RESET_INPUTS, WHATSAPP_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, resetFor, resetToRun, sourceNames, whatsappFor, whatsappToRun, workersFor, workersOutput, workersToRun,
+  NATIVE_INPUTS, PHONE_FIXTURE_INPUTS, RESET_INPUTS, WHATSAPP_INPUTS, WORKERS, WORKER_INPUTS, heavyReason, isLightPath, nativeFor, nativeImports, nativeToRun, phoneFixturesFor, phoneFixturesToRun, resetFor, resetToRun, sourceNames, whatsappFor, whatsappToRun, workersFor, workersOutput, workersToRun,
 } from "./ci-heavy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -177,6 +177,29 @@ describe("the scope of the WhatsApp client", () => {
   });
 });
 
+describe("the scope of the phone workflow capture", () => {
+  it("runs for a change of the capture, the workflow server code, the phone types and the CI files", () => {
+    for (const file of ["scripts/capture-companion-fixtures.mjs", "server/routes/workflows.ts", "packages/phone-protocol/src/workflows.ts", "companion/src/routes.ts", ".github/workflows/ci.yml"]) {
+      expect(phoneFixturesFor([file]), file).toBe(true);
+    }
+  });
+
+  it("names existing files", () => {
+    for (const path of PHONE_FIXTURE_INPUTS) expect(existsSync(join(root, path)), path).toBe(true);
+  });
+
+  it("does not run for other files", () => {
+    expect(phoneFixturesFor(["README.md", "src/App.tsx", "server/routes/bots.ts"])).toBe(false);
+  });
+
+  it("uses the diff for a pull request and a merge queue entry, and runs for any other event or an unreadable diff", () => {
+    expect(phoneFixturesToRun("pull_request", ["README.md"])).toBe(false);
+    expect(phoneFixturesToRun("merge_group", ["server/routes/workflows.ts"])).toBe(true);
+    for (const event of ["push", "workflow_dispatch"]) expect(phoneFixturesToRun(event, ["README.md"])).toBe(true);
+    expect(phoneFixturesToRun("pull_request", null)).toBe(true);
+  });
+});
+
 describe("the main block", () => {
   it("writes heavy and workers for a push", () => {
     const folder = mkdtempSync(join(tmpdir(), "ci-heavy-"));
@@ -193,6 +216,7 @@ describe("the main block", () => {
       expect(lines[2]).toBe("native=true");
       expect(lines[3]).toBe("reset=true");
       expect(lines[4]).toBe("whatsapp=true");
+      expect(lines[5]).toBe("phone_fixtures=true");
       expect(run.stdout).toContain("Workers that run:");
     } finally {
       rmSync(folder, { recursive: true, force: true });
