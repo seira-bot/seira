@@ -108,6 +108,20 @@ The new Chief can coordinate and configure its own team. It does not inherit the
 
 Delegation asks another bot to handle a bounded subtask. The delegated task keeps its own activity and returns a result to the originating conversation. Give each delegate a narrow outcome and avoid assigning two bots ownership of the same files.
 
+### Choose the models for helper tasks
+
+A bot can also split one job into helper tasks that run beside its chat, after you approve them. This is early and off by default: it needs a server that runs with `SEIRA_SUBAGENT_GROUPS=1`. The setting below shows only there.
+
+In Advanced or Panel, open **Settings → You and your bots → Models for helper tasks**. Nothing is allowed until you choose, so helper tasks cannot run before that. Open an AI provider, then choose **All models** or some of its models, and select **Save**.
+
+- The choice is yours alone. It applies to the helper tasks that you approve, and what they spend counts for you.
+- **All models** also covers the models that the provider adds later.
+- When you take a model back and save, the helper tasks that run on it end.
+- A provider that was removed from Seira stays in the list until you choose **Take out** and save.
+- Not every provider can run helper tasks. One that cannot is refused when a bot proposes the tasks, also when you allowed it.
+
+## Pick the right way to work
+
 | Need | Use |
 |---|---|
 | Ongoing relationship and memory | Bot |
