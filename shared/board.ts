@@ -52,6 +52,9 @@ export interface BoardCard {
    * first and are not, of those that the viewer may see. With the state needs-input, one of them failed or was stopped, and
    * a person starts this one (a move to Working) or closes it (a move to Done). */
   waitsFor?: string[];
+  /** On a hand-off that waits for the person because earlier work was not done: the titles of that work, of what the
+   * viewer may see. One can be empty, like `title`. Absent from an older server. */
+  notDone?: string[];
   /** The failure's own words, when the state is failed. */
   error?: string;
   /** What was asked for, for a handoff. */

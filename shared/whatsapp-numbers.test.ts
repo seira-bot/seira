@@ -9,10 +9,6 @@ describe("whatsappStatusLine", () => {
     expect(whatsappStatusLine({ state: "connected" }, clock)).toEqual({ key: "connected", tone: "ok" });
   });
 
-  it("warns when the phone has been offline", () => {
-    expect(whatsappStatusLine({ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }, clock)).toEqual({ key: "phoneOffline", tone: "warn", params: { days: 11 } });
-  });
-
   it("marks a signed out number as off and a number that is working on it as busy", () => {
     expect(whatsappStatusLine({ state: "signed_out" }, clock).tone).toBe("off");
     for (const state of ["linking", "reconnecting", "updating"] as const) expect(whatsappStatusLine({ state }, clock).tone).toBe("busy");

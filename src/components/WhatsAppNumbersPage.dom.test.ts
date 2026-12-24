@@ -93,7 +93,7 @@ describe("the WhatsApp numbers page", () => {
     expect(body().querySelector("#whatsapp-numbers-title")?.textContent).toBe("WhatsApp");
     expect(text()).toContain("Shop support");
     expect(text()).toContain("Customer service, Rhea, Seira");
-    expect(text()).toContain("Phone offline for 11 days");
+    expect(text()).toContain("Paused by WhatsApp");
     expect(text()).toContain("Signed out");
   });
 
@@ -194,7 +194,7 @@ describe("the WhatsApp numbers page", () => {
       [{ state: "reconnecting" }, "Reconnecting"],
       [{ state: "updating" }, "Updating"],
       [{ state: "signed_out" }, "Signed out"],
-      [{ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }, "Phone offline for 11 days"],
+      [{ state: "paused" }, "Paused by WhatsApp"],
     ] as const;
     for (const [status, words] of statuses) {
       await show(controls({ numbers: [{ ...WHATSAPP_NUMBERS_FIXTURE[0]!, status }] }));

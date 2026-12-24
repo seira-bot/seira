@@ -79,7 +79,7 @@ export const WHATSAPP_REMOVE_UNDO_S = 10;
 export type WhatsAppStatusTone = "ok" | "busy" | "warn" | "off";
 
 export interface WhatsAppStatusLine {
-  key: "connected" | "linking" | "reconnecting" | "signedOut" | "paused" | "pausedUntil" | "updating" | "phoneOffline";
+  key: "connected" | "linking" | "reconnecting" | "signedOut" | "paused" | "pausedUntil" | "updating";
   tone: WhatsAppStatusTone;
   params?: Record<string, string | number>;
 }
@@ -88,9 +88,7 @@ export interface WhatsAppStatusLine {
 export function whatsappStatusLine(status: WhatsAppNumberStatus, formatTime: (epochMs: number) => string): WhatsAppStatusLine {
   switch (status.state) {
     case "connected":
-      return status.phoneOfflineDays !== undefined
-        ? { key: "phoneOffline", tone: "warn", params: { days: status.phoneOfflineDays } }
-        : { key: "connected", tone: "ok" };
+      return { key: "connected", tone: "ok" };
     case "linking":
       return { key: "linking", tone: "busy" };
     case "reconnecting":

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { BoardCard } from "../../../shared/board";
+import type { BoardCard, BoardColumn } from "../../../shared/board";
+import type { LocaleKey } from "@/locales";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api } from "@/state/api";
 import { loadBoard } from "@/state/board";
@@ -10,9 +11,10 @@ export function useBoardActions() {
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
   const [stopped, setStopped] = useState(false);
-  const [moved, setMoved] = useState(false);
+  const [moved, setMoved] = useState<LocaleKey | null>(null);
   const [moveFailed, setMoveFailed] = useState<string | null>(null);
   const reread = useRef(0);
+  const changing = useRef(new Set<string>());
   useEffect(() => () => window.clearTimeout(reread.current), []);
 
   const openConversation = useCallback((card: Pick<BoardCard, "botId" | "threadId">) => {
@@ -30,20 +32,32 @@ export function useBoardActions() {
     reread.current = window.setTimeout(() => void loadBoard({ background: true }), 600);
   }, [dispatch]);
 
-  const moveToDone = useCallback(async (card: BoardCard) => {
+  const change = useCallback(async (path: string, body: { cardId: string; column?: BoardColumn }, done: LocaleKey) => {
+    if (changing.current.has(body.cardId)) return false;
+    changing.current.add(body.cardId);
     setMoveFailed(null);
     try {
-      await api("/api/board/close", { method: "POST", body: JSON.stringify({ cardId: card.id }) });
-    } catch {
-      setMoveFailed(card.id);
-      return;
+      try {
+        await api(path, { method: "POST", body: JSON.stringify(body) });
+      } catch {
+        setMoveFailed(body.cardId);
+        return false;
+      }
+      setMoved(done);
+      // Until the Board is read again, the card still offers the change that was just made.
+      await loadBoard({ background: true });
+      return true;
+    } finally {
+      changing.current.delete(body.cardId);
     }
-    setMoved(true);
-    await loadBoard({ background: true });
   }, []);
+  const moveToDone = useCallback((card: BoardCard) => change("/api/board/close", { cardId: card.id }, "board.movedToDone"), [change]);
+  /** Starts a hand-off that waited for work that was not done. */
+  const startPart = useCallback((card: BoardCard) => change("/api/board/move", { cardId: card.id, column: "working" }, "board.waits.started"), [change]);
+  const closePart = useCallback((card: BoardCard) => change("/api/board/close", { cardId: card.id }, "board.waits.closed"), [change]);
 
   return {
     openConversation, stop, stopped, clearStopped: () => setStopped(false),
-    moveToDone, moved, clearMoved: () => setMoved(false), moveFailed,
+    moveToDone, startPart, closePart, moved, clearMoved: () => setMoved(null), moveFailed,
   };
 }

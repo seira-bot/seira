@@ -13,6 +13,7 @@ const server = vi.hoisted(() => ({
   loadFails: false,
   taskFails: false,
   closeFails: false,
+  boardWait: null as Promise<void> | null,
   todos: [] as unknown[],
   picker: "cleo" as string | null,
   todoFails: false,
@@ -27,7 +28,7 @@ vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 vi.mock("@/state/api", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
-    if (path === "/api/board?goals=1") { if (server.loadFails) throw new Error("down"); return { cards: server.cards, ...server.strip }; }
+    if (path === "/api/board?goals=1") { if (server.loadFails) throw new Error("down"); await server.boardWait; return { cards: server.cards, ...server.strip }; }
     if (path === "/api/board/close") { if (server.closeFails) throw new Error("down"); return { ok: true }; }
     if (path === "/api/auth/session") return {};
     if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
@@ -409,6 +410,164 @@ describe("the Board page", () => {
       expect($("[data-board-card='goal:g']")).toBeNull();
       expect($("[data-board-bot-row=scout] [data-board-card='handoff:a']")).not.toBeNull();
       expect($("[data-board-bot-row=cleo] [data-board-card='handoff:b']")).not.toBeNull();
+    });
+
+    describe("that waits for other parts", () => {
+      const next = { column: "todo", state: "queued", group: "next" } as const;
+      const failed = { column: "needs-you", state: "failed", error: "No access" } as const;
+      const blocked = { column: "needs-you", state: "needs-input", question: "Not started, because earlier work was not done.", brief: "Write it up" } as const;
+      const rowText = (id: string) => $(`[data-board-card='handoff:${id}']`)!.textContent;
+      const panel = () => $("[data-board-panel]")!;
+      const openPart = (id: string) => click($(`[data-board-card='handoff:${id}']`));
+      const posts = () => server.calls.filter((call) => call.body && call.path.startsWith("/api/board/"));
+      const showBlocked = () => show([goal("needs-you", 0, 2), part("a", { ...failed, title: "Research" }), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: ["handoff:a"], notDone: ["Research"] })]);
+
+      it("names the one it waits for, and says it is next once that is done", async () => {
+        const waiting = part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a"] });
+        await show([goal("working", 0, 2), part("a", { title: "Research" }), waiting]);
+        expect(rowText("b")).toBe("CleoWaits for: ResearchWrite");
+        await openPart("b");
+        expect(panel().textContent).toContain("Waits forResearch");
+        expect(buttonNamed("Start it anyway")).toBeNull();
+        server.cards = [goal("todo", 1, 2), part("a", { ...done, title: "Research" }), waiting];
+        await act(async () => { await loadBoard({ background: true }); });
+        expect(rowText("b")).toBe("CleoUp nextWrite");
+        server.cards = [goal("todo", 1, 2), part("a", { ...done, title: "Research" }), { ...waiting, waitsFor: [] }];
+        await act(async () => { await loadBoard({ background: true }); });
+        expect(rowText("b")).toBe("CleoUp nextWrite");
+        expect(panel().textContent).not.toContain("Waits for");
+      });
+
+      it("names the first of several and counts the rest, without one that is not on the Board", async () => {
+        await show([goal("working", 0, 4), part("a", { title: "Research" }), part("c", { title: "Prices" }), part("d", { title: "" }),
+          part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a", "handoff:c", "handoff:d", "handoff:gone"] })]);
+        expect(rowText("b")).toBe("CleoWaits for: Research and 2 moreWrite");
+        expect(document.body.textContent).not.toContain("handoff:gone");
+        await openPart("b");
+        expect([...panel().querySelectorAll("section p")].map((one) => one.textContent)).toContain("Research\nPrices\nNew conversation");
+      });
+
+      it("names a part of another bot when the Board shows one bot, also by bot", async () => {
+        server.cards = [part("a", { title: "Research", parentCardId: undefined }), part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a"], parentCardId: undefined })];
+        setBoardFilter("cleo");
+        await mount(); await settle();
+        expect($("[data-board-card='handoff:a']")).toBeNull();
+        expect(rowText("b")).toContain("Waits for: Research");
+        await click(buttonNamed("By bot"));
+        expect(rowText("b")).toContain("Waits for: Research");
+      });
+
+      it("says which one was not done and starts it anyway", async () => {
+        await showBlocked();
+        expect(rowText("b")).toBe("CleoNot startedNot done: Research");
+        await openPart("b");
+        expect(panel().textContent).toContain("This wasn't doneResearch");
+        expect(panel().textContent).toContain("Write it up");
+        expect(buttonNamed("Move to Done")).toBeNull();
+        const start = buttonNamed("Start it anyway")!;
+        expect(start.tagName).toBe("BUTTON");
+        start.focus();
+        server.cards = [goal("working", 0, 2), part("a", { ...failed, title: "Research" }), part("b", { title: "Write", botId: "cleo" })];
+        let answered = () => {};
+        server.boardWait = new Promise<void>((resolve) => { answered = resolve; });
+        await act(async () => { start.click(); start.click(); });
+        await settle();
+        await click(start);
+        server.boardWait = null;
+        await act(async () => { answered(); });
+        await settle();
+        expect(posts()).toEqual([{ path: "/api/board/move", body: { cardId: "handoff:b", column: "working" } }]);
+        expect($("p[role=status]")!.textContent).toBe("Started.");
+        expect(buttonNamed("Start it anyway")).toBeNull();
+        expect(document.activeElement).toBe(panel().querySelector("header button"));
+        await key(document.activeElement as HTMLElement, "Escape");
+        expect(document.activeElement).toBe($("[data-board-card='handoff:b']"));
+      });
+
+      it("closes it, and the focus stays on the goal", async () => {
+        await showBlocked();
+        $("[data-board-card='handoff:b']")!.focus();
+        await openPart("b");
+        buttonNamed("Close it")!.focus();
+        server.cards = [goal("needs-you", 0, 1), part("a", { ...failed, title: "Research" })];
+        await click(buttonNamed("Close it"));
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+        expect(posts()).toEqual([{ path: "/api/board/close", body: { cardId: "handoff:b" } }]);
+        expect($("p[role=status]")!.textContent).toBe("Closed.");
+        expect($("[data-board-panel]")).toBeNull();
+        expect(document.activeElement).toBe($("[data-board-card='handoff:a']"));
+      });
+
+      it("keeps both choices when the change fails", async () => {
+        server.closeFails = true;
+        await showBlocked();
+        await openPart("b");
+        await click(buttonNamed("Close it"));
+        expect($("[role=alert]")!.textContent).toBe("Couldn't move this card. Try again.");
+        expect(buttonNamed("Start it anyway")).not.toBeNull();
+        server.closeFails = false;
+        await click(buttonNamed("Close it"));
+        expect(posts()).toHaveLength(2);
+        expect($("[role=alert]")).toBeNull();
+      });
+
+      it("changes another card while the Board is still read after the first change", async () => {
+        await show([goal("needs-you", 0, 2), ...["b", "c"].map((id) => part(id, { ...blocked, waitsFor: [] }))]);
+        let answered = () => {};
+        server.boardWait = new Promise<void>((resolve) => { answered = resolve; });
+        for (const id of ["b", "c"]) {
+          await openPart(id);
+          await click(buttonNamed("Start it anyway"));
+        }
+        expect(posts().map((call) => call.body!.cardId)).toEqual(["handoff:b", "handoff:c"]);
+        server.boardWait = null;
+        await act(async () => { answered(); });
+      });
+
+      it("offers no choice to someone who only views the bot", async () => {
+        const scout = BOTS[1] as { yourAccess?: string };
+        scout.yourAccess = "view";
+        try {
+          await showBlocked();
+          await openPart("b");
+          expect(panel().textContent).toContain("Not started");
+          expect(buttonNamed("Start it anyway")).toBeNull();
+          expect(buttonNamed("Close it")).toBeNull();
+        } finally {
+          delete scout.yourAccess;
+        }
+      });
+
+      it("shows the choice once when the Inbox has its question too", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, botId: "cleo", threadId: "scout-main", waitsFor: [] })]);
+        await openPart("b");
+        await settle();
+        expect($("[data-inbox-answer-kind]")).toBeNull();
+      });
+
+      it("moves the focus to New todo when the goal goes with its last part", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, botId: "cleo", waitsFor: [] }), card("thread:w1")]);
+        await openPart("b");
+        buttonNamed("Close it")!.focus();
+        server.cards = [card("thread:w1")];
+        await click(buttonNamed("Close it"));
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+        expect(document.activeElement).toBe(buttonNamed("New todo"));
+      });
+
+      it("names stopped work that has no card, and counts the rest", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: ["handoff:x", "handoff:y"], notDone: ["Research", ""] })]);
+        expect(rowText("b")).toBe("CleoNot startedNot done: Research and 1 more");
+        await openPart("b");
+        expect(panel().textContent).toContain("This wasn't doneResearch\nNew conversation");
+      });
+
+      it("shows the question when the server names no work", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: [], notDone: [] })]);
+        expect(rowText("b")).toBe("CleoNot startedNot started, because earlier work was not done.");
+        await openPart("b");
+        expect(panel().textContent).toContain("Not started, because earlier work was not done.");
+      });
     });
 
     it("shows a part as a card of its own when its goal is not there", async () => {

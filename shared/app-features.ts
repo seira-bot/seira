@@ -223,7 +223,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "sheets",
     name: "Sheets",
-    place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
+    place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A spreadsheet of one chat that the person and the bot fill in: tabs, formulas (SUM, IF, VLOOKUP and more), formats, bold, fill, sort, filter, rows kept in view, Undo. Undo on a Sheet card reverts a bot's change. Downloads as .xlsx or .csv.",
     tools: ["sheet"],
     releaseNotes: ["sheets"],
@@ -779,7 +779,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot. The hand-offs of one goal are one card with a row each. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start, stop or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot. One card per goal, a row per hand-off says what it waits for. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },

@@ -770,6 +770,23 @@ export function plainFormula(formula: string, tabNames: readonly string[]): bool
         : token.t === "name" ? token.v === "TRUE" || token.v === "FALSE" : true);
 }
 
+/** One piece of a formula as typed: `start` counts from the "=". `body` and `sheet` are those of a reference. */
+export interface FormulaPart { kind: Token["t"]; text: string; start: number; sheet?: string | null; body?: string }
+
+/** The pieces of a formula, also of one still being typed, or null when a character or an open quote can't be read. */
+export function formulaParts(formula: string): FormulaPart[] | null {
+  if (!formula.startsWith("=") || formula.length > MAX_FORMULA) return null;
+  let start = 1;
+  return tokenize(formula.slice(1))?.map((token) => {
+    const part: FormulaPart = { kind: token.t, text: token.s, start, ...(token.t === "ref" ? { sheet: token.sheet, body: token.body } : {}) };
+    start += token.s.length;
+    return part;
+  }) ?? null;
+}
+
+/** Whether a formula can be read to its end. */
+export const formulaParses = (formula: string): boolean => isFormula(formula) && !(parse(formula.slice(1)) instanceof FormulaError);
+
 // Rewriting formulas when a sheet's shape changes, as a spreadsheet does: a reference follows the cells it named.
 
 const quoteSheet = (name: string) => (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !/^[A-Za-z]{1,3}[0-9]+$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);

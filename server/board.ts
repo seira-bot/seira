@@ -131,6 +131,9 @@ export function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardView
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
   const byId = new Map(rows.map((row) => [row.id, row]));
   const cards: BoardCard[] = [];
+  // Security invariant: an earlier hand-off that the viewer may not see is not named.
+  const lostTitles = (ids: readonly string[]): string[] => ids.flatMap((id) => byId.get(id) ?? [])
+    .filter((earlier) => (earlier.status === "failed" || earlier.status === "cancelled") && viewer.thread(earlier.threadId)).map((earlier) => plainTitle(earlier.text));
   for (const row of rows) {
     if (!row.parentId || row.status === "source" || row.status === "cancelled" || row.mode === "notify" || row.statusOnly) continue;
     if (!viewer.thread(row.threadId)) continue;
@@ -149,7 +152,7 @@ export function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardView
     else if (row.status === "waiting") {
       const asksPerson = Boolean(row.question) && !row.decide;
       cards.push(asksPerson
-        ? { ...base, column: "needs-you", state: "needs-input", question: row.question! }
+        ? { ...base, column: "needs-you", state: "needs-input", question: row.question!, ...(row.waitsFor ? { notDone: lostTitles(row.waitsFor) } : {}) }
         : { ...base, column: "working", state: "waiting-teammate" });
     } else if (row.status === "failed") {
       const error = plain(row.outcomeDetail || row.result, TEXT_CHARS);

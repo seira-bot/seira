@@ -10,6 +10,7 @@ import { ByBotCard, TODO_DRAG_TYPE } from "./ByBotCard";
 import { canDragTodo, doneTodayIn, inLineOrder, isOpenTodo, isTodoCard, todoGroupOf } from "./board-model";
 import { moveTodoCard } from "./todo-actions";
 import { todoLine } from "./todo-line";
+import { waitLine } from "./wait-line";
 
 type Hover = { target: string; before?: string | null } | null;
 const OPEN = "open";
@@ -100,7 +101,7 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
   const openPanelOf = (bot: Bot) => { dispatch({ type: "showChat" }); dispatch({ type: "toggleSettings", open: true, botId: bot.id }); };
 
   const card = (one: BoardCard, owner: Bot | undefined, extra: Partial<Parameters<typeof ByBotCard>[0]> = {}) => (
-    <ByBotCard key={one.id} card={one} bots={bots} owner={owner} line={isTodoCard(one) ? todoLine(one, ctx) : null} selected={openId === one.id} dragging={dragId === one.id}
+    <ByBotCard key={one.id} card={one} bots={bots} owner={owner} line={isTodoCard(one) ? todoLine(one, ctx) : waitLine(one, allCards)} selected={openId === one.id} dragging={dragId === one.id}
       onOpen={() => onOpen(one)} onDragStart={start(one)} onDragEnd={end} onMove={(botId) => void moveTodoCard(one, { botId }, allCards, bots)} {...extra} />
   );
 

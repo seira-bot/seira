@@ -32,7 +32,7 @@ export const WHATSAPP_NUMBERS_FIXTURE: readonly WhatsAppNumberView[] = [
     id: "n3",
     name: "Personal",
     phone: "+1 555 0100 303",
-    status: { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 },
+    status: { state: "paused" },
     holders: [{ id: "h5", name: "Seira", kind: "bot", role: "answers", scope: "new" }],
     rules: [],
     groups: "never",

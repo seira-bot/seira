@@ -10,6 +10,7 @@ import { InboxAnswer } from "../inbox/InboxAnswer";
 import { answerKindOf } from "../inbox/inbox-answer";
 import { canMoveToDone, isStoppable } from "./board-model";
 import { stateLine } from "./BoardCardButton";
+import { isBlockedPart, notDoneTitles, waitLine, waitsForTitles } from "./wait-line";
 
 const ACTION = "inline-flex h-8 items-center rounded-lg bg-control px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none";
 
@@ -22,8 +23,10 @@ function Block({ label, text }: { label: string; text: string }) {
   );
 }
 
-export function BoardPanel({ card, bot, closer, moveFailed, onClose, onOpen, onStop, onMove }: {
+export function BoardPanel({ card, cards, bot, closer, moveFailed, onClose, onOpen, onStop, onMove, onStart, onClosePart }: {
   card: BoardCard;
+  /** Every card of the Board, to name the work that this one waits for. */
+  cards: readonly BoardCard[];
   bot: Bot | undefined;
   closer: string | undefined;
   moveFailed: boolean;
@@ -31,6 +34,9 @@ export function BoardPanel({ card, bot, closer, moveFailed, onClose, onOpen, onS
   onOpen: () => void;
   onStop: () => void;
   onMove: () => void;
+  /** Starts or closes a hand-off that waited for work that was not done. */
+  onStart: () => void;
+  onClosePart: () => void;
 }) {
   const inbox = useInboxView();
   const close = useRef<HTMLButtonElement>(null);
@@ -38,10 +44,15 @@ export function BoardPanel({ card, bot, closer, moveFailed, onClose, onOpen, onS
   useEffect(() => { if (waits && !inbox) void refreshInbox(); }, [waits, inbox]);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, [card.id]);
 
-  const row = waits && inbox && card.threadId
+  const blocked = isBlockedPart(card);
+  useEffect(() => { if (!blocked && document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, [blocked]);
+
+  const row = waits && !blocked && inbox && card.threadId
     ? inbox.rows.find((one) => one.origin?.threadId === card.threadId && answerKindOf(one) !== "none" && one.tab === "needs-you")
     : undefined;
-  const asked = card.question ?? card.brief;
+  const asked = blocked ? card.brief : card.question ?? card.brief;
+  const waitsFor = waitsForTitles(card, cards);
+  const notDone = notDoneTitles(card);
 
   return (
     <aside aria-label={card.title || t("task.untitledConversation")} data-board-panel="" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
@@ -57,17 +68,21 @@ export function BoardPanel({ card, bot, closer, moveFailed, onClose, onOpen, onS
         {bot && <BotAvatar bot={bot} size={20} label="" />}
         <span className="min-w-0 truncate">{bot?.name}</span>
         <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate">{stateLine(card, bot, closer)}</span>
+        <span className="min-w-0 truncate">{blocked ? waitLine(card, cards)!.text : stateLine(card, bot, closer)}</span>
       </div>
+      {waitsFor.length > 0 && <Block label={t("board.waits.title")} text={waitsFor.join("\n")} />}
+      {blocked && (notDone.length > 0 ? <Block label={t("board.waits.notDoneTitle")} text={notDone.join("\n")} /> : card.question && <Block label={t("board.waits.notStarted")} text={card.question} />)}
       {asked && <Block label={t("board.panel.asked")} text={asked} />}
       {card.error && <Block label={t("board.panel.problem")} text={card.error} />}
       {card.result && <Block label={t("board.panel.result")} text={card.result} />}
       {closer && <Block label={t("board.panel.closed")} text={[t("board.state.closedBy", { name: closer }), card.closedReason].filter(Boolean).join("\n")} />}
       {row && inbox && <InboxAnswer kind={answerKindOf(row)} view={inbox} row={row} asker={bot} />}
       <div className="flex flex-wrap gap-2">
+        {blocked && canMoveToDone(card, bot) && <button type="button" onClick={onStart} className={ACTION}>{t("board.waits.startAnyway")}</button>}
+        {blocked && canMoveToDone(card, bot) && <button type="button" onClick={onClosePart} className={ACTION}>{t("board.waits.close")}</button>}
         {card.threadId && <button type="button" onClick={onOpen} className={ACTION}>{t("board.panel.open")}</button>}
         {isStoppable(card) && <button type="button" onClick={onStop} className={ACTION}>{t("board.action.stop")}</button>}
-        {canMoveToDone(card, bot) && <button type="button" onClick={onMove} className={ACTION}>{t("board.action.moveToDone")}</button>}
+        {!blocked && canMoveToDone(card, bot) && <button type="button" onClick={onMove} className={ACTION}>{t("board.action.moveToDone")}</button>}
       </div>
       {moveFailed && <p role="alert" className="text-[13px] text-ink-secondary">{t("board.moveFailed")}</p>}
     </aside>
