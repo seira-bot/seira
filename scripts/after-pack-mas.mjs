@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { isMachO } from "./mac-thin.mjs";
 
-const forbidden = /(?:^|\/)(?:app-update\.yml|electron-updater\.cjs|opencode|cloudflared|browser-engine|android-platform-tools|cua-driver|cua-sdk|duckdb|installer|node_modules|app\.asar\.unpacked)(?:\/|$)|\.(?:map|node|dylib|exe|pkg|sh|app)$/i;
+const forbidden = /(?:^|\/)(?:app-update\.yml|electron-updater\.cjs|opencode|cloudflared|browser-engine|android-platform-tools|cua-driver|cua-sdk|duckdb|installer|node_modules|app\.asar\.unpacked|seira-wa[^/]*)(?:\/|$)|\.(?:map|node|dylib|exe|pkg|sh|app)$/i;
 
 export function checkArchive(paths) {
   const names = new Set(paths.map(file => file.replace(/^\//, "")));

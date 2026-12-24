@@ -97,7 +97,7 @@ import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citatio
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
-import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow, UserLineNote } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { TodoBatchCard } from "./todo/TodoBatchCard";
+import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { isRoomRichRow, RoomRichRow, UserLineNote } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { TodoBatchCard } from "./todo/TodoBatchCard";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { dayLabel, localDay } from "@/lib/transcript-derivations";
 import { ownRequestBefore } from "@/lib/room-direct-chat";
@@ -459,7 +459,7 @@ export const Transcript = memo(function Transcript({
             <CompactionChip message={m} />
           ) : m.kind === "digest" ? (
             showToolCalls && !traces?.absorbed.has(m.id) ? <DigestChip message={m} /> : null
-          ) : (m.kind === "app" || m.kind === "widget") && m.from ? <RoomRichRow message={m} from={m.from} threadId={group.threadId} /> : m.todoBatch ? <TodoBatchCard message={m} /> : m.template ? <TemplateChatCard message={m} /> : m.publishedPage ? <PublishedPageCard message={m} /> : m.kind === "text" && (m.text || m.attachments?.length) ? (
+          ) : isRoomRichRow(m) && m.from ? <RoomRichRow message={m} from={m.from} threadId={group.threadId} /> : m.todoBatch ? <TodoBatchCard message={m} /> : m.template ? <TemplateChatCard message={m} /> : m.publishedPage ? <PublishedPageCard message={m} /> : m.kind === "text" && (m.text || m.attachments?.length) ? (
             !user && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length ? null : (
               <RoomTextMessage
                 group={group}

@@ -1,0 +1,82 @@
+# Installs the WhatsApp program `seira-wa` with the installer of Seira on every target, starts it, and removes it (docs/releasing.md).
+#
+# - A pull request that changes the pins or the installer checks the published builds that `release-manifest.json` names.
+# - whatsapp-helper-release.yml calls it with `built: true`, to check the builds of its own run before they are published.
+# It runs public pull request code: the token only reads, no step reads a secret, and there is no cache.
+# scripts/ci-workflow.test.ts holds these rules.
+name: WhatsApp helper install
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/whatsapp-helper-install.yml
+      - scripts/check-whatsapp-install.ts
+      - server/engine-standalone.ts
+      - server/whatsapp/install.ts
+      - server/whatsapp/release-manifest.json
+      - server/whatsapp/release.ts
+      - server/whatsapp/supervisor.ts
+      - shared/whatsapp-wire.ts
+  workflow_call:
+    inputs:
+      built:
+        description: True to check the builds that the calling run uploaded, false to check the published builds.
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-22.04, file: seira-wa-linux-x64 }
+          - { target: linux-arm64, runner: ubuntu-22.04-arm, file: seira-wa-linux-arm64 }
+          - { target: linux-x64-musl, runner: ubuntu-24.04, file: seira-wa-linux-x64-musl }
+          - { target: linux-arm64-musl, runner: ubuntu-24.04-arm, file: seira-wa-linux-arm64-musl }
+          - { target: darwin-x64, runner: macos-15-intel, file: seira-wa-darwin-x64 }
+          - { target: darwin-arm64, runner: macos-15, file: seira-wa-darwin-arm64 }
+          - { target: win32-x64, runner: windows-2025, file: seira-wa-win32-x64.exe }
+          - { target: win32-arm64, runner: windows-11-arm, file: seira-wa-win32-arm64.exe }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.built }}
+        with:
+          name: seira-wa-${{ matrix.target }}
+          path: whatsapp-build
+      - name: Install, start and remove the program
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        shell: bash
+        env:
+          FILE: whatsapp-build/${{ matrix.file }}
+          BUILT: ${{ inputs.built }}
+        run: |
+          if [ "$BUILT" = true ]; then source=(--built "$FILE"); else source=(--pinned); fi
+          node --experimental-strip-types scripts/check-whatsapp-install.ts "${source[@]}"
+      - name: Install, start and remove the program on Alpine
+        if: ${{ endsWith(matrix.target, '-musl') }}
+        shell: bash
+        env:
+          FILE: whatsapp-build/${{ matrix.file }}
+          BUILT: ${{ inputs.built }}
+        run: |
+          if [ "$BUILT" = true ]; then source=(--built "$FILE"); else source=(--pinned); fi
+          docker run --rm --volume "$GITHUB_WORKSPACE:/seira:ro" --workdir /seira \
+            node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f \
+            node --experimental-strip-types scripts/check-whatsapp-install.ts "${source[@]}"

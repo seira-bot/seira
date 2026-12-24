@@ -214,6 +214,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/seira-pack" && mkdir -p "$RUNNER_TEMP/seira-pack"
           tar -xzf "$tarball" -C "$RUNNER_TEMP/seira-pack"
           test ! -d "$RUNNER_TEMP/seira-pack/package/node_modules"
+          node "$GITHUB_WORKSPACE/scripts/no-whatsapp-helper.mjs" "$RUNNER_TEMP/seira-pack"
           test "$(node -p "require('$RUNNER_TEMP/seira-pack/package/package.json').name")" = "@seira-bot/seira"
           node "$RUNNER_TEMP/seira-pack/package/cli.js" --help | grep -q "serve"
 
