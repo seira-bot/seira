@@ -20,15 +20,16 @@ const HEAP_LIMIT_MB = 128;
 const WRITERS = 4;
 
 // The writes alone would take far too long to fill the heap, so the pressure is synthetic: once the flag file exists,
-// about 1 MB of heap is kept every 20 ms, slow enough for requests to go on landing while memory runs out.
+// half a megabyte of heap is kept every 10 ms, slow enough for requests to go on landing while memory runs out.
+// Each array stays under 100,000 slots: V8 stores a longer preallocated one as a slow dictionary.
 const ballast = (flag: string) => `
 import { existsSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 if (isMainThread) {
   const held = [];
   setInterval(() => {
-    if (existsSync(${JSON.stringify(flag)})) held.push(new Array(128 * 1024).fill(held.length));
-  }, 20).unref();
+    if (existsSync(${JSON.stringify(flag)})) held.push(new Array(64 * 1024).fill(held.length));
+  }, 10).unref();
 }
 `;
 
