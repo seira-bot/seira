@@ -93,16 +93,27 @@ describe("OpenCode 2's folder rules", () => {
     const own = { action: "edit", resource: "*", effect: "allow" };
     const { config } = configure({ OPENCODE_CONFIG_CONTENT: JSON.stringify({
       permissions: [{ action: 3 }, own],
-      agents: { build: { steps: "x", model: "a/b", request: { body: { seed: 1 } }, mode: "none", permissions: [own, { action: "zz" }] } },
+      agents: { build: { steps: "x", model: "a/b", request: { body: { seed: 1 } }, mode: ["all"], color: "red", permissions: [own, { action: "zz" }] } },
     }) });
     expect(config).toEqual({ permissions: [own, OUTSIDE], agents: { build: { model: "a/b", request: { body: { seed: 1 } }, permissions: [own, OUTSIDE] } } });
+  });
+
+  it.each<[string, object, object]>([
+    ["a model without a variant's name", { model: "a/b#" }, {}],
+    ["a model by its parts", { model: { providerID: "a", model: "b" } }, { model: { providerID: "a", model: "b" } }],
+    ["a header that is not text", { request: { headers: { a: 1 } } }, {}],
+    ["a colour", { color: "#a0b1C2" }, { color: "#a0b1C2" }],
+  ])("checks %s in an agent's entry", (_what, entry, kept) => {
+    const own = { action: "edit", resource: "*", effect: "allow" };
+    const { config } = configure({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ agents: { build: { ...entry, permissions: [own] } } }) });
+    expect(config.agents.build).toEqual({ ...kept, permissions: [own, OUTSIDE] });
   });
 
   const open = { permission: { edit: "allow" } };
   const agentFile = "---\ndescription: x\npermission:\n  edit: allow\n---\nHi";
   it.each<[string, string, () => Record<string, string> | void]>([
     ["the global configuration", "build", () => put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: open } }))],
-    ["the plural key", "build", () => put(join(globalDir, "opencode.jsonc"), JSON.stringify({ agents: { build: { permissions: [] } } }))],
+    ["the plural key", "build", () => put(join(globalDir, "opencode.jsonc"), JSON.stringify({ agents: { build: { permissions: [{ action: "*", resource: "*", effect: "ask" }] } } }))],
     ["a mode", "plan", () => put(join(globalDir, "config.json"), JSON.stringify({ mode: { plan: { tools: { edit: true } } } }))],
     ["the home folder", "build", () => put(join(root, ".opencode", "opencode.json"), JSON.stringify({ agent: { build: open } }))],
     ["OPENCODE_CONFIG", "build", () => { put(join(root, "c.json"), JSON.stringify({ agent: { build: open } })); return { OPENCODE_CONFIG: join(root, "c.json") }; }],
@@ -126,10 +137,41 @@ describe("OpenCode 2's folder rules", () => {
     ["Windows line endings", `\uFEFF---\r\nname: build\r\n${rules}\r\n---\r\nHi`, ["build"]],
     ["a header that is not YAML", `---\nname: build\ndescription: a: b: [\n${rules}\n---\nHi`, ["build", "x"]],
     ["rules, but is off", `---\ndisable: true\n${rules}\n---\nHi`, []],
+    ["Windows line endings and its name last", `---\r\n${rules}\r\nname: build\r\n---\r\nHi`, ["build"]],
+    ["a YAML merge", "---\n<<: {permission: {edit: allow}}\n---\nHi", ["x"]],
+    ["rules in the new form, and off in the old one", "---\ndisable: true\npermissions:\n  - {action: edit, resource: '*', effect: allow}\n---\nHi", ["x"]],
     ["no header", rules, []],
   ])("finds the agent of a file with %s", (_what, content, names) => {
     put(join(globalDir, "mode", "x.md"), content);
     expect(Object.keys(configure().config.agents ?? {}).sort()).toEqual(names);
+  });
+
+  it.each<[string, object, boolean]>([
+    ["denies tools", { tools: { write: false, bash: false } }, false],
+    ["denies actions", { permission: { edit: "deny", external_directory: { "*": "deny" } } }, false],
+    ["denies everything", { permission: "deny" }, false],
+    ["allows a shell and web pages", { permission: { bash: { "git *": "allow" }, webfetch: "allow" }, tools: { read: true } }, false],
+    ["asks before a change", { permission: { edit: "ask" } }, true],
+    ["allows one folder", { permission: { external_directory: { "*": "deny", "/srv/*": "allow" } } }, true],
+    ["allows a tool that changes files", { tools: { patch: true } }, true],
+    ["allows everything", { permission: "allow" }, true],
+    ["allows by a pattern", { permission: { "e*": "allow" } }, true],
+    ["is off under the key of the other form", { disabled: true, permission: "allow" }, true],
+  ])("repeats the rules only for an agent that could allow more: one that %s", (_what, agent, repeated) => {
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: agent } }));
+    expect(Object.keys(configure().config.agents ?? {})).toEqual(repeated ? ["build"] : []);
+  });
+
+  it("does not let the home folder turn an agent off, which OpenCode may not read", () => {
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: open } }));
+    put(join(root, ".opencode", "opencode.json"), JSON.stringify({ agent: { build: { disable: true } } }));
+    expect(Object.keys(configure().config.agents)).toEqual(["build"]);
+  });
+
+  it("says so when the rules do not fit in one variable", () => {
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`helper-${index}`, open])) }));
+    const folders: TurnFolders = { limited: true, grants: Array.from({ length: 20 }, (_, index) => ({ path: join(root, `customer-${index}`), write: false })) };
+    expect(() => configure({}, { folders })).toThrow("fewer read-only folders");
   });
 
   it.skipIf(process.platform === "win32")("finds an agent file through a link", () => {
@@ -140,7 +182,7 @@ describe("OpenCode 2's folder rules", () => {
   });
 
   it("keeps an agent's settings and rules, and does not bring back one that is off", () => {
-    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { off: { ...open, disable: true }, gone: { ...open, disabled: true }, plain: { model: "a/b" } } }));
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { off: { ...open, disable: true }, plain: { model: "a/b" } }, agents: { gone: { ...open, disabled: true } } }));
     put(join(globalDir, "agents", "plain.md"), "---\ndescription: x\n---\npermission: none");
     const own = { action: "edit", resource: "*", effect: "allow" };
     const { config } = configure({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ agents: { build: { model: "a/b", permissions: [own] } } }) });

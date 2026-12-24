@@ -65,31 +65,58 @@ function promptFiles(folder: string, prefix = "", depth = 0): string[] {
 /** The agent of an .md file, under each name that OpenCode may give it. A header that cannot be read counts as one with rules. */
 function agentFile(text: string, fileName: string): { names: string[]; agent: Json } | undefined {
   if (!/^\uFEFF?---/u.test(text)) return undefined;
-  const head = /^\uFEFF?---[^\n]*\n([\s\S]*?)\n---/u.exec(text)?.[1] ?? "";
+  const head = /^\uFEFF?---[^\n]*\n([\s\S]*?)\r?\n---/u.exec(text)?.[1] ?? "";
   let agent: Json | undefined;
-  try { agent = object(parseYaml(head, { logLevel: "error", uniqueKeys: false })); } catch { /* not YAML */ }
-  if (!agent) return { names: [fileName, ...(/^["']?name["']?[^\S\n]*:[^\S\n]*(["']?)(\S.*?)\1\s*$/mu.exec(head)?.slice(2, 3) ?? [])], agent: { permission: {} } };
+  try { agent = object(parseYaml(head, { logLevel: "error", uniqueKeys: false, merge: true })); } catch { /* not YAML */ }
+  if (!agent) return { names: [fileName, ...(/^["']?name["']?[^\S\n]*:[^\S\n]*(["']?)(\S.*?)\1\s*$/mu.exec(head)?.slice(2, 3) ?? [])], agent: { permission: "unreadable" } };
   const { name } = agent;
-  if (name === undefined || name === null || name === "") return { names: [fileName], agent };
+  if (!name || typeof name === "object") return { names: [fileName], agent };
   return { names: typeof name === "string" && !/^\d/u.test(name) ? [name] : [fileName, String(name)], agent };
 }
 
-/** The agents that a configuration of the person's gives rules of their own, in the order OpenCode reads it. */
-function agentsWithRules(env: Env, globalDir: string, content: Json): string[] {
+/** Actions that neither open a folder nor change a file by themselves. */
+const OTHER_ACTIONS = new Set([
+  "read", "bash", "shell", "glob", "grep", "list", "task", "subagent", "skill", "question", "webfetch", "websearch", "codesearch", "lsp", "todoread", "todowrite",
+]);
+
+/** Whether an agent's own rules could allow what the turn's folder rules deny. What cannot be read counts as yes. */
+function loosensFolders(agent: Json): boolean {
+  const opens = (action: unknown, effect: unknown) => effect !== "deny" && effect !== false && !(typeof action === "string" && OTHER_ACTIONS.has(action));
+  const { tools, permission, permissions } = agent;
+  const entries = (value: unknown): boolean => value !== undefined && (object(value)
+    ? Object.entries(object(value)!).some(([action, rule]) => object(rule) ? Object.values(object(rule)!).some((effect) => opens(action, effect)) : opens(action, rule))
+    : value !== "deny");
+  return entries(tools) || entries(permission)
+    || (permissions !== undefined && (!Array.isArray(permissions) || permissions.some((rule) => opens(object(rule)?.action, object(rule)?.effect))));
+}
+
+/** The agents that a configuration of the person's lets do more than the turn, in the order OpenCode reads it. */
+function looserAgents(env: Env, globalDir: string, content: Json): string[] {
   const names = new Set<string>();
-  const note = (name: string, agent: Json | undefined) => {
-    if (agent?.disabled === true || agent?.disable === true) names.delete(name);
-    else if (agent && ["permission", "permissions", "tools"].some((key) => agent[key] !== undefined)) names.add(name);
+  const note = (name: string, agent: Json | undefined, off: boolean) => {
+    if (off) names.delete(name);
+    else if (agent && loosensFolders(agent)) names.add(name);
   };
-  const read = (config: unknown) => {
-    for (const key of AGENT_KEYS) for (const [name, agent] of Object.entries(object(object(config)?.[key]) ?? {})) note(name, object(agent));
+  // Each form has its own key for an agent that is off. OpenCode ignores the other one.
+  const read = (config: unknown, mayTurnOff = true) => {
+    for (const key of AGENT_KEYS) {
+      for (const [name, value] of Object.entries(object(object(config)?.[key]) ?? {})) {
+        const agent = object(value);
+        note(name, agent, mayTurnOff && agent?.[key === "agents" ? "disabled" : "disable"] === true);
+      }
+    }
   };
-  for (const folder of new Set([globalDir, join(userHome(env), ".opencode"), ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : [])])) {
-    for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) read(parseJsonc(text(join(folder, name))));
+  const home = join(userHome(env), ".opencode");
+  for (const folder of new Set([globalDir, home, ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : [])])) {
+    // OpenCode may leave the home folder out together with the project's, so nothing there turns an agent off.
+    const mayTurnOff = folder !== home;
+    for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) read(parseJsonc(text(join(folder, name))), mayTurnOff);
     for (const top of AGENT_FOLDERS) {
       for (const file of promptFiles(join(folder, top))) {
         const found = agentFile(text(join(folder, top, file)), file.slice(0, -".md".length));
-        for (const name of found?.names ?? []) note(name, found?.agent);
+        if (!found) continue;
+        const newForm = ["permissions", "request", "system", "disabled"].some((key) => key in found.agent);
+        for (const name of found.names) note(name, found.agent, mayTurnOff && found.agent[newForm ? "disabled" : "disable"] === true);
       }
     }
   }
@@ -98,17 +125,21 @@ function agentsWithRules(env: Env, globalDir: string, content: Json): string[] {
   return [...names];
 }
 
+const EFFECTS: unknown[] = ["allow", "ask", "deny"], MODES: unknown[] = ["subagent", "primary", "all"];
 const isRule = (value: unknown): boolean => {
   const rule = object(value);
-  return typeof rule?.action === "string" && typeof rule.resource === "string" && ["allow", "ask", "deny"].includes(String(rule.effect));
+  return typeof rule?.action === "string" && typeof rule.resource === "string" && EFFECTS.includes(rule.effect);
 };
 
 const AGENT_FIELDS: Record<string, (value: unknown) => boolean> = {
-  model: (value) => typeof value === "string" && /^[^/]+\/./u.test(value),
-  request: (value) => Object.values(object(value) ?? { none: 0 }).every((part) => object(part) !== undefined),
+  model: (value) => typeof value === "string" ? /^[^/#]+\/[^#]+(?:#[^#]+)?$/u.test(value)
+    : Boolean(object(value)?.providerID && object(value)?.model) && Object.values(object(value)!).every((part) => typeof part === "string"),
+  request: (value) => Object.values(object(value) ?? { none: 0 }).every((part) => object(part) !== undefined)
+    && Object.values(object(object(value)?.headers) ?? {}).every((header) => typeof header === "string"),
   system: (value) => typeof value === "string",
   description: (value) => typeof value === "string",
-  mode: (value) => ["subagent", "primary", "all"].includes(String(value)),
+  mode: (value) => MODES.includes(value),
+  color: (value) => typeof value === "string" && /^#[0-9a-f]{6}$/iu.test(value),
   hidden: (value) => typeof value === "boolean",
   steps: (value) => Number.isInteger(value) && Number(value) > 0,
   disabled: (value) => typeof value === "boolean",
@@ -122,7 +153,7 @@ const literal = (resource: string): string => resource.replaceAll("{", BRACE);
 const inFolder = (resource: string): string => literal(resource.replace(/^[~$]/u, "?"));
 
 /** Gives OpenCode 2 the turn's folder rules. It takes rules from its configuration, where OPENCODE_CONFIG_CONTENT comes
- * after every file of the person's. An agent's own rules follow the general ones, so each agent that has some gets the turn's rules again. */
+ * after every file of the person's. An agent's own rules follow the general ones, so each agent that allows more gets the turn's rules again. */
 export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders; cwd: string; fullAuto: boolean; globalDir: string; ownFolder: boolean }): void {
   const limits = limitsFolders(turn.folders);
   if (turn.fullAuto && !limits) return;
@@ -146,7 +177,7 @@ export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders
   const next: Json = { ...config, permissions: after(config.permissions) };
   if (limits) {
     const agents: Json = { ...object(config.agents) };
-    for (const name of agentsWithRules(env, turn.globalDir, config)) {
+    for (const name of looserAgents(env, turn.globalDir, config)) {
       const own = object(agents[name]);
       agents[name] = { ...readableFields(own), permissions: after(own?.permissions) };
     }
@@ -154,5 +185,10 @@ export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders
     const instructions = turn.ownFolder ? [] : projectInstructions(turn.cwd).map(literal);
     if (instructions.length) next.instructions = [...(Array.isArray(config.instructions) ? config.instructions : []), ...instructions];
   }
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify(next).replaceAll(BRACE, "\\u007b");
+  const content = JSON.stringify(next).replaceAll(BRACE, "\\u007b");
+  // One variable holds at most 128 KB on Linux and 32,767 characters on Windows. The engine cannot start above that.
+  if (Buffer.byteLength(content) > (process.platform === "win32" ? 32_000 : 128_000)) {
+    throw new Error("OpenCode cannot take this many folder rules at once. Give this bot fewer read-only folders, or remove permission settings from some of your OpenCode agents.");
+  }
+  env.OPENCODE_CONFIG_CONTENT = content;
 }
