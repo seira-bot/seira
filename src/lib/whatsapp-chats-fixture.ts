@@ -64,9 +64,9 @@ export function useWhatsAppChatsFixture(): WhatsAppChatsControls & { actions: Wh
   const [chats, setChats] = useState<readonly WhatsAppChatView[]>(WHATSAPP_CHATS_FIXTURE);
   const [unsent, setUnsent] = useState<ReadonlySet<string>>(new Set());
   const actions = useMemo<WhatsAppChatActions>(() => ({
-    letBotsAnswer: (chatId) => setChats((list) => withoutQuiet(list, chatId)),
-    handTo: (chatId, handler) => setChats((list) => handedTo(list, chatId, handler)),
-    unsend: (messageId) => setUnsent((ids) => new Set(ids).add(messageId)),
+    letBotsAnswer: async (chatId) => (setChats((list) => withoutQuiet(list, chatId)), null),
+    handTo: async (chatId, handler) => (setChats((list) => handedTo(list, chatId, handler)), null),
+    unsend: async (_chatId, messageId) => (setUnsent((ids) => new Set(ids).add(messageId)), null),
   }), []);
   const messages = useCallback(
     (chatId: string) => whatsappMessagesFixture(chatId).map((message) => (unsent.has(message.id) ? unsentMessage(message) : message)),

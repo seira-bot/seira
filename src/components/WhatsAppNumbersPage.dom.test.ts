@@ -26,7 +26,7 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
-const NO_ACTIONS = { letBotsAnswer: () => {}, handTo: () => {}, unsend: () => {} };
+const NO_ACTIONS = { letBotsAnswer: async () => null, handTo: async () => null, unsend: async () => null };
 const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
@@ -564,7 +564,7 @@ describe("a chat where the person wrote from the phone", () => {
   });
 
   it("asks the controls to end the quiet period for this chat only", async () => {
-    const letBotsAnswer = vi.fn();
+    const letBotsAnswer = vi.fn(async () => null);
     await show(controls({ actions: { ...NO_ACTIONS, letBotsAnswer } }));
     await openNumber(0);
     await click(chatRow("c2"));
@@ -586,6 +586,23 @@ describe("a chat where the person wrote from the phone", () => {
     expect(document.activeElement).toBe(buttonWith("Hand to…"));
     await click(buttonWith("Hand to…"));
     expect([...body().querySelectorAll("[aria-label='Hand this chat to'] button")].map((node) => node.textContent)).toEqual(["Rhea"]);
+  });
+
+  it("does one thing at a time, so a second click changes nothing", async () => {
+    let end = (_problem: null) => {};
+    const letBotsAnswer = vi.fn(() => new Promise<null>((done) => { end = done; }));
+    const handTo = vi.fn(async () => null);
+    await show(controls({ actions: { ...NO_ACTIONS, letBotsAnswer, handTo } }));
+    await openNumber(0);
+    await click(chatRow("c2"));
+    await click(buttonWith("Hand to…"));
+    await click(buttonWith("Let bots answer now"));
+    await click(buttonWith("Let bots answer now"));
+    await click(buttonWith("Customer service"));
+    expect([letBotsAnswer.mock.calls.length, handTo.mock.calls.length]).toEqual([1, 0]);
+    await act(async () => end(null));
+    await click(buttonWith("Let bots answer now"));
+    expect(letBotsAnswer).toHaveBeenCalledTimes(2);
   });
 
   it("closes only the Hand to list on Escape", async () => {
@@ -628,7 +645,7 @@ describe("unsending a bot message", () => {
   });
 
   it("asks first and keeps the message when the person cancels", async () => {
-    const unsend = vi.fn();
+    const unsend = vi.fn(async () => null);
     await show(controls({ actions: { ...NO_ACTIONS, unsend } }));
     await openNumber(0);
     await click(chatRow("c4"));

@@ -62,9 +62,10 @@ export interface DeliveryState {
   /**
    * Gives the last message of another person to a bot once more, for the bot that just got the chat. With `mentioning`
    * it is the last one that mentions one of these addresses, because no other message starts a turn there. False when
-   * it was given again before, so two bots cannot pass one message back and forth.
+   * it was given again before, so two bots cannot pass one message back and forth. `unanswered` is for a
+   * message that no bot got: it only asks that nobody wrote for the number after it, and it does not count as again.
    */
-  giveAgain(numberId: string, chat: string, mentioning?: readonly string[]): boolean;
+  giveAgain(numberId: string, chat: string, mentioning?: readonly string[], unanswered?: boolean): boolean;
   setThread(numberId: string, chat: string, bot: string, thread: string): void;
   /** For each holder with Take turns, the bot that it picked last. */
   lastPicked(numberId: string): Map<string, string>;
@@ -175,6 +176,7 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
   const threadChat = db.prepare("SELECT number_id, chat_jid FROM wa_thread WHERE bot = ? AND thread_id = ?");
   const lastReceived = db.prepare(`SELECT MAX(seq) AS seq FROM wa_message WHERE ${live} AND from_me = 0 AND source = 'live' AND kind NOT IN ('system', 'call')
     AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(mentions) said JOIN json_each(?) own ON own.value = said.value))`);
+  const lastOwn = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND from_me = 1 AND kind NOT IN ('system', 'call')");
   const setGivenAgain = db.prepare("UPDATE wa_chat SET given_again = ? WHERE number_id = ? AND chat_jid = ? AND COALESCE(given_again, 0) < ?");
   const picks = db.prepare("SELECT holder, bot FROM wa_pick WHERE number_id = ?");
   const setPick = db.prepare("INSERT OR REPLACE INTO wa_pick (number_id, holder, bot) VALUES (?, ?, ?)");
@@ -252,11 +254,12 @@ export function openDeliveryState(db: DatabaseSync, options: DeliveryStateOption
       const rows = threadChat.all(bot, id) as { number_id: string; chat_jid: string }[];
       return rows.length === 1 ? { numberId: rows[0]!.number_id, chat: rows[0]!.chat_jid } : undefined;
     },
-    giveAgain(numberId, named, mentioning) {
+    giveAgain(numberId, named, mentioning, unanswered = false) {
       const chat = chatOf(numberId, named);
       const own = mentioning === undefined ? null : JSON.stringify(mentioning);
       const { seq } = lastReceived.get(numberId, chat, now(), own, own) as { seq: number | null };
-      if (seq === null || Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
+      if (seq === null) return false;
+      if (unanswered ? seq < ((lastOwn.get(numberId, chat) as { seq: number | null }).seq ?? 0) : Number(setGivenAgain.run(seq, numberId, chat, seq).changes) === 0) return false;
       setDue.run(seq);
       return true;
     },
