@@ -8,10 +8,11 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f
 vi.mock("@/lib/analytics", () => ({ track: f.track }));
 
 import { setLocale } from "@/lib/i18n";
+import { ApiError } from "@/state/api";
 import { GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { GROK_BOT_MARK_PATH } from "./GrokBotMark";
-import { GrokMoveDialog } from "./GrokMoveDialog";
+import { GrokMoveDialog, GrokMoveLines } from "./GrokMoveDialog";
 import { GrokImportSection } from "./ImportSettings";
 import { SettingsLook } from "./SettingsPrimitives";
 
@@ -122,6 +123,32 @@ describe("Move from Grok Bot", () => {
     expect(shown()).not.toMatch(/paused|connecting|safety check/);
     await importIt();
     expect(shown()).toContain(FILES_STAY);
+  });
+
+  it("says why each Bot could not be added, with the code, and names Bots with one reason together", async () => {
+    const room = "This workspace has no room for more bots.";
+    f.api.mockImplementation(async (path: string, init?: { body?: string }) => {
+      if (!path.startsWith("/api/teams/import")) return path === "/api/mcp/servers" ? { servers: [] } : {};
+      const name = JSON.parse(init!.body!).package.name;
+      if (name === "Quiet") return { bots: [{ id: "b1", name, threadId: "t1" }], routines: [], connections: [] };
+      if (name === "Lost") throw new TypeError("Failed to fetch");
+      throw new ApiError(`${room} (SEI-BOT-152)`, 409, { error: room, errorCode: "SEI-BOT-152" });
+    });
+    await open();
+    await paste(JSON.stringify({ format: GROK_EXPORT_FORMAT, bots: ["Ada", "Quiet", "Lost", "Bo"].map((name) => ({ name, instructions: "Chat." })) }));
+    expect(host.querySelector("[data-grok-move-left-out]")).toBeNull();
+    await importIt();
+    expect(host.querySelector("h3")?.textContent).toBe("Quiet is here");
+    expect([...host.querySelectorAll("[data-grok-move-left-out]")].map((group) => [...group.querySelectorAll("p")].map((line) => line.textContent))).toEqual([
+      ["Couldn't be added: Ada, Bo", `${room} (SEI-BOT-152)`],
+      ["Couldn't be added: Lost", "Something went wrong. Try again."],
+    ]);
+  });
+
+  it("says why a Bot could not be read, with the code", async () => {
+    const reason = "This couldn't be turned into a bot. (SEI-BOT-158)";
+    await act(async () => root.render(createElement(GrokMoveLines, { paused: null, apps: 0, moved: [], unreadable: [{ name: "Ada", reason }] })));
+    expect([...host.querySelectorAll("p")].map((line) => line.textContent)).toEqual(["Couldn't be read: Ada", reason]);
   });
 
   it("says one app in the singular", async () => {

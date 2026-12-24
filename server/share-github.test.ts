@@ -61,7 +61,12 @@ describe("GitHub template links", () => {
 
   it("refuses a file larger than the cap even when GitHub doesn't say its size", async () => {
     const { fetcher } = stubGithub(`${RAW}/acme/big/main`, { "team.md": "x".repeat(1_100_000) });
-    await expect(fetchGithubTemplate("https://github.com/acme/big/blob/main/team.md", fetcher)).rejects.toThrow(/larger than 4 MB/);
+    await expect(fetchGithubTemplate("https://github.com/acme/big/blob/main/team.md", fetcher)).rejects.toMatchObject({ message: "This template is larger than 4 MB.", code: "too_large" });
+  });
+
+  it("refuses by the size GitHub announces, with the same sentence and code", async () => {
+    const fetcher = (async () => new Response("x", { headers: { "content-length": "5000000" } })) as typeof fetch;
+    await expect(fetchGithubTemplate("https://github.com/acme/big/blob/main/team.md", fetcher)).rejects.toMatchObject({ message: "This template is larger than 4 MB.", code: "too_large" });
   });
 
   it("reads a gallery team from its template folder when the catalog names one", async () => {

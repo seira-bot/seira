@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { PackageFormatError } from "../shared/package-format.ts";
+import { packageFailureCode } from "../shared/import-error-codes.ts";
 import { createTeamManifest, importedMemberProfile, parseTeamManifest } from "./team-manifest.ts";
 
 describe("team manifests", () => {
@@ -115,6 +117,28 @@ describe("team manifests", () => {
 
     expect(manifest.team.name).toBe("Engineering");
     expect(manifest.team).not.toHaveProperty("room");
+  });
+
+  it("gives each refusal its sentence and its code", () => {
+    const refused = (value: unknown) => {
+      try {
+        parseTeamManifest(value as Parameters<typeof parseTeamManifest>[0]);
+      } catch (error) {
+        if (error instanceof PackageFormatError) return [error.message, packageFailureCode(error.code)];
+        throw error;
+      }
+      return null;
+    };
+    const member = { key: "one", name: "One", appearance: { color: "blue" } };
+    const team = (members: unknown[]) => ({ format: "seira.team", version: 2, team: { name: "Desk", members } });
+    const notOurs = ["This is not a Seira team file", "SEI-BOT-145"];
+    for (const value of [null, 7, "text", [], {}, { version: 2 }, { format: "other.team", version: 2 }]) expect(refused(value), JSON.stringify(value)).toEqual(notOurs);
+    for (const version of [99, undefined, "2"]) expect(refused({ ...team([member]), version }), String(version)).toEqual(["Team file version is not supported", "SEI-BOT-146"]);
+    expect(refused(team([]))).toEqual(["team.members A team needs at least one member", "SEI-BOT-148"]);
+    expect(refused(team([member, member]))).toEqual(["Duplicate member key: one", "SEI-BOT-148"]);
+    expect(refused({ format: "seira.team", version: 1, team: { name: "Desk", members: [member], room: { name: "Desk", defaultResponder: { kind: "member", member: "two" } } } }))
+      .toEqual(["Unknown default responder: two", "SEI-BOT-148"]);
+    expect(refused(team([member]))).toBeNull();
   });
 
   it("rejects unsupported versions and dangling member references", () => {

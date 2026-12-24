@@ -68,13 +68,13 @@ Then choose **Continue**.
 - how many apps need connecting again,
 - which Bots are already here (moved before) and won't be added twice,
 - which skills a safety check keeps off,
-- anything that couldn't be read.
+- any Bot that couldn't be read, with the reason.
 
 Choose **Back** to bring back a different reply, or **Import**.
 
 ### 5. Import
 
-Each Bot becomes a bot in your sidebar, and Seira opens the first one. The report names each Bot (*Bramble is here*, for a Bot called Bramble) with what came over. If one Bot can't be added, the others still are.
+Each Bot becomes a bot in your sidebar, and Seira opens the first one. The report names each Bot (*Bramble is here*, for a Bot called Bramble) with what came over. If one Bot can't be added, the others still are, and the report says why, with an [error code](../troubleshooting/error-codes.mdx) when Seira refused it.
 
 Choose **Move another Bot** for the next one, or **Done**.
 
@@ -114,6 +114,8 @@ It never opens Grok Bot's sign-in files, cookies or chats. A file you drop on th
 | *This has passwords or keys in it, so nothing was read.* | Ask the Bot to write it again without them. |
 | *This was written for a newer Seira.* | Update Seira, then try again. |
 | *This couldn't be turned into a bot.* | Ask the Bot to write it again. |
+| *Couldn't be read* | The line below it says why. Ask that Bot to write its setup again. |
+| *Couldn't be added* | The line below it says why, for example that there is no room for more bots. Fix that, then bring the same reply back. Bots that came over already are not added twice. |
 | *Already here* | That Bot was moved before. Delete the moved bot first if you want to move it again. |
 
 ## Not the same as Backups
