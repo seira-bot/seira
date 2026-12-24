@@ -6,11 +6,16 @@ import {
   columnName,
   parseCellAddress,
   parseCellRange,
+  SHEET_ALIGNS,
+  SHEET_FILLS,
   SHEET_FORMATS,
   SHEET_LIMITS as L,
   filledCount,
+  type CellPosition,
   type SheetAuthor,
   type SheetFormat,
+  type SheetOp,
+  type SheetStyle,
   type SheetTab,
 } from "../../shared/sheet.ts";
 import type { Refusal } from "../documents/ops.ts";
@@ -18,8 +23,9 @@ import type { Refusal } from "../documents/ops.ts";
 export type { Refusal };
 
 export type SheetApplyResult =
-  /** `pruned`: the newest seq of a cleared cell dropped by this write, else 0. */
-  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[]; pruned: number }
+  /** `pruned`: the newest seq of a cleared cell dropped by this write, else 0. `inverse`: the ops that take back its
+   * changes to tabs, rows and columns, last change first; they don't bring back cells, formulas or formats. */
+  | { ok: true; tabs: SheetTab[]; cells: number; shape: number; addedTabs: string[]; pruned: number; inverse: SheetOp[] }
   | { ok: false; refused: Refusal[] };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,6 +62,31 @@ function cleanFormat(input: unknown): SheetFormat | null | string {
   return format;
 }
 
+type StylePatch = { [K in keyof SheetStyle]?: SheetStyle[K] | null };
+
+/** A style as sent, checked: null takes a part away. A string says what is wrong. */
+function cleanStyle(input: unknown): StylePatch | string {
+  const wrong = `style is null or {bold?: true|false, fill?: ${SHEET_FILLS.join("|")}|null, align?: ${SHEET_ALIGNS.join("|")}|null}.`;
+  if (!record(input)) return wrong;
+  const patch: StylePatch = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "bold" && (value === null || typeof value === "boolean")) patch.bold = value ? true : null;
+    else if (key === "fill" && (value === null || (SHEET_FILLS as readonly unknown[]).includes(value))) patch.fill = value as SheetStyle["fill"] | null;
+    else if (key === "align" && (value === null || (SHEET_ALIGNS as readonly unknown[]).includes(value))) patch.align = value as SheetStyle["align"] | null;
+    else return wrong;
+  }
+  return patch;
+}
+
+function patched(was: SheetStyle | undefined, patch: StylePatch): SheetStyle | null {
+  const next: Record<string, unknown> = { ...was };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key];
+    else next[key] = value;
+  }
+  return Object.keys(next).length ? (next as SheetStyle) : null;
+}
+
 const count = (value: unknown): number | null => (value === undefined ? 1 : typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_SHIFT ? value : null);
 
 /** Applies a batch of ops to a sheet's tabs: all of them, or none when any is refused. A cell or tab someone else changed
@@ -63,13 +94,15 @@ const count = (value: unknown): number | null => (value === undefined ? 1 : type
 export function applySheetOps(
   input: readonly SheetTab[],
   ops: readonly unknown[],
-  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number },
+  context: { author: SheetAuthor; seq: number; base: number; current: number; newTabId: () => string; keepClearedSince?: number; cellsPerWrite?: number; hadTab?: (id: string) => boolean },
 ): SheetApplyResult {
   const { author, seq, base } = context;
+  const cellsPerWrite = context.cellsPerWrite ?? L.cellsPerWrite;
+  const inverse: SheetOp[] = [];
   const tabs: SheetTab[] = structuredClone(input) as SheetTab[];
   const refused: Refusal[] = [];
   const addedTabs: string[] = [];
-  let cells = 0, shape = 0, written = 0, rewritten = 0, rewrites = 0;
+  let cells = 0, shape = 0, styled = 0, written = 0, rewritten = 0, rewrites = 0;
 
   const othersChangedCell = (tab: SheetTab, address: string, check: number) => {
     const cell = tab.cells[address];
@@ -121,7 +154,7 @@ export function applySheetOps(
       return top;
     };
     const seenFits = (addresses: Iterable<string>) => typeof seen !== "number" || seen <= newest(addresses);
-    if (raw.op !== "set" && raw.op !== "clear" && raw.op !== "add_tab" && !seenFits(Object.keys(tab!.cells))) {
+    if (raw.op !== "set" && raw.op !== "clear" && raw.op !== "add_tab" && raw.op !== "style" && !seenFits(Object.keys(tab!.cells))) {
       return refuse("bad_seq", "seen is newer than anything in this tab. Put the newest @seq you read in it.");
     }
     // A change of shape by someone else moves cells, so a write from before it would land in the wrong ones.
@@ -129,23 +162,36 @@ export function applySheetOps(
 
     switch (raw.op) {
       case "set": {
-        const at = typeof raw.at === "string" ? parseCellAddress(raw.at) : null;
-        if (!at) return refuse("bad_op", "at is a cell address such as A1.");
-        if (!Array.isArray(raw.values) || raw.values.some((row) => !Array.isArray(row))) return refuse("bad_op", "values is an array of rows, each an array of cell values.");
-        const rows = raw.values as unknown[][];
-        const width = Math.max(0, ...rows.map((row) => row.length));
-        if (at.row + rows.length > L.rows || at.col + width > L.columns) return refuse("too_big", `A tab has at most ${L.rows} rows and ${L.columns} columns.`);
-        const plan: Array<[string, string]> = [];
-        for (let r = 0; r < rows.length; r++) {
-          for (let c = 0; c < rows[r]!.length; c++) {
-            const value = cellInput(rows[r]![c]);
-            if (value === null) return refuse("bad_op", "A cell value is a text, a number, true/false or null.");
-            if (value.length > L.cell) return refuse("too_big", `A cell holds at most ${L.cell} characters.`);
-            plan.push([cellAddress({ row: at.row + r, col: at.col + c }), value]);
+        const wanted: Array<[CellPosition, unknown]> = [];
+        let rowsNeeded = 0, columnsNeeded = 0;
+        if (raw.cells !== undefined) {
+          if (!record(raw.cells)) return refuse("bad_op", "cells is an object of addresses and values, such as {\"A1\": \"x\"}.");
+          for (const [address, value] of Object.entries(raw.cells)) {
+            const p = parseCellAddress(address);
+            if (!p) return refuse("bad_op", "cells is an object of addresses and values, such as {\"A1\": \"x\"}.");
+            wanted.push([p, value]);
+            rowsNeeded = Math.max(rowsNeeded, p.row + 1);
+            columnsNeeded = Math.max(columnsNeeded, p.col + 1);
           }
+        } else {
+          const at = typeof raw.at === "string" ? parseCellAddress(raw.at) : null;
+          if (!at) return refuse("bad_op", "at is a cell address such as A1.");
+          if (!Array.isArray(raw.values) || raw.values.some((row) => !Array.isArray(row))) return refuse("bad_op", "values is an array of rows, each an array of cell values.");
+          const rows = raw.values as unknown[][];
+          rowsNeeded = at.row + rows.length;
+          columnsNeeded = at.col + rows.reduce((width, row) => Math.max(width, row.length), 0);
+          rows.forEach((row, r) => row.forEach((value, c) => wanted.push([{ row: at.row + r, col: at.col + c }, value])));
+        }
+        if (rowsNeeded > L.rows || columnsNeeded > L.columns) return refuse("too_big", `A tab has at most ${L.rows} rows and ${L.columns} columns.`);
+        const plan: Array<[string, string]> = [];
+        for (const [p, input] of wanted) {
+          const value = cellInput(input);
+          if (value === null) return refuse("bad_op", "A cell value is a text, a number, true/false or null.");
+          if (value.length > L.cell) return refuse("too_big", `A cell holds at most ${L.cell} characters.`);
+          plan.push([cellAddress(p), value]);
         }
         written += plan.length;
-        if (written > L.cellsPerWrite) return refuse("too_big", `One write fills at most ${L.cellsPerWrite} cells.`);
+        if (written > cellsPerWrite) return refuse("too_big", `One write fills at most ${cellsPerWrite} cells.`);
         if (!seenFits(plan.map(([address]) => address))) return refuse("bad_seq", "seen is newer than every cell this op changes. Put the newest @seq of the cells you read.");
         if (shapeMoved()) return refuse("sheet_changed", `${CHANGED} Rows or columns of this tab moved.`, tab!.id);
         const blocked = plan.filter(([address]) => othersChangedCell(tab!, address, check)).map(([address]) => address);
@@ -155,8 +201,8 @@ export function applySheetOps(
           tab!.cells[address] = { v: value, seq, by: author };
           cells++;
         }
-        tab!.rows = Math.max(tab!.rows, at.row + rows.length);
-        tab!.columns = Math.max(tab!.columns, at.col + width);
+        tab!.rows = Math.max(tab!.rows, rowsNeeded);
+        tab!.columns = Math.max(tab!.columns, columnsNeeded);
         return;
       }
       case "clear": {
@@ -172,7 +218,7 @@ export function applySheetOps(
         const blocked = inside.filter((address) => othersChangedCell(tab!, address, check));
         if (blocked.length) return refuse("sheet_changed", `${CHANGED} Cells: ${blocked.slice(0, 20).join(", ")}${blocked.length > 20 ? "…" : ""}.`, blocked[0]);
         written += inside.length;
-        if (written > L.cellsPerWrite) return refuse("too_big", `One write fills or clears at most ${L.cellsPerWrite} cells.`);
+        if (written > cellsPerWrite) return refuse("too_big", `One write fills or clears at most ${cellsPerWrite} cells.`);
         for (const address of inside) tab!.cells[address] = { v: "", seq, by: author };
         cells += inside.length;
         return;
@@ -193,8 +239,11 @@ export function applySheetOps(
         const rows = raw.rows === undefined ? DEFAULT_SIZE.rows : raw.rows, columns = raw.columns === undefined ? DEFAULT_SIZE.columns : raw.columns;
         if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > L.rows) return refuse("bad_op", `rows is 1 to ${L.rows}.`);
         if (typeof columns !== "number" || !Number.isInteger(columns) || columns < 1 || columns > L.columns) return refuse("bad_op", `columns is 1 to ${L.columns}.`);
-        const id = context.newTabId();
-        tabs.push({ id, name, rows, columns, cells: {}, seq, by: author });
+        if (raw.id !== undefined && (typeof raw.id !== "string" || !context.hadTab?.(raw.id) || tabs.some((one) => one.id === raw.id))) return refuse("bad_op", "id is the id of a tab that was deleted from this sheet.");
+        if (raw.index !== undefined && (typeof raw.index !== "number" || !Number.isInteger(raw.index) || raw.index < 0)) return refuse("bad_op", "index is the tab's place, 0 for the first.");
+        const id = (raw.id as string | undefined) ?? context.newTabId();
+        tabs.splice((raw.index as number | undefined) ?? tabs.length, 0, { id, name, rows, columns, cells: {}, seq, by: author });
+        inverse.unshift({ op: "delete_tab", tab: id });
         addedTabs.push(id);
         shape++;
         return;
@@ -208,6 +257,7 @@ export function applySheetOps(
         if (from === cleaned) return;
         const failed = rewriteAll(check, from, (formula) => renameSheetIn(formula, from, cleaned));
         if (failed) return refuse("too_big", failed, tab!.id);
+        inverse.unshift({ op: "rename_tab", tab: tab!.id, name: from });
         tab!.name = cleaned;
         touch(tab!);
         shape++;
@@ -216,7 +266,9 @@ export function applySheetOps(
       case "delete_tab": {
         if (tabs.length === 1) return refuse("bad_op", "A sheet keeps at least one tab.");
         if (othersChangedTab(tab!, check)) return refuse("sheet_changed", CHANGED, tab!.id);
-        tabs.splice(tabs.indexOf(tab!), 1);
+        const index = tabs.indexOf(tab!);
+        inverse.unshift({ op: "add_tab", id: tab!.id, index, name: tab!.name, rows: tab!.rows, columns: tab!.columns });
+        tabs.splice(index, 1);
         const failed = rewriteAll(check, tab!.name, (formula) => dropSheetIn(formula, tab!.name));
         if (failed) return refuse("too_big", failed, tab!.id);
         shape++;
@@ -237,15 +289,21 @@ export function applySheetOps(
         if (othersChangedTab(tab!, check)) return refuse("sheet_changed", CHANGED, tab!.id);
         const gone = inserting ? 0 : Math.min(n, size - atIndex);
         const delta = inserting ? n : -gone;
-        const moved: SheetTab["cells"] = {};
-        for (const [address, cell] of Object.entries(tab!.cells)) {
-          const p = parseCellAddress(address)!;
-          const value = rowsOp ? p.row : p.col;
-          if (!inserting && value >= atIndex && value < atIndex + gone) continue;
-          const next = value >= atIndex ? value + delta : value;
-          moved[cellAddress(rowsOp ? { row: next, col: p.col } : { row: p.row, col: next })] = cell;
-        }
-        tab!.cells = moved;
+        const move = <T>(map: Record<string, T>): Record<string, T> => {
+          const moved: Record<string, T> = {};
+          for (const [address, one] of Object.entries(map)) {
+            const p = parseCellAddress(address)!;
+            const value = rowsOp ? p.row : p.col;
+            if (!inserting && value >= atIndex && value < atIndex + gone) continue;
+            const next = value >= atIndex ? value + delta : value;
+            moved[cellAddress(rowsOp ? { row: next, col: p.col } : { row: p.row, col: next })] = one;
+          }
+          return moved;
+        };
+        tab!.cells = move(tab!.cells);
+        if (tab!.styles) tab!.styles = move(tab!.styles);
+        const back = { tab: tab!.id, count: Math.abs(delta) };
+        inverse.unshift(rowsOp ? { op: inserting ? "delete_rows" : "insert_rows", at: atIndex + 1, ...back } : { op: inserting ? "delete_columns" : "insert_columns", at: columnName(atIndex), ...back });
         if (!rowsOp) {
           for (const key of ["formats", "widths"] as const) {
             const map = tab![key] as Record<string, unknown> | undefined;
@@ -283,15 +341,55 @@ export function applySheetOps(
         shape++;
         return;
       }
+      case "style": {
+        const next = new Map<string, SheetStyle | null>();
+        if (raw.cells !== undefined) {
+          if (!record(raw.cells)) return refuse("bad_op", "cells is an object of addresses and styles.");
+          for (const [address, input] of Object.entries(raw.cells)) {
+            const p = parseCellAddress(address);
+            if (!p || p.row >= L.rows || p.col >= L.columns) return refuse("bad_op", "cells is an object of addresses and styles.");
+            const style = input === null ? {} : cleanStyle(input);
+            if (typeof style === "string") return refuse("bad_op", style);
+            next.set(cellAddress(p), patched(undefined, style));
+          }
+        } else {
+          const range = typeof raw.range === "string" ? parseCellRange(raw.range, tab!.rows) : null;
+          if (!range) return refuse("bad_op", "range is A1:C9, one cell such as B2, or whole columns such as B:C.");
+          if (range.to.row >= L.rows || range.to.col >= L.columns) return refuse("too_big", `A tab has at most ${L.rows} rows and ${L.columns} columns.`);
+          if ((range.to.row - range.from.row + 1) * (range.to.col - range.from.col + 1) > L.styled) return refuse("too_big", `A sheet styles at most ${L.styled} cells. Choose a smaller range.`);
+          const patch = raw.style === null ? null : cleanStyle(raw.style);
+          if (typeof patch === "string") return refuse("bad_op", patch);
+          for (let row = range.from.row; row <= range.to.row; row++) {
+            for (let col = range.from.col; col <= range.to.col; col++) {
+              const address = cellAddress({ row, col });
+              next.set(address, patch && patched(tab!.styles?.[address], patch));
+            }
+          }
+        }
+        if (shapeMoved()) return refuse("sheet_changed", `${CHANGED} Rows or columns of this tab moved.`, tab!.id);
+        const styles = { ...tab!.styles };
+        for (const [address, style] of next) {
+          if (style) styles[address] = style;
+          else delete styles[address];
+        }
+        tab!.styles = styles;
+        styled++;
+        return;
+      }
       case "width": {
         const col = typeof raw.column === "string" ? columnIndex(raw.column) : null;
         if (col === null || col >= L.columns) return refuse("bad_op", "column is a column letter such as B.");
+        if (raw.width === null) {
+          const { [columnName(col)]: _was, ...rest } = tab!.widths ?? {};
+          tab!.widths = rest;
+          return;
+        }
         if (typeof raw.width !== "number" || !Number.isFinite(raw.width)) return refuse("bad_op", "width is in pixels.");
         tab!.widths = { ...tab!.widths, [columnName(col)]: Math.round(Math.min(L.width.max, Math.max(L.width.min, raw.width))) };
         return;
       }
       default:
-        return refuse("bad_op", "op is set, clear, add_tab, rename_tab, delete_tab, insert_rows, delete_rows, insert_columns, delete_columns, format or width.");
+        return refuse("bad_op", "op is set, clear, add_tab, rename_tab, delete_tab, insert_rows, delete_rows, insert_columns, delete_columns, format, style or width.");
     }
   });
 
@@ -309,5 +407,8 @@ export function applySheetOps(
   });
   const filled = tabs.reduce((total, tab) => total + filledCount(tab), 0);
   if (filled > L.cells) return { ok: false, refused: [{ index: -1, code: "too_big", message: `A sheet holds at most ${L.cells} filled cells.` }] };
-  return { ok: true, tabs, cells, shape, addedTabs, pruned };
+  if (styled && tabs.reduce((total, tab) => total + Object.keys(tab.styles ?? {}).length, 0) > L.styled) {
+    return { ok: false, refused: [{ index: -1, code: "too_big", message: `A sheet styles at most ${L.styled} cells.` }] };
+  }
+  return { ok: true, tabs, cells, shape: shape + styled, addedTabs, pruned, inverse };
 }

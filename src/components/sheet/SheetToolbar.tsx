@@ -1,0 +1,65 @@
+import { AlignCenter, AlignLeft, AlignRight, Ban, Bold, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, PaintBucket, Redo2, Undo2 } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { SHEET_FILLS, type SheetFormat, type SheetStyle, type SheetStylePatch } from "../../../shared/sheet";
+import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
+import { InlineMenu, type InlineMenuItem } from "../document/InlineMenu";
+import { FILL_KEYS, fillColor, FORMAT_CHOICES, sameFormat, withDecimals } from "./sheet-look";
+
+const Divider = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-hairline/60" />;
+
+function Tool({ label, pressed, disabled, onClick, children }: { label: string; pressed?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-label={label} title={label} disabled={disabled} {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+      onClick={onClick} className={cn("ui-icon-button disabled:opacity-40", pressed && "bg-ink/[0.08] text-ink")}>
+      {children}
+    </button>
+  );
+}
+
+const Swatch = ({ color }: { color: string }) => <span className="h-4 w-4 rounded-full border border-hairline" style={{ background: color }} />;
+const ALIGN_ICONS = { left: AlignLeft, center: AlignCenter, right: AlignRight } as const;
+
+export interface SheetToolbarProps {
+  format: SheetFormat | undefined;
+  style: SheetStyle | undefined;
+  /** How the active cell lines up now, chosen or not. */
+  align: "left" | "center" | "right";
+  history: { undo(): void; redo(): void; canUndo: boolean; canRedo: boolean };
+  onFormat(format: SheetFormat | null): void;
+  onStyle(patch: SheetStylePatch): void;
+}
+
+/** The tools for the selected cells, always in view above the grid. A number format belongs to the whole column; bold, fill
+ * and alignment to the cells. */
+export function SheetToolbar({ format, style, align, history, onFormat, onStyle }: SheetToolbarProps) {
+  const choice = FORMAT_CHOICES.find((one) => sameFormat(format, one.format));
+  const label = choice ? t(choice.key) : format?.currency ?? t("sheet.column.format");
+  const fewer = withDecimals(format, -1), more = withDecimals(format, 1);
+  const formats: InlineMenuItem[] = FORMAT_CHOICES.map((one) => ({ key: one.key, label: t(one.key), checked: one === choice, onSelect: () => onFormat(one.format) }));
+  const fills: InlineMenuItem[] = [
+    { key: "none", label: t("sheet.fill.none"), icon: <Ban size={16} />, checked: !style?.fill, onSelect: () => onStyle({ fill: null }) },
+    ...SHEET_FILLS.map((fill) => ({ key: fill, label: t(FILL_KEYS[fill]), icon: <Swatch color={fillColor(fill)!} />, checked: style?.fill === fill, onSelect: () => onStyle({ fill }) })),
+  ];
+  const aligns: InlineMenuItem[] = (["left", "center", "right"] as const).map((side) => {
+    const Icon = ALIGN_ICONS[side];
+    return { key: side, label: t(`sheet.align.${side}`), icon: <Icon size={16} />, checked: align === side, onSelect: () => onStyle({ align: side }) };
+  });
+  const AlignIcon = ALIGN_ICONS[align];
+  return (
+    <div role="toolbar" aria-label={t("sheet.toolbar")} data-sheet-toolbar className="flex flex-wrap items-center gap-0.5 border-b border-hairline/40 px-2 py-1">
+      <Tool label={t("sheet.undo")} disabled={!history.canUndo} onClick={history.undo}><Undo2 size={16} aria-hidden /></Tool>
+      <Tool label={t("sheet.redo")} disabled={!history.canRedo} onClick={history.redo}><Redo2 size={16} aria-hidden /></Tool>
+      <Divider />
+      <InlineMenu items={formats} label={t("sheet.column.format")}
+        trigger={<span className="ui-button ui-button-sm max-w-[180px]"><span className="truncate">{label}</span><ChevronDown size={14} aria-hidden /></span>} />
+      <Tool label={t("sheet.decimals.fewer")} disabled={!fewer} onClick={() => fewer && onFormat(fewer)}><DecimalsArrowLeft size={16} aria-hidden /></Tool>
+      <Tool label={t("sheet.decimals.more")} disabled={!more} onClick={() => more && onFormat(more)}><DecimalsArrowRight size={16} aria-hidden /></Tool>
+      <Divider />
+      <Tool label={t("sheet.bold")} pressed={style?.bold === true} onClick={() => onStyle({ bold: style?.bold !== true })}><Bold size={16} aria-hidden /></Tool>
+      <InlineMenu items={fills} label={t("sheet.fill")} trigger={<span className="ui-icon-button"><PaintBucket size={16} aria-hidden /></span>} />
+      <InlineMenu items={aligns} label={t("sheet.align")} trigger={<span className="ui-icon-button"><AlignIcon size={16} aria-hidden /></span>} />
+    </div>
+  );
+}

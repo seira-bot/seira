@@ -3,8 +3,9 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { SHEET_LIMITS as L, type SheetAuthor, type SheetState, type SheetSummary, type SheetTab } from "../../shared/sheet.ts";
+import { SHEET_LIMITS as L, SHEET_TAB_ID_PATTERN, type SheetAuthor, type SheetOp, type SheetState, type SheetSummary, type SheetTab } from "../../shared/sheet.ts";
 import { applySheetOps, type Refusal } from "./ops.ts";
+import { undoOps } from "./undo.ts";
 
 // Sheets live beside documents, in documents.db, so a backup, a move and a team export carry them with no list of their own.
 const SCHEMA = `
@@ -29,7 +30,7 @@ CREATE INDEX IF NOT EXISTS sheets_updated ON sheets(updated_at);
 `;
 
 export type SheetWrite =
-  | { ok: true; state: SheetState; seen: number | null; cells: number; shape: number; addedTabs: string[] }
+  | { ok: true; state: SheetState; seen: number | null; cells: number; shape: number; addedTabs: string[]; undo: SheetOp[] | null }
   | { ok: false; code: "sheet_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 type Writer = [number, SheetAuthor["kind"], string];
@@ -108,8 +109,9 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         return stateOf(q.get.get(id) as Record<string, unknown>);
       });
     },
-    /** Applies a batch of ops, and a new title, as one change. */
-    write(id: string, input: { ops: readonly unknown[]; author: SheetAuthor; base: number | null; title?: string }): SheetWrite {
+    /** Applies a batch of ops, and a new title, as one change. With `undo`, the answer has the ops that take the batch back
+     * (not the title), or null when they would not fit in one write. */
+    write(id: string, input: { ops: readonly unknown[]; author: SheetAuthor; base: number | null; title?: string; undo?: boolean; cellsPerWrite?: number }): SheetWrite {
       return transaction(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "sheet_not_found" } as const;
@@ -132,7 +134,12 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         let nextT = row.next_t as number;
         // A cleared cell is kept while the writers log reaches back to it, and while it is among the newest L.cleared.
         const keepClearedSince = writers.length >= WRITERS_KEPT ? writers[0]![0] : 0;
-        const applied = applySheetOps(JSON.parse(row.tabs as string) as SheetTab[], input.ops, { author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}`, keepClearedSince });
+        const before = JSON.parse(row.tabs as string) as SheetTab[];
+        const hadTab = (tabId: string) => SHEET_TAB_ID_PATTERN.test(tabId) && parseInt(tabId.slice(1), 36) < (row.next_t as number);
+        const applied = applySheetOps(before, input.ops, {
+          author, seq, base, current, newTabId: () => `t${(nextT++).toString(36)}`, keepClearedSince, hadTab,
+          ...(input.cellsPerWrite === undefined ? {} : { cellsPerWrite: input.cellsPerWrite }),
+        });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const tabs = JSON.stringify(applied.tabs);
         if (tabs.length > L.bytes) return refuse({ index: -1, code: "too_big", message: "The sheet would be too large. Split it into another sheet." });
@@ -148,7 +155,8 @@ export function openSheetStore(dataDir: string, options: { now?: () => number } 
         return {
           ok: true, state: stateOf(q.get.get(id) as Record<string, unknown>), seen: input.base === null ? null : othersWrote ? input.base : seq,
           cells: applied.cells, shape: applied.shape + (titleChanged ? 1 : 0), addedTabs: applied.addedTabs,
-        } as const;
+          undo: input.undo ? undoOps(before, applied.tabs, applied.inverse, { author, seq }) : null,
+        };
       });
     },
     remove(id: string): boolean {
