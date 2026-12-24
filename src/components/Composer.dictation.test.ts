@@ -186,6 +186,20 @@ describe("native dictation in the real composer", () => {
     expect(speechStop).toHaveBeenCalled();
   });
 
+  it("keeps words that something else put in the box when Cancel is pressed", () => {
+    flushSync(() => restoreComposerDraft(draftId, { text: "A waiting message, back for a change.", attachments: [] }));
+    press("Cancel");
+    expect(input().value).toBe("A waiting message, back for a change.");
+    expect(speechStop).toHaveBeenCalled();
+  });
+  it("gives Done the focus, and Esc keeps the words", () => {
+    hear("Spoken.");
+    const done = [...bar()!.querySelectorAll("button")].at(-1)!;
+    expect(document.activeElement).toBe(done);
+    flushSync(() => done.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(bar()).toBeNull();
+    expect(input().value).toBe("Spoken.");
+  });
   it("retains text when recognition ends in an error", () => {
     hear("失敗しても残す文章。");
     flushSync(() => end({ code: 1, reason: "recognition-error" }));

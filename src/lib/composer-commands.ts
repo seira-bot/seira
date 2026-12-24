@@ -1,4 +1,4 @@
-import { blankCode, offersSkillCommand } from "../../shared/skill-command";
+import { blankCode, builtInSlashCommands, offersSkillCommand } from "../../shared/skill-command";
 
 export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "todo" | "document" | "sheet" | "whiteboard";
 
@@ -14,9 +14,10 @@ export interface SlashSkill {
 /** A skill's name as words: weekly-price-check reads "Weekly price check". */
 const skillTitle = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replace(/-+/g, " ");
 
-export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlashCommand[] {
+export function skillSlashCommands(skills: readonly SlashSkill[], agents = true): ComposerSlashCommand[] {
+  const builtIns = builtInSlashCommands(agents);
   return skills
-    .filter((skill) => offersSkillCommand(skill.name))
+    .filter((skill) => offersSkillCommand(skill.name, builtIns))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((skill) => ({ kind: "skill", id: skill.name, label: `/${skill.name}`, title: skillTitle(skill.name), description: skill.description }));
 }

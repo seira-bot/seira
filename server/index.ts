@@ -387,7 +387,7 @@ import { createSkillsLibraryHost } from "./host/skills-library.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotApprovalLevel, newBotDefaultsSchema } from "./new-bot-defaults.ts";
-import { expandLearnTurnText, learnSource } from "./skill-learn.ts"; import { expandMakeTurnText } from "./make-command.ts";
+import { expandLearnTurnText, learnSource } from "./skill-learn.ts"; import { expandInsideCommand, expandMakeTurnText, expandSteeredCommand } from "./make-command.ts";
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts"; import { postTeamSuggestion, takeTeamRequest, teamTurnText } from "./team-request.ts";
 import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts";
 import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
@@ -7050,8 +7050,9 @@ async function acceptDirectSend(
       const typedStop = await stopOnTypedCommand({ botId, threadId, text, trigger, personPresent, fromApp: Boolean(app), busy: currentAtStart.busy === true, row: { replyToId: replyTo?.id, sendId, sender, ...spokenLineFields(via, callId) }, by: { ...(sender?.id ? { person: sender.id } : {}), admin: admin === true } });
       if (typedStop) return typedStop;
       if (currentAtStart.busy) {
-        const personsOwn = personPresent && !app && (trigger.kind === "user" || trigger.kind === "owner"), queuedPrompt = (app?.context ?? "") + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))); if (runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue" || runOwners.typedArrival(threadId, sender, personPresent && !app, ownerProof === true) === "queue") return { ok: true as const, queued: true as const, threadId, queueId: queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, mentions, prompt: queuedPrompt, sender, trigger, via, callId, first: personPresent && Boolean(sender?.id), owner: ownerProof }).id };
         const instance = runningTurnInstance(currentAtStart, threadId);
+        const steerCommand = (words: string) => expandSteeredCommand(words, { agents: instance?.adapter.capabilities.agentsMcp === true, learn: skillAuthoringEnabled(cfg) });
+        const personsOwn = personPresent && !app && (trigger.kind === "user" || trigger.kind === "owner"), queuedPrompt = (app?.context ?? "") + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerCommand(text), dataContext), replyTo, userNameFor(threadId))); if (runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue" || runOwners.typedArrival(threadId, sender, personPresent && !app, ownerProof === true) === "queue") return { ok: true as const, queued: true as const, threadId, queueId: queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, mentions, prompt: queuedPrompt, sender, trigger, via, callId, first: personPresent && Boolean(sender?.id), owner: ownerProof }).id };
         let steered: SteerOutcome = "refused";
         const steerInput = extractTurnImages(text);
         const carriesImages = steerInput.images.length > 0;
@@ -7066,7 +7067,7 @@ async function acceptDirectSend(
         // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
-          const prompt = (app?.context ?? "") + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId)));
+          const prompt = (app?.context ?? "") + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerCommand(steerInput.text), dataContext), replyTo, userNameFor(threadId)));
           steered = await (steerInput.images.length > 0
             ? instance.adapter.steer(threadId, prompt, steerInput.images)
             : instance.adapter.steer(threadId, prompt))
@@ -7614,7 +7615,7 @@ async function beginTurn(
       const plannedConfig = sessionConfig(bot);
       const skillAuthoring = skillAuthoringEnabled(cfg) && agentsMounted;
       const skillCommandText = supportsWorkspaceFiles(instance.driverKind)
-        ? skillsHost.expandSkillCommand(bot, threadId, providerText, instance, personLine ? activeMessages.filter((line) => skipTranscript.has(line.id)) : [], (personLine && !userMessage.relayed && !startedOutside(threadId)) || ["schedule", "manual", "startup"].includes(opts?.automationSource ?? ""), memberConfined || cloudGuestOpened(threadId) || botApiThread(threadId))
+        ? (agentsMounted ? expandInsideCommand : (all: string, expand: (part: string) => string) => expand(all))(providerText, (part) => skillsHost.expandSkillCommand(bot, threadId, part, instance, personLine ? activeMessages.filter((line) => skipTranscript.has(line.id)) : [], (personLine && !userMessage.relayed && !startedOutside(threadId)) || ["schedule", "manual", "startup"].includes(opts?.automationSource ?? ""), memberConfined || cloudGuestOpened(threadId) || botApiThread(threadId), agentsMounted))
         : providerText;
       const setupText = agentsMounted ? expandMakeTurnText(expandBurstTurnText(expandSetupTurnText(skillCommandText))) : skillCommandText;
       const userTurnText = (opts?.app?.context ?? "") + (opts?.cardContinuation ? "" : routineRunNote(threadId, opts?.automationSource)) + labelledLine(personLine && !opts?.excludeMessageIds ? userMessage : {}, withReactionNotes(promptWithReply(
@@ -9469,12 +9470,9 @@ async function runClaimedGroupMemberTurn(
   assertWithinBudget(cfg, DATA_DIR); if (!operation?.continuesRun) usageCapGate.assertTurn(bot.id, personWaitingInRoom(operation, routineTriggerOf(threadId)), threadLanguage(threadId));
   assertModelVariantSupported(preparedSelection, instance.adapter.capabilities);
   const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
-  const skillAuthoring =
-    skillAuthoringEnabled(cfg) &&
-    hop === 0 &&
-    !skillAuthoringClaim.claimed &&
-    !cardContinuation &&
-    instance.adapter.capabilities.agentsMcp === true;
+  // One bot takes a /learn, /document, /sheet or /whiteboard, however many answer.
+  const takesCommand = hop === 0 && !skillAuthoringClaim.claimed && !cardContinuation && instance.adapter.capabilities.agentsMcp === true;
+  const skillAuthoring = skillAuthoringEnabled(cfg) && takesCommand;
   if (instance.adapter.capabilities.agentsMcp === true) {
     integrations.agents = agentsIntegration(bot.id, threadId, hop, skillAuthoring, internalGeneration, orchestration?.roomHandoffId, supportsWorkspaceFiles(instance.driverKind));
   }
@@ -9839,7 +9837,7 @@ async function runClaimedGroupMemberTurn(
     .join("\n");
 
   const latestUserText = usesNativeImageInput ? resolvedLatestImages.text : latestUser?.text;
-  const learnTurn = !latestUserText || !integrations.agents ? "" : expandMakeTurnText(skillAuthoring ? expandLearnTurnText(latestUserText) : latestUserText);
+  const learnTurn = !latestUserText || !takesCommand ? "" : expandMakeTurnText(skillAuthoring ? expandLearnTurnText(latestUserText) : latestUserText);
   const learnBlock = learnTurn && learnTurn !== latestUserText ? `\n\n${learnTurn}` : "";
   const addressedRequest = orchestration?.roomHandoffId ? coordinator.node(orchestration.roomHandoffId) : undefined;
   // Requests and results reach the transcript JSON-escaped: compare escaped forms, since a raw string never matches a multi-line result.
@@ -9919,8 +9917,8 @@ async function runClaimedGroupMemberTurn(
     { id: "playbooks", label: "Playbooks", text: installedPlaybookInstructions(text, bot.playbooks) },
   ], integrations.agents, { rules: cfg.everyBotRules, keep: memberPartFilter(roomMemberConfined), memberInstructions: roomIdentity.memberInstructions });
 
-  // Claim /learn only after setup succeeded, so a failed first responder does not consume it.
-  if (skillAuthoring) skillAuthoringClaim.claimed = true;
+  // Claim the command only after setup succeeded, so a failed first responder does not consume it.
+  if (takesCommand) skillAuthoringClaim.claimed = true;
   // Never launch a replacement into a stopped handshake's pre-id window.
   await pendingCancelledProviderHandshakes.waitForClear(threadId);
   const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
@@ -10169,7 +10167,7 @@ async function runClaimedGroupMemberTurn(
     store.setActivity(bot.id, "idle");
   }
   if (outcome === "dispatch_failed") {
-    if (skillAuthoring) skillAuthoringClaim.claimed = false;
+    if (takesCommand) skillAuthoringClaim.claimed = false;
     // No turn.completed follows a rejected room dispatch: retry what queued meanwhile.
     drainQueuedSends();
   }
@@ -10181,7 +10179,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   if (outcome === "provider_failed" || outcome === "parked") {
-    if (skillAuthoring) skillAuthoringClaim.claimed = false;
+    if (takesCommand) skillAuthoringClaim.claimed = false;
     return false;
   }
 

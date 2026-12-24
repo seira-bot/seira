@@ -38,6 +38,8 @@ import { assertWithinBudget } from "../spend.ts";
 import { type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
 import { queuedLinesMention, roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
+import { expandSteeredCommand } from "../make-command.ts";
+import { parseLearnCommand } from "../skill-learn.ts";
 import { extractSteerImages } from "../turn-images.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
@@ -609,7 +611,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         restoreHeldChannelQueue(held);
         return json(res, 409, { error: "only the first queued message can steer" });
       }
-      if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed)) {
+      if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed || parseLearnCommand(item.text))) {
         restoreHeldChannelQueue(held);
         return json(res, 200, {
           ok: true,
@@ -625,7 +627,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         foldedPrompt = headGroup
           .map((item, index) =>
             promptWithReply(
-              steerInput.texts[index] ?? item.text,
+              expandSteeredCommand(steerInput.texts[index] ?? item.text, { agents: instance?.adapter.capabilities.agentsMcp === true }),
               index === 0
                 ? replyTo
                 : item.replyToId

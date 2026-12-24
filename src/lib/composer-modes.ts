@@ -1,4 +1,5 @@
 import type { LocaleKey } from "@/locales";
+import { BUILT_IN_SLASH_COMMANDS } from "../../shared/skill-command";
 import type { ChannelMode } from "./drafts";
 
 /** A mode of the message box: its chip shows while it is on, and it holds for one message. */
@@ -21,7 +22,9 @@ export const wireMode = (mode: ChannelMode): "chat" | "goal" => (mode === "goal"
 
 export function modeRequestText(mode: ChannelMode, text: string): string {
   if (mode === "chat" || mode === "goal") return text;
+  // A command typed in full wins over the mode: "/sheet budget" makes a sheet with Document still on.
+  const typed = /^\s*\/([a-z]+)(?:\s|$)/i.exec(text)?.[1]?.toLowerCase();
+  if (typed && BUILT_IN_SLASH_COMMANDS.includes(typed)) return text;
   const { command } = MODE_COPY[mode];
-  if (text.toLowerCase().startsWith(command) && !/^\S/.test(text.slice(command.length))) return text;
   return text ? `${command} ${text}` : command;
 }

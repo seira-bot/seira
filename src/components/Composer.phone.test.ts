@@ -117,6 +117,16 @@ describe("the phone composer", () => {
     expect(item("place")?.textContent).toContain("Works on");
   });
 
+  it("closes the sheet on the scrim's click, so the same tap presses nothing under it", () => {
+    render({ bot });
+    openPlus();
+    const scrim = document.body.querySelector<HTMLElement>("[data-menu-scrim]")!;
+    flushSync(() => scrim.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    expect(document.body.querySelector("[data-menu-scrim]")).toBe(scrim);
+    click(scrim);
+    expect(document.body.querySelector("[data-menu-scrim]")).toBeNull();
+  });
+
   it("keeps Advanced mode's buttons in a row on a wider screen", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: !query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
     fixture.advanced = true;

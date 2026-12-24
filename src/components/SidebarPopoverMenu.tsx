@@ -278,9 +278,11 @@ export function SidebarPopoverMenu({
     if (refocus) triggerRef.current?.focus();
   }, []);
 
+  // The scrim closes on its own click: gone at pointerdown, it would let the same tap press what is under it.
+  const scrimRef = useRef<HTMLDivElement>(null);
   const insideRef = useRef({
     contains: (target: unknown) =>
-      [rootRef.current, menuRef.current, subRef.current].some((node) => node?.contains(target as Node)),
+      [rootRef.current, menuRef.current, subRef.current, scrimRef.current].some((node) => node?.contains(target as Node)),
   });
   usePopoverDismiss(open, insideRef, () => close(anchored));
 
@@ -509,7 +511,7 @@ export function SidebarPopoverMenu({
       </button>
 
       {anchored
-        ? typeof document !== "undefined" && sheet ? createPortal(<>{asSheet && open && <div aria-hidden="true" data-menu-scrim className="fixed inset-0 z-[59] animate-fade-in bg-black/40" />}{sheet}{subSheet}</>, document.body) : null
+        ? typeof document !== "undefined" && sheet ? createPortal(<>{asSheet && open && <div ref={scrimRef} aria-hidden="true" data-menu-scrim onClick={() => close(true)} className="fixed inset-0 z-[59] animate-fade-in bg-black/40" />}{sheet}{subSheet}</>, document.body) : null
         : <>{sheet}{typeof document !== "undefined" && subSheet ? createPortal(subSheet, document.body) : null}</>}
     </div>
   );

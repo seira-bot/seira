@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
+import { builtInSlashCommands, skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
 import { narrowestAudience, intersectAudience } from "../bot-visibility.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
@@ -344,9 +344,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     /** Each `/name` called for one of the bot's own, library or imported skills, one its engine loads by itself, or one its
      * project ships. `lines` are the turn's own lines when it is a person's turn: only words they typed can call a skill
      * past the start of the text. `privateOnly`: the conversation keeps a private folder, as `store.pinTaskCwd` is told. */
-    expandSkillCommand(bot: BotRecord, threadId: string, text: string, instance?: TurnInstance, lines: ReadonlyArray<{ sendId?: string; text?: string }> = [], ownStart = false, privateOnly = false): string {
+    expandSkillCommand(bot: BotRecord, threadId: string, text: string, instance?: TurnInstance, lines: ReadonlyArray<{ sendId?: string; text?: string }> = [], ownStart = false, privateOnly = false, agents = true): string {
       const typed = typedWords(threadId, lines);
-      const mentioned = skillCalls(text, typed, ownStart);
+      const builtIns = builtInSlashCommands(agents);
+      const mentioned = skillCalls(text, typed, ownStart, builtIns);
       if (!mentioned.length) return text;
       const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
       const files = enabledSkillFiles(bot.id, mentioned, assigned);
@@ -368,7 +369,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
         add(nativesFor(bot, threadId, instance, cwd).filter((skill) => !switched.has(skill.name) && isNativeSkillEnabled(bot.id, skill.name)));
       }
       if (files.size < mentioned.length) add(projectInUse(bot, threadId, cwd, instance, assigned).filter((skill) => !skill.modelOnly));
-      return skillCommandTurnText(text, files, typed, ownStart);
+      return skillCommandTurnText(text, files, typed, ownStart, builtIns);
     },
 
     shareNote(bot: BotRecord, threadId: string, enabled: boolean): TurnShareNote {

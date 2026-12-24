@@ -258,9 +258,9 @@ export function Composer({
     if (builtIns) available.push(todoSlashCommand());
     if (builtIns && !group && canMake) available.push({ kind: "command", id: "setup", label: "/setup", title: t("composer.command.setup", { name: chatName }), description: t("composer.command.setupNote", { name: chatName }) });
     if (builtIns && canMake) available.push(...MAKE_KINDS.map(modeCommand));
-    available.push(...skillSlashCommands(slashSkills));
+    available.push(...skillSlashCommands(slashSkills, agents));
     return available.filter((command) => slashCommandMatches(command, slash.query));
-  }, [slash, dismissedSlashAt, group, canLearn, canMake, chatName, locale, slashSkills]);
+  }, [slash, dismissedSlashAt, group, agents, canLearn, canMake, chatName, locale, slashSkills]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const editAt = (next: string, at: number) => { editText(next); setCaret(at); };
