@@ -2026,6 +2026,7 @@ body {
 /* A page over the chat (PageSplit) leaves the message box in use. What the page covers is out of sight and of reach. */
 [data-chat-covered] [data-glass-bar],
 [data-chat-covered] .glass-scroller,
+[data-chat-covered] [data-reading-prompt],
 [data-chat-covered] [data-jump-latest] {
   visibility: hidden;
 }
