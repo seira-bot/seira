@@ -44,8 +44,7 @@ function Field({ chat, threadId, room }: { chat: SavedChat; threadId: string; ro
   const [refused, setRefused] = useState(false);
   const sendKey = useSendKey(), input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    // Words from before a reload count as typed here, too.
-    if (text) noteSavedDraft({ ownerId: chat.ownerId, threadId });
+    if (text) noteSavedDraft({ ownerId: chat.ownerId, threadId }, false);
   }, []);
   useEffect(() => {
     if (window.matchMedia?.("(hover: none) and (pointer: coarse)").matches) return;
@@ -71,7 +70,7 @@ function Field({ chat, threadId, room }: { chat: SavedChat; threadId: string; ro
   return (
     <div data-saved-composer className={cn("rounded-[22px]", SIMPLE_COMPOSER)}>
       <textarea ref={input} rows={1} dir="auto" aria-label={label} placeholder={label} value={text} className={FIELD}
-        onChange={(event) => { noteSavedDraft({ ownerId: chat.ownerId, threadId }); markDraftEdited(draftId); setText(event.target.value); }}
+        onChange={(event) => { noteSavedDraft({ ownerId: chat.ownerId, threadId }, true); markDraftEdited(draftId); setText(event.target.value); }}
         onKeyDown={(event) => {
           if (!sendsMessage(event.nativeEvent, sendKey)) return;
           event.preventDefault();

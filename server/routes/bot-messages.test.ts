@@ -925,7 +925,7 @@ describe("POST /api/bots/:id/messages from a registered phone", () => {
 });
 
 describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => {
-  type Held = { owner?: boolean; unattended?: boolean; peerAsk?: { botId: string; name: string } };
+  type Held = { waited?: true; owner?: boolean; unattended?: boolean; peerAsk?: { botId: string; name: string } };
   async function steerFixture(outcome: "steered" | "refused" | "indeterminate", held: Held[]) {
     const counts: Array<[string, string, number, number | undefined]> = [];
     const adapter = { capabilities: { queueing: true }, steer: async () => outcome };
@@ -953,6 +953,11 @@ describe("POST /api/bots/:id/queue/:queueId/steer counts owner messages", () => 
     const rows = answer.body.messages as Message[];
     expect(rows).toHaveLength(3);
     expect(counts).toEqual([[bot.id, threadId, rows[2]!.at, 2]]);
+  });
+
+  it("keeps the mark of a line that waited in a saved copy", async () => {
+    const { steer } = await steerFixture("steered", [{ waited: true }, {}]);
+    expect(((await steer()).body.messages as Message[]).map((row) => row.waited)).toEqual([true, undefined]);
   });
 
   it("counts no held row that is not the owner's, or is unattended or a peer ask", async () => {

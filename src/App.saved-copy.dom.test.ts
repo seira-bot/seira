@@ -31,6 +31,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  history.replaceState(null, "", "/");
   state = initialState;
   copy = null;
 });
@@ -103,14 +104,25 @@ it.each([["opens the chat the person typed in when the live app would open anoth
   else expect(dispatch.mock.calls.filter(([action]) => action.botId === "nova" || action.threadId === "main" || action.type === "notice")).toEqual([]);
 });
 
-it("opens the chat whose words are from before a reload", () => {
+it.each([
+  ["words from an earlier visit", "", false, true], ["words from an earlier visit, but not over a link", "/?bot=pepper&thread=p", false, false],
+  ["words typed now, also over a link", "/?bot=pepper&thread=p", true, true],
+])("opens the chat with %s", (_name, address, typed, opens) => {
+  if (address) history.replaceState(null, "", address);
   setDraft(localStorage, "bot:nova:main", "Half a thought from before");
   copy = saved;
   draw();
-  expect(host.querySelector("textarea")!.value).toBe("Half a thought from before");
+  const field = host.querySelector("textarea")!;
+  expect(field.value).toBe("Half a thought from before");
+  if (typed) flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Half a thought from before, and now");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   const bot = (id: string, threadId: string) => ({ id, threadId, name: id, title: "", description: "", color: "blue", tasks: [{ threadId, title: id, createdAt: 1 }], modelSelection: { instanceId: "i", model: "m" }, messages: [] }) as unknown as Bot;
   state = { ...initialState, connected: true, hydrated: true, bots: [bot("pepper", "p"), bot("nova", "main")], selectedId: "pepper" };
   dispatch.mockClear();
   draw();
-  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "revealThread", threadId: "main" }));
+  const revealed = dispatch.mock.calls.flatMap(([action]) => (action.type === "revealThread" ? [action.threadId] : []));
+  expect(revealed.includes("main")).toBe(opens);
+  if (address) expect(revealed).toContain("p");
 });

@@ -428,6 +428,14 @@ describe("what does not go out by itself", () => {
     expect(texts(A)).toEqual([text]);
   });
 
+  it("asks nothing about holds in a room between two bots, which has none", async () => {
+    await visited(A);
+    const page = await openPage(A);
+    await page.type("stop @Bot1", toTeam);
+    await page.live({ bots: TEAM, groups: [teamRoom({ dm: true, memberIds: ["b0", "b1"] })] });
+    expect(texts(A)).toEqual(["stop @Bot1"]);
+  });
+
   it("a hidden bot counts as gone; a conversation that is not the bot's current one does not", async () => {
     await visited(A);
     const page = await openPage(A);

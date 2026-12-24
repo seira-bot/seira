@@ -49,3 +49,34 @@ it("one whose chat is gone can't be sent again", async () => {
   expect(await page.releaseQueuedMessage("one", ["late"])).toBeNull();
   expect(onDisk()).toMatchObject({ state: "gone", askedAt: 0 });
 });
+
+/** The page again, with a database that has not opened yet. `arrive` opens it. */
+async function latePage() {
+  let arrive = () => {};
+  db.openAfter(new Promise((done) => { arrive = done; }));
+  const opened: IDBOpenDBRequest[] = [];
+  vi.stubGlobal("indexedDB", { ...db.factory, open: (name: string, version?: number) => { const request = db.factory.open(name, version); opened.push(request); return request; } });
+  vi.resetModules();
+  page = await import("./saved-copy-page");
+  await page.openSavedCopies();
+  await page.showSavedCopy(owner);
+  return { arrive, hold: () => opened[0]!.result as unknown as { closed: boolean } | null };
+}
+
+it("a page whose database opens late shows what waits, and keeps no new message", async () => {
+  const late = await latePage();
+  late.arrive();
+  await vi.waitFor(() => expect(page.queuedMessages().map((message) => message.id)).toEqual(["one"]));
+  expect(late.hold()!.closed).toBe(false);
+  expect(await page.queueMessage({ id: "two", text: "Two", at: Date.now(), ownerId: "b", threadId: "t", room: false, chatName: "B" })).toBe(false);
+  expect(db.rows(SAVED_COPY_DB, "queue")).toHaveLength(1);
+});
+
+it("closes a database that opens after a sign-out", async () => {
+  const late = await latePage();
+  await page.endSavedCopies();
+  late.arrive();
+  await vi.waitFor(() => expect(late.hold()?.closed).toBe(true));
+  expect(page.savedCopyOwner()).toBeNull();
+  expect(page.queuedMessages()).toEqual([]);
+});
