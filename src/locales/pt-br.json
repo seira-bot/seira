@@ -5004,6 +5004,7 @@
   "decider.status.byGemini": "sua chave do Gemini",
   "decider.status.byOpenRouter": "sua chave do OpenRouter",
   "decider.status.byCloud": "seu plano do Cloud",
+  "decider.status.byCloudAnd": "seu plano do Cloud e {key}",
   "decider.workersAi.title": "Cloudflare Workers AI (plano grátis)",
   "decider.workersAi.detail": "Decide com o Clef e lê com o Clairic. O plano grátis cobre o uso leve.",
   "decider.workersAi.accountId": "ID da conta",

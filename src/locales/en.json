@@ -5203,6 +5203,7 @@
   "decider.status.byWorkersAi": "your Cloudflare key",
   "decider.status.byOpenRouter": "your OpenRouter key",
   "decider.status.byCloud": "your Cloud plan",
+  "decider.status.byCloudAnd": "your Cloud plan and {key}",
   "decider.workersAi.title": "Cloudflare Workers AI (free tier)",
   "decider.workersAi.detail": "Decides with Clef and reads with Clairic. The free tier covers light use.",
   "decider.workersAi.accountId": "Account ID",

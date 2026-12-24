@@ -151,6 +151,8 @@ export interface ConfigStatus {
     keySource?: "own" | "shared";
     sharedKey?: boolean;
     included?: boolean;
+    /** While `included`: the provider of the person's own key that gets the jobs the Cloud plan's decisions do not take. */
+    besidePlan?: "jev" | "workersai" | "openrouter" | "gemini";
     enabled: boolean;
     jobs: { roomRouting: boolean };
   };

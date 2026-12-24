@@ -125,7 +125,8 @@ export function helpersStatusLine(config: ConfigStatus | null): string {
   const decider = config?.decider;
   const extraction = config?.helpers?.extraction;
   const decisions = !decider?.configured ? t("decider.status.notSetUp")
-    : decider.included ? t("decider.status.byCloud") : t(BY[decider.provider] ?? BY.jev);
+    : !decider.included ? t(BY[decider.provider] ?? BY.jev)
+      : decider.besidePlan ? t("decider.status.byCloudAnd", { key: t(BY[decider.besidePlan]) }) : t("decider.status.byCloud");
   const reading = !extraction?.provider ? t("decider.status.notSetUp")
     : extraction.included ? t("decider.status.byCloud") : t(BY[extraction.provider]);
   return t("decider.status.line", { decisions, extraction: reading });
