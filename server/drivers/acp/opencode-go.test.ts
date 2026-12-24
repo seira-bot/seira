@@ -12,7 +12,6 @@ import {
   canRunOpenCode,
   catalogFromOpenCodeSession,
   classifyOpenCodeError,
-  configureOpenCodePermission,
   configuredOpenCodeFolderAction,
   createOpenCodeDriver,
   describeOpenCodeAccountError,
@@ -1224,42 +1223,6 @@ describe("OpenCode access to folders Seira owns", () => {
     }
   });
 
-  // OpenCode 2 (2.5.1, 2.6.7) takes permission rules from its configuration only; the last matching rule wins.
-  it.each([
-    ["nothing else is configured", undefined, {}],
-    ["the person's configuration has other settings", '{"theme":"dark","provider":{"venice":{}}}', { theme: "dark", provider: { venice: {} } }],
-    ["the person's configuration cannot be read", "{not json", {}],
-    ["the person's configuration is not an object", "[]", {}],
-  ] as const)("puts the turn's rules in OpenCode's configuration when %s", (_name, content, kept) => {
-    const permission = { bash: "ask", external_directory: { "*": "deny", "/srv/shared": "allow" } };
-    const env: Record<string, string | undefined> = { OPENCODE_PERMISSION: JSON.stringify(permission), OPENCODE_CONFIG_CONTENT: content };
-    configureOpenCodePermission(env);
-    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({ ...kept, permission });
-  });
-
-  it("puts the turn's rules after the person's own, so they win", () => {
-    const env: Record<string, string | undefined> = {
-      OPENCODE_PERMISSION: JSON.stringify({ "*": "allow", edit: { "/srv/a": "deny" }, external_directory: { "*": "deny", "/srv/a": "allow" } }),
-      OPENCODE_CONFIG_CONTENT: `{
-        // the person's own rules
-        "permission": { "webfetch": "deny", "edit": "allow", "external_directory": { "/srv/b": "allow", "*": "allow", "/srv/a": "ask" }, "*": "ask", },
-      }`,
-    };
-    configureOpenCodePermission(env);
-    const { permission } = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
-    expect(Object.entries(permission)).toEqual([
-      ["webfetch", "deny"], ["*", "allow"], ["edit", { "/srv/a": "deny" }],
-      ["external_directory", { "/srv/b": "allow", "*": "deny", "/srv/a": "allow" }],
-    ]);
-    expect(Object.keys(permission.external_directory)).toEqual(["/srv/b", "*", "/srv/a"]);
-  });
-
-  it.each([undefined, "", "nonsense", "[]"])("leaves OpenCode's configuration alone without readable rules (%s)", (rules) => {
-    const env: Record<string, string | undefined> = { OPENCODE_PERMISSION: rules, OPENCODE_CONFIG_CONTENT: '{"theme":"dark"}' };
-    configureOpenCodePermission(env);
-    expect(env.OPENCODE_CONFIG_CONTENT).toBe('{"theme":"dark"}');
-  });
-
   it("carries the person's deny into a turn's folder policy", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-deny-"));
     const dump = join(scratch, "env.json");
@@ -1310,7 +1273,11 @@ describe("OpenCode access to folders Seira owns", () => {
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
       const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.stringify(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permission)).toBe(JSON.stringify(policy));
+      const given = JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions as Array<{ action: string; resource: string; effect: string }>;
+      expect(given.filter((rule) => rule.action === "external_directory").map((rule) => [rule.resource, rule.effect])).toEqual(Object.entries(policy.external_directory));
+      expect(given).toContainEqual({ action: "edit", resource: join(readOnly, "**"), effect: "deny" });
+      expect(given.filter((rule) => rule.action === "edit").every((rule) => rule.effect === "deny")).toBe(true);
+      expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
       const rules = Object.entries(policy.external_directory);
       expect(rules[0]).toEqual(["*", "deny"]);
       for (const directory of [readOnly, canChange]) {
@@ -1345,7 +1312,7 @@ describe("OpenCode access to folders Seira owns", () => {
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
       const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.stringify(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permission)).toBe(JSON.stringify(policy));
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
       expect(policy.edit).toBe("allow");
       expect(Object.entries(policy.external_directory)[0]).toEqual(["*", "deny"]);
     } finally {
@@ -1373,7 +1340,8 @@ describe("OpenCode access to folders Seira owns", () => {
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
       const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.stringify(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permission)).toBe(JSON.stringify(policy));
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions).toContainEqual({ action: "external_directory", resource: join(scratch, "rw"), effect: "allow" });
+      expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
       expect(policy.external_directory["*"]).toBeUndefined();
       expect(policy.external_directory[join(scratch, "rw")]).toBe("allow");
       expect(policy).not.toHaveProperty("edit");
@@ -1403,7 +1371,8 @@ describe("OpenCode access to folders Seira owns", () => {
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
       const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.stringify(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permission)).toBe(JSON.stringify(policy));
+      if (full) expect(launched.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+      else expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "/srv/shared/*", effect: "deny" });
       if (full) {
         expect(policy).toMatchObject({ "*": "allow", external_directory: "allow" });
         return;

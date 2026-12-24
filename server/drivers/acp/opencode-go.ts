@@ -22,6 +22,8 @@ import {
   type OpenCodeModelSources,
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
+import { configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
+import { parseJsonc } from "./opencode-jsonc.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
@@ -494,35 +496,6 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
 }
 
-/** JSON with comments and trailing commas, as OpenCode reads its config. */
-function parseJsonc(text: string): unknown {
-  let plain = "";
-  let inString = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]!;
-    if (inString) {
-      plain += character;
-      if (character === "\\") plain += text[++index] ?? "";
-      else if (character === '"') inString = false;
-    } else if (character === '"') {
-      inString = true;
-      plain += character;
-    } else if (character === "/" && text[index + 1] === "/") {
-      while (index < text.length && text[index] !== "\n") index += 1;
-      plain += "\n";
-    } else if (character === "/" && text[index + 1] === "*") {
-      index += 2;
-      while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
-      index += 1;
-    } else plain += character;
-  }
-  try {
-    return JSON.parse(plain.replace(/,(\s*[}\]])/gu, "$1"));
-  } catch {
-    return undefined;
-  }
-}
-
 function readText(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8");
@@ -617,10 +590,9 @@ function applyFolderGrants(env: Record<string, string | undefined>, folders: Tur
   if (env.OPENCODE_PERMISSION) {
     try {
       const parsed = JSON.parse(env.OPENCODE_PERMISSION) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      permission = parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) permission = parsed as Record<string, unknown>;
     } catch {
-      return;
+      // The folder rules still apply without the value that cannot be read.
     }
   }
   const objectRules = (existing: unknown): Record<string, unknown> | undefined =>
@@ -642,37 +614,9 @@ function applyFolderGrants(env: Record<string, string | undefined>, folders: Tur
     rules[join(directory, "*")] = "allow";
   }
   permission.external_directory = rules;
-  const readOnly = folders.grants.filter((grant) => !grant.write).map((grant) => grant.path);
-  if (readOnly.length) {
-    const edit = objectRules(permission.edit) ?? {};
-    for (const directory of readOnly) {
-      for (const base of [directory, relative(resolvePath(cwd), directory), directory.replace(/^[\\/]+/u, "")]) {
-        edit[join(base, "**")] = "deny";
-        edit[base] = "deny";
-      }
-    }
-    permission.edit = edit;
-  }
+  const readOnly = readOnlyPatterns(folders, cwd);
+  if (readOnly.length) permission.edit = { ...objectRules(permission.edit), ...Object.fromEntries(readOnly.map((pattern) => [pattern, "deny"])) };
   env.OPENCODE_PERMISSION = JSON.stringify(permission);
-}
-
-/** OpenCode 2 never reads OPENCODE_PERMISSION (2.5.1 and 2.6.7), but it takes the same rules from its configuration, where
- * OPENCODE_CONFIG_CONTENT comes last. A configuration nobody can read is dropped, never the rules. */
-export function configureOpenCodePermission(env: Record<string, string | undefined>): void {
-  if (!env.OPENCODE_PERMISSION) return;
-  const object = (value: unknown): Record<string, unknown> | undefined =>
-    value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  const rules = object(parseJsonc(env.OPENCODE_PERMISSION));
-  if (!rules) return;
-  const config = object(parseJsonc(env.OPENCODE_CONFIG_CONTENT ?? "")) ?? {};
-  const permission = { ...object(config.permission) };
-  for (const [action, rule] of Object.entries(rules)) {
-    const own = object(permission[action]), added = object(rule);
-    // The last match wins, so a rule of ours goes after the person's.
-    delete permission[action];
-    permission[action] = own && added ? { ...Object.fromEntries(Object.entries(own).filter(([pattern]) => !Object.hasOwn(added, pattern))), ...added } : rule;
-  }
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, permission });
 }
 
 export function describeOpenCodeAccountError(
@@ -778,11 +722,12 @@ const support = (
     },
     spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
     applyTurnEnv: (env, { fullAuto, botId, cwd, folders }) => {
-      if (seiraOwnsWorkingFolder(cwd)) env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
+      const ownFolder = seiraOwnsWorkingFolder(cwd);
+      if (ownFolder || limitsFolders(folders)) withoutProjectConfig(env);
       if (!fullAuto) {
         allowOwnedDirectories(env, botId, cwd);
         applyFolderGrants(env, folders, botId, cwd);
-        configureOpenCodePermission(env);
+        configureOpenCodeFolders(env, { folders, cwd, fullAuto: false, globalDir: opencodeConfigDir(env), ownFolder });
         return;
       }
         // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
@@ -792,7 +737,7 @@ const support = (
         "todoread", "todowrite", "doom_loop",
       ].map((permission) => [permission, "allow"])));
       applyFolderGrants(env, folders, botId, cwd);
-      configureOpenCodePermission(env);
+      configureOpenCodeFolders(env, { folders, cwd, fullAuto: true, globalDir: opencodeConfigDir(env), ownFolder });
     },
     pickAuthMethod: () => null,
     authFailure: "continue",
