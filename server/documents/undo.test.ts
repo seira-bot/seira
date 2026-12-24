@@ -81,11 +81,34 @@ describe("taking back a bot's write", () => {
     expect(store.write(id, { author: BOT, base: 2, ops: [insert("more")] })).toMatchObject({ ok: true, seen: 2 });
   });
 
+  it("takes several writes to one block back one by one, newest first", () => {
+    seed("a", "b");
+    const first = write(BOT, [set("b1", "A"), insert("new")], "One");
+    const second = write(BOT, [set("b1", "AA"), set("b3", "newer")], "Two");
+    const third = write(BOT, [set("b1", "AAA"), { op: "delete", id: "b3" }]);
+    expect(store.undo(third, ADA)).toMatchObject({ restored: 2, skipped: 0 });
+    expect(store.undo(second, ADA)).toMatchObject({ restored: 3, skipped: 0, state: { title: "One" } });
+    const fourth = write(BOT, [set("b1", "again")]);
+    expect(store.undo(fourth, ADA)).toMatchObject({ restored: 1, skipped: 0 });
+    expect(store.undo(first, ADA)).toMatchObject({ restored: 3, skipped: 0, state: { title: "Plan" } });
+    expect(texts()).toEqual(["b1:a", "b2:b"]);
+  });
+
+  it("still skips a block that someone changed between two undos", () => {
+    seed("a");
+    const first = write(BOT, [set("b1", "A")]);
+    const second = write(BOT, [set("b1", "AA")]);
+    store.undo(second, ADA);
+    write(ADA, [set("b1", "mine")]);
+    expect(store.undo(first, ADA)).toMatchObject({ restored: 0, skipped: 1 });
+    expect(texts()).toEqual(["b1:mine"]);
+  });
+
   it("works once, keeps no undo of a person's write, and does not know an id it never gave", () => {
     seed("a");
     const writeId = write(BOT, [set("b1", "A")]);
     expect(store.undo(writeId, ADA).ok).toBe(true);
-    expect(store.undo(writeId, ADA)).toEqual({ ok: false, code: "document_undone" });
+    expect(store.undo(writeId, ADA)).toEqual({ ok: false, code: "already_undone" });
     expect(write(ADA, [insert("mine")])).toBe("");
     expect(store.undo("dw_none", ADA)).toEqual({ ok: false, code: "document_not_found" });
     expect(store.writtenDocument("dw_none")).toBeNull();

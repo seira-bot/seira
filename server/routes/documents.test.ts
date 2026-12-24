@@ -152,7 +152,7 @@ describe("undoing a bot's change over the routes", () => {
     expect(await call("POST", undo)).toEqual({ status: 200, body: { restored: 1, skipped: 1, seq: 3 } });
     expect(store.get(id)?.blocks.map((block) => block.text)).toEqual(["mine"]);
     expect(changes).toMatchObject([{ state: { id, seq: 3 } }]);
-    expect(await call("POST", undo)).toMatchObject({ status: 409, body: { code: "document_undone" } });
+    expect(await call("POST", undo)).toMatchObject({ status: 409, body: { code: "already_undone" } });
     expect(store.get(id)?.seq).toBe(3);
     expect((await call("GET", undo)).status).toBe(405);
   });

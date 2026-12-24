@@ -65,7 +65,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       const outcome = store.undo(writeId, author);
       if (!outcome.ok) {
         if (outcome.code === "document_not_found") return notFound();
-        const error = outcome.code === "document_undone" ? "This change was already undone." : "The document has no room for what this change removed.";
+        const error = outcome.code === "already_undone" ? "This change was already undone." : "The document has no room for what this change removed.";
         return json(res, 409, { error, code: outcome.code });
       }
       const { state, restored, skipped } = outcome;

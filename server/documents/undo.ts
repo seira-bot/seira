@@ -4,7 +4,11 @@ import type { DocumentAuthor, DocumentBlock } from "../../shared/document.ts";
 export interface TitleState { title: string; seq: number; by: DocumentAuthor | null }
 
 /** One block as it was before a write. `prior` is null for a block the write added. */
-interface KeptBlock { id: string; prior: DocumentBlock | null; moved?: true; removed?: true }
+interface KeptBlock {
+  id: string; prior: DocumentBlock | null; moved?: true; removed?: true;
+  /** The change that brought this write's version of the block back, when a newer write was undone. */
+  back?: number;
+}
 
 /** What a write changed, enough to take it back. */
 export interface KeptWrite {
@@ -14,6 +18,19 @@ export interface KeptWrite {
   order: string[];
   /** The title before the write, when the write changed it. */
   title: TitleState | null;
+  /** The change that brought this write's title back, when a newer write was undone. */
+  titleBack?: number;
+}
+
+const isWork = (seq: number | undefined, write: KeptWrite, back: number | undefined) => seq !== undefined && (seq === write.seq || seq === back);
+
+/** After a newer write was undone, its blocks read as `write` left them but carry the undo's change. Notes that on
+ * `write`, so its own undo still finds its work. `were` has the change each block came back with. False when nothing is noted. */
+export function followUndo(write: KeptWrite, were: ReadonlyMap<string, number>, title: number | null, seq: number): boolean {
+  let noted = false;
+  for (const kept of write.blocks) if (!kept.removed && isWork(were.get(kept.id), write, kept.back)) { kept.back = seq; noted = true; }
+  if (write.title && title !== null && isWork(title, write, write.titleBack)) { write.titleBack = seq; noted = true; }
+  return noted;
 }
 
 export function keepWrite(input: {
@@ -58,7 +75,7 @@ export function takeBack(current: { blocks: readonly DocumentBlock[]; title: Tit
     const restores: KeptBlock[] = [];
     const leaving = new Set<string>(), astray = new Set<string>();
     for (const kept of write.blocks) {
-      const intact = kept.removed ? !now.has(kept.id) : now.get(kept.id)?.seq === write.seq;
+      const intact = kept.removed ? !now.has(kept.id) : isWork(now.get(kept.id)?.seq, write, kept.back);
       if (!intact) {
         missed.add(kept.id);
         if (kept.moved) astray.add(kept.id);
@@ -79,7 +96,7 @@ export function takeBack(current: { blocks: readonly DocumentBlock[]; title: Tit
       }
     }
     if (write.title) {
-      if (title.seq === write.seq) title = write.title;
+      if (isWork(title.seq, write, write.titleBack)) title = write.title;
       else titleSkipped = true;
     }
   }

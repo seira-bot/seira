@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
-import { keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
+import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS documents (
@@ -44,7 +44,7 @@ export type DocumentWrite =
 
 export type DocumentUndo =
   | { ok: true; state: DocumentState; restored: number; skipped: number; changed: boolean }
-  | { ok: false; code: "document_not_found" | "document_undone" | "document_too_big" };
+  | { ok: false; code: "document_not_found" | "already_undone" | "document_too_big" };
 
 /** One write, newest last: [seq, author kind, author id]. */
 type Writer = [number, DocumentAuthor["kind"], string];
@@ -82,6 +82,8 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
     runDocument: db.prepare("SELECT document_id FROM document_writes WHERE run_id = ? LIMIT 1"),
     joinRun: db.prepare("UPDATE document_writes SET run_id = ? WHERE write_id = ? AND undone = 0 AND EXISTS (SELECT 1 FROM document_writes AS first WHERE first.run_id = ? AND first.undone = 0 AND first.document_id = document_writes.document_id)"),
     markUndone: db.prepare("UPDATE document_writes SET undone = 1 WHERE run_id = ?"),
+    open: db.prepare("SELECT write_id, kept FROM document_writes WHERE document_id = ? AND undone = 0"),
+    keep: db.prepare("UPDATE document_writes SET kept = ? WHERE write_id = ?"),
     pruneWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ? AND run_id NOT IN (SELECT run_id FROM document_writes WHERE document_id = ? AND seq > ?)"),
   };
 
@@ -187,7 +189,7 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
         const writes = q.run.all(runId) as Array<{ document_id: string; kept: string; undone: number }>;
         const row = writes[0] && (q.get.get(writes[0].document_id) as Record<string, unknown> | undefined);
         if (!row) return { ok: false, code: "document_not_found" } as const;
-        if (writes.some((write) => write.undone === 1)) return { ok: false, code: "document_undone" } as const;
+        if (writes.some((write) => write.undone === 1)) return { ok: false, code: "already_undone" } as const;
         const seq = (row.seq as number) + 1;
         const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
         const back = takeBack({ blocks: JSON.parse(row.blocks as string) as DocumentBlock[], title: titled }, writes.map((write) => JSON.parse(write.kept) as KeptWrite), L.blocks);
@@ -200,6 +202,11 @@ export function openDocumentStore(dataDir: string, options: { now?: () => number
         if (blocks.length > L.bytes) return { ok: false, code: "document_too_big" } as const;
         q.markUndone.run(runId);
         const state = save(row, author, { title: back.titleRestored ? { title: back.title.title, seq, by: author } : titled, nextB: row.next_b as number, blocks, blockCount: back.blocks.length });
+        const were = new Map(back.blocks.filter((block) => back.restored.has(block.id)).map((block) => [block.id, block.seq]));
+        for (const { write_id: writeId, kept } of q.open.all(state.id) as Array<{ write_id: string; kept: string }>) {
+          const write = JSON.parse(kept) as KeptWrite;
+          if (followUndo(write, were, back.titleRestored ? back.title.seq : null, seq)) q.keep.run(JSON.stringify(write), writeId);
+        }
         return { ok: true, state, restored, skipped: back.skipped, changed: true } as const;
       });
     },
