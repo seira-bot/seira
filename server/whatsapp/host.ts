@@ -207,9 +207,10 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         return false;
       }
     },
-    async unsend(numberId, chat, message) {
+    async unsend(numberId, address, message) {
       const running = current;
       if (!running || !available()) return "not_running";
+      const chat = running.chats.chatOf(numberId, address);
       const sent = running.chats.outbox.sent(numberId, chat, message);
       if (!sent) return "no_message";
       if ((deps.now ?? Date.now)() - sent.at >= WHATSAPP_UNSEND_WINDOW_MS) return "too_late";

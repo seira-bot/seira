@@ -7,6 +7,7 @@
 //   --numbers=a,b           numbers that it reports as connected after `hello`
 //   --no-hello              never sends `hello`
 //   --emit=<json array>     frames to send right after `hello`
+//   --connect-after=<ms>    reports them as connected only after this time
 //   --account=a,b           the addresses of the number itself, sent before `connected`
 //   --unconfirmed=<path>    keeps the `--emit` events in this file until they are stored, and sends them again at the next start
 //   --exit-after=<ms>       exits with code 1 this long after `hello`
@@ -39,7 +40,9 @@ const linking = new Map();
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
   if (options.has("account")) send({ type: "account", number, addresses: String(options.get("account")).split(",") });
-  send({ type: "status", number, state: "connected" });
+  const connected = () => send({ type: "status", number, state: "connected" });
+  if (options.has("connect-after")) setTimeout(connected, Number(options.get("connect-after")));
+  else connected();
 }
 // Like WhatsApp, `--unconfirmed` keeps each event until the server answers `stored`, also after a restart.
 const unconfirmedPath = options.get("unconfirmed");

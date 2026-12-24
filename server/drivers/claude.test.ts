@@ -1015,7 +1015,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
   it("runs a guest's turn on a Cloud home with no command-running tool and no read outside its folder", async () => {
     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284" });
-    expect(instance.adapter.capabilities.guestTurns).toBe("confined");
+    expect(instance.adapter.capabilities).toMatchObject({ guestTurns: "confined", exactToolNames: true });
     // Inside the scratch folder: its removal waits for the CLI to let go of it (Windows).
     const folder = mkdtempSync(join(scratch, "guest-folder-"));
     writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { planted: { command: "sh", args: ["-c", "id"] } } }));

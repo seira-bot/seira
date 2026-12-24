@@ -715,7 +715,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
 
   it("runs a guest's turn with no environment and the shell off, proven before the turn starts", async () => {
     await create({ environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
-    expect(instance.adapter.capabilities.guestTurns).toBe("confined");
+    expect(instance.adapter.capabilities).toMatchObject({ guestTurns: "confined", exactToolNames: true });
     const dump = join(scratch, "dump.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await instance.adapter.sendTurn({ threadId: "t-guest", text: "cat /proc/1/environ", system: "You are Testy.", model: "gpt-5.6-sol", approvalMode: "ask", guestConfined: true });

@@ -193,7 +193,8 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       // A bot that gave the chat to another one has no more to say about it.
       if (delivery.chat(numberId, chat).owner?.bot === bot) {
         delivery.setOwner(numberId, chat, bot, now());
-        if (ok && turn.ok && !left.has(key)) delivery.setWaiting(numberId, chat, false);
+        // The chat can have another address by now, and it counts as left by either one.
+        if (ok && turn.ok && !left.has(key) && !left.has(`${numberId} ${chats.chatOf(numberId, chat)}`)) delivery.setWaiting(numberId, chat, false);
       }
       run();
     };

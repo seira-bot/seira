@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WaMessage } from "../../shared/whatsapp-wire.ts";
 import { openChatStore } from "./chat-store.ts";
 
-const ANN = "1555010001@s.whatsapp.net", ANN_LID = "7001@lid", SELF = "1555010009@s.whatsapp.net", GROUP = "120363000000000001@g.us";
+const ANN = "1555010001@s.whatsapp.net", SELF = "1555010009@s.whatsapp.net";
 const NOW = new Date(2027, 0, 15, 12).getTime();
 const HOUR = 60 * 60_000;
 
@@ -90,39 +90,6 @@ describe("a message that comes back from WhatsApp", () => {
     clock.now = NOW;
     prepare("S2", ANN, { expiresInMs: HOUR });
     expect(chats.messages("n1", ANN).find((message) => message.id === "S2")?.expiresAt).toBe(NOW + HOUR);
-  });
-});
-
-describe("a chat that WhatsApp names by the other address of the person", () => {
-  it("moves there when a bot started it, with its owner and its place in the limit", () => {
-    const { chats, prepare, back, quiet } = setup();
-    prepare("S1", ANN, { dailyLimit: 1 });
-    chats.delivery.setOwner("n1", ANN, "b1", NOW);
-    expect(back("S1", ANN_LID)).toBe("duplicate");
-    expect(chats.outbox.chats("n1")).toEqual([ANN_LID]);
-    expect(chats.messages("n1", ANN_LID)).toMatchObject([{ id: "S1", by: "b1" }]);
-    expect(chats.delivery.chat("n1", ANN_LID)).toMatchObject({ owner: { bot: "b1" }, isNew: true });
-    expect(quiet(ANN_LID)).toBeUndefined();
-    expect(chats.outbox.chatOf("n1", ANN)).toBe(ANN_LID);
-    expect(prepare("S2", "1555010003@s.whatsapp.net", { dailyLimit: 1 })).toMatchObject({ ok: false, reason: "limit" });
-  });
-
-  it("does not go into a chat in Keep private, and leaves no copy", () => {
-    const { chats, hidden, prepare, back } = setup();
-    prepare("S1", ANN, { dailyLimit: 5 });
-    hidden.add(ANN_LID);
-    expect(back("S1", ANN_LID)).toBe("discarded");
-    expect(chats.search("n1", "sent")).toEqual([]);
-    hidden.clear();
-    expect([...chats.messages("n1", ANN), ...chats.messages("n1", ANN_LID)]).toEqual([]);
-  });
-
-  it("is found by either address once the person wrote", () => {
-    const { chats, receive } = setup();
-    receive(ANN_LID, "A1", { sender_alt: ANN });
-    expect(chats.outbox.chatOf("n1", ANN)).toBe(ANN_LID);
-    receive(GROUP, "G1", { sender: "1555010004@s.whatsapp.net" });
-    expect(chats.outbox.chatOf("n1", "1555010004@s.whatsapp.net")).toBeUndefined();
   });
 });
 

@@ -322,6 +322,62 @@ describe("in the bot's own conversation", () => {
     expect(sends()).toEqual([]);
   });
 
+  it.each(["by the phone number", "by the id of the chat"])("%s: writes to the new address of a chat that became one with another while the bot types", async (way) => {
+    const { tools, receive, caller, sends, state, chats } = setup();
+    receive(ANN, "A1");
+    state.duringTyping = () => void receive(ANN_LID, "A2", { sender_alt: ANN });
+    expect(await tools.call("whatsapp_send", caller(), { to: way.endsWith("chat") ? chatId("n1", ANN) : "+1555010001", text: "x" })).toMatchObject({ ok: true });
+    expect(sends()).toMatchObject([{ chat: ANN_LID }]);
+    expect(chats.outbox.chats("n1")).toEqual([ANN_LID]);
+  });
+
+  it("goes on in the conversation when its chat becomes one with another while the bot types, and minds what that one had", async () => {
+    const { tools, receive, fence, sends, state, chats, answered } = setup();
+    receive(ANN, "A1");
+    const own = fence();
+    state.duringTyping = () => void receive(ANN_LID, "A2", { sender_alt: ANN });
+    expect(await tools.call("whatsapp_reply", own, { text: "x" })).toMatchObject({ ok: true });
+    expect(sends()).toMatchObject([{ chat: ANN_LID }]);
+    expect(answered).toHaveLength(1);
+    receive("7002@lid", "P1", { from_me: true, sender: SELF, at: NOW });
+    receive(BEN, "B1");
+    const inBen = fence(BEN);
+    state.duringTyping = () => void receive("7002@lid", "B2", { sender_alt: BEN });
+    expect(await tools.call("whatsapp_reply", inBen, { text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("bots stay quiet") });
+    expect(sends()).toHaveLength(1);
+    expect(chats.outbox.chats("n1").sort()).toEqual([ANN_LID, "7002@lid"].sort());
+  });
+
+  it.each([true, false])("minds the limits of a person who answered by another address, with no copy of the bot's message (bot first: %s)", async (botFirst) => {
+    const s = setup({ number: { dailyLimit: 1, holders: [bot("b1", "send"), bot("b2", "read")] } });
+    const begin = async () => expect(await s.tools.call("whatsapp_send", s.caller(), { to: "+1555010001", text: "x" })).toMatchObject({ ok: true });
+    const phone = () => s.receive(ANN_LID, "P1", { from_me: true, sender: SELF, at: NOW });
+    if (!botFirst) phone();
+    await begin();
+    if (botFirst) phone();
+    s.receive(ANN_LID, "A1", { sender_alt: ANN });
+    for (const to of ["+1555010001", chatId("n1", ANN_LID)]) expect(await s.tools.call("whatsapp_send", s.caller(), { to, text: "x" }), to).toMatchObject({ ok: false, error: expect.stringContaining("bots stay quiet") });
+    s.chats.delivery.endQuiet("n1", ANN_LID);
+    expect(await s.tools.call("whatsapp_send", s.caller({ bot: "b2" }), { to: "+1555010001", text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("only read") });
+    expect(await s.tools.call("whatsapp_send", s.caller(), { to: "+1555010001", text: "x" })).toMatchObject({ ok: true });
+    expect(await s.tools.call("whatsapp_send", s.caller(), { to: "+1555010002", text: "x" })).toMatchObject({ ok: false, error: expect.stringContaining("daily limit") });
+    s.numbers[0]!.privateChats.push(ANN);
+    for (const to of ["+1555010001", chatId("n1", ANN_LID)]) expect(await s.tools.call("whatsapp_send", s.caller(), { to, text: "x" }), to).toMatchObject(NOT_SENT);
+    expect(await s.tools.call("whatsapp_read", s.caller(), { action: "read", chat: chatId("n1", ANN_LID) })).toMatchObject({ ok: false });
+    expect(s.sends()).toHaveLength(2);
+  });
+
+  it("does not take a chat that it read for another one after the chat got the other address", async () => {
+    const { tools, receive, caller, sends } = setup();
+    receive(ANN, "A1");
+    receive(BEN, "B1");
+    await tools.call("whatsapp_read", caller(), { action: "read", chat: chatId("n1", ANN) });
+    receive(ANN_LID, "A2", { sender_alt: ANN });
+    expect(await tools.call("whatsapp_send", caller(), { to: chatId("n1", ANN_LID), text: "x" })).toMatchObject({ ok: true });
+    expect(await tools.call("whatsapp_send", caller(), { to: chatId("n1", BEN), text: "x" })).toMatchObject(NOT_SENT);
+    expect(sends()).toHaveLength(1);
+  });
+
   it("follows a person whose chat gets the other address while the bot types", async () => {
     const { tools, receive, caller, sends, state, chats } = setup();
     state.duringTyping = () => {
@@ -346,7 +402,7 @@ describe("in the bot's own conversation", () => {
     expect(chats.delivery.chat("n1", ANN_LID).owner).toBeUndefined();
   });
 
-  it("keeps a chat that a bot started closed when the person goes to Keep private by the first address", async () => {
+  it("keeps a chat that a bot started closed when a copy moved it and the person goes to Keep private by the first address", async () => {
     const s = setup();
     expect(await s.tools.call("whatsapp_send", s.caller(), { to: "+1555010001", text: "x" })).toMatchObject({ ok: true });
     const sent = s.sends()[0]!;
@@ -434,6 +490,21 @@ describe("in the bot's own conversation", () => {
     const all = await Promise.all(Array.from({ length: WA_SENDS_PER_TURN + 3 }, () => tools.call("whatsapp_send", caller(), { to: chatId("n1", ANN), text: "x" })));
     expect(all.filter((answer) => answer.ok)).toHaveLength(WA_SENDS_PER_TURN);
     expect(sends()).toHaveLength(WA_SENDS_PER_TURN);
+  });
+
+  it.each([
+    ["the number still connects", "not_connected", false, true],
+    ["the engine stopped in the middle", "unavailable", true, false],
+    ["WhatsApp did not take it", "rejected", false, false],
+    ["nobody knows if it left", "failed", false, false],
+  ] as const)("a send that failed because %s (%s, uncertain: %s) gives its place in the turn back: %s", async (_name, error, uncertain, free) => {
+    let broken = true;
+    const { tools, receive, caller } = setup({ reply: () => (broken ? { ok: false, error, uncertain } : { ok: true }) });
+    receive(ANN, "A1");
+    const send = () => tools.call("whatsapp_send", caller(), { to: chatId("n1", ANN), text: "x" });
+    for (let i = 0; i < WA_SENDS_PER_TURN + 2; i += 1) expect(await send()).toMatchObject(NOT_SENT);
+    broken = false;
+    expect((await send()).ok).toBe(free);
   });
 
   it("asks which number when the bot has two", async () => {

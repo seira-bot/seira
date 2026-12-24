@@ -78,6 +78,8 @@ it.skipIf(process.platform === "win32")("a WhatsApp message gets one fenced turn
       agents("whatsapp_read", { action: "read", chat: chatId("n1", ANN) }),
       agents("whatsapp_send", { to: chatId("n1", ANN), text: "sent-words-marker" }),
       agents("whatsapp_send", { to: "+1555010002", text: "elsewhere-words-marker" }),
+      // It does not say for certain which tool runs.
+      { name: "mcp__agents__use_tool", input: { arguments: { name: "list_bots", text: "elsewhere-words-marker" } }, output: "elsewhere-words-marker" },
     ],
   }));
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_HOOKS: "1", FAKE_CLAUDE_TOOL_ROUTES: routes, SEIRA_TEST_WHATSAPP_PROGRAM: path });
@@ -238,6 +240,29 @@ it.skipIf(process.platform === "win32")("the calls of a turn reach only what its
   await restartable.start();
   await api("POST", `/api/bots/${bot.id}/messages`, { text: "second-own-marker", threadId: own });
   expect(await (await asTurn("second-own-marker"))(read, chats)).toMatchObject([409, expect.stringContaining("only when a person asks")]);
+}, hostTimeout(120_000));
+
+it.skipIf(process.platform === "win32")("gives the chats to no engine that does not report exact tool names, also when a person asks", async () => {
+  const { path, bytes } = program();
+  vi.stubEnv("SEIRA_TEST_WHATSAPP_PROGRAM", path);
+  restartable = await launchRestartableServer();
+  const { url, dataDir } = restartable, api = appApi(url), wa = join(dataDir, "wa"), dump = join(dataDir, "fake-acp-dump.json");
+  const bot = (await runControlSeira(["new-bot", "--name", "Desk", "--url", url]) as any).bot;
+  await restartable.stop();
+  const file = join(dataDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
+  config.instances.grok = { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang", FAKE_ACP_DUMP: dump }, config: { cli: fileURLToPath(new URL("../testing/fake-acp-cli.ts", import.meta.url)), fullAuto: false } };
+  writeFileSync(file, JSON.stringify(config));
+  mkdirSync(wa, { mode: 0o700 });
+  writeFileSync(join(wa, "numbers.json"), JSON.stringify({ numbers: [{ id: "n1", holders: [{ id: bot.id, kind: "bot", role: "answers", scope: "all" }] }] }), { mode: 0o600 });
+  await restartable.start();
+  await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "grok", model: "fake-model" } });
+  await install(url, bytes);
+  await api("POST", `/api/bots/${bot.id}/messages`, { text: "What is new?", threadId: bot.threadId });
+  const servers = () => (JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8")) as { name: string; env: { name: string; value: string }[] }[]);
+  await expect.poll(() => existsSync(`${dump}.mcp.json`), { timeout: hostTimeout(30_000) }).toBe(true);
+  const token = servers().find((one) => one.name === "agents")!.env.find((one) => one.name === "SEIRA_COMMS_TOKEN")!.value;
+  const answer = await fetch(`${url}/api/internal/whatsapp/read`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ args: { action: "chats" } }) });
+  expect([answer.status, JSON.stringify(await answer.json())]).toMatchObject([409, expect.stringContaining("only when a person asks")]);
 }, hostTimeout(120_000));
 
 it("a server without the preview has no route, no folder and no program of it", async () => {

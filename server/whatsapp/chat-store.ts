@@ -6,6 +6,7 @@ import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wi
 import { ensurePrivateDir } from "../data-dir.ts";
 import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
 import { type Outbox, openOutbox } from "./outbox.ts";
+import { deliveryAtHome, openPersonChats } from "./person-chats.ts";
 
 /**
  * The store of WhatsApp chats: `wa/chats.db`, owned by the server.
@@ -202,6 +203,8 @@ export interface ChatStore {
    * repeat a rewrite that succeeded.
    */
   clearRemovedText(): void;
+  /** The chat of a person by any address of that person. An address that is not known is its own chat. */
+  chatOf(numberId: string, address: string): string;
   chat(numberId: string, chat: string): StoredChat | undefined;
   messages(numberId: string, chat: string): StoredMessage[];
   /** The file of a message that `messages` returns now, so not of a private, deleted or expired one. */
@@ -364,7 +367,8 @@ function toMessage(row: Row): StoredMessage {
 
 export function openChatStore(options: ChatStoreOptions): ChatStore {
   const now = options.now ?? Date.now;
-  const keepPrivate = options.keepPrivate ?? (() => false);
+  /** One private address of a person is enough, whatever address the caller has. */
+  const keepPrivate: KeepPrivate = (numberId, chat) => people.addresses(numberId, chat).some((address) => options.keepPrivate?.(numberId, address) === true);
   const mediaDir = join(options.dir, "media");
   // Owner-only also when the data folder setting lets the group in: chats are never shared with a group.
   ensurePrivateDir(options.dir, { groupAccess: false });
@@ -477,6 +481,11 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     if (sha256 && !mediaInUse.get(sha256) && !into.includes(sha256)) into.push(sha256);
   }
 
+  function dropMessage(seq: number): void {
+    deleteFts.run(seq);
+    deleteMessage.run(seq);
+  }
+
   /** Removes the messages, search rows, reactions and votes of one chat. Keeps the chat row. Runs in a transaction. */
   function eraseChatContent(numberId: string, chat: string, into: string[]): void {
     const hashes = (chatMediaHashes.all(numberId, chat) as { sha256: string }[]).map((row) => row.sha256);
@@ -539,19 +548,23 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
 
   /** `by` is the bot that is about to send the message. */
   function storeInTransaction(numberId: string, message: WaMessage, source: MessageSource, by?: string): StoreResult {
-    const chat = message.chat;
     if (removedNumbers.has(numberId)) return discarded(numberId, "removed");
-    if (isStatusUpdate(chat)) return discarded(numberId, "status");
+    if (isStatusUpdate(message.chat)) return discarded(numberId, "status");
+    const { chat, learned } = people.place(numberId, message, message.from_me && by === undefined ? outbox.sentTo(numberId, message.id) : undefined);
+    if (chat !== message.chat) message = { ...message, chat };
     const known = chatKind.get(numberId, chat) as { kind: string } | undefined;
     if (known?.kind === "community") return discarded(numberId, "community");
-    const sentBy = by ?? (message.from_me ? outbox.cameBack(numberId, message) : undefined);
+    const sentBy = by ?? (message.from_me ? outbox.cameBack(numberId, message.id) : undefined);
     // A chat in Keep private keeps its row and `last_at`. Nothing else of it is written.
     upsertChat.run(numberId, chat, known ? (known.kind as ChatKind) : kindOfJid(chat), message.at);
     if (!known) delivery.chatAdded(numberId, chat, source === "live");
     else if (source === "history") delivery.chatIsOld(numberId, chat);
-    if (keepPrivate(numberId, chat)) return discarded(numberId, "private");
-
     const dropped: string[] = [];
+    if (keepPrivate(numberId, chat)) {
+      // The chat can have content from before this address of the person was known.
+      if (learned) eraseChatContent(numberId, chat, dropped);
+      return { ...discarded(numberId, "private"), droppedMedia: dropped };
+    }
     if (message.change === "delete") {
       const rows = authored(numberId, message);
       if (rows.length === 0) {
@@ -646,11 +659,13 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     keepPrivate,
     inTransaction,
     store: (numberId, bot, message) => storeInTransaction(numberId, message, "live", bot).outcome === "stored",
-    remove(seq) {
-      deleteFts.run(seq);
-      deleteMessage.run(seq);
-    },
+    remove: dropMessage,
     removed: (numberId) => removedNumbers.has(numberId),
+  });
+  const people = openPersonChats({ db, inTransaction, remove: dropMessage });
+  const { home } = people;
+  inTransaction(() => {
+    for (const { numberId, chat } of people.learnedNow) if (keepPrivate(numberId, chat)) eraseChatContent(numberId, chat, []);
   });
   const setBy = db.prepare(`UPDATE wa_message SET "by" = ? WHERE seq = ?`);
   const setExpiry = db.prepare("UPDATE wa_message SET expires_at = ? WHERE seq = ?");
@@ -658,8 +673,9 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
   return {
     file,
     mediaDir,
-    delivery,
-    outbox,
+    delivery: deliveryAtHome(delivery, people),
+    outbox: { ...outbox, sent: (numberId, chat, id) => outbox.sent(numberId, home(numberId, chat), id) },
+    chatOf: home,
     store(numberId, message, source) {
       return inTransaction(() => storeInTransaction(numberId, message, source));
     },
@@ -681,10 +697,10 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       });
     },
     storeReaction(numberId, reaction) {
-      return storeAddon(reactions, numberId, reaction.chat, reaction.message, reaction, reaction.emoji ?? "", reaction.at);
+      return storeAddon(reactions, numberId, home(numberId, reaction.chat), reaction.message, reaction, reaction.emoji ?? "", reaction.at);
     },
     storeVote(numberId, vote) {
-      return storeAddon(votes, numberId, vote.chat, vote.poll, { sender: vote.voter, sender_alt: vote.voter_alt }, JSON.stringify([...vote.options].sort()), vote.at);
+      return storeAddon(votes, numberId, home(numberId, vote.chat), vote.poll, { sender: vote.voter, sender_alt: vote.voter_alt }, JSON.stringify([...vote.options].sort()), vote.at);
     },
     purgeExpired(limit = HISTORY_BATCH_MESSAGES) {
       const wanted = Math.max(1, Math.min(Math.floor(limit), HISTORY_BATCH_MESSAGES));
@@ -746,7 +762,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     makePrivate(numberId, chat) {
       return inTransaction(() => {
         const dropped: string[] = [];
-        eraseChatContent(numberId, chat, dropped);
+        eraseChatContent(numberId, home(numberId, chat), dropped);
         clearMembers.run(numberId, chat);
         if (!removedNumbers.has(numberId)) log.run(now(), numberId, "private", "erased");
         return { droppedMedia: dropped };
@@ -783,7 +799,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
       if (busy !== 0) throw new Error("The write-ahead log is in use.");
     },
-    chat(numberId, chat) {
+    chat(numberId, address) {
+      const chat = home(numberId, address);
       const row = db.prepare("SELECT * FROM wa_chat WHERE number_id = ? AND chat_jid = ?").get(numberId, chat) as Row | undefined;
       if (!row) return undefined;
       return {
@@ -797,7 +814,8 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         ...(row.ephemeral_secs === null ? {} : { ephemeralSecs: Number(row.ephemeral_secs) }),
       };
     },
-    messages(numberId, chat) {
+    messages(numberId, address) {
+      const chat = home(numberId, address);
       // A chat in Keep private returns nothing, and a message past `expires_at` is hidden before the purge job runs.
       if (keepPrivate(numberId, chat)) return [];
       const rows = db
@@ -807,7 +825,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     },
     media({ numberId, chat, id, sender }) {
       if (keepPrivate(numberId, chat)) return undefined;
-      const row = findMedia.get(numberId, chat, id, sender, now()) as StoredMedia | undefined;
+      const row = findMedia.get(numberId, home(numberId, chat), id, sender, now()) as StoredMedia | undefined;
       return row && { ...row };
     },
     usesMedia(sha256) {

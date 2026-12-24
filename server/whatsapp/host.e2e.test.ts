@@ -458,10 +458,10 @@ describe("a stop in the middle of a message (AC-29)", () => {
     // Nobody can tell from the conversation if the answer went out.
     expect(answered.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
     first.look((chats) => chats.store("n1", { ...text("A2"), kind: "text" }, "live"));
-    const second = setup({ dir: first.dataDir, app, auto: false });
+    const second = setup({ dir: first.dataDir, app, auto: false, args: ["--connect-after=1500"] });
     second.host.start();
     await eventually(() => second.turns.length).toBe(1);
-    // The number connects a moment after the start.
+    // The number connects a moment after the start, and what did not leave until then takes no place in the turn.
     await eventually(async () => (await second.answer(second.turns[0]!)).ok).toBe(true);
     second.end(second.turns[0]!.options, true);
     await settled();
@@ -543,6 +543,35 @@ describe("what a bot does with its tools", () => {
     await settled();
     expect(s.look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b2" }, waiting: false });
     expect(s.turns).toHaveLength(2);
+  });
+
+  it("does not let the end of an earlier turn count the answer of the next bot, whose own turn fails", async () => {
+    const s = setup({ emit: [event("A1")], auto: false, number: { holders: [{ id: "b1", kind: "bot", role: "answers", scope: "all" }, { id: "b2", kind: "bot", role: "answers", scope: "all" }] } });
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "b2" })).toMatchObject({ ok: true });
+    await eventually(() => s.turns.length).toBe(2);
+    s.end(s.turns[0]!.options, true);
+    await settled();
+    expect(await s.answer(s.turns[1]!)).toMatchObject({ ok: true });
+    s.end(s.turns[1]!.options, false);
+    await settled();
+    expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(true);
+  });
+
+  it("keeps the bot that began when the person answers by another address, with no copy of its message", async () => {
+    const LID = "7001@lid";
+    const both = { holders: [{ id: "b2", kind: "bot" as const, role: "answers" as const, scope: "all" as const }, { id: "b1", kind: "bot" as const, role: "answers" as const, scope: "all" as const }] };
+    const s = setup({ number: both, auto: false });
+    s.host.start();
+    const asked = { bot: "b1", thread: "own", turn: "own 1", fenced: false, person: true, active: () => true };
+    await eventually(async () => (await s.host.tool("whatsapp_send", asked, { to: "+1555010001", text: "Hello" })).ok).toBe(true);
+    await s.host.stop();
+    s.push(event("A1", { chat: LID, sender: LID, sender_alt: ANN, at: NOW + 1 }));
+    s.host.start();
+    await eventually(() => s.turns.length).toBe(1);
+    expect(s.turns[0]!.bot).toBe("b1");
+    expect(s.turns[0]!.prompt).toMatch(/Hello[\s\S]*words of A1/);
   });
 
   it("ends the wait with a later message of the person, after the chat went to another bot and back", async () => {

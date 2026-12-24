@@ -27,7 +27,7 @@ export type SendInput<R> = {
   numberId: string;
   /** The chat as it is known now. Its messages go out one after another. */
   chat: string;
-  /** The same chat right before the message leaves: WhatsApp can name a person by another address in the meantime. */
+  /** The same chat right before the message leaves: the chat of a person can become one with a chat of that person under another address. */
   chatNow(): string;
   bot: string;
   text: string;
@@ -44,6 +44,9 @@ export type SendEnd<R> =
   | { sent: false; refused: R }
   | { sent: false; limit: number }
   | { sent: false; error: WhatsAppRequestError | "gone"; uncertain: boolean };
+
+/** False when it is certain that the engine got no message, so the send counts for nothing. */
+export const mayHaveLeft = (end: SendEnd<unknown>): boolean => end.sent || ("error" in end && (end.uncertain || !(NEVER_LEFT as ReadonlySet<string>).has(end.error)));
 
 export interface WhatsAppSender {
   send<R>(input: SendInput<R>): Promise<SendEnd<R>>;

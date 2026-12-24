@@ -12,10 +12,14 @@ import type { RuntimeEvent } from "../contracts.ts";
  * - A call through `use_tool` whose target is not certain, for example in a cut preview, counts as private while the bot has these tools.
  */
 
-const NAME = /(?:^|[^a-z0-9])whatsapp_(?:reply|send|read|handoff)$/u;
+/** The name with the prefix that an engine puts before it, and nothing else: the title of a shell call can be any text. */
+const NAME = /^(?:mcp__agents__|agents__|agents_)?whatsapp_(?:reply|send|read|handoff)$/u;
 
 /** The one tool that runs another one, when the tool list of a turn is short. */
-const RUNS_ANOTHER = /(?:^|[^a-z0-9])use_tool$/u;
+const RUNS_ANOTHER = /^(?:mcp__agents__|agents__|agents_)?use_tool$/u;
+
+/** A preview can hold a note in the place of the name. */
+const IS_NAME = /^[\w.-]+$/u;
 
 /** The tool that `use_tool` runs, or undefined when the input does not say it for certain. */
 function targetOf(input: unknown): string | undefined {
@@ -28,7 +32,7 @@ function targetOf(input: unknown): string | undefined {
     }
   }
   const name = value !== null && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
-  return typeof name === "string" ? name.trim() : undefined;
+  return typeof name === "string" && IS_NAME.test(name.trim()) ? name.trim() : undefined;
 }
 
 /** `mounted`: the bot has the WhatsApp tools, so a call that does not say what it runs can be one of them. */
