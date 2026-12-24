@@ -273,6 +273,9 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
 
 interface Rest {
   handoffs: readonly HandoffRow[];
+  handoff(id: string): HandoffRow | undefined;
+  /** Whether the viewer may see this conversation. */
+  sees(threadId: string): boolean;
   /** Whether a bot waits in this conversation for something that it can still check. */
   healthyWait(threadId: string): boolean;
   openWait(threadId: string): boolean;
@@ -280,18 +283,21 @@ interface Rest {
   snoozed(threadId: string): boolean;
 }
 
-/** The work that a conversation handed out, and what that work handed out in turn. */
-function handedOut(rows: readonly HandoffRow[], threadId: string): HandoffRow[] {
-  const seen = new Set(rows.filter((row) => row.threadId === threadId).map((row) => row.id));
-  const work: HandoffRow[] = [];
-  for (const id of seen) {
-    for (const row of rows) {
-      if (row.parentId !== id || seen.has(row.id)) continue;
-      seen.add(row.id);
-      work.push(row);
+/** The work that a conversation handed out, and what that work handed out in turn. A turn that ended before the Board's
+ * window is not in `handoffs`, though work under it can still be open, so each step up is also looked up by its id. */
+function handedOut({ handoffs, handoff }: Rest, threadId: string): HandoffRow[] {
+  const byId = new Map(handoffs.map((row) => [row.id, row]));
+  const under = (row: HandoffRow): boolean => {
+    const seen = new Set([row.id]);
+    for (let id = row.parentId; id && !seen.has(id);) {
+      seen.add(id);
+      const above = byId.get(id) ?? handoff(id);
+      if (above?.threadId === threadId) return true;
+      id = above?.parentId;
     }
-  }
-  return work;
+    return false;
+  };
+  return handoffs.filter((row) => row.threadId !== threadId && under(row));
 }
 
 const HANDOFF_OVER: ReadonlySet<HandoffRow["status"]> = new Set(["completed", "failed", "cancelled"]);
@@ -302,13 +308,15 @@ function stalled(card: BoardCard, rest: Rest, now: number): BoardCard {
   const { threadId } = card;
   if (card.kind !== "thread" || card.column !== "working" || !threadId || now - card.updatedAt < BOARD_STUCK_MS) return card;
   if (rest.snoozed(threadId) || rest.healthyWait(threadId)) return card;
-  const work = handedOut(rest.handoffs, threadId);
+  const work = handedOut(rest, threadId);
   // A hand-off completes with its bot's turn, while a wait that the turn made stays open.
   const held = (row: HandoffRow) => rest.healthyWait(row.threadId)
     || (!HANDOFF_OVER.has(row.status) && ((row.status === "waiting" && Boolean(row.question) && !row.decide) || rest.asksPerson(row.threadId)));
   if (work.some(held)) return card;
-  const updatedAt = Math.max(card.updatedAt, ...work.map((row) => row.lastProgressAt ?? row.startedAt ?? row.createdAt));
-  if (now - updatedAt < BOARD_STUCK_MS || (card.idle && !rest.openWait(threadId) && now - card.updatedAt >= BOARD_IDLE_DONE_MS)) return card;
+  const movedAt = (rows: readonly HandoffRow[]) => Math.max(card.updatedAt, ...rows.map((row) => row.lastProgressAt ?? row.startedAt ?? row.createdAt));
+  if (now - movedAt(work) < BOARD_STUCK_MS || (card.idle && !rest.openWait(threadId) && now - card.updatedAt >= BOARD_IDLE_DONE_MS)) return card;
+  // Security invariant: the card gives no time of work that the viewer may not see.
+  const updatedAt = movedAt(work.filter((row) => rest.sees(row.threadId)));
   const stuck: BoardCard = { ...card, column: "needs-you", state: "waiting-on-you", stuck: true, updatedAt };
   delete stuck.idle;
   return stuck;
@@ -409,7 +417,7 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
   const healthyWaits = new Set(waits.filter((wait) => !waitFailing(wait)).map(({ threadId }) => threadId));
   const snoozed = new Set(sources.threads.filter(({ task }) => task.snoozedUntil !== undefined).map(({ task }) => task.threadId));
   const rest: Rest = {
-    handoffs: rows, openWait: (id) => openWaits.has(id), healthyWait: (id) => healthyWaits.has(id),
+    handoffs: rows, handoff: (id) => sources.handoff?.(id), sees: (id) => viewer.thread(id), openWait: (id) => openWaits.has(id), healthyWait: (id) => healthyWaits.has(id),
     asksPerson: (id) => waiting.has(id), snoozed: (id) => snoozed.has(id),
   };
   const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer, waiting)]

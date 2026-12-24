@@ -222,6 +222,34 @@ describe("conversation cards", () => {
     expect(at({ status: "waiting", question: "Ok?", decide: {} })).toMatchObject({ stuck: true });
   });
 
+  it("finds a teammate's open work under turns that ended before the Board's window", () => {
+    const old = NOW - 8 * 24 * HOUR;
+    const gone = new Map([
+      handoff({ id: "root", parentId: undefined, threadId: "i", status: "completed", createdAt: old }),
+      handoff({ id: "mid", parentId: "root", status: "completed", createdAt: old }),
+    ].map((row) => [row.id, row]));
+    const at = (leaf: Partial<Handoff>) => boardView({
+      runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true })),
+      handoffs: () => [handoff({ id: "leaf", parentId: "mid", createdAt: old, lastProgressAt: old, ...leaf })], handoff: (id) => gone.get(id),
+    }, everyone, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at({ lastProgressAt: NOW - HOUR })).toMatchObject({ column: "working" });
+    expect(at({ status: "waiting", question: "Which list?" })).toMatchObject({ column: "working" });
+    expect(at({})).toMatchObject({ stuck: true });
+  });
+
+  it("gives a stuck conversation no time of work that the viewer may not see (security)", () => {
+    const old = NOW - 40 * HOUR;
+    const at = (viewer: BoardViewer) => boardView({
+      runs: () => [], threads: threads(thread({ threadId: "i", updatedAt: old, waitingForTeammates: true })),
+      handoffs: () => [
+        handoff({ id: "root", parentId: undefined, threadId: "i", status: "source", createdAt: old }),
+        handoff({ id: "leaf", parentId: "root", createdAt: old, lastProgressAt: NOW - 25 * HOUR }),
+      ],
+    }, viewer, NOW).cards.find((card) => card.id === "thread:i");
+    expect(at(everyone)).toMatchObject({ stuck: true, updatedAt: NOW - 25 * HOUR });
+    expect(at({ ...everyone, thread: (id) => id === "i" })).toMatchObject({ stuck: true, updatedAt: old });
+  });
+
   it("is not stuck while a teammate waits for a page or has a card open for the person, and is once that work ended", () => {
     const old = NOW - 3 * 24 * HOUR;
     const at = (over: { errors?: number; activity?: string; status?: Handoff["status"] }) => boardView({
