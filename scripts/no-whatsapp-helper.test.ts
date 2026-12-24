@@ -55,7 +55,7 @@ describe("a Seira package without the WhatsApp program", () => {
     const lines = (path: string) => read(path).split("\n").map((line) => line.trim());
     expect(lines(".github/workflows/npm-publish.yml")).toContain('node "$GITHUB_WORKSPACE/scripts/no-whatsapp-helper.mjs" "$RUNNER_TEMP/seira-pack"');
     expect(lines(".github/workflows/server-image-smoke.yml")).toEqual(expect.arrayContaining([
-      "helper=$(docker exec -u root seira find / -xdev -iname 'seira[-_]wa*')",
+      "helper=$(docker run --rm -u root --entrypoint find seira-server:ci / -xdev -iname 'seira[-_]wa*')",
       '[ -z "$helper" ] || { echo "the image contains the WhatsApp program: $helper"; exit 1; }',
     ]));
     // The last stages copy from the build stage by name, so the source folder of the program stays behind.

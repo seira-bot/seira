@@ -81,7 +81,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "track-thread",
     name: "Track this",
     place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
-    does: "Marks a thread as work, with a line in the chat. Don't track on the newest such line, or in the menu, takes the mark away; Rename gives the work a name. When a bot closed the thread, the line says Done, with Open result.",
+    does: "Marks a thread as work, with a line in the chat; a bot's thread gets a card on the Board. Don't track, there or in the menu, takes the mark away; Rename names the work. When a bot closed the thread, the line says Done, with Open result.",
   },
   {
     id: "panel-thread-keys",
@@ -838,7 +838,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-link",
     name: "Link a WhatsApp number",
     place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number (One bot, A department or Several bots) and Which chats. Cancel, or a code that runs out, leaves no number behind.",
+    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number and Which chats. Cancel, or a code that runs out, leaves no number behind. A card then counts the older messages that come in.",
   },
   {
     id: "whatsapp-numbers",

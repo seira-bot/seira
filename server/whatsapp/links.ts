@@ -6,6 +6,7 @@ import { WHATSAPP_DEFAULT_DAILY_LIMIT } from "../../shared/whatsapp-numbers.ts";
 import type { WhatsAppDeliveryDeps } from "./deliver.ts";
 import type { DeliveryState } from "./delivery-state.ts";
 import type { WhatsAppDriver, WhatsAppRequest } from "./driver.ts";
+import type { ImportProgress } from "./import-progress.ts";
 import type { NumberRemovals } from "./number-removal.ts";
 import type { NumbersConfigStore, WaHolder } from "./numbers-config.ts";
 
@@ -15,6 +16,9 @@ export const WA_MAX_OPEN_LINKS = 4;
 /** How long a new link waits for the program to answer, for example right after its install. */
 const READY_WAIT_MS = 15_000;
 const READY_RETRY_MS = 250;
+
+/** The program starts to count the life of a code before the code is here, so it can end a link this much earlier. */
+const EXPIRY_SLACK_MS = 2_000;
 
 /**
  * Links new numbers.
@@ -45,6 +49,7 @@ export interface WhatsAppLinksDeps extends Pick<WhatsAppDeliveryDeps, "runningTu
   numbers: Pick<NumbersConfigStore, "read" | "write" | "number">;
   removals: Pick<NumberRemovals, "reserve" | "keep" | "remove">;
   delivery: Pick<DeliveryState, "numberSeen">;
+  imports: Pick<ImportProgress, "begin">;
   /** The addresses of a number itself, or undefined before the program reported them. */
   ownAddresses(numberId: string): readonly string[] | undefined;
   now?: () => number;
@@ -140,7 +145,7 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
       if (isOpen()) result = await driver.request(command);
     }
     if (!isOpen() || link.state.phase !== "open") return;
-    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt ? "expired" : "failed");
+    if (!result.ok) return end(link, link.state.codeEndsAt !== undefined && now() >= link.state.codeEndsAt - EXPIRY_SLACK_MS ? "expired" : "failed");
     // From here no reader gets a code any more.
     link.state = { phase: "linked" };
     try {
@@ -149,6 +154,11 @@ export function createWhatsAppLinks(deps: WhatsAppLinksDeps): WhatsAppLinks {
     } catch {
       log("a new number could not be written down");
       return end(link, "failed");
+    }
+    try {
+      deps.imports.begin(link.number);
+    } catch {
+      log("the progress of an import could not be written down");
     }
     onLinked?.();
   }

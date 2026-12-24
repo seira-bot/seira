@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { WaMessage, WaPollVote, WaReaction } from "../../shared/whatsapp-wire.ts";
 import { ensurePrivateDir } from "../data-dir.ts";
 import { type DeliveryState, openDeliveryState } from "./delivery-state.ts";
+import { type ImportProgress, openImportProgress } from "./import-progress.ts";
 
 /**
  * The store of WhatsApp chats: `wa/chats.db`, owned by the server.
@@ -144,6 +145,8 @@ export interface ChatStore {
   readonly mediaDir: string;
   /** Which messages still have to go to a bot, and which bot has a chat. */
   readonly delivery: DeliveryState;
+  /** How far the import of older messages is. */
+  readonly imports: ImportProgress;
   store(numberId: string, message: WaMessage, source: MessageSource): StoreResult;
   /**
    * Stores up to `HISTORY_BATCH_MESSAGES` messages in one transaction, with the same rules as `store`. The outcome is
@@ -437,6 +440,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     `SELECT t.name FROM sqlite_master t JOIN pragma_table_info(t.name) c WHERE t.type = 'table' AND c.name = 'number_id'`,
   );
   const removedNumbers = new Set<string>();
+  const imports = openImportProgress(db, { now, removed: (numberId) => removedNumbers.has(numberId) });
   /** False from a removal until the file was rewritten after it. */
   let rewritten = true;
   /** True after this store rewrote the file. */
@@ -628,6 +632,7 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
     file,
     mediaDir,
     delivery,
+    imports,
     store(numberId, message, source) {
       return inTransaction(() => storeInTransaction(numberId, message, source));
     },
@@ -730,13 +735,13 @@ export function openChatStore(options: ChatStoreOptions): ChatStore {
         eraseNumberSearch.run(numberId);
         for (const { name } of numberTables.all() as { name: string }[]) {
           const { changes } = db.prepare(`DELETE FROM "${name.replaceAll('"', '""')}" WHERE number_id = ?`).run(numberId);
-          if (name !== "wa_number" && Number(changes) > 0) held = true;
+          if (name !== "wa_number" && name !== "wa_import" && Number(changes) > 0) held = true;
         }
         // FTS5 keeps the words of a deleted row in its index until the parts of the index are merged.
         db.exec("INSERT INTO wa_message_fts (wa_message_fts) VALUES ('optimize')");
         return hashes.filter((sha256) => !mediaInUse.get(sha256));
       });
-      // A link that never ended well has no row but the one of the number itself, and a rewrite blocks the server.
+      // A link that never ended well has no row but those of the number and its import, and a rewrite blocks the server.
       if (held) rewritten = false;
       return { droppedMedia };
     },

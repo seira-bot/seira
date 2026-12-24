@@ -5,6 +5,7 @@ import { createWhatsAppDelivery, type WhatsAppDelivery, type WhatsAppDeliveryDep
 import type { WhatsAppDriver } from "./driver.ts";
 import { startExpiryPurge } from "./expiry.ts";
 import type { WhatsAppInstaller } from "./install.ts";
+import type { ImportProgress } from "./import-progress.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
 import { openNumberRemovals } from "./number-removal.ts";
 import { openNumbersConfig } from "./numbers-config.ts";
@@ -46,6 +47,8 @@ export interface WhatsAppHost {
   endQuiet(numberId: string, chat: string): "ended" | "no_chat" | "not_running";
   /** Links new numbers. Undefined while WhatsApp does not run. A stop ends every open link. */
   links(): WhatsAppLinks | undefined;
+  /** The imports of older messages. Undefined while WhatsApp does not run. */
+  imports(): Pick<ImportProgress, "list" | "close"> | undefined;
 }
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
@@ -95,11 +98,12 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
         onHistoryProgress: (numberId, _progress, last, requested) => {
           if (last && !requested) chats.delivery.historyDone(numberId);
         },
+        onImported: (numberId, last) => chats.imports.batch(numberId, last),
       }));
       detach.push(startExpiryPurge(chats));
       detach.push(keepWhatsAppUpdated({ driver, installer: deps.installer, onProblem: log }));
       const links = createWhatsAppLinks({
-        driver, numbers, removals, delivery: chats.delivery, ownAddresses: (id) => addresses.get(id),
+        driver, numbers, removals, delivery: chats.delivery, imports: chats.imports, ownAddresses: (id) => addresses.get(id),
         runningTurns: deps.runningTurns, departments: deps.departments, log,
       });
       detach.push(() => links.stop());
@@ -154,6 +158,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     },
     running: () => current !== undefined,
     links: () => current?.links,
+    imports: () => current?.chats.imports,
     endQuiet(numberId, chat) {
       if (!current) return "not_running";
       return current.chats.delivery.endQuiet(numberId, chat) ? "ended" : "no_chat";

@@ -78,7 +78,7 @@ describe("the app tour", () => {
     const scout = { botId: "scout", name: "Scout", at: 1 };
     expect(last({ ...scout, serverName: "Branch office" })).toContain("Admins see each hand-off in Settings → Data → Activity.");
     expect(last(scout)).not.toContain("other Seira");
-    expect(last(scout)).toContain("To mark a thread as work, choose Track this in its ••• menu.");
+    expect(last(scout)).toContain("To follow a thread on the Board, choose Track this in its ••• menu.");
   });
 
   it("names the Board on the last card only", () => {
