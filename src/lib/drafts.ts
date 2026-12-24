@@ -58,6 +58,8 @@ export interface FailedComposerSend {
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
+  /** When the work that this message was sent into began. */
+  turn?: number;
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -470,6 +472,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       channelMode: sent.channelMode,
       mentions: sent.mentions,
       followUp: sent.followUp,
+      turn: sent.turn,
     });
     return "outbox";
   }

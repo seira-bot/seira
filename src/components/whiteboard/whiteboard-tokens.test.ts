@@ -59,7 +59,7 @@ describe("whiteboard colour tokens (AC-34)", () => {
   });
 
   it("reads colours from tokens only, never from a raw value", () => {
-    for (const file of ["WhiteboardElement.tsx", "WhiteboardOverlay.tsx", "WhiteboardCanvas.tsx", "WhiteboardTextEditor.tsx", "WhiteboardToolbar.tsx", "WhiteboardStyleBar.tsx", "WhiteboardSwatch.tsx", "WhiteboardEmpty.tsx", "WhiteboardOutline.tsx", "WhiteboardPane.tsx"]) {
+    for (const file of ["WhiteboardElement.tsx", "WhiteboardOverlay.tsx", "WhiteboardCanvas.tsx", "WhiteboardTextEditor.tsx", "WhiteboardToolbar.tsx", "WhiteboardStyleBar.tsx", "WhiteboardSwatch.tsx", "WhiteboardEmpty.tsx", "WhiteboardStart.tsx", "WhiteboardOutline.tsx", "WhiteboardPane.tsx"]) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
       expect(source, file).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
     }

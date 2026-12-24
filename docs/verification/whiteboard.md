@@ -69,6 +69,9 @@ Open a board in the dark and in the light theme.
 2. Select a note. The bar under it changes the color, copies the note and deletes it. On a shape or a text it also changes the text size. Text on a colored note stays dark in both themes.
 3. Move a note three times and press Ctrl+Z three times fast, then Ctrl+Shift+Z three times. Expect the first place, then the last one.
 4. Make the window 480 px wide. The tools, the zoom buttons and the bar stay inside the page.
+5. Open an empty board. It asks what to draw. Pick **Flow**: the whole drawing is in view, as one step for Undo. Double-click an arrow and type a label.
+6. Clear the board: the start screen stays away. Close and open the board: it is back.
+7. Select an item and press **Ask**: the message box has the focus, and the chip above it counts the item.
 
 ## Tests and benchmark
 

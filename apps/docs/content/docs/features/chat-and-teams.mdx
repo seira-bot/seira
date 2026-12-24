@@ -8,7 +8,23 @@ icon: MessagesSquare
 
 A bot is a durable agent identity. A thread is one conversation with that bot and has its own transcript, provider session, approvals, costs, and running state. It runs on the bot's model unless you pick another model in that thread. Optional folders organize related threads without duplicating the bot's memory or skills.
 
-Use separate threads when you want fresh context or independent work without duplicating the bot. Messages sent to a busy thread are queued, and supported providers can be steered while they work. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
+Use separate threads when you want fresh context or independent work without duplicating the bot. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
+
+## Write while a bot works
+
+You can write, dictate and attach files while a bot works. With text in the message box, the button left of **Stop** says when the message goes. Click it to choose another way:
+
+| Choice | What happens |
+| --- | --- |
+| **Add now** | The bot takes the message into what it is doing. |
+| **Send after** | The message waits until the bot is done. |
+| **Start over with this** | The current work stops, and what the bot handed to other bots stops too. The bot begins again with your message. |
+
+Choosing never sends the message. The next messages keep your choice until the bot is done; **Start over with this** counts for one message. `Ctrl` or `⌘` with your send key does the other one of the first two for a single message. To change what Send does first, open Settings → General and find **Sending while a bot works**.
+
+Waiting messages are listed above the message box. Each one has **Add now**, edit and delete. Some AI engines take nothing while they work, so there **Add now** is missing and **Stop and send** ends the work first. In a group chat every message waits, and **Add now** acts on the first one.
+
+**Stop** is in the message box, left of **Send**, for as long as the bot works. On a phone it is above the box.
 
 ## Suggested next message
 

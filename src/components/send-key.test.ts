@@ -222,9 +222,9 @@ describe("the send key in hints", () => {
 
     type(textarea(), "");
     render(createElement(Composer, { bot: { ...bot, busy: true, tasks: [{ ...bot.tasks![0]!, busy: true }] } }));
-    expect(textarea().placeholder).toBe("Pepper is working. Ctrl+Enter sends this into the running turn");
+    expect(textarea().placeholder).toBe("Add something for Pepper");
     render(createElement(Composer, { group: { ...room, busyBotId: "bot" }, members: [{ ...bot, modelSelection: { instanceId: "none", model: "x" } }] }));
-    expect(textarea().placeholder).toBe("Pepper is working. Ctrl+Enter queues your message");
+    expect(textarea().placeholder).toBe(`Add something for ${room.name}`);
   });
 
   it("names the key in Japanese hints too", () => {
@@ -233,7 +233,9 @@ describe("the send key in hints", () => {
     setLocale("ja");
     try {
       render(createElement(Composer, { bot: { ...bot, busy: true, tasks: [{ ...bot.tasks![0]!, busy: true }] } }));
-      expect(textarea().placeholder).toBe("Pepper が作業中です — Ctrl+Enter で実行中のターンに送ります");
+      expect(textarea().placeholder).toBe("Pepper への追加を入力");
+      type(textarea(), "追加");
+      expect(host.querySelector("[data-composer-slot] button")!.getAttribute("title")).toBe("今すぐ追加 (Ctrl+Enter) · Ctrl+Shift+Enter：終わったら送信");
     } finally {
       setLocale("en");
     }
@@ -261,11 +263,11 @@ describe("a message sent while a one-to-one bot works", () => {
   const cannotSteer = { ...steers, capabilities: { queueing: false } } as unknown as InstanceInfo;
   const working = { ...bot, busy: true, tasks: [{ ...bot.tasks![0]!, busy: true }] };
   const followUps = () => sends().map((action) => action.followUp);
-  const sendButton = () => host.querySelector<HTMLButtonElement>("[data-composer-follow-up] > button")!;
-  const chooser = () => host.querySelector<HTMLButtonElement>('button[aria-label="Choose how to send this message"]');
+  const sendButton = () => host.querySelector<HTMLButtonElement>("[data-composer-slot] button")!;
+  const chooser = () => host.querySelector<HTMLButtonElement>("[data-composer-when] button");
   const openChoices = () => {
     flushSync(() => chooser()!.click());
-    return [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
+    return [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')];
   };
 
   it("steers on Enter and queues with Ctrl/⌘, by key or by click", () => {
@@ -277,7 +279,7 @@ describe("a message sent while a one-to-one bot works", () => {
       expect(sends().at(-1), JSON.stringify(init)).toMatchObject({ type: "send", text: "words", followUp });
     }
     type(textarea(), "clicked");
-    expect(sendButton().getAttribute("title")).toBe("Send into the running turn · Ctrl+Enter: Queue");
+    expect(sendButton().getAttribute("title")).toBe("Add now (Enter) · Ctrl+Enter: Send after");
     flushSync(() => sendButton().click());
     type(textarea(), "ctrl-clicked");
     flushSync(() => sendButton().dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
@@ -308,7 +310,7 @@ describe("a message sent while a one-to-one bot works", () => {
     fixture.instances = [steers];
     setFollowUpDefault("queue");
     render(createElement(Composer, { bot: working }));
-    expect(textarea().placeholder).toBe("Pepper is working. Sends when this turn finishes");
+    expect(textarea().placeholder).toBe("Add something for Pepper");
     type(textarea(), "later");
     press(textarea());
     type(textarea(), "now");
@@ -328,19 +330,62 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(followUps()).toEqual(["steer", "queue"]);
   });
 
-  it("offers steer, queue and restart beside Send, each saying what it does", () => {
+  it("names the choice beside Send, and picking another one only changes it", () => {
     fixture.instances = [steers];
     render(createElement(Composer, { bot: working }));
     expect(chooser()).toBeNull();
     type(textarea(), "start again with this");
+    expect(chooser()!.textContent).toBe("Add now");
     const choices = openChoices();
-    expect(choices.map((choice) => choice.textContent)).toEqual([
-      "Steer nowSteer it into the running turnEnter",
-      "QueueRun after the current turnCtrl+Enter",
-      "Restart turnStart the turn over with this message. Also stops work it handed to other bots",
+    expect(choices.map((choice) => [choice.textContent, choice.getAttribute("aria-checked")])).toEqual([
+      ["Add nowPepper takes it into what it is doingEnter", "true"],
+      ["Send afterWaits until Pepper is doneCtrl+Enter", "false"],
+      ["Start over with thisStops the current work, and what it handed to other bots, and begins again", "false"],
     ]);
     flushSync(() => choices[2]!.click());
+    expect(sends()).toEqual([]);
+    expect(textarea().value).toBe("start again with this");
+    expect(chooser()!.textContent).toBe("Start over");
+    expect(sendButton().getAttribute("title")).toBe("Start over (Enter) · Ctrl+Enter: Add now");
+    press(textarea());
     expect(sends().at(-1)).toMatchObject({ type: "send", text: "start again with this", followUp: "restart" });
+    type(textarea(), "and this");
+    expect(chooser()!.textContent, "starting over is for one message").toBe("Add now");
+  });
+
+  it("keeps Send after for the next messages until the bot is done", () => {
+    fixture.instances = [steers];
+    render(createElement(Composer, { bot: working }));
+    type(textarea(), "one");
+    flushSync(() => openChoices()[1]!.click());
+    press(textarea());
+    type(textarea(), "two");
+    press(textarea());
+    type(textarea(), "three");
+    press(textarea(), { ctrlKey: true });
+    expect(followUps()).toEqual(["queue", "queue", "steer"]);
+    render(createElement(Composer, { bot }));
+    render(createElement(Composer, { bot: working }));
+    type(textarea(), "four");
+    expect(chooser()!.textContent).toBe("Add now");
+  });
+
+  it("keeps the choice while another chat is open, and gives Start over back when the send fails", () => {
+    fixture.instances = [steers];
+    render(createElement(Composer, { bot: working, key: "here" }));
+    type(textarea(), "one");
+    flushSync(() => openChoices()[1]!.click());
+    render(createElement(Composer, { bot: { ...bot, id: "other", threadId: "other-thread" }, key: "there" }));
+    render(createElement(Composer, { bot: working, key: "here again" }));
+    expect(chooser()!.textContent).toBe("Send after");
+    flushSync(() => openChoices()[2]!.click());
+    press(textarea());
+    const failed = sends().at(-1);
+    expect(failed.followUp).toBe("restart");
+    flushSync(() => failed.onError());
+    expect(textarea().value).toBe("one");
+    expect(chooser()!.textContent).toBe("Start over");
+    render(createElement(Composer, { bot }));
   });
 
   it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {
@@ -353,8 +398,8 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(followUps()).toEqual(["queue", "queue"]);
     type(textarea(), "c");
     expect(openChoices().map((choice) => choice.textContent)).toEqual([
-      "QueueRun after the current turnEnter",
-      "Restart turnStart the turn over with this message. Also stops work it handed to other bots",
+      "Send afterWaits until Pepper is doneEnter",
+      "Start over with thisStops the current work, and what it handed to other bots, and begins again",
     ]);
   });
 
@@ -366,8 +411,9 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(chooser()).toBeNull();
     render(createElement(Composer, { group: { ...room, busyBotId: "bot" }, members: [bot] }));
     type(textarea(), "room");
-    press(textarea(), { ctrlKey: true });
     expect(chooser()).toBeNull();
+    expect(host.querySelector("[data-composer-actions]")!.textContent, "a room keeps every message until it is done").toMatch(/Send afterStop$/);
+    press(textarea(), { ctrlKey: true });
     expect(sends().map((action) => [action.type, "followUp" in action])).toEqual([["send", false], ["sendGroup", false]]);
   });
 });

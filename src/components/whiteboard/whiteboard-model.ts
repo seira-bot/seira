@@ -159,12 +159,12 @@ export function newElement(tool: CreateTool, at: WhiteboardPoint, box?: Whiteboa
   }
 }
 
-export type TextField = "text" | "title";
+export type TextField = "text" | "title" | "label";
 
 /** The text a person can type into: the field that holds it, or null for an element with no text of its own. */
 export function textField(el: WhiteboardElement): TextField | null {
   if (el.type === "sticky" || el.type === "shape" || el.type === "text") return "text";
-  return el.type === "frame" ? "title" : null;
+  return el.type === "frame" ? "title" : el.type === "arrow" ? "label" : null;
 }
 
 export function textOfElement(el: WhiteboardElement): string {

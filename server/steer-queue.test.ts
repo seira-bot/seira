@@ -457,6 +457,44 @@ describe("steer-queue module", () => {
     }
   });
 
+  it("lifts one message and leaves the others waiting, then puts it back in its place or settles it alone", () => {
+    const botId = "bot-hold-only", threadId = "thread-hold-only";
+    const [first, second, third] = ["first", "second", "third"].map((text) => queueSteeredMessage(botId, threadId, text));
+    const texts = () => queuedSteerSnapshot(() => true)[threadId]?.map((item) => item.text);
+    const held = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    expect(held.items.map((item) => item.text)).toEqual(["second"]);
+    expect(texts()).toEqual(["first", "third"]);
+    restoreHeldSteeredQueue(held);
+    expect(texts()).toEqual(["first", "second", "third"]);
+
+    const one = holdSteeredQueue(botId, threadId, first!.id, true)!;
+    const two = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    expect(holdSteeredQueue(botId, threadId, second!.id, true), "already on its way").toBeNull();
+    expect(cancelSteeredMessage(botId, second!.id, threadId)).toBe(false);
+    restoreHeldSteeredQueue(one);
+    restoreHeldSteeredQueue(two);
+    expect(texts(), "two at once come back in order").toEqual(["first", "second", "third"]);
+
+    const alone = holdSteeredQueue(botId, threadId, first!.id, true)!;
+    const rest = holdSteeredQueue(botId, threadId, second!.id)!;
+    restoreHeldSteeredQueue(alone);
+    restoreHeldSteeredQueue(rest);
+    expect(texts(), "one alone and the rest together come back in order").toEqual(["first", "second", "third"]);
+
+    cancelSteeredMessage(botId, first!.id, threadId);
+    const lifted = holdSteeredQueue(botId, threadId, second!.id, true)!;
+    const ran: string[] = [];
+    const idle = { bot: () => fakeBot(botId, threadId, false), appendMessage: (_: string, message: Omit<Message, "id" | "at">) => ({ ...message, id: "m", at: 1 }) as Message, patchMessage: () => null };
+    drainSteeredMessages(idle, (_bot, _thread, prompt) => { ran.push(prompt); });
+    expect(ran, "the others wait until it is settled, so no new turn starts under it").toEqual([]);
+    restoreHeldSteeredQueue(lifted);
+
+    settleHeldSteeredQueue(holdSteeredQueue(botId, threadId, second!.id, true)!);
+    expect(texts()).toEqual(["third"]);
+    expect(isSteeredMessageQueued(botId, threadId, third!.id)).toBe(true);
+    cancelSteeredMessage(botId, third!.id, threadId);
+  });
+
   it("holds only the owning bot's queue by one of its own ids, and a held queue cannot drain", () => {
     const bot = fakeBot("bot-hold", "thread-hold", false);
     const store = fakeStore([bot]);
