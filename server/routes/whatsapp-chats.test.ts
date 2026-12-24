@@ -17,7 +17,7 @@ const PATH = `/api/whatsapp/numbers/n1/chats/${encodeURIComponent(CHAT)}/answer-
 const ID = "c_0123456789abcdef0123";
 const PAGE = { chat: { id: ID, kind: "direct" as const, at: 1, unread: 0, waiting: false, private: false }, messages: [], more: false, seen: 7 };
 const LIST = "/api/whatsapp/numbers/n1/chats";
-const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", `${LIST}/${ID}/private`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/3EB0AB/unsend")]] as const;
+const REQUESTS = [["GET", LIST], ["GET", `${LIST}/${ID}/messages`], ["POST", `${LIST}/${ID}/seen`], ["POST", `${LIST}/${ID}/private`], ["POST", `${LIST}/${ID}/older`], ["POST", PATH], ["POST", PATH.replace("answer-now", "messages/3EB0AB/unsend")]] as const;
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
@@ -32,8 +32,9 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     chatOf: () => undefined,
   };
   const settings = { change: vi.fn(), holder: vi.fn(), keepPrivate: vi.fn((_number: string, _chat: string, _on: boolean) => kept), stop: vi.fn() };
+  const older = { ask: vi.fn((_number: string, id: string) => (id === ID ? Promise.resolve("none" as const) : undefined)) };
   const rows: unknown[] = [];
-  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
+  const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { endQuiet, unsend, inbox: () => (running ? inbox : undefined), older: () => (running ? older : undefined), settings: () => (running ? settings : undefined) }, record: (_auth, row) => void rows.push(row) })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!(await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody }))) json(res, 404, { passed: true });
@@ -44,7 +45,7 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended" as "ended"
     const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { method, ...(method === "GET" ? {} : { headers: { "content-type": type }, body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as Record<string, unknown>, cache: response.headers.get("cache-control") };
   };
-  return { call, endQuiet, unsend, inbox, settings, rows };
+  return { call, endQuiet, unsend, inbox, older, settings, rows };
 }
 
 it("lets bots answer now in one chat", async () => {
@@ -68,6 +69,18 @@ it("refuses another method, another content type, a broken address and another p
   expect((await call("/api/whatsapp/numbers/n1/chats/%E0/answer-now")).status).toBe(400);
   expect((await call("/api/whatsapp/numbers/n1/chats/x")).body).toEqual({ passed: true });
   expect(endQuiet).not.toHaveBeenCalled();
+});
+
+it("asks the phone for older messages of one chat", async () => {
+  const path = `${LIST}/${ID}/older`;
+  const { call, older } = await setup();
+  expect(await call(path)).toEqual({ status: 200, body: { result: "none" }, cache: "no-store" });
+  expect(older.ask.mock.calls).toEqual([["n1", ID]]);
+  expect((await call(path, "GET")).status).toBe(405);
+  expect((await call(path, "POST", "text/plain")).status).toBe(415);
+  expect(await call(path.replace(ID, "c_00000000000000000000"))).toMatchObject({ status: 404, body: { code: "no_chat" } });
+  expect(older.ask).toHaveBeenCalledTimes(2);
+  expect(await (await setup({ running: false })).call(path)).toMatchObject({ status: 409, body: { code: "not_running" } });
 });
 
 describe("unsend", () => {

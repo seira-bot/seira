@@ -23,6 +23,11 @@ open it. What a bot already read or wrote in its own conversation stays there, a
 so do backups that you made. When you turn it off, Seira saves only the messages
 that come from then on.
 
+In Advanced, **Load older messages** at the top of a chat asks your phone for up
+to 50 messages from before the oldest one that Seira has. Your phone must be on
+and have internet. If it does not answer, choose **Try again**. Older messages do
+not make a bot answer and do not count as unread.
+
 ## Who can use the preview
 
 You need access to WhatsApp Agents in your WhatsApp account. You must create

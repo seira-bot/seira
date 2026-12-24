@@ -173,6 +173,7 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
         chat,
         messages: shown.map((message) => toRecord(message, who, own)),
         more: messages.length > limit,
+        ...(!chat.private && inbox.oldest(numberId, row.chat) ? { older: true as const } : {}),
         seen: chat.private ? 0 : inbox.newestUnread(numberId, row.chat),
       };
     },

@@ -21,6 +21,8 @@
 //                           after its last code ran out. The addresses in the file, if any, are those of this phone
 //   --session=<path>        keeps the addresses of each linked number in this file. A number of the list that is in it is
 //                           reported as connected, and every other one as logged out
+//   --history=<json>        what the phone does with each `history_request`, one after another: an array of older messages,
+//                           "silent" for no answer, or an error
 //   --download=<error>      answers `download` with this error, or never with `silent`
 //   --log=<path>            appends one JSON line per received frame: its type and ids, never its content
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -49,6 +51,8 @@ function keepSession(number, addresses) {
   writeFileSync(sessionPath, JSON.stringify(session));
 }
 let listed = [];
+const older = JSON.parse(options.get("history") ?? "[]");
+let batches = 0;
 
 if (!options.has("no-hello")) send({ type: "hello", version: 1 });
 for (const number of String(options.get("numbers") ?? "").split(",").filter(Boolean)) {
@@ -95,7 +99,7 @@ lines.on("line", (line) => {
   if (!parsed.ok) process.exit(1);
   const command = parsed.value;
   if (logPath) {
-    appendFileSync(logPath, `${JSON.stringify({ type: command.type, numbers: command.numbers, id: command.id, event: command.event, outcome: command.outcome })}\n`);
+    appendFileSync(logPath, `${JSON.stringify({ type: command.type, numbers: command.numbers, id: command.id, event: command.event, before: command.before, count: command.count, outcome: command.outcome })}\n`);
   }
   if (command.type === "shutdown") process.exit(0);
   if (command.type === "numbers") {
@@ -149,6 +153,14 @@ lines.on("line", (line) => {
         if (options.get("echo") === "after") echo();
         return;
       }
+    case "history_request": {
+      const answer = older.shift() ?? "silent";
+      if (typeof answer === "string" && answer !== "silent") return fail(answer);
+      done();
+      if (answer === "silent") return;
+      batches += 1;
+      return send({ type: "history", number, eid: `older-${batches}`, id, messages: answer, last: true, progress: 1 });
+    }
     case "download": {
       const error = options.get("download");
       if (error === "silent") return;

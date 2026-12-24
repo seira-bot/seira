@@ -215,6 +215,37 @@ describe("what is unread", () => {
   });
 });
 
+describe("the message from which the phone is asked for older ones", () => {
+  it("is the oldest one that has its own time and that the phone knows", () => {
+    const { store, number, say, open } = setup();
+    const oldest = () => store.inbox.oldest("n1", ANN)?.id;
+    expect(oldest()).toBeUndefined();
+    say(ANN, { id: "CALL", at: NOW - 90, kind: "call", text: undefined });
+    expect(oldest()).toBeUndefined();
+    expect(open()).not.toHaveProperty("older");
+    say(ANN, { id: "GONE", at: NOW - 80, change: "delete" });
+    expect(oldest()).toBe("GONE");
+    say(ANN, { id: "EDITED", at: NOW - 70, change: "edit" });
+    say(ANN, { id: "A1", at: NOW - 60 });
+    say(ANN, { id: "A2", at: NOW - 50 });
+    expect(oldest()).toBe("A1");
+    say(ANN, { id: "OLD", at: NOW - 100, change: "delete" }, "history");
+    expect(store.inbox.oldest("n1", ANN)).toMatchObject({ id: "OLD", at: NOW - 100, fromMe: false });
+    expect(open().older).toBe(true);
+    number.privateChats = [ANN];
+    expect(oldest()).toBeUndefined();
+    expect(open()).not.toHaveProperty("older");
+  });
+
+  it("is there for a group and not for a channel", () => {
+    const { store, say } = setup();
+    say(GROUP, { sender: ANN });
+    say(NEWS);
+    expect(store.inbox.oldest("n1", GROUP)).toBeDefined();
+    expect(store.inbox.oldest("n1", NEWS)).toBeUndefined();
+  });
+});
+
 describe("the messages of a chat", () => {
   it("are the newest ones, oldest first, in pages", () => {
     const { say, open } = setup();

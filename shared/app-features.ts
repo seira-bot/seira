@@ -891,6 +891,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Lists the chats of one number, with the chips All, Waiting for you, Groups and Channels. A row shows who handles the chat, what is unread, and a lock when it is private. A community is one folder. New messages show by themselves.",
   },
   {
+    id: "whatsapp-older-messages",
+    name: "Older messages of a WhatsApp chat",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then the top of one chat (Advanced, and only while the WhatsApp preview is on)",
+    does: "Load older messages asks the phone for up to 50 messages from before the oldest one in Seira. The phone must be on and have internet. They start no bot and don't count as unread. A channel or a chat in Keep private has no button.",
+  },
+  {
     id: "whatsapp-chat-actions",
     name: "Quiet bots in a WhatsApp chat",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",

@@ -2,7 +2,8 @@
 // newest messages of one chat, and POST chats/:id/seen says that the person saw them. POST chats/:id/private turns Keep
 // private on, which deletes the messages and files of the chat, or off. POST answer-now ends the quiet period
 // that starts when the person writes from their own phone, and POST unsend deletes a message that a bot sent for everyone,
-// while WhatsApp still allows it.
+// while WhatsApp still allows it. POST chats/:id/older asks the phone for older messages, and answers when they are stored
+// or when the phone took too long.
 // Security invariants: only the owner of this server gets here, no answer may be cached, a chat in Keep private gives no
 // message, and no error text holds a word, a name or a phone number of a chat.
 import { z } from "zod";
@@ -15,12 +16,12 @@ import { PASS, type RouteHandler } from "./table.ts";
 import { ownerRefusal, type WhatsAppOwnerGate } from "./whatsapp-links.ts";
 
 export interface WhatsAppChatRouteDeps extends WhatsAppOwnerGate {
-  host: Pick<WhatsAppHost, "endQuiet" | "unsend" | "inbox" | "settings">;
+  host: Pick<WhatsAppHost, "endQuiet" | "unsend" | "inbox" | "older" | "settings">;
   record(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
 
 const ACTION = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats\/([^/]{1,400})\/(?:answer-now|messages\/([A-Za-z0-9._-]{1,128})\/unsend)$/u;
-const INBOX = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats(?:\/(c_[0-9a-f]{20})\/(messages|seen|private))?$/u;
+const INBOX = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats(?:\/(c_[0-9a-f]{20})\/(messages|seen|private|older))?$/u;
 
 const seenBody = z.strictObject({ seen: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
@@ -56,7 +57,7 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
     const noChat = () => refuse(404, "No such chat.", "no_chat");
     const notRunning = () => refuse(409, "WhatsApp is not running.", "not_running");
 
-    if (read && read[3] !== "seen" && read[3] !== "private") {
+    if (read && (read[3] === undefined || read[3] === "messages")) {
       if (method !== "GET") return refuse(405, "method not allowed", "bad_method");
       const limit = limitOf(url.searchParams);
       const filter = url.searchParams.get("filter") ?? "all";
@@ -86,6 +87,13 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
       if (result === "failed") return refuse(500, "Keep private could not be changed. Try again.", "failed");
       record(auth, { category: "engine", action: body.data.on ? "whatsapp.private" : "whatsapp.private_off", target: { kind: "app", name: "WhatsApp" } });
       return void json(res, 200, { ok: true });
+    }
+    if (read?.[3] === "older") {
+      req.resume();
+      const older = host.older();
+      if (!older) return notRunning();
+      const asked = older.ask(read[1]!, read[2]!);
+      return asked ? void json(res, 200, { result: await asked }) : noChat();
     }
     if (read) {
       const body = seenBody.safeParse(await readBody(req, 1_024));

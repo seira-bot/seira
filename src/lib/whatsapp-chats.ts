@@ -11,6 +11,8 @@ import {
   type WhatsAppChatPage,
   type WhatsAppChatRecord,
   type WhatsAppChatView,
+  WHATSAPP_OLDER,
+  type WhatsAppOlderResult,
   type WhatsAppFileKind,
   type WhatsAppMessagePage,
   type WhatsAppMessageRecord,
@@ -24,6 +26,8 @@ const LONGEST_REST_MS = 15_000;
 const TIMEOUT_MS = 15_000;
 /** Seira rewrites the file with the chats, and that takes long when it is large. */
 const PRIVATE_TIMEOUT_MS = 120_000;
+/** Longer than the server waits for the phone. */
+const OLDER_TIMEOUT_MS = 45_000;
 
 /** What the person can do in a chat. */
 export interface WhatsAppChatActions {
@@ -32,6 +36,12 @@ export interface WhatsAppChatActions {
   handTo: (chatId: string, handler: WhatsAppChatHandler) => void;
   /** Unsends one bot message for everyone. */
   unsend: (messageId: string) => void;
+}
+
+/** The older messages that only the phone has. `none`: it has no more of them. `no_answer`: it is offline, or too slow. */
+export interface WhatsAppOlder {
+  state: "ready" | "loading" | "none" | "no_answer";
+  load: () => void;
 }
 
 /** What of the chats is on the screen. */
@@ -61,6 +71,8 @@ export interface WhatsAppChatsControls {
   look: (place: WhatsAppChatsPlace | null) => void;
   /** Asks for more of what is on the screen: chats, or earlier messages. */
   showMore: () => void;
+  /** Present when all stored messages of the open chat are on the screen and the phone can be asked for older ones. */
+  older?: WhatsAppOlder;
   /** Turns Keep private of a chat on or off. False when it could not be changed. */
   keepPrivate: (chatId: string, on: boolean) => Promise<boolean>;
   /** Without it a chat can only be read. */
@@ -158,11 +170,18 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
   const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState({ chats: WHATSAPP_PAGE, messages: WHATSAPP_PAGE });
   const [version, setVersion] = useState(0);
+  const [older, setOlder] = useState<WhatsAppOlder["state"] | "loaded">("ready");
+  /** The request of the chat on the screen. The answer to an earlier one changes nothing. */
+  const asking = useRef<object | null>(null);
   const current = useRef<WhatsAppChatsPlace | null>(null);
 
   const look = useCallback((next: WhatsAppChatsPlace | null) => {
     const before = current.current;
     current.current = next;
+    if (before?.numberId !== next?.numberId || before?.chatId !== next?.chatId) {
+      asking.current = null;
+      setOlder("ready");
+    }
     setLimit((now) => ({
       chats: before?.numberId === next?.numberId && before?.filter === next?.filter ? now.chats : WHATSAPP_PAGE,
       messages: before?.chatId === next?.chatId ? now.messages : WHATSAPP_PAGE,
@@ -189,6 +208,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
       const page = await api<WhatsAppMessagePage>(`${base}/${chatId}/messages?limit=${wanted}`, init);
       if (stop.signal.aborted) return;
       setChat({ numberId, id: chatId, page });
+      setOlder((now) => (now === "loaded" ? "ready" : now));
       // The next read says it when nobody can see the page now.
       if (page.chat.unread === 0 || pageHidden()) return;
       // The list shows no count for the chat that the person just read, also before it is read again.
@@ -244,6 +264,24 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
     setLimit((now) => ({ ...now, [part]: Math.min(now[part] * 2, WHATSAPP_PAGE_MAX) }));
   }, []);
 
+  const loadOlder = useCallback(async () => {
+    const at = current.current;
+    if (at?.chatId == null || asking.current) return;
+    const mine = (asking.current = {});
+    setOlder("loading");
+    let result: WhatsAppOlderResult = "no_answer";
+    try {
+      ({ result } = await api<{ result: WhatsAppOlderResult }>(`/api/whatsapp/numbers/${at.numberId}/chats/${at.chatId}/older`, { method: "POST", body: "{}", timeoutMs: OLDER_TIMEOUT_MS }));
+    } catch {
+      // The person can try again.
+    }
+    if (asking.current !== mine) return;
+    asking.current = null;
+    setOlder(result);
+    // The next read shows them.
+    if (result === "loaded") setLimit((now) => ({ ...now, messages: Math.min(now.messages + WHATSAPP_OLDER, WHATSAPP_PAGE_MAX) }));
+  }, []);
+
   const names = useMemo<WhatsAppNames>(() => ({ bots, number: numbers?.find(({ id }) => id === numberId)?.name ?? "" }), [bots, numbers, numberId]);
   const listed = list?.numberId === numberId ? list : null;
   const read = chat && chat.numberId === numberId && chat.id === chatId ? chat : null;
@@ -263,6 +301,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
     moreMessages: read?.page?.more === true && limit.messages < WHATSAPP_PAGE_MAX,
     look,
     showMore,
+    ...(read?.page?.older && !read.page.more && (older === "loaded" || limit.messages < WHATSAPP_PAGE_MAX) ? { older: { state: older === "loaded" ? "loading" as const : older, load: () => void loadOlder() } } : {}),
     keepPrivate,
   };
 }
