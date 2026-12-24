@@ -303,9 +303,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // A burst card: the handler shows it only to whoever sees the chat, and lets only whoever may answer the card act.
   { method: "GET", path: /^\/api\/bursts\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ },
-  // Helper tasks that a bot proposed: the handler shows them to whoever sees the chat, and asks who may approve or stop them, or decide on their file changes.
+  // Helper tasks that a bot proposed: the handler shows them to whoever sees the chat, and asks who may approve, stop or write to them, or decide on their file changes.
   { method: "GET", path: /^\/api\/subagent-groups\/[\da-f-]{36}$/ },
-  { method: "POST", path: /^\/api\/subagent-groups\/[\da-f-]{36}\/(?:approve|stop|bring|discard)$/ },
+  { method: "POST", path: /^\/api\/subagent-groups\/[\da-f-]{36}\/(?:approve|stop|message|follow-up|bring|discard)$/ },
 ];
 
 /** Sent by the companion itself, never a device: not in ALLOWED, so a phone is

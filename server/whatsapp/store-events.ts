@@ -17,6 +17,8 @@ export type ChatStoreEventsOptions = {
   onHistoryProgress?: (numberId: string, progress: number, last: boolean, requested: boolean) => void;
   /** False while nobody knows whose phone the number has: nothing of it is stored, and the engine keeps it unconfirmed. */
   accepts?: (numberId: string) => boolean;
+  /** Runs after the last batch of the answer to a `history_request` is stored, or when a batch of it could not be stored. */
+  onRequested?: (numberId: string, request: string, stored: boolean) => void;
   /** Runs after each batch of the chats that the phone sends after linking, when it is stored. */
   onImported?: (numberId: string, last: boolean) => void;
   /** Runs after each event that was stored for the first time. */
@@ -124,6 +126,7 @@ export function attachChatStore(driver: WhatsAppDriver, store: ChatStore, option
         }
       }
       answer(event.ackToken, outcome);
+      if (event.id !== undefined && (event.last || outcome === "failed")) options.onRequested?.(event.number, event.id, outcome !== "failed");
     });
   }
 

@@ -541,7 +541,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "helper-tasks",
     name: "Helper tasks",
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
-    does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops tasks, and brings changed files into the folder or discards them. Results are one message. Not in groups or automations.",
+    does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops or writes to tasks, follows up on done ones, and brings in or discards changed files. Not in groups or automations.",
     tools: ["propose_helpers"],
   },
   {
@@ -745,7 +745,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot, with a thread's latest words. Coming up: routines now or in the next 24 h. New todo or N adds work, by default for the Chief. Open a card to answer, start, stop or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot. The hand-offs of one goal are one card with a row each. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start, stop or follow up.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
     releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
@@ -895,6 +895,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
     does: "Lists the chats of one number, with the chips All, Waiting for you, Groups and Channels. A row shows who handles the chat, what is unread, and a lock when it is private. A community is one folder. New messages show by themselves.",
+  },
+  {
+    id: "whatsapp-older-messages",
+    name: "Older messages of a WhatsApp chat",
+    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then the top of one chat (Advanced, and only while the WhatsApp preview is on)",
+    does: "Load older messages asks the phone for up to 50 messages from before the oldest one in Seira. The phone must be on and have internet. They start no bot and don't count as unread. A channel or a chat in Keep private has no button.",
   },
   {
     id: "whatsapp-chat-actions",

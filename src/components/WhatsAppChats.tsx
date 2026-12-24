@@ -3,7 +3,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FolderOpen, Loader2, Lo
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
-import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls } from "@/lib/whatsapp-chats";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls, type WhatsAppOlder } from "@/lib/whatsapp-chats";
 import {
   canUnsend,
   chatTimeLabel,
@@ -384,35 +385,70 @@ function QuietBanner({ chat, handlers, onLetAnswer, onHandTo }: {
 
 /** How far from the end the person can be and still follow new messages. */
 const NEAR_END_PX = 48;
+const isAtEnd = (list: HTMLElement) => list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END_PX;
+
+/** The top of a chat of which every stored message is on the screen: only the phone has older ones. */
+function OlderRow({ older, onLoad }: { older: WhatsAppOlder; onLoad: () => void }) {
+  const loading = older.state === "loading";
+  return (
+    <li data-whatsapp-older={older.state} className="flex flex-col items-center gap-1 py-1 text-center">
+      <span role="status" className={cn("text-[12px] leading-5 text-ink-secondary", older.state === "none" && "py-1.5")}>
+        {older.state === "none" ? t("apps.whatsapp.chats.olderNone") : older.state === "no_answer" ? t("apps.whatsapp.chats.olderNoAnswer") : loading && <span className="sr-only">{t("apps.whatsapp.chats.olderLoading")}</span>}
+      </span>
+      {older.state !== "none" && (
+        <button type="button" aria-disabled={loading} onClick={() => { if (!loading) onLoad(); }} className={cn(moreButton, "gap-2", loading && "cursor-default hover:bg-control/80")}>
+          {loading && <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+          {t(loading ? "apps.whatsapp.chats.olderLoading" : older.state === "no_answer" ? "common.tryAgain" : "apps.whatsapp.chats.older")}
+        </button>
+      )}
+    </li>
+  );
+}
 
 /** The messages with the newest one in view. A person who scrolled up stays at the same message when others come. */
-function MessageList({ messages, group, now, more, onMore, onUnsend }: {
+function MessageList({ messages, group, now, more, onMore, older, onUnsend }: {
   messages: readonly WhatsAppMessageView[];
   group: boolean;
   now: number;
   more: boolean;
   onMore: () => void;
+  older?: WhatsAppOlder;
   onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const atEnd = useRef(true);
+  /** The person asked for older messages, and these must not move what they read. */
+  const asked = useRef(false);
   const before = useRef<{ first: string | undefined; height: number }>({ first: undefined, height: 0 });
   const first = messages[0]?.id;
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const height = list.scrollHeight;
-    if (atEnd.current) list.scrollTop = height;
-    else if (first !== before.current.first && messages.some(({ id }) => id === before.current.first)) list.scrollTop += height - before.current.height;
+    const added = first !== before.current.first && messages.some(({ id }) => id === before.current.first);
+    if (added && (asked.current || !atEnd.current)) {
+      list.scrollTop += height - before.current.height;
+      asked.current = false;
+      atEnd.current = isAtEnd(list);
+    } else if (atEnd.current) list.scrollTop = height;
     before.current = { first, height };
   }, [messages, first]);
+  const olderState = older?.state;
+  const olderBefore = useRef(olderState);
+  useLayoutEffect(() => {
+    // The row at the top can be higher now, and that is no older message.
+    if (listRef.current) before.current.height = listRef.current.scrollHeight;
+    // The button that had the focus is gone.
+    if (olderBefore.current === "loading" && (olderState === undefined || olderState === "none") && document.activeElement === document.body) listRef.current?.focus({ preventScroll: true });
+    olderBefore.current = olderState;
+  }, [olderState]);
   return (
     <ul
       ref={listRef}
       tabIndex={0}
       aria-label={t("apps.whatsapp.chats.messages")}
       onScroll={({ currentTarget: list }) => {
-        atEnd.current = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END_PX;
+        atEnd.current = isAtEnd(list);
       }}
       className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-lg [overflow-anchor:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
     >
@@ -421,7 +457,7 @@ function MessageList({ messages, group, now, more, onMore, onUnsend }: {
           <button
             type="button"
             onClick={() => {
-              atEnd.current = false;
+              asked.current = true;
               onMore();
             }}
             className={moreButton}
@@ -429,6 +465,15 @@ function MessageList({ messages, group, now, more, onMore, onUnsend }: {
             {t("apps.whatsapp.chats.earlier")}
           </button>
         </li>
+      )}
+      {!more && older && (
+        <OlderRow
+          older={older}
+          onLoad={() => {
+            asked.current = true;
+            older.load();
+          }}
+        />
       )}
       {messages.map((message) => (
         <Message key={message.id} message={message} group={group} now={now} onUnsend={onUnsend} />
@@ -486,11 +531,12 @@ function PrivateAsk({ on, onConfirm, onCancel }: { on: boolean; onConfirm: () =>
 }
 
 /** `messages` is absent for a Keep private chat: Seira does not save its messages, so nothing asks for them. Null: they are on their way. */
-function ChatView({ chat, messages, more, onMore, handlers, actions, onKeepPrivate, onBack }: {
+function ChatView({ chat, messages, more, onMore, older, handlers, actions, onKeepPrivate, onBack }: {
   chat: WhatsAppChatView;
   messages?: readonly WhatsAppMessageView[] | null;
   more: boolean;
   onMore: () => void;
+  older?: WhatsAppOlder;
   handlers: readonly WhatsAppChatHandler[];
   actions?: WhatsAppChatActions;
   onKeepPrivate: (on: boolean) => Promise<boolean>;
@@ -569,7 +615,7 @@ function ChatView({ chat, messages, more, onMore, handlers, actions, onKeepPriva
       ) : messages.length === 0 ? (
         <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.noMessages")}</p>
       ) : (
-        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} onUnsend={actions && ((id) => actions.unsend(chat.id, id))} />
+        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} older={older} onUnsend={actions && ((id) => actions.unsend(chat.id, id))} />
       )}
     </div>
   );
@@ -583,6 +629,7 @@ export function WhatsAppChatsTab({ numberId, controls, handlers }: {
   handlers: readonly WhatsAppChatHandler[];
 }) {
   const { look, opened, gone, showMore, actions } = controls;
+  const advanced = useAdvancedMode();
   const chats = controls.chats?.filter((item) => item.numberId === numberId) ?? null;
   const [filter, setFilter] = useState<WhatsAppChatFilter>("all");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -617,6 +664,7 @@ export function WhatsAppChatsTab({ numberId, controls, handlers }: {
           messages={chat.private ? undefined : controls.messages(chat.id)}
           more={controls.moreMessages}
           onMore={showMore}
+          older={advanced ? controls.older : undefined}
           handlers={handlers}
           actions={actions}
           onKeepPrivate={(on) => controls.keepPrivate(chat.id, on)}

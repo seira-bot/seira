@@ -45,9 +45,9 @@ function boot(over: Partial<SubagentGroupsHostDeps> = {}) {
   let off = () => {};
   const host = createSubagentGroupsHost({
     groups: runtime.groups, store, onChange: (listener) => { off = store.onChange(listener); }, registry: { get: () => null, onReplaced: () => {} },
-    engines: async () => [], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => ADA, folder: () => folder, held: () => false, paused: () => false,
+    engines: async () => [], standing: () => ({ approvalMode: "full", mayWrite: true }), known: () => true, keysOf: () => "several", proposer: () => ADA, mayPropose: () => true, folder: () => folder, held: () => false, paused: () => false,
     approver: (auth) => (auth.kind === "session" ? auth.session.id : null), mayStop: () => true, language: () => "en", log: (line) => { log.push(line); }, now: () => now,
-    workspaces: files(), spending: { start: () => ({ ok: true, count: () => {} }) }, notice: { route: () => null, announce: () => {} },
+    workspaces: files(), spending: { start: () => ({ ok: true, count: () => {} }), reached: () => false }, notice: { route: () => null, announce: () => {} },
     run: (run) => new Promise((end) => { ends.set(run.task.id, end); }), ...over,
   });
   world = { store, host, runtime, log, off: () => off() };

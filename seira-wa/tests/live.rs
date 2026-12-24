@@ -922,6 +922,14 @@ async fn requested_history_is_kept_until_the_server_stored_it() {
     let second = helper.event("history").await;
     assert_eq!(second["messages"], first["messages"]);
     helper.answer(&second, "stored");
+    // An answer to a request that nobody here knows is still not the import after linking.
+    rig.server
+        .write(&phone, "H2", &old_messages("UNKNOWN", "OLD2"))
+        .await;
+    let late = helper.event("history").await;
+    assert_eq!(late["messages"][0]["id"], "OLD2");
+    assert!(late["id"].is_string() && late["id"] != "r1", "{late}");
+    helper.answer(&late, "stored");
     let released = async {
         while rig.rows("seira_history") > 0 {
             sleep(Duration::from_millis(20)).await;

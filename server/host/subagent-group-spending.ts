@@ -30,6 +30,7 @@ export function createGroupSpending({ log = (line) => console.error("subagent gr
   }
 
   return {
+    reached: ({ botId, threadId }) => refusal(botId, threadId) !== null,
     start({ chat: { botId, threadId }, approvedBy, task: { selection: { instanceId, model } } }) {
       const text = refusal(botId, threadId);
       if (text !== null) return { ok: false, text };

@@ -17,6 +17,7 @@ use whatsapp_rust::types::events::{Event as ClientEvent, InboundMessage, LazyHis
 use whatsapp_rust::types::message::MessageInfo;
 use whatsapp_rust::wacore::history_sync::MAX_DECOMPRESSED;
 use whatsapp_rust::wacore::store::error::StoreError;
+use whatsapp_rust::waproto::whatsapp::message::HistorySyncType;
 use whatsapp_rust::{
     Client, HistorySyncDurabilityHook, HistorySyncKey, HistorySyncMetadata, HookResult,
     InboundDurabilityHook, Jid as ClientJid, Server, async_trait,
@@ -528,6 +529,7 @@ impl Feed {
             }
         });
         let command = request.and_then(|request| lock(&self.requests).get(request).cloned());
+        let on_demand = metadata.sync_type == Some(HistorySyncType::ON_DEMAND as i32);
         let mut others = HashMap::new();
         while let Some(batch) = batches.next().await? {
             let mut batch = batch?;
@@ -552,7 +554,12 @@ impl Feed {
             let event = Event::History {
                 number: &self.number,
                 eid,
-                id: command.as_ref().map(OpaqueId::as_str),
+                // This process may not know the request any more. The server must not take the answer
+                // for the import after linking.
+                id: command
+                    .as_ref()
+                    .map(OpaqueId::as_str)
+                    .or(on_demand.then_some(eid.as_str())),
                 batch: &batch,
             };
             self.deliver(eid, &event).await?;

@@ -13,7 +13,7 @@ import { runningGroups } from "./testing/running-group.ts";
 
 let fixture: VerificationServer;
 let first: { id: string; activeTaskId: string };
-const { running, outcome, firstLook, allowed } = runningGroups(() => fixture.info.dataDir);
+const { running, finished, outcome, firstLook, allowed } = runningGroups(() => fixture.info.dataDir);
 beforeAll(async () => {
   fixture = await launchVerificationServer({ ...process.env, SEIRA_SUBAGENT_GROUPS: "0", SEIRA_TEST_INTERNAL_CAPABILITY_KEY: "groups-off-fixture-capability" });
   first = await newBot("First");
@@ -26,6 +26,14 @@ const call = async (method: "POST" | "DELETE" | "PATCH" | "PUT", path: string, b
   expect(response.status, `${path}: ${await response.text()}`).toBeLessThan(300);
 };
 const newBot = async (name: string) => (await runControlSeira(["new-bot", "--name", name, "--url", fixture.info.url]) as { bot: { id: string; activeTaskId: string } }).bot;
+
+it("makes no plan of a follow-up while helper tasks are turned off", async () => {
+  const bot = await newBot("Cy"), at = `${fixture.info.url}/api/subagent-groups/${finished({ botId: bot.id, threadId: bot.activeTaskId }, LOCAL_APPROVER)}`;
+  expect(await (await fetch(at)).json()).toMatchObject({ phase: "done", tasks: [{ status: "completed" }], may: { stop: false } });
+  expect((await (await fetch(at)).json() as { may: object }).may).not.toHaveProperty("followUp");
+  const response = await fetch(`${at}/follow-up`, { method: "POST", headers: { "content-type": "application/json", origin: fixture.info.url }, body: JSON.stringify({ taskId: "a", text: "Go on." }) });
+  expect([response.status, await response.json()]).toEqual([409, expect.objectContaining({ reason: "not_here" })]);
+}, 60_000);
 
 const WAYS: Array<[string, (bot: { id: string; activeTaskId: string }) => Promise<unknown>]> = [
   ["the Stop button", (bot) => call("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.activeTaskId })],

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhatsAppChatsTab } from "@/components/WhatsAppChats";
 import type { WhatsAppChatRecord, WhatsAppMessageRecord } from "../../shared/whatsapp-chats";
 import { setLocale } from "./i18n";
+import { setInterfaceMode } from "./interface-mode";
 import { useWhatsAppChats, WHATSAPP_CHATS_POLL_MS, whatsappMessageView } from "./whatsapp-chats";
 
 const BOTS = [{ id: "b1", name: "Kiri" }, { id: "b2", name: "Rhea" }];
@@ -20,6 +21,8 @@ let root: Root;
 let requests: { method: string; path: string; body: unknown }[];
 let chats: WhatsAppChatRecord[];
 let messages: Record<string, WhatsAppMessageRecord[]>;
+/** What the phone does with a request for older messages. Undefined: the server does not offer it. */
+let phone: (() => Promise<unknown>) | undefined;
 let refusePosts: { status: number; body: unknown } | null;
 let refuse: { status: number; body: unknown } | null;
 
@@ -44,6 +47,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   requests = [];
   refuse = null;
+  phone = undefined;
+  setInterfaceMode("advanced");
   refusePosts = null;
   chats = [chat("c_1", { unread: 2, last: said("9"), bot: "b1" }), chat("c_2", { kind: "group", title: "Buyers", waiting: true, last: said("8", { phoneEnd: "0002" }) })];
   messages = { c_1: [said("1"), said("9")], c_2: [said("8", { phoneEnd: "0002" })] };
@@ -54,7 +59,7 @@ beforeEach(() => {
     if (refuse) return answer(refuse.status, refuse.body);
     if (refusePosts && method === "POST" && !path.endsWith("/seen")) return answer(refusePosts.status, refusePosts.body);
     const url = new URL(path, "http://localhost"), limit = Number(url.searchParams.get("limit")), filter = url.searchParams.get("filter");
-    const id = /chats\/([^/]+)\/(?:messages|seen|private|answer-now|hand-to|messages\/\d+\/unsend)$/.exec(url.pathname)?.[1];
+    const id = /chats\/([^/]+)\/(?:messages|seen|private|older|answer-now|hand-to|messages\/\d+\/unsend)$/.exec(url.pathname)?.[1];
     const found = chats.find((one) => one.id === id);
     if (id !== undefined && !found) return answer(404, { error: "No such chat.", code: "no_chat" });
     if (found && url.pathname.endsWith("/private")) {
@@ -64,6 +69,7 @@ beforeEach(() => {
       if (on) messages[id!] = [];
       return answer(200, { ok: true });
     }
+    if (found && url.pathname.endsWith("/older")) return answer(200, { result: await phone!() });
     if (found && url.pathname.endsWith("/answer-now")) {
       chats = chats.map((one) => (one.id === id ? { ...one, quietUntil: undefined } : one));
       return answer(200, { ok: true });
@@ -82,7 +88,7 @@ beforeEach(() => {
       chats = chats.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
       return answer(200, { ok: true });
     }
-    if (found) return answer(200, { chat: found, messages: (messages[id!] ?? []).slice(-limit), more: (messages[id!] ?? []).length > limit, seen: 9 });
+    if (found) return answer(200, { chat: found, messages: (messages[id!] ?? []).slice(-limit), more: (messages[id!] ?? []).length > limit, seen: 9, ...(phone ? { older: true } : {}) });
     const shown = chats.filter((one) => filter === "all" || (filter === "waiting" && one.waiting) || (filter === "groups" && one.kind === "group") || (filter === "channels" && one.kind === "channel"));
     return answer(200, { chats: shown.slice(0, limit), more: shown.length > limit });
   });
@@ -347,6 +353,152 @@ describe("what the person does in a chat", () => {
     refusePosts = null;
     await click(button("Let bots answer now"));
     expect(banner()).toBeNull();
+  });
+});
+
+describe("older messages from the phone", () => {
+  const OLDER = "Load older messages", TRY = "Try again";
+  const asked = () => requests.filter(({ path }) => path.endsWith("/older"));
+  const state = () => host.querySelector("[data-whatsapp-older]")?.getAttribute("data-whatsapp-older");
+  /** The phone answers when the test says so. */
+  function held() {
+    const waits: ((result: string) => void)[] = [];
+    phone = () => new Promise((ready) => waits.push(ready));
+    return (result: string) => act(async () => { waits.shift()!(result); await vi.advanceTimersByTimeAsync(0); });
+  }
+  /** Each message is 100 px high in a list of 300 px. */
+  function sized() {
+    const list = host.querySelector("ul")!;
+    Object.defineProperties(list, { scrollHeight: { get: () => list.querySelectorAll("li [dir=auto]").length * 100 }, clientHeight: { value: 300 } });
+    return list;
+  }
+
+  it("are added above when the phone sends them, and the person stays at the same message", async () => {
+    const go = held();
+    messages.c_1 = Array.from({ length: 10 }, (_, i) => said(`${i + 20}`));
+    await render();
+    await click(row("c_1"));
+    const list = sized();
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    list.scrollTop = 40;
+    await act(async () => void list.dispatchEvent(new Event("scroll")));
+    await click(button(OLDER));
+    expect(state()).toBe("loading");
+    expect(host.querySelector("[data-whatsapp-older] [role=status]")?.textContent).toBe("Asking your phone for older messages…");
+    await click(host.querySelector<HTMLElement>("[data-whatsapp-older] button"));
+    expect(asked()).toEqual([{ method: "POST", path: `${LIST}/c_1/older`, body: {} }]);
+    messages.c_1 = [...Array.from({ length: 50 }, (_, i) => said(`${i + 100}`)), ...messages.c_1!];
+    await go("loaded");
+    expect(reads().at(-1)).toBe(`${LIST}/c_1/messages?limit=100`);
+    expect(host.querySelectorAll("ul > li [dir=auto]")).toHaveLength(60);
+    expect(list.scrollTop).toBe(5_040);
+    expect(state()).toBe("ready");
+  });
+
+  it("do not move a short chat that was at its end, and a new message is still followed", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    const list = sized();
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    list.scrollTop = 0;
+    await click(button(OLDER));
+    messages.c_1 = [...Array.from({ length: 5 }, (_, i) => said(`${i + 100}`)), ...messages.c_1!];
+    await go("loaded");
+    expect(list.scrollTop).toBe(500);
+    messages.c_1.push(said("200"));
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(list.scrollTop).toBe(800);
+  });
+
+  it("say that there are none", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    button(OLDER)!.focus();
+    await click(button(OLDER));
+    await go("none");
+    expect(state()).toBe("none");
+    expect(text()).toContain("Your phone has no older messages to show.");
+    expect(button(OLDER)).toBeUndefined();
+    expect(document.activeElement).toBe(host.querySelector("ul"));
+  });
+
+  it("leave the focus in the list when they were the last ones", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    button(OLDER)!.focus();
+    await click(button(OLDER));
+    phone = undefined;
+    messages.c_1 = [said("100"), ...messages.c_1!];
+    await go("loaded");
+    expect(state()).toBeUndefined();
+    expect(document.activeElement).toBe(host.querySelector("ul"));
+  });
+
+  it("keep the place of the person when they come after the page stopped waiting", async () => {
+    const go = held();
+    messages.c_1 = Array.from({ length: 10 }, (_, i) => said(`${i + 20}`));
+    await render();
+    await click(row("c_1"));
+    const list = host.querySelector("ul")!;
+    // The line that the phone did not answer makes the row 20 px higher.
+    Object.defineProperties(list, { scrollHeight: { get: () => list.querySelectorAll("li [dir=auto]").length * 100 + (state() === "no_answer" ? 20 : 0) }, clientHeight: { value: 300 } });
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    list.scrollTop = 40;
+    await act(async () => void list.dispatchEvent(new Event("scroll")));
+    await click(button(OLDER));
+    await go("no_answer");
+    messages.c_1 = [said("100"), ...messages.c_1!];
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(state()).toBe("no_answer");
+    expect(list.scrollTop).toBe(140);
+  });
+
+  it("can be asked for again when the phone or the server did not answer", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    await click(button(OLDER));
+    await go("no_answer");
+    expect(host.querySelector("[data-whatsapp-older] [role=status]")?.textContent).toBe("Your phone didn't answer. Check that it is on and has internet.");
+    refuse = { status: 409, body: { error: "WhatsApp is not running.", code: "not_running" } };
+    await click(button(TRY));
+    expect(state()).toBe("no_answer");
+    refuse = null;
+    await click(button(TRY));
+    expect(state()).toBe("loading");
+    expect(asked()).toHaveLength(3);
+  });
+
+  it("of a chat that the person left change nothing in the next one", async () => {
+    const go = held();
+    await render();
+    await click(row("c_1"));
+    await click(button(OLDER));
+    await click(button("Back to chats"));
+    await click(row("c_2"));
+    expect(state()).toBe("ready");
+    await go("none");
+    expect(state()).toBe("ready");
+    expect(reads().at(-1)).toBe(`${LIST}/c_2/messages?limit=50`);
+  });
+
+  it("are offered only in Advanced, after all the stored ones, and where the phone can send them", async () => {
+    held();
+    messages.c_1 = Array.from({ length: 70 }, (_, i) => said(String(i)));
+    await render();
+    await click(row("c_1"));
+    expect(button(OLDER)).toBeUndefined();
+    await click(button("Show earlier messages"));
+    expect(button(OLDER)).toBeDefined();
+    await act(async () => setInterfaceMode("simple"));
+    expect(button(OLDER)).toBeUndefined();
+    await act(async () => setInterfaceMode("advanced"));
+    phone = undefined;
+    await pass(WHATSAPP_CHATS_POLL_MS);
+    expect(button(OLDER)).toBeUndefined();
   });
 });
 

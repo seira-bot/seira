@@ -81,7 +81,8 @@ export interface WhatsAppDriver {
   unregister(numberId: string): void;
   status(numberId: string): WhatsAppNumberStatus | undefined;
   statuses(): ReadonlyMap<string, WhatsAppNumberStatus>;
-  request(command: WhatsAppRequest): Promise<WhatsAppRequestResult>;
+  /** `sent` gets the id of the request when it goes to the engine, before any answer. An event can name it. */
+  request(command: WhatsAppRequest, sent?: (id: string) => void): Promise<WhatsAppRequestResult>;
   /** Answers one event by its `ackToken`. Only the exact outstanding event of the running engine can be answered. */
   acknowledge(token: WhatsAppEventToken, outcome: WhatsAppStoredOutcome): WhatsAppAckResult;
   /**
