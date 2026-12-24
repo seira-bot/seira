@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
 import { hostTimeout } from "../testing/host-timeout.ts";
+import { receivedFrames } from "../testing/fake-seira-wa-log.ts";
 import { openChatStore } from "./chat-store.ts";
 
 const ANN = "1555010001@s.whatsapp.net";
@@ -56,7 +57,7 @@ it.each([
     child.stderr.on("data", (chunk) => { errors += chunk; });
     child.on("close", (code, signal) => done({ code, signal, errors }));
   });
-  const answers = () => readFileSync(log, "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; outcome?: string }).filter(({ type }) => type === "stored").map((row) => row.outcome);
+  const answers = () => receivedFrames(log).filter(({ type }) => type === "stored").map((row) => row.outcome);
 
   const killed = await run(how);
   expect(killed.errors).toBe("");
