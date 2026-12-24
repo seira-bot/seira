@@ -1159,6 +1159,7 @@
 
 /* Shiki emits both palettes so cached blocks follow the nearest skin without
    re-tokenizing. Scope the scheme to code; native controls keep their styling. */
+.person-code .shiki,
 .chat-md .shiki {
   color-scheme: var(--code-color-scheme);
 }
@@ -3548,6 +3549,9 @@ button:disabled.bg-danger {
   color: var(--color-ink);
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
+}
+.user-bubble-colored [data-spoiler-cover] {
+  background: color-mix(in srgb, var(--color-ink) 28%, transparent);
 }
 .user-bubble-colored::selection,
 .user-bubble-colored *::selection {

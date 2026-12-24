@@ -15582,7 +15582,7 @@
   "composer.full.summarizing": "Resumindo…",
   "onboarding.tour.groups": "Em um chat em grupo, Grupos de @ nas configurações permite dar um nome a alguns dos bots, como Revisores, e falar com todos com um só @.",
   "onboarding.tour.working": "Enquanto um bot trabalha, escolha “Adicionar agora” ou “Enviar depois” na caixa de mensagem. “Parar” fica à esquerda de “Enviar” e não sai do lugar.",
-  "onboarding.tour.select-format": "Selecione palavras nela para negrito, listas, código e links.",
+  "onboarding.tour.select-format": "Selecione palavras nela para negrito, listas, código e links. Sua mensagem mostra o formato.",
   "onboarding.tour.make-with": "O menu + também cria um documento, uma planilha ou um quadro branco com o bot, ao lado do chat. Quando um bot mudar o que está aberto, escolha Manter, ou Desfazer quando aparecer.",
   "onboarding.tour.setup": "O botão ao lado do + define onde o bot trabalha e quando ele pergunta antes, só para este chat.",
   "room.groups.title": "Grupos de @",

@@ -8,6 +8,7 @@ import type { QueueAsk, QueuedMessage } from "@/lib/saved-queue";
 import { queueAsks, queueVerdict, type QueueVerdict } from "@/state/saved-queue-sender";
 import { useStore } from "@/state/store";
 import { SIMPLE_USER_BUBBLE } from "./chat-bubble";
+import { PersonMarkdown } from "./PersonMarkdown";
 
 /** Sending takes a moment. The strip says so only when it takes longer than that. */
 export const QUEUE_LATE_MS = 1_000;
@@ -40,7 +41,7 @@ export function WaitingLine({ message, held }: { message: QueuedMessage; held: b
   const unsent = message.state === "failed" || message.state === "gone";
   return (
     <li data-saved-waiting={message.id} className="flex flex-col items-end gap-1">
-      <div dir="auto" className={cn("max-w-[85%] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]", SIMPLE_USER_BUBBLE)}>{message.text}</div>
+      <div dir="auto" className={cn("max-w-[85%] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]", SIMPLE_USER_BUBBLE)}><PersonMarkdown text={message.text} /></div>
       <div className="flex items-center gap-1 text-[12px] leading-4 text-ink-tertiary">
         <span className={cn(unsent && "text-danger")}>{waitingState(message, held)}</span>
         {message.state !== "sending" && <button type="button" aria-label={about(t("common.cancel"), message)} className={ACTION} onClick={() => void cancelQueuedMessage(message.id)}>{t("common.cancel")}</button>}

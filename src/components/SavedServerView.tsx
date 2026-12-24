@@ -11,6 +11,7 @@ import { waitedTooLong } from "@/lib/saved-queue";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { BotAvatar } from "./Avatar";
 import { SIMPLE_USER_BUBBLE } from "./chat-bubble";
+import { PersonMarkdown } from "./PersonMarkdown";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ChatNotice } from "./ChatErrorBanner";
 import { WindowDragStrip } from "./DesktopCapabilities";
@@ -60,7 +61,7 @@ function Line({ message, chatName }: { message: SavedMessage; chatName: string }
   if (message.mine) return (
     <li data-saved-message={message.id} className="flex flex-col items-end gap-1">
       {message.name && <span className="text-[13px] font-semibold text-ink-secondary">{message.name}</span>}
-      <div dir="auto" className={cn("max-w-[85%] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]", SIMPLE_USER_BUBBLE)}>{message.text}</div>
+      <div dir="auto" className={cn("max-w-[85%] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]", SIMPLE_USER_BUBBLE)}><PersonMarkdown text={message.text} /></div>
     </li>
   );
   return (

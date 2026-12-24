@@ -37,7 +37,8 @@ import { MentionTextarea } from "./MentionTextarea";
 import { RoomActivityRow } from "./RoomToolChip";
 import { sidePanelCls } from "./bot-panel/side-panel";
 import { useGroupTagConfirm } from "./GroupTagConfirm";
-import { ThreadRefText, useThreadRefs } from "./ThreadRefs";
+import { PersonMarkdown } from "./PersonMarkdown";
+import { useThreadRefs } from "./ThreadRefs";
 import { useComposerFiles } from "./use-composer-files";
 import { useMentionPicker } from "./use-mention-picker";
 
@@ -229,7 +230,7 @@ function PersonLine({ group, message, tagged }: { group: Group; message: Message
   return (
     <>
       {images.length + files.length > 0 && <AttachmentGallery images={images} files={files} message={{ threadId: group.threadId, messageId: message.id }} className={display ? undefined : "mb-0"} />}
-      {display && <p className="whitespace-pre-wrap"><ThreadRefText text={display} {...tagged} /></p>}
+      {display && <div className="whitespace-pre-wrap"><PersonMarkdown text={display} {...tagged} /></div>}
       {message.bugOffer ? <BugOfferLine message={message} /> : message.bugReport && <BugReportNote report={message.bugReport} />}
     </>
   );

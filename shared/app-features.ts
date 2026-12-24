@@ -304,7 +304,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "format-toolbar",
     name: "Formatting",
     place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
-    does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the Markdown marks.",
+    does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the format, not the marks.",
     releaseNotes: ["formatToolbar"],
   },
   {

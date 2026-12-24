@@ -19,7 +19,7 @@ import { RoomPicture } from "./RoomPicture";
 import { TurnFace } from "./BotCharacter";
 import { ScreenFrame } from "./ScreenFrame";
 import { RoomHoldsBanner } from "./RoomHoldsBanner";
-import { ThreadRefText } from "./ThreadRefs";
+import { PersonMarkdown } from "./PersonMarkdown";
 import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { CompactionChip, DigestChip } from "./DigestChip";
@@ -246,7 +246,7 @@ function RoomTextMessage({
                 data-citation-owner={group.id}
                 data-citation-thread={group.threadId}
               >
-                <ThreadRefText text={display} peers={peers} everyone={!group.dm && "room"} />
+                <PersonMarkdown text={display} peers={peers} everyone={!group.dm && "room"} />
               </div>{m.bugOffer ? <BugOfferLine message={m} /> : m.bugReport ? <BugReportNote report={m.bugReport} /> : m.pointed?.length || m.fromTodo ? <UserLineNote message={m} /> : null}
               {cited && <SentCitations
                 citations={cited.citations}

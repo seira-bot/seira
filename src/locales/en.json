@@ -4686,7 +4686,7 @@
   "onboarding.tour.estates-server": "On a Seira you host yourself, Settings → Overview → Estates shows where new Estates go and whether it is connected to the Estates service. The --estates option serves your Estates from that Seira itself.",
   "onboarding.tour.linked-work": "“From” beside a thread names the other Seira that sent its work. Admins see each hand-off in Settings → Data → Activity.",
   "onboarding.tour.working": "While a bot works, choose Add now or Send after in the message box. Stop is left of Send and stays in its place.",
-  "onboarding.tour.select-format": "Select words in it for bold, lists, code and links.",
+  "onboarding.tour.select-format": "Select words in it for bold, lists, code and links. Your message shows the format.",
   "onboarding.tour.make-with": "Its + menu also makes a document, a sheet or a whiteboard with the bot, beside the chat. When a bot changes what is open, choose Keep, or Undo where it is offered.",
   "onboarding.tour.setup": "The button next to + sets where the bot works and when it asks you first, for this chat only.",
   "onboarding.card.custom": "Type your own answer",
