@@ -15,14 +15,6 @@ function readRecent(): ThreadTarget[] {
   }
 }
 
-export function threadForInbox(state: AppState, target: ThreadTarget) {
-  const owner = state.groups.find((group) => group.id === target.botId) ??
-    state.bots.find((bot) => bot.id === target.botId && !bot.hidden);
-  if (!owner) return null;
-  const task = owner.tasks?.find((entry) => entry.threadId === target.threadId);
-  return task || owner.threadId === target.threadId ? { owner, task } : null;
-}
-
 export function useInboxRecentThreads(state: AppState): ThreadTarget[] {
   const [recent, setRecent] = useState(readRecent);
   const owner = state.groups.find((group) => group.id === state.selectedId) ??

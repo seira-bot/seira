@@ -170,43 +170,9 @@ describe("a place's inbox in the panel", () => {
     await mount(createElement(InboxPanel), bots);
   };
 
-  it.each([false, true])("keeps a read thread in its position until the Inbox closes (advanced %s)", async (advanced) => {
-    setAdvancedMode(advanced);
-    const first = { threadId: "first", title: "First thread", createdAt: 2, unread: true };
-    const second = { threadId: "second", title: "Second thread", createdAt: 1, unread: true };
-    await panel([], [bot({ tasks: [first, second] })]);
-    const labels = () => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-inbox-active] button:not([data-inbox-pin])"), (row) => row.getAttribute("aria-label"));
-    expect(document.querySelector("[data-inbox-empty]")).toBeNull();
-    expect(labels()).toEqual(["First thread · Eli · Unread", "Second thread · Eli · Unread"]);
-    await click('[aria-label="First thread · Eli · Unread"]');
-    await mount(createElement(InboxPanel), [bot({ tasks: [{ ...first, unread: false }, second] })]);
-    expect(labels()).toEqual(["First thread · Eli · Read", "Second thread · Eli · Unread"]);
-    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "eli", threadId: "first" });
-
-    await act(async () => closeInbox());
-    await mount(createElement("div"));
-    await panel([], [bot({ tasks: [{ ...first, unread: false }, second] })]);
-    expect(labels()).toEqual(["Second thread · Eli · Unread"]);
-  });
-
-  it("shows the empty state when there are no decisions, news, active or recent threads", async () => {
+  it("shows the empty state when nothing needs the person, no news waits and every thread is read", async () => {
     await panel([]);
     expect(document.querySelector("[data-inbox-empty]")?.textContent).toContain("Nothing for you yet.");
-  });
-
-  it("opens the exact thread from Recent and omits threads that are gone", async () => {
-    server.answer = placeView([]);
-    setInboxView(placeView([]));
-    openInbox();
-    await mount(createElement(InboxPanel, { recent: [
-      { botId: "eli", threadId: "eli-recent" }, { botId: "eli", threadId: "deleted" },
-    ] }), [bot({ tasks: [{ threadId: "eli-recent", title: "Recently opened", createdAt: 1 }] })]);
-    const section = document.querySelector("[data-inbox-recent]")!;
-    expect(section.querySelectorAll("button")).toHaveLength(1);
-    expect(section.textContent).toContain("Recently opened");
-    expect(document.querySelector("[data-inbox-empty]")).toBeNull();
-    await click("[data-inbox-recent] button");
-    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "eli", threadId: "eli-recent" });
   });
 
   it("records the last ten opened bot or room threads once per session and excludes unfinished switches", async () => {
@@ -300,21 +266,19 @@ describe("a place's inbox in the panel", () => {
     expect(dispatch.mock.calls.map(([action]) => action.threadId).filter(Boolean).every((threadId) => threadId === "eli-launch"), "nothing opens another of the bot's threads").toBe(true);
   });
 
-  it("lists the conversations at work with a jump to each and the pin, leaving out what the inbox already asks", async () => {
-    const working = { threadId: "eli-work", title: "Writing the page", createdAt: 1, busy: true, activity: "working" as const };
-    const asking = { threadId: "eli-pricing", title: "Pricing work", createdAt: 2, activity: "waiting-on-you" as const };
-    const told = { threadId: "noa-main", title: "Told already", createdAt: 3, unread: true };
-    const toldAndWorking = { threadId: "line-thread", title: "Told and still working", createdAt: 4, unread: true, busy: true };
-    const lineThere = { ...news, id: "line-t", origin: { botId: "eli", threadId: "line-thread", title: "Told and still working" } };
-    await panel([approval, news, lineThere], [bot({ tasks: [working, asking, told, toldAndWorking] as Bot["tasks"] })]);
-    const section = document.querySelector<HTMLElement>("[data-inbox-active]")!;
-    expect(section.textContent).toContain("Writing the page");
-    expect(section.textContent).not.toContain("Pricing work");
-    expect(section.textContent, "unread news is already a line above").not.toContain("Told already");
-    expect(section.textContent, "work still going stays reachable").toContain("Told and still working");
-    await act(async () => { [...section.querySelectorAll<HTMLElement>("button")].find((one) => one.textContent?.includes("Writing the page"))!.click(); });
-    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "eli", threadId: "eli-work" });
-    await click("[data-inbox-pin]");
-    expect(document.querySelector("[data-inbox-pin]")!.getAttribute("aria-label")).toBe("Unpin");
+  it("lists no conversation that only works, waits or was read, and keeps Active Threads for the sidebar", async () => {
+    setAttentionPinned(true);
+    await panel([approval], [bot({ tasks: [
+      { threadId: "eli-work", title: "Writing the page", createdAt: 1, busy: true, activity: "working" },
+      { threadId: "eli-pricing", title: "Pricing work", createdAt: 2, activity: "waiting-on-you", unread: true },
+      { threadId: "eli-read", title: "Read already", createdAt: 3 },
+    ] as Bot["tasks"] })]);
+    expect(document.querySelector("[data-inbox-thread]")).toBeNull();
+    expect(document.querySelector("[data-inbox-panel]")!.textContent).not.toContain("Active Threads");
+    await click('button[aria-label="Inbox options"]');
+    const toggle = () => document.querySelector<HTMLElement>('[data-menu-key="active-threads"]');
+    expect(toggle()!.getAttribute("aria-checked")).toBe("true");
+    await act(async () => { toggle()!.click(); });
+    expect(localStorage.getItem("seira.sidebarAttentionPinned.v1")).toBe("false");
   });
 });

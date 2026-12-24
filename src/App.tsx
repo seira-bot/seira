@@ -517,7 +517,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       {!remoteClient && !state.forkPanel && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
       {!remoteClient && state.activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
-      {inboxShown && <InboxPanel recent={inboxRecent} />}
+      {inboxShown && <InboxPanel />}
       </PanelSidePane>
       <BotDock bots={dockBots.bots} candidates={dockBots.candidates} />
       </div>

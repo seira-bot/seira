@@ -51,12 +51,26 @@ pnpm exec vitest run src/components/inbox/InboxReading.dom.test.ts src/component
   lines, so an event older than those can show again. An ask shows as read once
   the server's Needs you list is read and has no question in that conversation; until then it stays unread.
 - `src/components/inbox/InboxEveryEvent.dom.test.ts`: off shows the Inbox as before, on adds one row per event, the
-  Needs you number stays, the bot filter covers lines and events, and opening an event reads it. A thread that
-  waits, or whose events are all read, keeps its row under Active threads. **Mark all as read** shows while the
+  Needs you number stays, the bot filter covers lines and events, and opening an event reads it. One
+  reply has one row: an unread event stands for its thread. **Mark all as read** shows while the
   server has any unread event, an answered ask included.
 
 ```sh
 pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts
+```
+
+## Unread replies
+
+A thread with an unread reply is one row under **For your info**. The panel builds it from the threads the app already has;
+the server's Inbox does not change.
+
+- `src/components/inbox/inbox-threads.test.ts`: which threads get a row. A thread under **Needs you**, an archived one and
+  one whose reply is already a line or an event get none.
+- `src/components/inbox/InboxUnreadThreads.dom.test.ts`: the row appears and leaves, the Needs you number stays, one row with
+  **Show every event** on, and **Mark all as read** reads the threads too.
+
+```sh
+pnpm exec vitest run src/components/inbox/inbox-threads.test.ts src/components/inbox/InboxUnreadThreads.dom.test.ts
 ```
 
 ## The rail, in a real build

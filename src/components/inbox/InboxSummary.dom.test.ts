@@ -155,7 +155,7 @@ describe("the Inbox options menu", () => {
   it("AC-20: lists the bots the person can see and Off, with the default bot chosen when nothing is saved", async () => {
     shown({ ...inboxView([approvalRow, ...rows]), summarizer: { botId: "seira" } });
     await openMenu();
-    expect(items().map((one) => one.dataset.menuKey)).toEqual(["every-event", "summarize", "writer-seira", "writer-scout", "writer-off"]);
+    expect(items().map((one) => one.dataset.menuKey)).toEqual(["every-event", "active-threads", "summarize", "writer-seira", "writer-scout", "writer-off"]);
     expect(items().filter((one) => one.getAttribute("aria-checked") === "true").map((one) => one.dataset.menuKey)).toEqual(["writer-seira"]);
     expect(document.body.textContent).toContain("Summary written by");
     expect(items().find((one) => one.dataset.menuKey === "writer-secret")).toBeUndefined();
@@ -189,10 +189,10 @@ describe("the Inbox options menu", () => {
     expect(now().textContent).toContain("Needs two or more news items.");
   });
 
-  it("offers only Show every event where no summary is written", async () => {
+  it("offers only the list options where no summary is written", async () => {
     shown(inboxView([approvalRow, ...rows]));
     await openMenu();
-    expect(items().map((one) => one.dataset.menuKey)).toEqual(["every-event"]);
+    expect(items().map((one) => one.dataset.menuKey)).toEqual(["every-event", "active-threads"]);
   });
 });
 
