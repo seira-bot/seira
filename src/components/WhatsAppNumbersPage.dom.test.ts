@@ -34,6 +34,7 @@ const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControl
   chats: WHATSAPP_CHATS_FIXTURE,
   messages: whatsappMessagesFixture,
   actions: NO_ACTIONS,
+  botName: (id) => id,
   rename: () => {},
   remove: () => {},
   undoRemove: () => {},
@@ -69,6 +70,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("the WhatsApp numbers page", () => {
@@ -321,7 +323,8 @@ describe("the Chats tab of a number", () => {
     expect(text()).toContain("Ines");
   });
 
-  it("moves between the tabs with the arrow keys, Home and End", async () => {
+  it("moves between the three tabs with the arrow keys, Home and End (AC-28)", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ lines: [] }), { status: 200, headers: { "content-type": "application/json" } }));
     await show(controls());
     await openNumber(0);
     const press = async (node: HTMLElement | undefined, key: string) => {
@@ -330,13 +333,23 @@ describe("the Chats tab of a number", () => {
     await press(tab("Chats"), "ArrowRight");
     expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Who handles it"));
+    await press(tab("Who handles it"), "ArrowRight");
+    expect(tab("Activity")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Activity"));
+    expect(body().querySelector("[role=tabpanel]")?.getAttribute("aria-labelledby")).toBe(tab("Activity")?.id);
+    expect(body().querySelector("[role=tabpanel]")?.textContent).toContain("Nothing yet.");
+    await press(tab("Activity"), "ArrowRight");
+    expect(document.activeElement).toBe(tab("Chats"));
+    await press(tab("Chats"), "ArrowLeft");
+    expect(document.activeElement).toBe(tab("Activity"));
+    await press(tab("Activity"), "ArrowLeft");
     await press(tab("Who handles it"), "ArrowLeft");
     expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Chats"));
     await press(tab("Chats"), "End");
-    expect(tab("Who handles it")?.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tab("Who handles it"));
-    await press(tab("Who handles it"), "Home");
+    expect(tab("Activity")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Activity"));
+    await press(tab("Activity"), "Home");
     expect(tab("Chats")?.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tab("Chats"));
     await press(tab("Chats"), "a");

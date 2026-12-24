@@ -100,11 +100,25 @@ const patchRow = (id: string, patch: Partial<InboxRow>) => {
   if (view) list.set({ ...view, rows: view.rows.map((row) => (row.id === id ? { ...row, ...patch } : row)) });
 };
 
+/** Done with a line is done with its conversation too, when the server says that nothing else is unread there. */
+function readDoneThreads(view: InboxView, ids: readonly string[]): void {
+  const paths = new Map<string, string>();
+  for (const row of view.rows) {
+    if (!ids.includes(row.id) || row.tab !== "done" || row.beside !== "nothing" || !row.origin) continue;
+    paths.set(row.origin.threadId, row.origin.groupId ? `/api/groups/${row.origin.groupId}/read` : `/api/bots/${row.origin.botId}/read`);
+  }
+  for (const [threadId, path] of paths) void api(path, { method: "POST", background: true, body: JSON.stringify({ threadId }) }).catch(() => {});
+}
+
 /** Tells the server; if it can't be told, the row goes back to how it was (`undo`) and the list is read again. */
 async function mark(id: string, what: "read" | "done", undo: Partial<InboxRow>): Promise<void> {
   const seq = ++sent;
   const view = await api<InboxView>(`/api/inbox/${id}/${what}`, { method: "POST", background: true }).catch(() => null);
-  if (view && Array.isArray(view.rows)) return show(seq, view);
+  if (view && Array.isArray(view.rows)) {
+    show(seq, view);
+    if (what === "done") readDoneThreads(view, [id]);
+    return;
+  }
   patchRow(id, undo);
   void refreshInbox();
 }
@@ -158,7 +172,11 @@ export async function notDecisionInboxRow(row: Pick<InboxRow, "id">): Promise<vo
 async function markDoneMany(ids: string[] | null, before: Map<string, Partial<InboxRow>>): Promise<void> {
   const seq = ++sent;
   const view = await api<InboxView>("/api/inbox/done-all", { method: "POST", background: true, body: JSON.stringify(ids ? { ids } : {}) }).catch(() => null);
-  if (view && Array.isArray(view.rows)) return show(seq, view);
+  if (view && Array.isArray(view.rows)) {
+    show(seq, view);
+    readDoneThreads(view, [...before.keys()]);
+    return;
+  }
   for (const [id, undo] of before) patchRow(id, undo);
   void refreshInbox();
 }

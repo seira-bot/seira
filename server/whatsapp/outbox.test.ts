@@ -118,3 +118,22 @@ it("stores nothing for a removed number or a chat in Keep private", () => {
   cleanup.push(() => db.close());
   for (const table of ["wa_sent", "wa_start", "wa_message", "wa_log"]) expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE number_id = 'n1'`).get(), table).toEqual({ n: 0 });
 });
+
+it("gives the activity of one number, the newest first, up to the limit, through an index", () => {
+  const { chats, clock } = setup();
+  for (let n = 0; n < 5; n += 1) {
+    clock.now = NOW + n;
+    chats.outbox.note("n1", "sent", `b${n}`);
+    chats.outbox.note("n2", "sent", "other");
+  }
+  clock.now = NOW - HOUR;
+  chats.outbox.note("n1", "handoff", "b1 b2");
+  const rows = chats.outbox.activity("n1", 3);
+  expect(rows).toEqual([{ at: NOW - HOUR, event: "handoff", detail: "b1 b2" }, { at: NOW + 4, event: "sent", detail: "b4" }, { at: NOW + 3, event: "sent", detail: "b3" }]);
+  expect(chats.outbox.activity("n1")).toHaveLength(6);
+  const db = new DatabaseSync(chats.file, { readOnly: true });
+  cleanup.push(() => db.close());
+  const plan = db.prepare("EXPLAIN QUERY PLAN SELECT at FROM wa_log WHERE number_id = ? AND event IN ('sent', 'unsent', 'handoff') ORDER BY rowid DESC LIMIT ?").all("n1", 3);
+  expect(JSON.stringify(plan)).toContain("wa_log_number");
+  expect(JSON.stringify(plan)).not.toContain("TEMP B-TREE");
+});

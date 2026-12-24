@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { WHATSAPP_ACTIVITY_LIMIT } from "../../shared/whatsapp-activity.ts";
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import type { Message } from "../store.ts";
 import { chatId, type WhatsAppCaller } from "./agent-tools.ts";
@@ -571,6 +572,7 @@ describe("what a bot does with its tools", () => {
     s.host.start();
     await eventually(() => s.turns.length).toBe(1);
     expect(await s.host.tool("whatsapp_handoff", s.caller(s.turns[0]!), { to: "Second bot" })).toMatchObject({ ok: true });
+    expect(s.host.activity("n1")).toMatchObject([{ event: "handoff", bot: "b1", to: "b2" }]);
     await eventually(() => s.turns.length).toBe(2);
     expect(s.turns[1]!.bot).toBe("b2");
     expect(s.turns[1]!.prompt).toContain("words of A1");
@@ -655,6 +657,12 @@ describe("what a bot does with its tools", () => {
     expect(s.look((chats) => chats.messages("n1", ANN)).find((message) => message.id === sent.id)).toMatchObject({ deleted: true, text: null });
     expect(await s.host.unsend("n1", ANN, sent.id)).toBe("no_message");
     expect(s.look((chats) => chats.outbox.activity("n1")).map(({ event: name, detail }) => [name, detail])).toEqual([["unsent", "b1"], ["sent", "b1"]]);
+    expect(s.host.activity("n1")).toEqual([{ at, event: "unsent", bot: "b1" }, { at: expect.any(Number), event: "sent", bot: "b1" }]);
+    expect(s.host.activity("n2")).toBe("no_number");
+    s.look((chats) => { for (let n = 0; n <= WHATSAPP_ACTIVITY_LIMIT; n += 1) chats.outbox.note("n1", "sent", "b1"); });
+    expect(s.host.activity("n1")).toHaveLength(WHATSAPP_ACTIVITY_LIMIT);
+    await s.host.stop();
+    expect(s.host.activity("n1")).toBe("not_running");
   });
 
   it("writes no words, names or phone numbers to a log or to the activity (AC-25)", async () => {
