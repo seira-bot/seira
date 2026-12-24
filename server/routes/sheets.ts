@@ -4,6 +4,8 @@ import { atLeast } from "../../shared/bot-access.ts";
 import { SHEET_LIMITS as L, type SheetAuthor, type SheetState, type SheetSummary } from "../../shared/sheet.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import { ExportTooBig, sheetCsv, sheetXlsx } from "../sheets/export.ts";
+import { readSheetFile } from "../sheets/import-job.ts";
+import { IMPORT_BYTES, SheetImportError } from "../sheets/import.ts";
 import type { SheetStore } from "../sheets/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -14,7 +16,7 @@ const BODY_BYTES = 4_000_000;
 const RECENT_READ = 2_000;
 const RECENT_SENT = 200;
 const UNDO_ROUTE = /^\/api\/sheets\/writes\/(shw_[0-9a-f]{24})\/undo$/;
-const ROUTE = /^\/api\/sheets(?:\/(sht_[0-9a-z]{16})(?:\/(write|csv|xlsx))?)?$/;
+const ROUTE = /^\/api\/sheets(?:\/(sht_[0-9a-z]{16})(?:\/(write|csv|xlsx|import))?)?$/;
 
 export interface SheetRoutesDeps {
   store(): SheetStore | null;
@@ -35,9 +37,23 @@ const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknow
 const UNDO_CHARS = BODY_BYTES / 4;
 const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "sheet";
 
+/** The bytes of an uploaded file, or an error once they are more than a sheet can come from. */
+async function fileBytes(req: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.byteLength;
+    if (size > IMPORT_BYTES) throw new SheetImportError("file_too_big");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** The person's side of sheets: list, open, create, edit, delete and download. A sheet is seen only by someone who can see
  * its conversation, and changed only by someone who may chat in it. */
 export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
+  // Security: files are read one at a time, so many large ones at once can't fill the memory.
+  let reading: Promise<unknown> = Promise.resolve();
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const undoMark = UNDO_ROUTE.exec(path);
     const match = undoMark ?? ROUTE.exec(path);
@@ -144,6 +160,25 @@ export function createSheetRoutes(deps: SheetRoutesDeps): RouteHandler {
 
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!allowWrite(summary.threadId)) return;
+    if (action === "import") {
+      const holds = () => json(res, 409, { error: "This sheet already holds something. Open the file in a new sheet.", code: "sheet_not_empty" });
+      // Security: a page on another origin can't send this type without asking first, which this server never allows.
+      if (String(req.headers["content-type"] ?? "").toLowerCase() !== "application/octet-stream") return json(res, 415, { error: "Send the file as application/octet-stream." });
+      const name = (url.searchParams.get("name") ?? "").slice(0, 300);
+      try {
+        const file = await fileBytes(req);
+        const work = reading.then(() => readSheetFile(file, name));
+        reading = work.catch(() => undefined);
+        const state = store.fill(sheetId, { tabs: await work, title: name.replace(/\.[^.]*$/, ""), author });
+        if (state === null) return notFound();
+        if (!state) return holds();
+        deps.changed({ state });
+        return json(res, 200, state);
+      } catch (error) {
+        if (error instanceof SheetImportError) return json(res, error.code === "file_too_big" ? 413 : 422, { error: error.message, code: error.code });
+        throw error;
+      }
+    }
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "sheet_shape" });
     const outcome = store.write(sheetId, { ops: parsed.data.ops, author, base: parsed.data.seq, undo: parsed.data.undo === true, cellsPerWrite: L.cells, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });

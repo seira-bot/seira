@@ -17,6 +17,20 @@ export async function createAndOpenSheet(threadId: string, title?: string): Prom
   return sheet;
 }
 
+/** Why a file can't be opened as a sheet. */
+export type SheetFileProblem = "file_unreadable" | "file_too_big" | "file_old_or_locked" | "sheet_not_empty" | "failed";
+
+/** Fills an empty sheet with an Excel or CSV file. Answers what is wrong, or null when it worked. */
+export async function openFileInSheet(sheetId: string, file: File): Promise<SheetFileProblem | null> {
+  try {
+    await api(`/api/sheets/${encodeURIComponent(sheetId)}/import?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    return null;
+  } catch (error) {
+    const code = error instanceof ApiError ? error.body?.code : undefined;
+    return code === "file_unreadable" || code === "file_too_big" || code === "file_old_or_locked" || code === "sheet_not_empty" ? code : "failed";
+  }
+}
+
 export function listSheets(threadId: string): Promise<SheetSummary[]> {
   return api<{ sheets: SheetSummary[] }>(`/api/sheets?threadId=${encodeURIComponent(threadId)}`).then((body) => body.sheets ?? []);
 }

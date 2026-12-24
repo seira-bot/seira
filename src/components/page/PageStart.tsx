@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 export interface PageStartCard { id: string; label: string; body?: string; icon: ReactNode }
 
 /** What an empty page shows first: one question to ask the bot, a few ready starts, and a way to begin alone. */
-export function PageStart({ title, body, placeholder, cards, blankLabel, onAsk, onCard, onBlank }: {
+export function PageStart({ title, body, placeholder, cards, blankLabel, onAsk, onCard, onBlank, more }: {
   title: string;
   body: string;
   placeholder: string;
@@ -15,6 +15,8 @@ export function PageStart({ title, body, placeholder, cards, blankLabel, onAsk, 
   onAsk: (text: string) => void;
   onCard: (id: string) => void;
   onBlank: () => void;
+  /** Other ways to begin, beside the blank one. */
+  more?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const heading = useId();
@@ -44,7 +46,10 @@ export function PageStart({ title, body, placeholder, cards, blankLabel, onAsk, 
           </button>
         ))}
       </div>
-      <button type="button" onClick={onBlank} className="ui-button ui-button-sm self-start">{blankLabel}</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onBlank} className="ui-button ui-button-sm">{blankLabel}</button>
+        {more}
+      </div>
     </section>
   );
 }

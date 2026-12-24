@@ -37,6 +37,7 @@ const ENTRY_POINTS = [
   "pair-cli.ts",
   "workspace-backup.worker.ts",
   "ai-import/job.worker.ts",
+  "sheets/import.worker.ts",
   // the Seira Cloud Pro home image's entry point
   "cloud-home-start.ts",
   // the container image's entry point

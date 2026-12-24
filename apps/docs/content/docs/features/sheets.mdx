@@ -27,6 +27,21 @@ While a sheet is open, its name shows above the message box: your next message i
 
 When a bot changes the sheet while it is open, the changed cells get a green outline and a bar at the foot of the page says how much changed. The arrows on the bar go from one change to the next. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
 
+A new sheet asks what it should track:
+
+- **Write what you need** and send it. The bot sets up the columns and formulas.
+- **Budget**, **Tracker** and **Compare** lay out a small table to fill in yourself.
+- **Open an Excel or CSV file** fills the sheet from an `.xlsx`, `.csv` or `.tsv` file.
+- **Start with an empty grid** goes straight to the cells.
+
+### Open an Excel or CSV file
+
+An `.xlsx` file comes in with all its tabs: values, formulas, number formats, bold, light fills, alignment, column widths and the rows and columns that stay in view. A column gets the number format that most of its numbers have. A formula that uses a function that Sheets doesn't have, or another file, comes in as the value it showed. Charts, pictures, macros and links are left out.
+
+In a `.csv` file, numbers and dates come in as they are. A code such as `007` and a text that starts with `=` stay text.
+
+A file can have up to 10 MB, 100,000 filled cells and 20 tabs, with 5,000 rows and 200 columns in a tab. An old `.xls` file or one with a password doesn't open: save it as `.xlsx` first.
+
 ## Fill it in
 
 - Click a cell, or move with the arrow keys, and start typing. **Enter** saves and moves down, **Tab** saves and moves right, **Escape** cancels. **Enter** or **F2** on a cell edits what is in it.
