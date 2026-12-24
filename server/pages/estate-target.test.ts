@@ -20,8 +20,8 @@ describe("where new Estates go", () => {
     expect(make(server, links).status()).toEqual({ server: server ? { address: HERE.origin, audience: "link" } : null, link: links, target, chosen: null, lost: false });
   });
 
-  it("offers no Seira links from a connection that can't publish yet", () => {
-    const target = createEstateTarget({ dataDir, address: HERE, connected: () => true });
+  it("offers no Seira links while publishing over the connection is turned off", () => {
+    const target = createEstateTarget({ dataDir, address: HERE, connected: () => true, publishesOverConnection: false });
     expect(target.status()).toMatchObject({ link: false, target: "server" });
     expect(target.choose("link")).toBe(false);
     expect(target.status().chosen).toBeNull();

@@ -26,7 +26,7 @@ const waitingMessage = ({ server, link }: EstateTargetStatus) => (server || link
 
 /** Seira links are not shared from Estates yet: the account's page that chooses who can open one is not offered.
  * While this is false, no Estate has a share link. */
-export const SHARES_SEIRA_LINKS = false;
+export const SHARES_SEIRA_LINKS = true;
 /** The page of the person's Seira account where they choose who can open a Seira link. */
 export const ESTATE_SHARE_PATH = "/e/share";
 

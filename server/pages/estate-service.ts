@@ -57,9 +57,15 @@ function safeUrl(value: string): URL | null {
   }
 }
 
-/** Security: the operator's environment is the only source of this address; no request, setting or answer changes it. */
+/** The service that hosts Estates for Seira accounts. */
+export const ESTATE_SERVICE_DEFAULT = "https://cloud.seira.bot";
+
+/** Security: the operator's environment, else the built-in service, is the only source of this address; no request,
+ * setting or answer changes it. `off` turns connecting off. */
 export function estateServiceOrigin(env: NodeJS.ProcessEnv): string | null {
-  const url = safeUrl(env.SEIRA_ESTATES_SERVICE_URL?.trim() ?? "");
+  const value = env.SEIRA_ESTATES_SERVICE_URL?.trim() || ESTATE_SERVICE_DEFAULT;
+  if (value.toLowerCase() === "off") return null;
+  const url = safeUrl(value);
   return url && url.pathname === "/" ? url.origin : null;
 }
 

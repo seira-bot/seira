@@ -9,7 +9,7 @@ import * as atomic from "../atomic.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { FAKE_ESTATES, fakeEstateService } from "../testing/fake-estate-service.ts";
 import { createEstateConnection, type EstateConnection, ESTATE_CODE_WARNING, ESTATE_CONNECTION_FILE } from "./estate-connection.ts";
-import { createEstateService, ESTATE_CREDENTIAL, estateServiceOrigin, newEstateCredential } from "./estate-service.ts";
+import { createEstateService, ESTATE_CREDENTIAL, ESTATE_SERVICE_DEFAULT, estateServiceOrigin, newEstateCredential } from "./estate-service.ts";
 
 const DAY = 24 * 60 * 60_000;
 const START = Date.parse("2030-01-01T00:00:00Z");
@@ -433,11 +433,14 @@ describe("disconnect", () => {
 });
 
 describe("where the credential goes", () => {
-  it("reads the address from the environment alone: an https origin, or loopback http", () => {
+  it("reads the address from the environment, else the built-in service: an https origin, or loopback http", () => {
     const origin = (value?: string) => estateServiceOrigin({ SEIRA_ESTATES_SERVICE_URL: value });
     expect(origin("https://estates.example.test/")).toBe("https://estates.example.test");
     expect(origin("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
-    for (const bad of [undefined, "", "http://estates.example.test", "https://user:pass@estates.example.test", "https://estates.example.test/path", "https://estates.example.test?x=1", "ftp://estates.example.test"]) {
+    expect(origin(undefined)).toBe(ESTATE_SERVICE_DEFAULT);
+    expect(origin(" ")).toBe(ESTATE_SERVICE_DEFAULT);
+    expect(origin("off")).toBeNull();
+    for (const bad of ["http://estates.example.test", "https://user:pass@estates.example.test", "https://estates.example.test/path", "https://estates.example.test?x=1", "ftp://estates.example.test"]) {
       expect(origin(bad), bad).toBeNull();
     }
   });
