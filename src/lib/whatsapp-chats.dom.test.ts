@@ -317,6 +317,7 @@ describe("what the person does in a chat", () => {
     ["too_late", 409, "It's too late to unsend this message. WhatsApp allows it for about two days."],
     ["no_message", 404, "This message isn't there any more."],
     ["failed", 502, "WhatsApp didn't unsend the message. Try again."],
+    ["unsure", 504, "WhatsApp gave no answer. Look at the chat on your phone to see if the message is gone."],
     ["not_running", 409, "WhatsApp isn't running now. Try again later."],
     ["new_code", 500, "WhatsApp didn't unsend the message. Try again."],
   ])("says why a message was not unsent: %s", async (code, status, words) => {

@@ -428,7 +428,7 @@ it("sends and unsends nothing before WhatsApp told whose phone the number has", 
   await eventually(() => s.turns.length).toBe(1);
   await eventually(() => s.host.numbers()!.list()[0]!.status.state).toBe("connected");
   expect(await s.answer(s.turns[0]!)).toMatchObject({ ok: false });
-  expect(await s.host.person()!.unsend("n1", ID, seqOf(s, "SENT"))).toBe("failed");
+  expect(await s.host.person()!.unsend("n1", ID, seqOf(s, "SENT"))).toBe("not_running");
   await settled();
   expect(s.received().filter(({ type }) => ["send", "revoke", "typing"].includes(type))).toEqual([]);
 });
@@ -472,6 +472,17 @@ describe("takeover", () => {
     host.start();
     await eventually(() => turns.length).toBe(1);
   });
+});
+
+it("gives a bot the message that came in the quiet period, when the person lets bots answer now", async () => {
+  const s = setup({ emit: [event("ME", { from_me: true, sender: SELF, at: NOW }), event("A1", { at: NOW + 1 })] });
+  s.host.start();
+  await s.answered("A1").toEqual(["stored"]);
+  await settled();
+  expect(s.turns).toEqual([]);
+  expect(s.host.person()!.endQuiet("n1", ID)).toBe("ended");
+  await eventually(() => s.turns.length).toBe(1);
+  expect(s.turns[0]!.prompt).toContain("words of A1");
 });
 
 describe("the person gives a chat to another bot", () => {

@@ -34,6 +34,7 @@ const UNSEND: Record<UnsendResult, [number, object]> = {
   no_message: [404, { error: "No such message of a bot.", code: "no_message" }],
   too_late: [409, { error: "WhatsApp no longer allows this message to be unsent.", code: "too_late" }],
   failed: [502, { error: "WhatsApp didn't unsend the message.", code: "failed" }],
+  unsure: [504, { error: "WhatsApp gave no answer. The message can be gone.", code: "unsure" }],
   not_running: [409, { error: "WhatsApp is not running.", code: "not_running" }],
 };
 
@@ -98,17 +99,18 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
       return inbox.see(read[1]!, read[2]!, body.data.seen) ? void json(res, 200, { ok: true }) : noChat();
     }
 
-    const person = host.person();
     const [, number, chat, act, message] = action!;
     if (act === "hand-to") {
       const body = handToBody.safeParse(await readBody(req, 1_024));
       if (!body.success) return refuse(400, "This cannot be saved.", "bad_body");
-      const result = person?.handTo(number!, chat!, body.data);
+      // Asked after the body came: WhatsApp can stop meanwhile.
+      const result = host.person()?.handTo(number!, chat!, body.data);
       if (result === undefined) return notRunning();
       if (result === "cannot") return refuse(409, "This one can't answer this chat.", "cannot");
       return result === "handed" ? void json(res, 200, { ok: true }) : noChat();
     }
     req.resume();
+    const person = host.person();
     if (!person) return notRunning();
     if (message !== undefined) {
       const [status, body] = UNSEND[await person.unsend(number!, chat!, Number(message))];

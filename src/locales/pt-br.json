@@ -9278,6 +9278,7 @@
   "apps.whatsapp.chats.unsendTooLate": "É tarde demais para apagar esta mensagem. O WhatsApp permite isso por cerca de dois dias.",
   "apps.whatsapp.chats.unsendGone": "Esta mensagem não existe mais.",
   "apps.whatsapp.chats.unsendFailed": "O WhatsApp não apagou a mensagem. Tente de novo.",
+  "apps.whatsapp.chats.unsendUnsure": "O WhatsApp não respondeu. Veja a conversa no seu celular para saber se a mensagem sumiu.",
   "apps.whatsapp.chats.notRunning": "O WhatsApp não está funcionando agora. Tente mais tarde.",
   "botPanel.conversations.title": "Conversas",
   "botPanel.conversations.search": "Buscar conversas",

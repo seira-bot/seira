@@ -28,7 +28,7 @@ const sales = (members: string[], more: Partial<WaHolder> = {}): WaHolder => ({ 
 function setup(number: Partial<WaNumber> = {}, over: Partial<WhatsAppPersonActionsDeps> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-wa-person-"));
   const record: WaNumber = { id: "n1", holders: [bot("b1"), bot("b2")], rules: [], groups: "always", privateChats: [], dailyLimit: 30, ...number };
-  const state = { now: NOW, open: true, reply: { ok: true } as WhatsAppRequestResult, runs: 0 };
+  const state = { now: NOW, open: true, reply: { ok: true } as WhatsAppRequestResult, runs: 0, answered: false };
   const chats = openChatStore({ dir, now: () => state.now, keepPrivate: (_number, chat) => record.privateChats.includes(chat) });
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => chats.close());
   const numberOf = (one: string) => (one === "n1" ? record : undefined);
@@ -39,6 +39,7 @@ function setup(number: Partial<WaNumber> = {}, over: Partial<WhatsAppPersonActio
     inbox: createWhatsAppInbox({ chats, number: numberOf, departments, now: () => state.now }),
     request: async (command) => { requests.push(command); return state.reply; },
     run: () => void (state.runs += 1),
+    answeredNow: () => state.answered,
     runningTurns: () => new Map([["b1", 0], ["b2", 0], ["b3", 0]]),
     canConfine: () => true,
     ...over,
@@ -132,6 +133,16 @@ describe("giving a chat to somebody else", () => {
     }
   });
 
+  it("does not give a message again that the first bot answered, although its turn still runs", () => {
+    const { person, say, chats, taken, state, has } = setup();
+    say(ANN, "A1");
+    taken();
+    state.answered = true;
+    expect(person.handTo("n1", id(ANN), { kind: "bot", id: "b2" })).toBe("handed");
+    expect([has(), state.runs, chats.delivery.chat("n1", ANN).waiting]).toEqual(["b2", 0, false]);
+    expect(chats.delivery.due("n1", ANN)).toEqual([]);
+  });
+
   it("does not end the quiet period", () => {
     const { person, say, fromPhone, chats, taken } = setup();
     say(ANN, "A1");
@@ -163,6 +174,60 @@ it("ends the quiet period of one chat", () => {
   fromPhone(BEN);
   expect(person.endQuiet("n1", id(ANN))).toBe("ended");
   expect([ANN, BEN].map((chat) => chats.delivery.chat("n1", chat).quietUntil)).toEqual([undefined, NOW + WA_QUIET_MS]);
+});
+
+describe("a message that came in the quiet period", () => {
+  const due = (chats: ReturnType<typeof setup>["chats"], chat = ANN) => chats.delivery.due("n1", chat).map(({ message }) => message.id);
+  /** Delivery takes it and starts no turn. */
+  const passed = ({ chats }: ReturnType<typeof setup>, chat = ANN) => chats.delivery.settle(chats.delivery.due("n1", chat));
+
+  it("goes to a bot when the person lets bots answer, once", () => {
+    const s = setup();
+    s.fromPhone();
+    s.say(ANN, "A1");
+    passed(s);
+    expect(s.person.handTo("n1", id(ANN), { kind: "bot", id: "b2" })).toBe("handed");
+    expect([due(s.chats), s.state.runs]).toEqual([[], 0]);
+    expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
+    expect([due(s.chats), s.state.runs]).toEqual([["A1"], 1]);
+    passed(s);
+    expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
+    expect([due(s.chats), s.state.runs]).toEqual([[], 1]);
+  });
+
+  it("goes to no bot when the person answered it, or when the quiet period is over", () => {
+    const s = setup();
+    s.say(ANN, "A1");
+    s.fromPhone();
+    passed(s);
+    s.fromPhone(BEN);
+    s.say(BEN, "B1");
+    passed(s, BEN);
+    expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
+    s.state.now += WA_QUIET_MS;
+    expect(s.person.endQuiet("n1", id(BEN))).toBe("ended");
+    expect([due(s.chats), due(s.chats, BEN), s.state.runs]).toEqual([[], [], 0]);
+  });
+
+  it("is the last mention in a group where bots answer mentions only", () => {
+    const s = setup({ groups: "mentioned" });
+    s.chats.delivery.numberSeen("n1");
+    s.chats.delivery.setOwnAddresses("n1", [SELF]);
+    s.chats.upsertGroup("n1", { chat: GROUP, kind: "group", title: "Garden", adminsOnly: false, weAdmin: false });
+    s.say(GROUP, "G0", { mentions: [SELF] });
+    s.fromPhone(GROUP);
+    s.say(GROUP, "G1");
+    passed(s, GROUP);
+    s.person.endQuiet("n1", id(GROUP));
+    expect(due(s.chats, GROUP)).toEqual([]);
+    s.fromPhone(BEN);
+    s.chats.store("n1", { chat: GROUP, id: "ME2", sender: SELF, from_me: true, at: NOW, kind: "text", text: "x" }, "live");
+    s.say(GROUP, "G2", { mentions: [SELF] });
+    s.say(GROUP, "G3");
+    passed(s, GROUP);
+    s.person.endQuiet("n1", id(GROUP));
+    expect(due(s.chats, GROUP)).toEqual(["G2"]);
+  });
 });
 
 describe("unsending", () => {
@@ -201,8 +266,10 @@ describe("unsending", () => {
     expect(await person.unsend("n1", id(ANN), seq)).toBe("too_late");
     expect(requests).toEqual([]);
     state.now = NOW;
-    state.reply = { ok: false, error: "rejected", uncertain: false };
-    expect(await person.unsend("n1", id(ANN), seq)).toBe("failed");
+    for (const [error, uncertain, result] of [["rejected", false, "failed"], ["not_connected", false, "not_running"], ["unavailable", false, "not_running"], ["timeout", true, "unsure"], ["child_exited", true, "unsure"]] as const) {
+      state.reply = { ok: false, error, uncertain };
+      expect(await person.unsend("n1", id(ANN), seq)).toBe(result);
+    }
     state.reply = { ok: true };
     state.open = false;
     expect(await person.unsend("n1", id(ANN), seq)).toBe("not_running");

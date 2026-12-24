@@ -155,7 +155,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       const number = (id: string) => (removals.pending().includes(id) ? undefined : numbers.number(id));
       const inbox = createWhatsAppInbox({ chats, departments: deps.departments, now, number });
       const person = createWhatsAppPersonActions({
-        chats, inbox, number, request, now, open: () => open, run: delivery.run,
+        chats, inbox, number, request, now, open: () => open, run: delivery.run, answeredNow: delivery.answeredNow,
         departments: deps.departments, runningTurns: deps.runningTurns, canConfine: deps.canConfine,
       });
       // Before a number is registered, so nothing new comes while it deletes what is left of the chats in Keep private.

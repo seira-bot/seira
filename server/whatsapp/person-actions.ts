@@ -3,8 +3,8 @@ import { type Departments, isPrivate } from "./access.ts";
 import { isSetApart } from "./chat-address.ts";
 import type { ChatStore, StoredChat } from "./chat-store.ts";
 import type { ChatDelivery } from "./delivery-state.ts";
-import type { WhatsAppDriver } from "./driver.ts";
-import { giveChat } from "./give-chat.ts";
+import type { WhatsAppDriver, WhatsAppRequestError } from "./driver.ts";
+import { giveChat, giveLastAgain } from "./give-chat.ts";
 import type { WhatsAppInbox } from "./inbox.ts";
 import type { WaNumber } from "./numbers-config.ts";
 import { pickFromHolder, WA_OWNER_ACTIVE_MS } from "./router.ts";
@@ -19,11 +19,18 @@ import { pickFromHolder, WA_OWNER_ACTIVE_MS } from "./router.ts";
  * - The person can give a chat only to a bot that the router could give it to: it is here, it answers this chat, and its
  *   AI can be confined. Otherwise a chat would go to a bot that its Which chats setting leaves out.
  * - Giving a chat away does not end the quiet period: the person did not say that bots may write now.
+ * - A message that came in the quiet period went to no bot. When the person lets bots answer now, the last one goes to
+ *   a bot, unless the person answered it.
+ * - A message that a bot answered does not go to the next bot: the other person would get two answers.
  */
 
 /** `cannot`: neither the bot nor a bot of the department can answer this chat. */
 export type HandToResult = "handed" | "no_chat" | "cannot";
-export type UnsendResult = "unsent" | "no_message" | "too_late" | "failed" | "not_running";
+/** `unsure`: WhatsApp gave no answer, so the message can be gone or not. */
+export type UnsendResult = "unsent" | "no_message" | "too_late" | "failed" | "unsure" | "not_running";
+
+/** The request did not get to WhatsApp, because the program or the connection of the number is not there. */
+const NOT_THERE: ReadonlySet<WhatsAppRequestError> = new Set(["unavailable", "not_connected", "child_exited", "shutting_down"]);
 
 export interface WhatsAppPersonActions {
   /** Let bots answer now. */
@@ -41,6 +48,8 @@ export interface WhatsAppPersonActionsDeps {
   /** False after WhatsApp stopped. The store is closed then. */
   open(): boolean;
   run(): void;
+  /** The bot that works on this chat now already answered in it. */
+  answeredNow(numberId: string, chat: string): boolean;
   departments(): Departments;
   runningTurns(): ReadonlyMap<string, number>;
   canConfine(bot: string): boolean;
@@ -65,7 +74,11 @@ export function createWhatsAppPersonActions(deps: WhatsAppPersonActionsDeps): Wh
   return {
     endQuiet(numberId, id) {
       const found = find(numberId, id);
-      return found && chats.delivery.endQuiet(numberId, found.address) ? "ended" : "no_chat";
+      if (!found || !chats.delivery.endQuiet(numberId, found.address)) return "no_chat";
+      const { number, address, stored, state } = found;
+      const quiet = state.quietUntil !== undefined && state.quietUntil > now();
+      if (quiet && giveLastAgain({ chats, ownAddresses: chats.delivery.ownAddresses }, number, { address, kind: stored.kind }, true)) deps.run();
+      return "ended";
     },
     handTo(numberId, id, to) {
       const found = find(numberId, id);
@@ -83,7 +96,10 @@ export function createWhatsAppPersonActions(deps: WhatsAppPersonActionsDeps): Wh
       if (holder.kind === "department") chats.delivery.setLastPicked(numberId, holder.id, next);
       chats.outbox.note(numberId, "given", next);
       const quiet = state.quietUntil !== undefined && state.quietUntil > now();
-      giveChat({ chats, run: deps.run, ownAddresses: chats.delivery.ownAddresses, now }, number, { address, kind: stored.kind }, next, state.waiting && !quiet);
+      // Asked before the chat has its new owner. The turn of the first bot has no say about the chat after that.
+      const answered = deps.answeredNow(numberId, address);
+      if (answered) chats.delivery.setWaiting(numberId, address, false);
+      giveChat({ chats, run: deps.run, ownAddresses: chats.delivery.ownAddresses, now }, number, { address, kind: stored.kind }, next, state.waiting && !quiet && !answered);
       return "handed";
     },
     async unsend(numberId, id, message) {
@@ -96,7 +112,7 @@ export function createWhatsAppPersonActions(deps: WhatsAppPersonActionsDeps): Wh
       // Security: the phone number in this address can belong to somebody else by now.
       if (isSetApart(chat)) return "failed";
       const result = await deps.request({ type: "revoke", number: numberId, chat, message: messageId });
-      if (!result.ok) return "failed";
+      if (!result.ok) return result.uncertain ? "unsure" : NOT_THERE.has(result.error) ? "not_running" : "failed";
       if (!deps.open()) return "not_running";
       // A second request for the same message can have ended first.
       if (!chats.outbox.sent(numberId, chat, messageId)) return "unsent";

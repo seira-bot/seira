@@ -29,9 +29,9 @@ const ACTION_TIMEOUT_MS = 60_000;
 const PRIVATE_TIMEOUT_MS = 120_000;
 
 /** Why something in a chat did not happen. `cannot`: that bot or department can't answer the chat. */
-export type WhatsAppActionProblem = "cannot" | "too_late" | "no_message" | "not_running" | "failed";
+export type WhatsAppActionProblem = "cannot" | "too_late" | "no_message" | "unsure" | "not_running" | "failed";
 
-const PROBLEMS: ReadonlySet<unknown> = new Set<WhatsAppActionProblem>(["cannot", "too_late", "no_message", "not_running"]);
+const PROBLEMS: ReadonlySet<unknown> = new Set<WhatsAppActionProblem>(["cannot", "too_late", "no_message", "unsure", "not_running"]);
 
 /** What the server gives of a message after it was unsent. */
 function unsentRecord({ id, side, bot, kind, at }: WhatsAppMessageRecord): WhatsAppMessageRecord {

@@ -204,6 +204,7 @@ function Inbox({ chats, loading, more, onMore, filter, onFilter, expanded, onTog
 const UNSEND_PROBLEM = {
   too_late: "apps.whatsapp.chats.unsendTooLate",
   no_message: "apps.whatsapp.chats.unsendGone",
+  unsure: "apps.whatsapp.chats.unsendUnsure",
   not_running: "apps.whatsapp.chats.notRunning",
   cannot: "apps.whatsapp.chats.unsendFailed",
   failed: "apps.whatsapp.chats.unsendFailed",

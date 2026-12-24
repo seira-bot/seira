@@ -88,7 +88,7 @@ describe("unsend", () => {
     expect([unsend, off.unsend, member.unsend].map((fn) => fn.mock.calls.length)).toEqual([1, 0, 0]);
   });
 
-  it.each([["no_message", 404], ["too_late", 409], ["failed", 502], ["not_running", 409]] as const)("says why not: %s", async (unsent, status) => {
+  it.each([["no_message", 404], ["too_late", 409], ["failed", 502], ["unsure", 504], ["not_running", 409]] as const)("says why not: %s", async (unsent, status) => {
     expect(await (await setup({ unsent })).call(path)).toMatchObject({ status, body: { code: unsent } });
   });
 });

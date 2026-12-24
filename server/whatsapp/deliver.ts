@@ -72,6 +72,8 @@ export interface WhatsAppDelivery {
   run(): void;
   /** What the bot of a chat did with it: it answered, or its answer did not go out. */
   answered(numberId: string, chat: string, ok: boolean): void;
+  /** The turn that runs in this chat already answered, and no later message was left to the person. */
+  answeredNow(numberId: string, chat: string): boolean;
   stop(): void;
 }
 
@@ -89,7 +91,7 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp delivery: ${line}`));
   const tries = new Map<string, number>();
-  /** Lines that are in a conversation although their turn did not start yet. */
+  /** Lines that are in a conversation although their message still waits: its turn did not start, or the chat went to another bot meanwhile. */
   const written = new Map<string, Message>();
   /** The turns that run, by their conversation. `ok`: the bot answered in the chat. `left`: a later message was left to the person. */
   const turns = new Map<string, { ok: boolean; left: boolean }>();
@@ -172,9 +174,11 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
     if (threadId === undefined) return finish(true);
     if (deps.threadBusy(bot, threadId) || !deps.canStart(bot, threadId)) return later();
 
+    const ids = new Set(due.map(({ seq }) => `${LINE_ID}${seq}`));
     let line = written.get(threadId);
+    // Another bot got the message of this line, so the line stands for nothing that waits.
+    if (line?.sendId === undefined || !ids.has(line.sendId)) line = undefined;
     if (line === undefined) {
-      const ids = new Set(due.map(({ seq }) => `${LINE_ID}${seq}`));
       const rows = deps.store.messagesFor(threadId);
       const before = rows.findLastIndex((row) => row.sendId !== undefined && ids.has(row.sendId));
       if (before >= 0) {
@@ -244,9 +248,10 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       written.delete(threadId);
       return finish(true, mine);
     }
-    written.delete(threadId);
     if (stopped) return;
+    // The line stays known: the chat can come back to this bot before another one gets the message.
     if (givenAway(here())) return run();
+    written.delete(threadId);
     finish(false);
     if (by !== "owner") delivery.setLastPicked(numberId, holder, bot);
   }
@@ -293,6 +298,10 @@ export function createWhatsAppDelivery({ chats, number: numberOf, ownAddresses }
       if (turn) turn.ok = ok;
       // A person asked for it in the conversation, or in another one: no turn of this module ends here.
       else delivery.setWaiting(numberId, chat, !ok);
+    },
+    answeredNow(numberId, chat) {
+      const turn = turnIn(numberId, chat);
+      return turn !== undefined && turn.ok && !turn.left;
     },
     stop() {
       stopped = true;
