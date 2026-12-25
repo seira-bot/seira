@@ -156,7 +156,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "copy-signed-in-sites",
     name: "Copy signed-in sites",
     place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
-    does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Turn off New browser there first. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
+    does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Keep Seira there up to date. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
     releaseNotes: ["copySites"],
   },
   {

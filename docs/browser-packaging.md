@@ -171,11 +171,11 @@ screen. Then choose **Copy signed-in sites**. The app offers it on Linux and
 macOS, for a server that you connected yourself. It does not offer it for Seira
 Cloud or a team's Cloud, on Windows, or in the Mac App Store version.
 
-**The app does not copy sign-ins to the bots' new browser yet.** The new browser is the default on a server that has
-a Chrome, also in the Docker image. Turn it off on the server first: in Advanced
-mode, open **Settings → Desktops & browser** and turn off **New browser**. Leave
-it off while you use the copy. The app reads this setting before it reads a
-browser on your computer, and tells you when it is on.
+The copy goes into the browser that the bots use on the server: the new browser,
+which is the default on a server that has a Chrome, or agent-browser. A server up
+to v0.1.240 cannot copy sign-ins into the new browser. The app finds this out
+before it reads a browser on your computer, and asks you to update Seira on the
+server.
 
 The server also needs:
 
@@ -197,8 +197,9 @@ The steps:
    the same browser as the bot you chose. When you agree, the app reads all of
    this again. If something changed, it sends nothing and asks you again. It
    never adds a site. The server checks once more right before it writes. If
-   another bot uses that browser by then, or bots can run outside a box, it
-   writes nothing and the app asks you again.
+   another bot uses that browser by then, the bot moved to the other browser
+   engine, or bots can run outside a box, it writes nothing and the app asks you
+   again.
 4. The app says how many sites it copied. Copied is not the same as signed in: a
    site can still ask the bot to sign in again.
 
@@ -212,6 +213,9 @@ What to know before you agree:
   bot runs can read the sign-ins. The app warns you about this.
 - **Sign out** in the bot's Signed-in sites deletes only the copy. To end a sign-in
   everywhere, sign out on the site itself.
+- The copy is in the browser engine that the bot uses at that moment. If you turn
+  **New browser** on or off on the server later, it may not come along. Copy the
+  sites again then.
 - A copied cookie ends after 30 days at the latest, unless the site renews it.
 - When the connection stops after the app sent the sign-ins, the app asks the
   server how the copy ended. If it gets no answer, it says that they may be on the

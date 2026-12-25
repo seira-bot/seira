@@ -287,8 +287,8 @@ gets its own isolated session whose logins persist across restarts.
 The desktop app on Linux or macOS can copy sign-ins of sites you choose from your own browser to a bot on this
 server. The server needs an `https://` address, and you must be its only user.
 
-1. On the server, in Advanced mode, open **Settings → Desktops & browser** and turn off **New browser**. The new
-   browser cannot take copied sign-ins yet.
+1. Keep Seira on the server up to date. A server up to v0.1.240 cannot copy sign-ins into the bots' new browser, and the
+   app then asks you to update it.
 2. In the desktop app, right-click the server in the list of places at the left edge, or open the **Server** menu.
    Choose **Copy signed-in sites**.
 3. Choose the browser profile, the bot and the sites. Read what goes where, then copy.

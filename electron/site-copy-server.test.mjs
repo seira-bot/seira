@@ -6,15 +6,16 @@ import { serverFacts } from "./site-copy.test.fixture.mjs";
 
 const ORIGIN = "https://office.example.com";
 
-/** A server that says `facts`, with `status` for the routes that answer another way. */
-function server(change = () => {}, status = {}, old = false) {
+const DOES = { comparesSeen: true, copiesToNewBrowser: true };
+/** A server that says `facts`, with `status` for the routes that answer another way. `does`: what its copy route says. */
+function server(change = () => {}, status = {}, does = DOES) {
   const facts = serverFacts();
   change(facts);
   const says = { "/api/auth/session": facts.session, "/api/config": facts.config, "/api/bots?messages=0": facts.bots };
   return vi.fn(async (url) => {
     const route = url.slice(ORIGIN.length), code = status[route] ?? (route.endsWith("/ticket") ? 400 : 200);
     if (code instanceof Error) throw code;
-    return new Response(JSON.stringify(code === 200 ? says[route] : { error: "words of the server", ...(route.endsWith("/ticket") && !old ? { comparesSeen: true } : {}) }), { status: code });
+    return new Response(JSON.stringify(code === 200 ? says[route] : { error: "words of the server", ...(route.endsWith("/ticket") ? does : {}) }), { status: code });
   });
 }
 const TICKET = "/api/browser-sites/copy/ticket";
@@ -103,9 +104,9 @@ it.each([
   ["httpsUnseen", undefined, { [TICKET]: 403 }],
   ["badAnswer", undefined, { [TICKET]: 500 }],
   ["badAnswer", undefined, { [TICKET]: 200 }],
-  ["newBrowser", ({ config }) => { config.browserEngine.engine = "chrome"; }],
   ["browserOff", ({ config }) => { config.features.browser = false; config.browserEngine.engine = "chrome"; }],
   ["browserOff", ({ config }) => { config.browserEngine.kind = "unavailable"; }],
+  ["browserOff", ({ config }) => { Object.assign(config.browserEngine, { engine: "chrome", kind: "unavailable" }); }],
   ["noBot", ({ bots }) => { for (const bot of bots.bots) bot.browser = false; }],
   ["unreachable", undefined, { "/api/auth/session": new Error("net::ERR_CONNECTION_REFUSED") }],
   ["unreachable", undefined, { "/api/config": new Error("net::ERR_CONNECTION_RESET") }],
@@ -115,7 +116,17 @@ it.each([
 });
 
 it("stops at an older server, which would not compare what the person saw", async () => {
-  expect(await readCopyServer(ORIGIN, server(undefined, {}, true))).toEqual({ ok: false, problem: "oldServer" });
+  expect(await readCopyServer(ORIGIN, server(undefined, {}, {}))).toEqual({ ok: false, problem: "oldServer" });
+});
+
+it("lets a copy go to a server with the new browser only when the server says that it takes one", async () => {
+  const newBrowser = ({ config }) => { config.browserEngine.engine = "chrome"; };
+  expect(await readCopyServer(ORIGIN, server(newBrowser))).toMatchObject({ ok: true, bots: [{ id: "pepper" }, { id: "scout" }, { id: "iris" }] });
+  for (const copiesToNewBrowser of [undefined, false, null, "true", 1]) {
+    const does = { ...DOES, copiesToNewBrowser };
+    expect(await readCopyServer(ORIGIN, server(newBrowser, {}, does)), String(copiesToNewBrowser)).toEqual({ ok: false, problem: "newBrowser" });
+    expect(await readCopyServer(ORIGIN, server(undefined, {}, does)), "agent-browser there needs nothing new").toMatchObject({ ok: true });
+  }
 });
 
 it("asks a server that is not the person's own nothing more", async () => {

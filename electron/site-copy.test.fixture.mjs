@@ -32,24 +32,29 @@ export const serverFacts = () => ({
 
 /**
  * `facts` is read on each request, so a test can change what the server says. `answer(path, req, res)` returns true for a
- * request it takes over. `asked` holds each request's path and body.
+ * request it takes over. `asked` holds each request's path and body. `older`: a server from before copies went into the
+ * new browser.
  * @param {Array<() => unknown>} cleanup
  */
-export async function remoteServer(cleanup, { answer, facts = serverFacts(), transfers, port = 0 } = {}) {
+export async function remoteServer(cleanup, { answer, facts = serverFacts(), transfers, port = 0, older = false } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "seira-site-copy-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const tls = makeTestTls(dir);
   assert.ok(tls, "openssl makes the test certificate");
   const written = [], asked = [];
-  const target = () => ({ binaryPath: "/engine", session: "bot-pepper", env: {}, encryptionKey: "a1".repeat(32) });
+  const engine = () => facts.config.browserEngine.engine;
+  const target = () => (engine() === "agent-browser" ? { binaryPath: "/engine", session: "bot-pepper", env: {}, encryptionKey: "a1".repeat(32) }
+    : older ? { status: 409, error: "The new browser does not list signed-in sites yet." }
+    : { session: "bot-pepper", used: () => true, remembered: async () => null, visit: () => assert.fail("`write` stands for the browser") });
   /** As readCopyServer groups them. */
   const users = ({ bot }) => {
     const { bots } = facts.bots, browser = bots.find(({ id }) => id === bot)?.browserProfile;
-    return { session: "bot-pepper", engine: "agent-browser", bots: bots.filter((other) => other.id === bot || (browser && other.browserProfile === browser)).map(({ id }) => id) };
+    return { session: "bot-pepper", engine: engine(), bots: bots.filter((other) => other.id === bot || (browser && other.browserProfile === browser)).map(({ id }) => id) };
   };
   const routes = [createSiteCopyRoutes({ target, owner: () => true, live: () => true, transfers, users, boxed: () => facts.config.botsBoxed === true,
     write: async (_to, cookies, beforeWrite) => { beforeWrite(); written.push(...cookies); return { running: false, sites: [] }; } })];
   const auth = { kind: "session", session: { id: "s-owner", label: "Computer", scopes: ["admin"] }, via: "cookie", scopes: ["admin"] };
+  const olderJson = (to, status, body) => json(to, status, { ...body, copiesToNewBrowser: undefined });
   const says = { "/api/auth/session": () => facts.session, "/api/config": () => facts.config, "/api/bots": () => facts.bots };
   const server = createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {
     // What the proxy that ends TLS in front of a Seira server adds.
@@ -58,7 +63,7 @@ export async function remoteServer(cleanup, { answer, facts = serverFacts(), tra
     const read = async (...args) => { const body = await readBody(...args); asked.push({ path: url.pathname, body }); return body; };
     if (answer?.(url.pathname, req, res)) return;
     if (says[url.pathname]) return json(res, 200, says[url.pathname]());
-    if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method, auth, json, readBody: read })) json(res, 404, {});
+    if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method, auth, json: older ? olderJson : json, readBody: read })) json(res, 404, {});
   });
   await new Promise((ready) => server.listen(port, "127.0.0.1", ready));
   cleanup.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));

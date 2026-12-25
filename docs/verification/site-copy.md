@@ -14,7 +14,7 @@ the open tickets and how each one ended in `server/browser/site-copy-transfer.ts
 
 ```sh
 pnpm exec vitest run electron/site-copy-main.test.mjs electron/site-copy-flow.test.mjs electron/site-copy-server.test.mjs electron/site-copy-view.test.mjs electron/site-copy-sender.test.mjs
-pnpm exec vitest run server/site-copy.e2e.test.ts server/routes/site-copy.test.ts server/browser/site-copy-transfer.test.ts server/browser-sites.test.ts server/host/browser.test.ts
+pnpm exec vitest run server/site-copy.e2e.test.ts server/site-copy-new-browser.e2e.test.ts server/routes/site-copy.test.ts server/browser/site-copy-transfer.test.ts server/browser-sites.test.ts server/host/browser.test.ts
 pnpm exec vitest run electron/menu.test.mjs src/components/PlacesRail.test.ts src/components/SignedInSites.test.ts src/components/onboarding/GuidedTour.site-copy.test.ts
 node --test electron/cloud-rail.node-test.mjs electron/environments.node-test.mjs
 ```
@@ -41,8 +41,14 @@ profile. Together they prove:
   session gets no result. An expired ticket has an answer of its own, and the app says that nothing was copied;
 - when the answer to the sign-ins gets lost, the app asks once how the copy ended. A ticket that the server had not seen is
   closed by that question, so the sign-ins cannot arrive later. Answers and logs hold no cookie name, value, host or path;
-- a server with the new browser is found before the app reads a browser profile on this computer. An answer that is too
-  large is not read to its end, and a list of more than 200 bots is refused;
+- an older server with the new browser is found before the app reads a browser profile on this computer, and the app asks
+  for an update there. A server that takes the copy says `copiesToNewBrowser` in the answer that carries `comparesSeen`;
+- when the bot moves to the other browser engine between the ticket and the import, the server writes no cookie and the app
+  asks again;
+- `server/site-copy-new-browser.e2e.test.ts` copies a made-up sign-in with the desktop app's own code into a real server
+  whose bots use the new browser. A pretend Chrome stands for the browser. With `SEIRA_CDP_CHROME=<path>` or
+  `SEIRA_CDP_E2E=1` the test runs on a real Chrome too;
+- an answer that is too large is not read to its end, and a list of more than 200 bots is refused;
 - when the window's page crashes after Copy, a message of the app says how the copy ended;
 - only the main frame of the window can ask for a step, and only the rail's own page and the native menus open the
   window. A page that a server shows has no function for it, and the channel refuses it;
@@ -56,7 +62,7 @@ On Linux, without a display:
 xvfb-run -a -s "-screen 0 1600x1400x24" node scripts/verify-site-copy.mjs [folder]
 ```
 
-It starts nine made-up servers on this computer and one window of the app in a throwaway home folder, with no session
+It starts ten made-up servers on this computer and one window of the app in a throwaway home folder, with no session
 bus, so it finds no real browser profile and no password store. It goes through each step in the dark and the light
 theme, saves a picture of each, and checks the sandbox: no Node in the page, no request, no other window, no
 navigation, and a refusal for a second window that calls the channel. Last, it ends the page's process during a send and
@@ -66,7 +72,8 @@ It does not use the native menus, the rail, a real browser profile or a real pas
 
 ## By hand
 
-With a packaged build and a test server that has an `https://` address and **New browser** off:
+With a packaged build and a test server that has an `https://` address and this version of Seira. Do it with **New browser**
+on, and again with it off:
 
 1. Sign in to a test site in Chrome on your computer, with a test account.
 2. In the app, right-click the server in the list of places and choose **Copy signed-in sites**. Open it from the
@@ -77,4 +84,5 @@ With a packaged build and a test server that has an `https://` address and **New
 5. Choose **Sign out** there. The site leaves the list, and Chrome on your computer stays signed in.
 6. Start again up to **Copy 1 site**, and leave the password prompt open. In a browser, open the server and give another
    bot the same browser profile. Then answer the prompt. The app says that nothing was copied and names both bots.
-7. Turn **New browser** on and start again. The window names the setting, and no password prompt comes.
+7. Start a copy to a server of v0.1.240 or older with **New browser** on. The window asks for an update there, and no
+   password prompt comes.
