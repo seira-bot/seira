@@ -224,6 +224,19 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
     expect(question.body).toEqual({ bot: "pepper", ticket: remote.asked[1].body.ticket, ask: "result" });
   });
 
+  it.each([401, 403, 400, 404])("still says that it does not know when the answer got lost and the question gets a %i", async (status) => {
+    let tries = 0;
+    const { result, remote } = await sent({ answer: (at, req, res) => {
+      if (at !== COPY || (tries += 1) > 2) return false;
+      // The sign-ins are written and the answer gets lost. A refusal of the question says nothing about them.
+      if (tries === 1) { res.writeHead = () => { req.socket.destroy(); return res; }; return false; }
+      return json(res, status, { error: "words of the server" }), true;
+    } });
+    expect(tries).toBe(2);
+    expect(remote.written).toHaveLength(1);
+    expect(result).toEqual({ ok: false, problem: "unconfirmed" });
+  });
+
   it("knows that nothing was copied when the sign-ins never arrived, and closes the ticket for them", async () => {
     let tries = 0;
     const { result, remote } = await sent({ answer: (at, req) => at === COPY && (tries += 1) === 1 && (req.socket.destroy(), true) });

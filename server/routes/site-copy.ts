@@ -1,5 +1,6 @@
 // POST /api/browser-sites/copy/ticket {profile | bot, sites, seen} answers a single-use ticket and a new public key. `seen`
-// is what the person agreed to, and it is compared with this server's own state again right before the write.
+// is what the person agreed to. Right before the write it is compared with this server's own state, and the session must
+// still be signed in as the only owner.
 // POST /api/browser-sites/copy {profile | bot, ticket, encapsulatedKey, ciphertext} takes {cookies} sealed to that key
 // (shared/site-copy-envelope.ts) and copies them into the bot browser. The same ticket again gets the same answer until its
 // five minutes end, and {profile | bot, ticket, ask: "result"} asks for that answer: it ends a ticket that was not used.
@@ -21,6 +22,8 @@ export interface SiteCopyRouteDeps {
   target: BrowserSitesRouteDeps["target"];
   /** An admin session of the one person this server belongs to; false on a Cloud home and on a shared server. */
   owner(auth: RequestAuth): boolean;
+  /** Whether this session is still signed in, by its id. */
+  live(session: string): boolean;
   /** The browser's session and every bot that uses it now, null when it takes no copy any more. */
   users(which: BrowserSitesRef): { session: string; bots: readonly string[] } | null;
   /** Every bot runs in the bot box now. */
@@ -52,6 +55,7 @@ const changedAnswer = (changed: SiteCopyChange[]): SiteCopyAnswer =>
   ({ status: 409, body: { error: "This changed after you agreed, so nothing was copied. Start the copy again.", code: "copy_changed", changed } });
 const EXPIRED: SiteCopyAnswer = { status: 409, body: { error: "This copy has expired. Nothing was copied. Start it again.", code: "copy_expired" } };
 const NOT_RECEIVED: SiteCopyAnswer = { status: 409, body: { error: "The sign-ins of this copy never arrived. Nothing was copied. Start it again.", code: "copy_not_received" } };
+const NOT_OWNER = refused(403, "You are not signed in as this server's only owner any more, so nothing was copied.");
 const UNKNOWN = refused(409, "This server does not know this copy. Look at the bot's Signed-in sites before you start it again.");
 const FAILED = refused(503, "Seira could not copy these sign-ins. Try again.");
 
@@ -79,12 +83,12 @@ function readSeen(value: unknown): SiteCopySeen | null {
   return bots.every((id) => typeof id === "string" && BOT_ID.test(id)) ? { bots, boxed } : null;
 }
 
-/** Thrown right before a write that the person did not agree to. */
-class SiteCopyChanged extends Error {
-  readonly changed: SiteCopyChange[];
-  constructor(changed: SiteCopyChange[]) {
-    super("The browser changed after the person agreed.");
-    this.changed = changed;
+/** Thrown right before a write that may not happen any more. */
+class SiteCopyStopped extends Error {
+  readonly answer: SiteCopyAnswer;
+  constructor(answer: SiteCopyAnswer) {
+    super("The copy was stopped before its write.");
+    this.answer = answer;
   }
 }
 
@@ -98,7 +102,7 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
     return [...(now.bots.some((id) => !seen.bots.includes(id)) ? ["bots" as const] : []), ...(seen.boxed && !deps.boxed() ? ["box" as const] : [])];
   }
 
-  async function receive(transfer: SiteCopyTransfer, which: BrowserSitesRef, origin: string, body: Record<string, unknown>): Promise<SiteCopyAnswer> {
+  async function receive(transfer: SiteCopyTransfer, which: BrowserSitesRef, origin: string, auth: RequestAuth, body: Record<string, unknown>): Promise<SiteCopyAnswer> {
     if (body.ask === "result") return NOT_RECEIVED;
     if (siteCopyTargetName(which) !== siteCopyTargetName(transfer.target)) return changedAnswer(["bot"]);
     if (origin !== transfer.origin) return changedAnswer(["server"]);
@@ -111,12 +115,13 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
     if ("error" in target || target.session !== transfer.browserSession) return changedAnswer(["bot"]);
     try {
       await deps.write(target, copy.cookies, () => {
+        if (!deps.live(transfer.session) || !deps.owner(auth)) throw new SiteCopyStopped(NOT_OWNER);
         const changed = changes(transfer);
-        if (changed.length) throw new SiteCopyChanged(changed);
+        if (changed.length) throw new SiteCopyStopped(changedAnswer(changed));
       });
       return { status: 200, body: { imported: { sites: copiedSites(copy.sites, copy.cookies), cookies: copy.cookies.length }, skipped: copy.expired } };
     } catch (error) {
-      if (error instanceof SiteCopyChanged) return changedAnswer(error.changed);
+      if (error instanceof SiteCopyStopped) return error.answer;
       // Security: only an error with words of our own passes. Any other may carry what the browser was sent.
       return error instanceof ChromeImportError ? refused(error.status, error.message) : FAILED;
     }
@@ -161,7 +166,7 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
     if (claim.state === "expired") return send(EXPIRED);
     // Chromium can send one request twice, the second while the first still runs. Both get the one answer.
     if (claim.state === "used") return send(await claim.answer);
-    const answer = await receive(claim.transfer, which, origin, body).catch(() => FAILED);
+    const answer = await receive(claim.transfer, which, origin, auth, body).catch(() => FAILED);
     claim.end(answer);
     return send(answer);
   };

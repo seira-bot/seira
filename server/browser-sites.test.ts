@@ -342,6 +342,29 @@ describe("importing cookies into a bot browser", () => {
     expect(readFileSync(current).equals(SAVED_BY_ENGINE)).toBe(true);
   });
 
+  it("writes a stopped browser's state in the same tick as the last question", async () => {
+    const { current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    let writtenByThen: boolean | null = null;
+    // A microtask runs as soon as the import waits for anything, so it sees the old file if a wait comes before the write.
+    const beforeWrite = () => { queueMicrotask(() => { writtenByThen = !readFileSync(current).equals(SAVED_BY_ENGINE); }); };
+    await importIntoSites(target, [imported("a", ".fresh.test")], { ...stopped, beforeWrite });
+    expect(writtenByThen).toBe(true);
+  });
+
+  it("sends the cookies to a running browser in the same tick as the last question", async () => {
+    const { target } = profile();
+    const chrome = await fakeChrome([cookie("sid", "www.example.com")]);
+    let sentByThen: boolean | null = null, sent = false;
+    const connect = async (url: string) => {
+      const cdp = await connectCdp(url);
+      return { ...cdp, send: (...call: Parameters<typeof cdp.send>) => { sent ||= call[0] === "Network.setCookies"; return cdp.send(...call); } };
+    };
+    const beforeWrite = () => { queueMicrotask(() => { sentByThen = sent; }); };
+    await importIntoSites(target, [imported("a", ".fresh.test")], { engine: chrome.engine, connect, beforeWrite });
+    expect(sentByThen).toBe(true);
+  });
+
   it("an imported site can be signed out again", async () => {
     const { target } = profile();
     await importIntoSites(target, [imported("a", ".fresh.test")], stopped);

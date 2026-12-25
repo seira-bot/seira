@@ -12,6 +12,7 @@ export interface BrowserSitesHostDeps {
   /** A signed-in admin session of the one person this server belongs to; false on a Cloud home and on a shared server. */
   remoteOwner(auth: RequestAuth): boolean;
   users: SiteCopyRouteDeps["users"];
+  live: SiteCopyRouteDeps["live"];
   /** Every bot runs in the bot box. */
   boxed(): boolean;
   platform?: NodeJS.Platform;
@@ -33,7 +34,7 @@ export function createBrowserSitesHost(deps: BrowserSitesHostDeps): BrowserSites
       write: (target) => (cookies) => importIntoSites(target, cookies),
     },
     siteCopy: createSiteCopyRoutes({
-      target: deps.target, owner: (auth) => deps.remoteOwner(auth), users: (which) => deps.users(which), boxed: () => deps.boxed(),
+      target: deps.target, owner: (auth) => deps.remoteOwner(auth), live: (session) => deps.live(session), users: (which) => deps.users(which), boxed: () => deps.boxed(),
       write: (target, cookies, beforeWrite) => importIntoSites(target, cookies, { beforeWrite }),
     }),
   };

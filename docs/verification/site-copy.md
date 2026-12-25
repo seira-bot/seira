@@ -14,7 +14,7 @@ the open tickets and how each one ended in `server/browser/site-copy-transfer.ts
 
 ```sh
 pnpm exec vitest run electron/site-copy-main.test.mjs electron/site-copy-flow.test.mjs electron/site-copy-server.test.mjs electron/site-copy-view.test.mjs electron/site-copy-sender.test.mjs
-pnpm exec vitest run server/routes/site-copy.test.ts server/browser/site-copy-transfer.test.ts server/browser-sites.test.ts server/host/browser.test.ts
+pnpm exec vitest run server/site-copy.e2e.test.ts server/routes/site-copy.test.ts server/browser/site-copy-transfer.test.ts server/browser-sites.test.ts server/host/browser.test.ts
 pnpm exec vitest run electron/menu.test.mjs src/components/PlacesRail.test.ts src/components/SignedInSites.test.ts src/components/onboarding/GuidedTour.site-copy.test.ts
 node --test electron/cloud-rail.node-test.mjs electron/environments.node-test.mjs
 ```
@@ -32,6 +32,9 @@ profile. Together they prove:
 - the app sends the ids of the bots that the screen named, and whether all run in a box. The server compares them with its
   own state in the same tick as the write. When a bot was added, the bot has another browser or the box got weaker, it
   writes no cookie, and the app shows the consent screen again;
+- in the same tick, the session must still be signed in and its person must still be the server's only owner. If not, the
+  server writes no cookie. `server/site-copy.e2e.test.ts` starts the real server and changes its state while the browser
+  engine keeps an import waiting;
 - an app that sends no list gets no ticket. A server that does not say that it compares gets no sign-in, and the app asks
   for an update there;
 - a request that Chromium sends twice writes once, and both get the same answer, also while the first still runs. Another

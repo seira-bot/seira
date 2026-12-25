@@ -52,6 +52,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
   const written: Array<{ session: string; cookies: ImportCookie[] }> = [];
   const asked: BrowserSitesRef[] = [];
   const browser = { session: "bot-pepper", bots: ["pepper"], boxed: true, gone: false };
+  const signedOut = new Set<string>(), live = (id: string) => !signedOut.has(id);
   const transfers = createSiteCopyTransfers();
   const auths: RequestAuth[] = [];
   const target: SiteCopyRouteDeps["target"] = (which) => {
@@ -60,7 +61,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
     return options.target ?? { binaryPath: "/engine", session: browser.session, env: {}, encryptionKey: KEY };
   };
   const users = () => (browser.gone ? null : { session: browser.session, bots: browser.bots });
-  const routes = [options.hosted ? createBrowserSiteRoutes(createBrowserSitesHost({ target, users, boxed: () => browser.boxed, local: false, owner: () => false, remoteOwner: (who) => ownServerOwner(facts, who) })) : createBrowserSiteRoutes({
+  const routes = [options.hosted ? createBrowserSiteRoutes(createBrowserSitesHost({ target, users, live, boxed: () => browser.boxed, local: false, owner: () => false, remoteOwner: (who) => ownServerOwner(facts, who) })) : createBrowserSiteRoutes({
     target,
     list: async () => ({ running: false, sites: [] }),
     signOut: async () => ({ running: false, sites: [] }),
@@ -69,6 +70,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
       transfers,
       owner: (who) => ownServerOwner(facts, who),
       users,
+      live,
       boxed: () => browser.boxed,
       write: options.write ?? (async (to, cookies, beforeWrite) => { await options.around?.(); beforeWrite(); written.push({ session: to.session, cookies }); return { running: false, sites: [{ site: "shop.test", cookies: cookies.length, storage: 0 }] }; }),
     }),
@@ -111,7 +113,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
     );
     return { ...started.target, ticket: started.ticket, encapsulatedKey: Buffer.from(enc).toString("base64url"), ciphertext: Buffer.from(ct).toString("base64url") };
   };
-  return { ask, start, seal, written, asked, browser, transfers };
+  return { ask, start, seal, written, asked, browser, transfers, facts, signedOut };
 }
 
 describe("copying sealed sign-ins to a server", () => {
@@ -189,6 +191,18 @@ describe("copying sealed sign-ins to a server", () => {
     expect(late.status).toBe(409);
     expect(late.body, "a used ticket is never called unused").not.toHaveProperty("code");
     expect(late.text).not.toContain("othing was copied");
+  });
+
+  it.each([
+    ["the person signed out", ({ signedOut }: Awaited<ReturnType<typeof serve>>) => { signedOut.add("s-owner"); }],
+    ["a member joined", ({ facts }: Awaited<ReturnType<typeof serve>>) => { facts.shared = true; }],
+  ])("writes nothing when %s while the import waits for the browser", async (_what, change) => {
+    const serving = await serve({ around: async () => { change(serving); } });
+    const { ask, start, seal, written } = serving;
+    const answer = await ask(COPY, await seal(await start(), [cookie()]));
+    expect(answer).toMatchObject({ status: 403, body: { error: expect.stringContaining("nothing was copied") } });
+    expect(answer.text).not.toMatch(/sid|shop\.test|synthetic/);
+    expect(written).toEqual([]);
   });
 
   describe("compares what the person agreed to with its own state right before it writes", () => {

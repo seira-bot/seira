@@ -13,7 +13,7 @@ const loopback = { kind: "loopback", scopes: [] } as unknown as RequestAuth;
 const session = { kind: "session", session: { id: "s-1" }, via: "cookie", scopes: [] } as unknown as RequestAuth;
 
 function host(local: boolean, platform: NodeJS.Platform) {
-  return createBrowserSitesHost({ target: () => ({ status: 404, error: "" }), local, owner: () => true, remoteOwner: () => false, users: () => null, boxed: () => false, platform, service }).chromeImport!;
+  return createBrowserSitesHost({ target: () => ({ status: 404, error: "" }), local, owner: () => true, remoteOwner: () => false, users: () => null, live: () => false, boxed: () => false, platform, service }).chromeImport!;
 }
 
 describe("browser sites host", () => {
