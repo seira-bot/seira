@@ -7,7 +7,7 @@ import { ReplaceStep } from "prosemirror-transform";
 import { tableEditing } from "prosemirror-tables";
 
 import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
-import { DOCUMENT_LIMITS } from "../../../shared/document";
+import { DOCUMENT_LIMITS, documentSaveKey } from "../../../shared/document";
 import { randomUuid } from "@/lib/random-uuid";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
 import { keepHistory, ownHistory } from "./document-history";
@@ -125,6 +125,9 @@ export class DocumentSession {
   private waiting: DocumentState | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failures = 0;
+  /** Names this page in the keys of its saves. */
+  private readonly page = randomUuid();
+  private saves = 0;
   /** A write whose answer never came: the server may have its new blocks already. */
   private unsure: LostWrite | null = null;
   /** The document the server refused as a whole. It goes again only once the person changes it. */
@@ -379,7 +382,7 @@ export class DocumentSession {
         const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
-        const key = randomUuid();
+        const key = documentSaveKey(this.page, ++this.saves);
         lost = { key, seq: this.seq, ops, added, nodes };
         const answer = await this.server.write(this.seq, ops.map(this.forServer), undefined, key);
         lost = null;
