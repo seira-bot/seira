@@ -29,7 +29,7 @@ export interface RoutineDestinationDeps {
   refusal(fromThreadId: string): string | null;
   /** Outside work wrote it, so it never reports where a person works, whatever it names. */
   outsideWrote(routineId: string): boolean;
-  /** A personal Cloud keeps a routine that is not its owner's out of the main thread, whatever is asked. */
+  /** A personal Cloud keeps a routine that is not its owner's out of the main thread unless the owner names that thread itself. */
   mainRefused(routineId: string): boolean;
   readableFrom(from: { botId: string; threadId: string }): (threadId: string) => boolean;
   /** On a Team Cloud only. */
@@ -65,7 +65,7 @@ export type RoutineDestinations = ReturnType<typeof createRoutineDestinations>;
 
 export function createRoutineDestinations(deps: RoutineDestinationDeps) {
   const { store, team } = deps;
-  /** A thread opened for reports, still named so, that no other routine reports in: the person's own threads never count. */
+  /** A thread opened for reports, still named so, that no other routine reports in. Undo removes it only while it is empty. */
   const itsOwn = (botId: string, threadId: string, routines: Routines, routineId?: string): boolean =>
     store.taskByThread(botId, threadId)?.title.startsWith(OWN) === true
       && !routines.listRoutines().some((other) => other.id !== routineId && other.resultsThreadId === threadId);
@@ -116,7 +116,7 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
       if (found === "main") return work(payload.operation.action === "create" ? {} : { resultsThreadId: null });
       if (found !== "own") return work({ resultsThreadId: found.threadId });
       const current = at.routine?.resultsThreadId;
-      if (current && itsOwn(at.botId, current, routines, at.routine!.id)) return work({ resultsThreadId: current });
+      if (current && store.taskByThread(at.botId, current)?.archivedAt === undefined && itsOwn(at.botId, current, routines, at.routine!.id)) return work({ resultsThreadId: current });
       const threadId = deps.open(at.botId, ownThreadTitle(at.name));
       if (!threadId) throw new RoutineDestinationError("Seira could not open a thread for this automation's reports.", 409);
       try {

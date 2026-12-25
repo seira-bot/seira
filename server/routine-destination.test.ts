@@ -135,6 +135,9 @@ describe("where a routine set up in chat reports", () => {
     await f.update(id, { name: "Evening brief" });
     await f.update(id, { resultsTo: "own" });
     expect(f.at(id)).toBe("own-1");
+    f.tasks.scout!.find((task) => task.threadId === "own-1")!.archivedAt = 1;
+    await f.update(id, { resultsTo: "own" });
+    expect(f.at(id), "an archived one is not used again").toBe("own-2");
   });
 
   it("never discards on Undo a thread the person chose since, or one another routine reports in", async () => {
