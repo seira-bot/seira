@@ -78,8 +78,8 @@ A kept engine process starts again on the bot's next turn when its folders chang
   repository's root down to the working folder, or only the one in the working folder when there is no repository. Your
   own global settings stay.
 - **Your own OpenCode 1.** Seira installs OpenCode 2, but an OpenCode 1 of your own works too. It takes the folder rules
-  from `OPENCODE_PERMISSION`. Your own OpenCode 1 settings can still allow more than the folder setting. Use OpenCode 2
-  when a limit must hold.
+  from `OPENCODE_PERMISSION`. Your own OpenCode 1 settings can still allow more than the folder setting. Prefer OpenCode 2
+  for a bot with limited folders.
 - **OpenCode path forms.** The `edit` deny rules use three path forms. Not every OpenCode version was checked against them.
 - **A folder swap during a call.** Seira's file tools check a path and then use it. A folder swapped between the two
   steps is not caught. The bot box binds real paths when the process starts.

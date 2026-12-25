@@ -646,7 +646,7 @@
   "releaseNotes.items.routineResults.title": "Tell a bot where a routine should report",
   "releaseNotes.items.routineResults.body": "Ask in chat, and the bot sends a routine's results to its main thread, to one thread of the routine's own, or to another of its open threads. A card shows the new place, with Undo. It works for routines that run on a schedule.",
   "releaseNotes.items.pauseTriesAll.title": "Pause tries every bot, even when one does not stop",
-  "releaseNotes.items.pauseTriesAll.body": "When a bot could not be stopped, Pause could leave the others running without a word. It now tries all of them. If some work may still be running, a message says so and has Try again.",
+  "releaseNotes.items.pauseTriesAll.body": "When a bot could not be stopped, Pause could leave the others running without a word. It now tries all of them. When a stop fails, a message says that some work may still be running, and has Try again.",
   "releaseNotes.items.importFailureReasons.title": "A failed import says why",
   "releaseNotes.items.importFailureReasons.body": "When Move from Grok Bot leaves out a bot, or Seira refuses a template folder or an old team file, you now see the reason. A refusal by Seira also has an error code that you can look up in the docs.",
   "releaseNotes.items.pageBesideChat.title": "Keep the chat beside an open page",
