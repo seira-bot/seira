@@ -27,15 +27,27 @@ export const DOCUMENT_LIMITS = {
   tableColumns: 20,
   cell: 2_000,
   language: 30,
+  /** Characters of a picture's caption. */
+  caption: 1_000,
+  /** Pictures shown in one document. */
+  pictures: 100,
+  /** Picture files one document keeps, those its blocks no longer show included. */
+  pictureFiles: 200,
+  pictureBytes: 10 * 1024 * 1024,
+  /** Width times height. A small file can hold a picture that takes gigabytes of memory to show. */
+  picturePixels: 100_000_000,
+  /** Picture files one write of a bot may bring in. */
+  picturesPerWrite: 20,
 } as const;
 
-export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table"] as const;
+export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;
 export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
 
 /** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
 export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
 
-/** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead. */
+/** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead, and
+ * an image an `attachment`, its `text` a plain caption that is also its alt text. */
 export interface DocumentBlockContent {
   type: DocumentBlockType;
   text?: string;
@@ -49,6 +61,10 @@ export interface DocumentBlockContent {
   language?: string;
   /** A table's cells, the first row its header. */
   rows?: string[][];
+  /** An image's stored picture: a file name in the attachment store, served at `/api/attachments/<name>`. Never a URL or a path. */
+  attachment?: string;
+  /** An image's width, 1 to 100 percent of the text's width. Absent: the picture's own size, at most the text's width. */
+  width?: number;
 }
 
 export interface DocumentBlock extends DocumentBlockContent {
@@ -107,6 +123,8 @@ export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
       const [head, ...body] = rows;
       return [TABLE_LINE(head!), TABLE_LINE(head!.map(() => "---")), ...body.map(TABLE_LINE)].join("\n");
     }
+    // The title says that the file is not beside the Markdown.
+    case "image": return `![${(text || "Picture").replace(/[\\[\]]/g, "\\$&")}](${block.attachment ?? ""} "This picture is kept in Seira and is not part of this file")`;
     default: return text;
   }
 }
@@ -134,7 +152,8 @@ export function documentOutline(blocks: readonly DocumentBlock[], options: { seq
     const kind = block.type === "heading" ? `h${block.level ?? 1}` : block.type === "todo" ? `todo${block.checked ? "[x]" : "[ ]"}` : block.type;
     const depth = block.indent ? ` indent ${block.indent}` : "";
     const body = block.type === "table" ? `${(block.rows ?? []).length} rows: ${(block.rows?.[0] ?? []).join(" | ")}` : (block.text ?? "");
+    const wide = block.width ? ` ${block.width}%` : "";
     const short = body.replace(/\s+/g, " ").trim();
-    return `${block.id} ${kind}${depth}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
+    return `${block.id} ${kind}${depth}${wide}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
   }).join("\n");
 }

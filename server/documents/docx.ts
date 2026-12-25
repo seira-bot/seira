@@ -4,10 +4,24 @@ import type { DocumentBlockContent, DocumentState } from "../../shared/document.
 import { INLINE_MARKDOWN } from "../../shared/document-inline.ts";
 import { xml } from "../office-xml.ts";
 import { zipFiles } from "../zip-write.ts";
+import { pictureInfo } from "./pictures.ts";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PAGE_TWIPS = 9_000;
+const A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const EMU_PER_TWIP = 635;
+/** A pixel at 96 to the inch. */
+const EMU_PER_PIXEL = 9_525;
+/** The text area of the A4 page: its width and height less the margins. */
+const TEXT_WIDTH = (11_906 - 2 * 1_440) * EMU_PER_TWIP;
+const TEXT_HEIGHT = (16_838 - 2 * 1_440) * EMU_PER_TWIP;
+/** Bytes of pictures one download may hold. A picture past it is written as its caption. */
+export const DOCX_PICTURE_BYTES = 60 * 1024 * 1024;
+/** The pictures every Word reads, by the extension their part has in the file. */
+const WORD_PICTURES: Partial<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpeg", "image/gif": "gif" };
 const LINK = /^(?:https?:|mailto:)/i;
 /** Characters of document.xml one download may hold. A full document is 1 MB of JSON; Markdown marks can grow it tens of times. */
 export const DOCX_TEXT_LIMIT = 20_000_000;
@@ -33,6 +47,53 @@ class Links {
     if (at >= 0) return `rIdL${at + 1}`;
     this.list.push(url);
     return `rIdL${this.list.length}`;
+  }
+}
+
+interface PicturePart { id: string; file: string; mime: string; bytes: Buffer; width: number; height: number }
+
+/** Gives a picture's bytes, or null when it is gone or has more than `most`. */
+export type PictureReader = (name: string, most: number) => Buffer | null;
+
+class Pictures {
+  readonly list: PicturePart[] = [];
+  private readonly parts = new Map<string, PicturePart | null>();
+  private readonly read: PictureReader;
+  private bytes = 0;
+  private drawings = 0;
+  constructor(read: PictureReader) { this.read = read; }
+
+  private part(name: string): PicturePart | null {
+    const known = this.parts.get(name);
+    if (known !== undefined) return known;
+    const bytes = /\.webp$/i.test(name) ? null : this.read(name, DOCX_PICTURE_BYTES - this.bytes);
+    const info = bytes && pictureInfo(bytes);
+    const extension = info && WORD_PICTURES[info.mime];
+    let part: PicturePart | null = null;
+    if (extension && this.bytes + bytes.length <= DOCX_PICTURE_BYTES) {
+      const n = this.list.length + 1;
+      part = { id: `rIdP${n}`, file: `image${n}.${extension}`, mime: info.mime, bytes, width: info.width, height: info.height };
+      this.bytes += bytes.length;
+      this.list.push(part);
+    }
+    this.parts.set(name, part);
+    return part;
+  }
+
+  /** The picture and its caption as paragraphs, or a line in its place when Word can't show it. */
+  paragraphs(block: DocumentBlockContent): string {
+    const caption = block.text ?? "";
+    const part = block.attachment ? this.part(block.attachment) : null;
+    if (!part) return paragraph(`<w:pStyle w:val="Caption"/>`, run(caption ? `[Picture: ${caption}]` : "[Picture]", {}));
+    const wanted = block.width ? TEXT_WIDTH * block.width / 100 : Math.min(TEXT_WIDTH, part.width * EMU_PER_PIXEL);
+    const scale = Math.min(wanted / part.width, TEXT_HEIGHT / part.height);
+    const cx = Math.max(1, Math.round(part.width * scale)), cy = Math.max(1, Math.round(part.height * scale));
+    const n = ++this.drawings, alt = xml(caption);
+    const drawing = `<w:r><w:drawing><wp:inline xmlns:wp="${WP}" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}" descr="${alt}"/>`
+      + `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="${A}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="${A}"><a:graphicData uri="${PIC}"><pic:pic xmlns:pic="${PIC}">`
+      + `<pic:nvPicPr><pic:cNvPr id="${n}" name="${part.file}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${part.id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+      + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    return paragraph(caption ? "<w:keepNext/>" : "", drawing) + (caption ? paragraph(`<w:pStyle w:val="Caption"/>`, run(caption, {})) : "");
   }
 }
 
@@ -98,7 +159,7 @@ function table(rows: readonly string[][], links: Links): string {
 
 const listLevel = (block: DocumentBlockContent) => Math.max(0, Math.min(4, block.indent ?? 0));
 
-function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links): { xml: string; lists: number } {
+function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links, pictures: Pictures): { xml: string; lists: number } {
   const parts: string[] = [paragraph(`<w:pStyle w:val="Title"/>`, run(doc.title, {}))];
   let lists = 0;
   let previous: string | null = null;
@@ -120,6 +181,7 @@ function body(doc: Pick<DocumentState, "title" | "blocks">, links: Links): { xml
       case "code": parts.push(paragraph(`<w:pStyle w:val="Code"/>`, run(text, {}))); break;
       case "divider": parts.push(paragraph(`<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr>`, "")); break;
       case "table": if (block.rows?.length) parts.push(table(block.rows, links)); break;
+      case "image": parts.push(pictures.paragraphs(block)); break;
       default: parts.push(paragraph("", inline(text, links)));
     }
     previous = block.type;
@@ -151,6 +213,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles
   + [1, 2, 3].map((level) => `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${level === 1 ? 360 : 240}" w:after="120"/><w:outlineLvl w:val="${level - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[36, 30, 26][level - 1]}"/><w:szCs w:val="${[36, 30, 26][level - 1]}"/></w:rPr></w:style>`).join("")
   + `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="60"/><w:contextualSpacing/></w:pPr></w:style>`
   + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="BFBFBF"/></w:pBdr><w:ind w:left="360"/></w:pPr><w:rPr><w:i/><w:color w:val="595959"/></w:rPr></w:style>`
+  + `<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:rPr><w:i/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>`
   + `<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/><w:spacing w:after="120" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>`
   + `<w:style w:type="character" w:styleId="CodeChar"><w:name w:val="Code Char"/><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:rPr></w:style>`
   + `<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>`
@@ -158,19 +221,23 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles
   + `</w:styles>`;
 
 /** The document as a Word .docx: its title, headings, lists, to-dos, quotes, code, dividers, tables and inline Markdown
- * (bold, italic, code, links to web and mail addresses). Images, fields and links to files are never written.
+ * (bold, italic, code, links to web and mail addresses), and its PNG, JPEG and GIF pictures as `picture` reads them from
+ * the store. A picture's address in the text, fields and links to files are never written.
  * Throws DocxTooBig. */
-export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">): Buffer {
+export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">, options: { picture?: PictureReader } = {}): Buffer {
   const links = new Links();
-  const content = body(doc, links);
+  const pictures = new Pictures(options.picture ?? (() => null));
+  const content = body(doc, links, pictures);
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>${content.xml}`
     + `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
     + `<Relationship Id="rIdStyles" Type="${R}/styles" Target="styles.xml"/><Relationship Id="rIdNumbering" Type="${R}/numbering" Target="numbering.xml"/>`
     + links.list.map((url, i) => `<Relationship Id="rIdL${i + 1}" Type="${R}/hyperlink" Target="${xml(url)}" TargetMode="External"/>`).join("")
+    + pictures.list.map((part) => `<Relationship Id="${part.id}" Type="${R}/image" Target="media/${part.file}"/>`).join("")
     + `</Relationships>`;
   const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
     + `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>`
+    + [...new Set(pictures.list.map((part) => part.mime))].map((mime) => `<Default Extension="${WORD_PICTURES[mime]}" ContentType="${mime}"/>`).join("")
     + `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>`
     + `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>`
     + `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>`
@@ -187,5 +254,6 @@ export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">): Buff
     { name: "word/_rels/document.xml.rels", data: documentRels },
     { name: "word/styles.xml", data: STYLES },
     { name: "word/numbering.xml", data: numbering(content.lists) },
+    ...pictures.list.map((part) => ({ name: `word/media/${part.file}`, data: part.bytes, stored: true })),
   ], { deflate: true });
 }

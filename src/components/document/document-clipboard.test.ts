@@ -2,7 +2,7 @@
 import { DOMParser as SchemaParser } from "prosemirror-model";
 import { describe, expect, it } from "vitest";
 
-import { clipboardSerializer, copiedText, pastedHtml, textBlocks } from "./document-clipboard";
+import { clipboardSerializer, copiedText, pastedBlocks, pastedHtml, textBlocks } from "./document-clipboard";
 import { blockContent, blockNode, blocksOf, documentSchema } from "./document-schema";
 
 const blocks = (html: string) => {
@@ -27,6 +27,13 @@ describe("pasting into a document", () => {
     ]);
   });
 
+  it("reads a page of many separate lists quickly, also a list inside a box of an item", () => {
+    expect(blocks("<ul><li><div><ul><li>in</li></ul></div></li></ul>").map((one) => one.text).filter(Boolean)).toEqual(["in"]);
+    const from = performance.now();
+    expect(blocks("<ul><li>one</li></ul><p>and</p>".repeat(1_000))).toHaveLength(2_000);
+    expect(performance.now() - from).toBeLessThan(5_000);
+  });
+
   it("keeps bold and safe links from a web page, and drops the rest", () => {
     expect(blocks('<b style="font-weight:normal"><p><span style="font-weight:700">Bold</span> <a href="https://a.co/x">site</a> <a href="javascript:alert(1)">bad</a></p></b><script>alert(1)</script><table><thead><tr><th>A</th></tr></thead><tbody><tr><td><p>1</p><p>2</p></td></tr></tbody></table>')).toEqual([
       { type: "paragraph", text: "**Bold** [site](https://a.co/x) bad" }, { type: "table", rows: [["A"], ["1\n2"]] },
@@ -41,5 +48,16 @@ describe("pasting into a document", () => {
     expect(box.querySelectorAll("ul")[0]!.children).toHaveLength(2);
     expect(blocks(box.innerHTML)).toEqual(list);
     expect(copiedText(doc.slice(0))).toBe("Goals\none\ntwo\nthree\na\n  b\nA\tB\n1\t2");
+  });
+
+  it("copies a picture within its document, and only its caption to another", () => {
+    const picture = { type: "image", attachment: "0f8fad5b-d9cb-469f-a165-70867728950e.png", text: "Sales", width: 33 } as const;
+    const doc = documentSchema.node("doc", null, [blockNode(picture, "b1")]);
+    const box = document.createElement("div");
+    box.append(clipboardSerializer.serializeFragment(doc.content));
+    expect(blocks(box.innerHTML)).toEqual([picture]);
+    const pasted = (known: boolean) => pastedBlocks(doc.slice(0, doc.content.size), () => known).content.content.map(blockContent);
+    expect(pasted(true)).toEqual([picture]);
+    expect(pasted(false)).toEqual([{ type: "paragraph", text: "Sales" }]);
   });
 });

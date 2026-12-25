@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
 
 import type { DocumentState } from "../../../shared/document";
-import { readDocument, writeDocument } from "@/state/documents";
+import { readDocument, uploadDocumentPicture, writeDocument } from "@/state/documents";
 import { DocumentSession } from "./document-session";
 
 export type { EditorNote } from "./document-session";
@@ -17,6 +17,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
     kept.current = new DocumentSession(doc, {
       write: (seq, ops, title) => writeDocument(doc.id, seq, ops, title),
       read: () => readDocument(doc.id),
+      upload: (file) => uploadDocumentPicture(doc.id, file),
       saved: (next) => show.current(next),
     });
   }

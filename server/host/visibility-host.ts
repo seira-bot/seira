@@ -19,7 +19,7 @@ export interface VisibilityHostDeps {
   team: boolean;
   audiencesFor(viewer: Viewer): ThreadAudiences | undefined;
   threadsReferencing(name: string): readonly string[];
-  /** The conversations of the whiteboards that hold a picture no message names. */
+  /** The conversations of the whiteboards and documents that hold a picture no message names. */
   boardThreads?(name: string): readonly string[];
   /** What a member is limited to (host/department-access-host.ts); null: the whole team. */
   grantFor?(email: string | undefined): ResolvedGrant | null;

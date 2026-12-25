@@ -50,7 +50,7 @@ function teamData(root: string): void {
   json(join(root, "person-inbox.json"), { items: [{ text: "Bob's inbox line" }] });
   file(join(root, "workspaces", "bobs-own", "MEMORY.md"), "Bob's own bot's notes");
   json(join(root, "config.json"), { language: "en" });
-  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png", "bobboard.png", "teamboard.png"]) file(join(root, "attachments", name));
+  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png", "bobboard.png", "teamboard.png", "bobdoc.png", "bobdropped.png", "teamdoc.png"]) file(join(root, "attachments", name));
   file(join(root, "people", BOB, "uploads.json"), JSON.stringify(["unsent.png", "avatar.png"]));
   file(join(root, "workspaces", "bot", "MEMORY.md"), "team notes");
   file(join(root, "workspaces", `bot--member-${BOB}`, "MEMORY.md"), "Bob's notes");
@@ -108,11 +108,13 @@ function teamData(root: string): void {
   } finally { boards.close(); }
   const documents = openDocumentStore(root);
   try {
-    for (const [threadId, text] of [["main", "team plan"], ["bob-chat", "Bob plan secret"]] as const) {
+    for (const [threadId, text, picture] of [["main", "team plan", "teamdoc.png"], ["bob-chat", "Bob plan secret", "bobdoc.png"]] as const) {
       const doc = documents.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
       documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
       documents.write(doc.id, { ops: [{ op: "delete", id: "b1" }], author: { kind: "bot", id: "bot" }, base: 1 });
+      documents.addPicture(doc.id, picture);
     }
+    documents.dropPicture("bob-chat", "bobdropped.png");
   } finally { documents.close(); }
   const sheets = openSheetStore(root);
   try {
@@ -272,6 +274,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "attachments", "both.png"))).toBe(true);
     expect(existsSync(join(team.data, "attachments", "bobboard.png"))).toBe(false);
     expect(existsSync(join(team.data, "attachments", "teamboard.png"))).toBe(true);
+    expect(existsSync(join(team.data, "attachments", "bobdoc.png"))).toBe(false);
+    expect(existsSync(join(team.data, "attachments", "bobdropped.png"))).toBe(false);
+    expect(existsSync(join(team.data, "attachments", "teamdoc.png"))).toBe(true);
     expect(existsSync(join(team.data, "attachments", "avatar.png"))).toBe(true);
     expect(existsSync(join(team.data, "workspaces", "bobs-own"))).toBe(false);
     expect(table(join(team.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["main", "outside-thread", "room-thread"]);
@@ -283,6 +288,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "whiteboards.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "whiteboards.db")).toLowerCase()).not.toContain("secret");
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
+    expect(table(join(team.data, "documents.db"), "SELECT name FROM document_pictures UNION SELECT name FROM document_pending_pictures").map((row) => row.name)).toEqual(["teamdoc.png"]);
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
     expect(table(join(team.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(1);
     expect(table(join(team.data, "documents.db"), "SELECT write_id FROM sheet_writes")).toHaveLength(1);

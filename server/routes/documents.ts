@@ -3,9 +3,11 @@ import { z } from "zod";
 import { atLeast } from "../../shared/bot-access.ts";
 import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import type { DocumentPictures } from "../documents/pictures.ts";
 import { DocxTooBig, documentDocx } from "../documents/docx.ts";
 import type { DocumentStore } from "../documents/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { readBytes } from "./read-bytes.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const BODY_BYTES = 2_000_000;
@@ -14,7 +16,7 @@ const BODY_BYTES = 2_000_000;
 const RECENT_READ = 2_000;
 const RECENT_SENT = 200;
 const fileName = (title: string) => title.replace(/[^\w .-]+/g, "").trim().slice(0, 80) || "document";
-const ROUTE = /^\/api\/documents(?:\/(?:writes\/([\w-]+)\/undo|(doc_[0-9a-z]{16})(?:\/(write|markdown|docx))?))?$/;
+const ROUTE = /^\/api\/documents(?:\/(?:writes\/([\w-]+)\/undo|(doc_[0-9a-z]{16})(?:\/(write|markdown|docx|pictures))?))?$/;
 
 export interface DocumentRoutesDeps {
   store(): DocumentStore | null;
@@ -23,6 +25,8 @@ export interface DocumentRoutesDeps {
   threadBots(threadId: string): readonly string[];
   /** The key that names this person in `by` fields. */
   person(auth: RequestAuth): string;
+  /** The attachment store, for the pictures in documents. Without it no picture can be added. */
+  pictures?: DocumentPictures;
   /** A document changed or went away: tell the open windows. */
   changed(input: { state: DocumentState } | { removed: DocumentSummary }): void;
   /** A person took a bot's change back: its chat card can show the outcome. */
@@ -124,7 +128,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       const doc = store.get(documentId)!;
       let file: Buffer;
       try {
-        file = documentDocx(doc);
+        file = documentDocx(doc, { picture: (name, most) => deps.pictures?.read(name, most) ?? null });
       } catch (error) {
         if (error instanceof DocxTooBig) return json(res, 413, { error: error.message, code: "document_too_big" });
         throw error;
@@ -139,9 +143,31 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
 
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!allowWrite(summary.threadId)) return;
+
+    if (action === "pictures") {
+      if (!deps.pictures) return json(res, 503, { error: "Pictures are unavailable." });
+      const bytes = await readBytes(req, L.pictureBytes);
+      if (bytes === null) return json(res, 413, { error: "This picture is larger than 10 MB.", code: "document_picture_too_big" });
+      let attachment: string;
+      try {
+        attachment = await deps.pictures.save(bytes, url.searchParams.get("uploadId") ?? undefined);
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 507) return json(res, 507, { error: "There is no room left for pictures.", code: "document_picture_full" });
+        if (status === 400 || status === 409) return json(res, status, { error: (error as Error).message, code: "document_picture_type" });
+        throw error;
+      }
+      if (!store.addPicture(documentId, attachment)) {
+        deps.pictures.discard(summary.threadId, attachment);
+        return notFound();
+      }
+      return json(res, 201, { attachment });
+    }
+
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "document_shape" });
-    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    const pictures = deps.pictures?.forWrite(summary.threadId);
+    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return notFound();
       const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")

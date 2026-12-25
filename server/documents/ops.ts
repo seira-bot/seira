@@ -16,6 +16,8 @@ export type ApplyResult =
 
 const TYPES: ReadonlySet<string> = new Set(DOCUMENT_BLOCK_TYPES);
 const LISTS: ReadonlySet<DocumentBlockType> = new Set(["bullet", "numbered", "todo"]);
+/** A name the attachment store gives a picture. */
+const PICTURE = /^[A-Za-z0-9-]{1,100}\.(?:png|jpg|gif|webp)$/;
 const LANGUAGE = /^[\w+#.-]*$/;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -37,6 +39,17 @@ export function cleanBlock(input: unknown): DocumentBlockContent | string {
       clean.push([...(row as string[]), ...Array<string>(width - row.length).fill("")]);
     }
     block.rows = clean;
+    return block;
+  }
+  if (type === "image") {
+    if (typeof input.attachment !== "string" || !PICTURE.test(input.attachment)) return "An image needs a picture: a PNG, JPEG, GIF or WebP file.";
+    const text = input.text ?? "";
+    if (typeof text !== "string" || text.length > L.caption) return `An image's text is a caption of at most ${L.caption} characters.`;
+    const width = input.width;
+    if (width !== undefined && width !== null && (!Number.isInteger(width) || (width as number) < 1 || (width as number) > 100)) return "width is 1 to 100, in percent.";
+    block.attachment = input.attachment;
+    if (text.trim()) block.text = text.replace(/\s+/g, " ").trim();
+    if (width) block.width = width as number;
     return block;
   }
   if (type !== "divider") {
@@ -69,6 +82,8 @@ export function cleanBlock(input: unknown): DocumentBlockContent | string {
  * has no base that covers the rest. Without a base (-1) only the blocks named that way, or the author's own, change. */
 export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonly unknown[], context: {
   author: DocumentAuthor; seq: number; base: number; newId(): string;
+  /** Whether this document may show a stored picture that the block did not show before. Without it, none may. */
+  pictureOk?(name: string): boolean;
 }): ApplyResult {
   const blocks = current.map((block) => ({ ...block }));
   const at = (id: string) => blocks.findIndex((block) => block.id === id);
@@ -77,6 +92,12 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   const lastAfter = new Map<string, string>();
   const stamp = (block: DocumentBlockContent, id: string): DocumentBlock => ({ ...block, id, seq: context.seq, by: context.author });
   const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && (block.by.kind !== context.author.kind || block.by.id !== context.author.id);
+  // Security: a picture of another conversation gets the same answer as one that does not exist.
+  const pictureRefused = (next: DocumentBlockContent, before: string | undefined, where: { index: number; id?: string }): boolean => {
+    if (next.attachment === undefined || next.attachment === before || context.pictureOk?.(next.attachment)) return false;
+    refused.push({ ...where, code: "picture_not_found", message: "No such picture in this conversation." });
+    return true;
+  };
   // Where a block goes: after `after`, and after the blocks this batch already put there, so they keep their order.
   const position = (after: unknown, index: number): number | null => {
     if (after === undefined) return blocks.length;
@@ -97,6 +118,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     if (raw.op === "insert") {
       const block = cleanBlock(raw.block);
       if (typeof block === "string") return void refused.push({ index, code: "bad_block", message: block });
+      if (pictureRefused(block, undefined, { index })) return;
       const where = position(raw.after, index);
       if (where === null) return;
       const id = context.newId();
@@ -141,6 +163,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
       const { id: _id, seq: _seq, by: _by, ...content } = block;
       const next = cleanBlock({ ...content, ...raw.set });
       if (typeof next === "string") return void refused.push({ index, id, code: "bad_block", message: next });
+      if (pictureRefused(next, block.attachment, { index, id })) return;
       blocks[where] = stamp(next, id);
       if (!added.has(id)) changed.add(id);
       return;
@@ -149,6 +172,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   });
 
   if (!refused.length && blocks.length > L.blocks) refused.push({ index: ops.length - 1, code: "too_big", message: `A document has at most ${L.blocks} blocks.` });
+  if (!refused.length && blocks.filter((block) => block.type === "image").length > L.pictures) refused.push({ index: ops.length - 1, code: "too_big", message: `A document has at most ${L.pictures} pictures.` });
   if (!refused.length && JSON.stringify(blocks).length > L.bytes) refused.push({ index: ops.length - 1, code: "too_big", message: "The document is too large. Start a second document for the rest." });
   if (refused.length) return { ok: false, refused };
   return { ok: true, blocks, added: [...added], changed: [...changed], removed: [...removed] };

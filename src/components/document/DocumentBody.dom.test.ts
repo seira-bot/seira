@@ -15,7 +15,7 @@ vi.mock("@/state/documents", () => ({
 vi.mock("../ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => `formula ${text}` }));
 
 const { DocumentBody } = await import("./DocumentBody");
-const { linkAddress } = await import("./DocumentLink");
+const { DocumentLink, linkAddress } = await import("./DocumentLink");
 const { useDocumentEditor } = await import("./use-document-editor");
 
 const by = { kind: "person", id: "p" } as const;
@@ -88,6 +88,14 @@ describe("the page of a document", () => {
     const { session } = editor, { doc } = session!.state;
     act(() => session!.dispatch(session!.state.tr.setSelection(TextSelection.create(doc, 1, doc.child(0).nodeSize + 3))));
     expect(selected.at(-1)).toEqual(["b1", "b2"]);
+  });
+
+  it("offers to open only a web or mail link", () => {
+    const opens = (href: string) => {
+      act(() => root.render(createElement(DocumentLink, { href, editing: false, onEdit() {}, onSave() {}, onClose() {} })));
+      return host.querySelectorAll("a").length;
+    };
+    expect(["https://seira.bot", "javascript:alert(1)", "/settings"].map(opens)).toEqual([1, 0, 0]);
   });
 
   it("completes a typed address, and takes only web and mail ones", () => {

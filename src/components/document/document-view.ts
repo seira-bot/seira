@@ -3,7 +3,7 @@ import type { EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView, type NodeView, type NodeViewConstructor } from "prosemirror-view";
 
 import { t } from "@/lib/i18n";
-import { N, isBlank, isListNode } from "./document-schema";
+import { N, isBlank, isListNode, pictureAddress } from "./document-schema";
 
 /** Numbers of the numbered items by block place, counting again after a block that is no list item. */
 export function listNumbers(doc: Node): Map<number, number> {
@@ -31,6 +31,7 @@ export function documentDecorations(state: EditorState, options: { canWrite: boo
     const number = numbers.get(index);
     if (number !== undefined) attrs["data-number"] = `${number}.`;
     if (options.changed.has(node.attrs.id as string)) attrs["data-changed"] = "true";
+    if (node.type === N.image && index === here) attrs.class = "doc-here";
     if (options.canWrite && node.isTextblock && node.content.size === 0) {
       if (node.type === N.heading) attrs["data-placeholder"] = t(`document.type.heading${node.attrs.level as 1 | 2 | 3}`);
       else if (node.type === N.paragraph && (index === here || blank)) attrs["data-placeholder"] = t("document.placeholder");
@@ -88,11 +89,49 @@ class TodoView implements NodeView {
   stopEvent(event: Event): boolean { return this.box.contains(event.target as globalThis.Node); }
 }
 
+/** A picture, then its caption. */
+class PictureView implements NodeView {
+  dom = document.createElement("figure");
+  contentDOM = document.createElement("figcaption");
+  private picture = document.createElement("img");
+  private missing = document.createElement("div");
+  private editable: boolean;
+
+  constructor(node: Node, view: EditorView) {
+    this.editable = view.editable;
+    this.missing.className = "doc-picture-missing";
+    this.missing.textContent = t("document.picture.missing");
+    this.missing.contentEditable = "false";
+    this.missing.hidden = true;
+    this.picture.contentEditable = "false";
+    this.picture.draggable = false;
+    this.picture.addEventListener("error", () => { this.missing.hidden = false; this.picture.hidden = true; });
+    this.dom.append(this.picture, this.missing, this.contentDOM);
+    this.dom.dataset.blockType = "image";
+    this.contentDOM.dir = "auto";
+    this.update(node);
+  }
+
+  update(node: Node): boolean {
+    if (node.type !== N.image) return false;
+    const address = pictureAddress(node.attrs.attachment as string), width = node.attrs.width as number | null;
+    if (this.picture.getAttribute("src") !== address) { this.missing.hidden = true; this.picture.hidden = false; this.picture.src = address; }
+    this.picture.alt = node.textContent || t("document.type.image");
+    this.picture.style.width = width ? `${width}%` : "";
+    this.dom.dataset.documentBlock = String(node.attrs.id ?? "");
+    if (this.editable && !node.content.size) this.contentDOM.dataset.hint = t("document.picture.caption");
+    else delete this.contentDOM.dataset.hint;
+    return true;
+  }
+  ignoreMutation(change: { target: globalThis.Node; type: string }): boolean { return !this.contentDOM.contains(change.target) || change.type === "attributes"; }
+}
+
 /** A formula or another piece the editor shows but does not take apart. React draws it into `dom`. */
 export interface RawPiece { dom: HTMLElement; source: string }
 
 export function nodeViews(raw: { add(piece: RawPiece): void; remove(piece: RawPiece): void }): Record<string, NodeViewConstructor> {
   return {
+    image: (node, view) => new PictureView(node, view),
     todo: (node, view, getPos) => new TodoView(node, view, getPos),
     raw: (node) => {
       const dom = document.createElement("span");

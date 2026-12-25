@@ -151,7 +151,7 @@ function uploadedByMembers(root: string): string[] {
 }
 
 /** A member's file stays only if something the team keeps uses it: a line left in the snapshot, or a bot's or room's picture. */
-export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy, whiteboards?: string): ReadonlySet<string> {
+export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy, whiteboards?: string, documents?: string): ReadonlySet<string> {
   const candidates = new Set(uploadedByMembers(root));
   const kept = new Set<string>();
   for (const file of ["bots.json", "groups.json"]) {
@@ -177,6 +177,19 @@ export function teamPrivateAttachments(root: string, messages: string, privacy: 
       };
       if (hasTable(db, "board_attachments")) for (const row of db.prepare("SELECT board_id, name FROM board_attachments").all()) note(row.board_id, row.name);
       if (hasTable(db, "elements")) for (const row of db.prepare("SELECT board_id, attachment FROM elements WHERE attachment IS NOT NULL").all()) note(row.board_id, row.attachment);
+    } finally { db.close(); }
+  }
+  if (documents && existsSync(documents)) {
+    const db = new DatabaseSync(documents, { readOnly: true });
+    try {
+      if (hasTable(db, "document_pictures")) {
+        for (const row of db.prepare("SELECT p.name AS name, d.thread_id AS thread FROM document_pictures p JOIN documents d ON d.id = p.document_id").all()) {
+          (privacy.threads.has(String(row.thread)) ? candidates : kept).add(String(row.name));
+        }
+      }
+      if (hasTable(db, "document_pending_pictures")) {
+        for (const row of db.prepare("SELECT name, thread_id AS thread FROM document_pending_pictures").all()) if (privacy.threads.has(String(row.thread))) candidates.add(String(row.name));
+      }
     } finally { db.close(); }
   }
   return new Set([...candidates].filter((name) => !kept.has(name)));
@@ -214,7 +227,8 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
   if (snapshot.documents) strip(snapshot.documents, (db) => {
     deleteWhereIn(db, "document_writes", "document_id", selectWhereIn(db, "documents", "id", "thread_id", threads));
     deleteWhereIn(db, "sheet_writes", "sheet_id", selectWhereIn(db, "sheets", "id", "thread_id", threads));
-    for (const table of ["documents", "sheets"]) deleteWhereIn(db, table, "thread_id", threads);
+    if (hasTable(db, "document_pictures")) deleteWhereIn(db, "document_pictures", "document_id", selectWhereIn(db, "documents", "id", "thread_id", threads));
+    for (const table of ["documents", "document_pending_pictures", "sheets"]) deleteWhereIn(db, table, "thread_id", threads);
   });
   const removed = new Set<string>();
   if (snapshot.workflows) strip(snapshot.workflows, (db) => { for (const id of stripWorkflows(db, privacy)) removed.add(id); });
