@@ -594,6 +594,25 @@ describe("the link between a computer and its Cloud", () => {
     await until(() => cloud.link.outgoing(COMPUTER, 0).every((entry) => entry.frame.t !== "result") && cloud.link.online(), "the computer took them all", 15_000);
   }, 60_000);
 
+  it("a requester back from a restart is not told that a linked teammate was cut, when its work ran on without a break", async () => {
+    const { computer, cloud } = await two();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    cloud.engine(async () => { await gate; return { ok: true, text: "42 orders" }; });
+    const { receipts } = await computer.handOff("local-writer", call(["Analyst"], "Count the orders"));
+    await until(() => cloud.runs.length === 1, "the work starts");
+    await computer.restart();
+    computer.dialer.start();
+    await until(() => computer.link.online(), "the computer is back");
+    finish();
+    await until(() => computer.runs.some((run) => run.botId === "local-writer" && run.resumed), "the requester is resumed");
+    expect(computer.coordinator.node(receipts[0]!.requestId!)).toMatchObject({ status: "completed", restarts: 1 });
+    const { requester: text } = computer.runs.find((run) => run.botId === "local-writer" && run.resumed)!;
+    expect(text).toContain("42 orders");
+    expect(text).not.toContain("teammates' turns");
+    expect(cloud.runs).toHaveLength(1);
+  });
+
   it("a requester cut by two restarts fails the hand-off and stops the work where it runs", async () => {
     const { computer, cloud } = await two();
     let stopped = false;
