@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LIMITS, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, documentOutline, documentSaveKey, type DocumentAuthor } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, documentOutline, documentSaveKey, type DocumentAuthor, type DocumentBlock } from "../../shared/document.ts";
 import { openDocumentStore } from "./store.ts";
 
 const BOT: DocumentAuthor = { kind: "bot", id: "mira" };
@@ -155,8 +155,8 @@ describe("a document", () => {
   });
 
   it("writes a pipe inside a table cell so it can't split the cell", () => {
-    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2"]] }] }))
-      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 |\n");
+    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2\r\n3\r4"]] }] }))
+      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 3 4 |\n");
   });
 
   it("checks seen against the block's own seq, and refuses a seen above it", () => {
@@ -169,6 +169,14 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 1, set: { text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "document_changed" }] });
     expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 2, set: { text: "after Ada" } }] })).toMatchObject({ ok: true, seen: null });
     expect(store.get(doc.id)?.blocks[0]?.text).toBe("after Ada");
+  });
+
+  it("writes each list item as an item of its own, however deep it is", () => {
+    const list = (...items: [DocumentBlock["type"], number, string][]) => documentMarkdown({ title: "T", blocks: items.map(([type, indent, text], index) => ({ id: `b${index}`, seq: 1, by: BOT, type, indent, text })) });
+    expect(list(["numbered", 0, "a"], ["numbered", 1, "b"], ["numbered", 1, "c"], ["numbered", 0, "d"])).toBe("# T\n\n1. a\n   1. b\n   2. c\n2. d\n");
+    expect(list(["bullet", 4, "a"], ["todo", 3, "b\n\nc"], ["bullet", 1, "d"], ["bullet", 2, ""])).toBe("# T\n\n- a\n  - [ ] b\n    \n    c\n  - d\n    - &#32;\n");
+    expect(list(["numbered", 0, "\n\na"], ["numbered", 0, "b"])).toBe("# T\n\n1. &#32;\n   \n   a\n2. b\n");
+    expect(list(["bullet", 0, "a"], ["numbered", 0, ""], ["numbered", 0, ""])).toBe("# T\n\n- a\n1. &#32;\n2. \n");
   });
 
   it("fences code so backticks inside can't close it", () => {

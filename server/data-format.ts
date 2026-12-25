@@ -13,8 +13,10 @@ import { withLogCode } from "./log-code.ts";
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  *
  * Format 2: a whiteboard can hold a triangle and a note with a text `size`.
+ * Format 3: a document's blocks and writes can name a guest as their author, and `guest_wrote` marks such a document. An
+ * older version ignores the mark and gives the text to bots as if it came from the chat.
  */
-export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 3 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 const DATA_FORMAT_CODE = ERROR_CODE_BY_CHECK["data.data-format"].code;

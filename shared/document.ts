@@ -41,13 +41,20 @@ export const DOCUMENT_LIMITS = {
   picturePixels: 100_000_000,
   /** Picture files one write of a bot may bring in. */
   picturesPerWrite: 20,
+  /** Ops in one write of a guest. */
+  guestOps: 50,
+  /** Those ops as JSON, in UTF-8. */
+  guestBytes: 64 * 1024,
+  /** The part of `blocks` and `bytes` that guests can fill. The rest is the owner's. */
+  guestShare: 0.9,
 } as const;
 
 export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;
 export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
 
-/** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
-export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
+/** Who wrote a block last, or made a document: a bot by id, a person by their key, or a guest: someone invited to edit
+ * this one document at its link, by an id that means nothing outside that link. */
+export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string } | { kind: "guest"; id: string };
 
 /** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead, and
  * an image an `attachment`, its `text` a plain caption that is also its alt text. */
@@ -85,6 +92,9 @@ export interface DocumentSummary {
   seq: number;
   blockCount: number;
   createdBy: DocumentAuthor;
+  /** Security: a guest has written in this document, so any part of it can hold outside text, whoever its blocks name. It
+   * never goes away. */
+  guestWrote?: true;
   createdAt: number;
   updatedAt: number;
 }
@@ -143,17 +153,18 @@ export type DocumentOp =
   | { op: "move"; id: string; seen?: number; after?: string | null };
 
 // A pipe in a cell is written as its character reference, so it can't split the cell and no escape needs escaping.
-const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\n/g, " ")).join(" | ")} |`;
+const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\r\n?|\n/g, " ")).join(" | ")} |`;
 
-/** One block as Markdown. */
-export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
-  const pad = "  ".repeat(block.indent ?? 0);
+/** One block as Markdown. `pad` is the room a list item has before its mark. */
+export function blockMarkdown(block: DocumentBlockContent, number = 1, pad = "  ".repeat(block.indent ?? 0)): string {
   const text = block.text ?? "";
+  // The other lines of an item start under its text, or they are no part of it.
+  const item = (mark: string, box = "") => `${pad}${mark} ${box}${text.replace(/\r\n?|\n/g, `$&${pad}${" ".repeat(mark.length + 1)}`)}`;
   switch (block.type) {
     case "heading": return `${"#".repeat(block.level ?? 1)} ${text}`;
-    case "bullet": return `${pad}- ${text}`;
-    case "numbered": return `${pad}${number}. ${text}`;
-    case "todo": return `${pad}- [${block.checked ? "x" : " "}] ${text}`;
+    case "bullet": return item("-");
+    case "numbered": return item(`${number}.`);
+    case "todo": return item("-", `[${block.checked ? "x" : " "}] `);
     case "quote": return text.split("\n").map((line) => `> ${line}`).join("\n");
     case "code": {
       // A fence longer than any run of backticks inside, so the code can't close it early.
@@ -176,14 +187,25 @@ export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
 /** The whole document as Markdown, its title as the first heading. */
 export function documentMarkdown(doc: Pick<DocumentState, "title" | "blocks">): string {
   const lines: string[] = [`# ${doc.title}`];
-  let number = 0;
-  let previous: DocumentBlockType | null = null;
+  /** The list items that the next item can be under: the number of each, 0 for none, and the room its mark takes. */
+  const items: { number: number; width: number }[] = [];
   for (const block of doc.blocks) {
-    number = block.type === "numbered" ? (previous === "numbered" ? number + 1 : 1) : 0;
-    const list = block.type === "bullet" || block.type === "numbered" || block.type === "todo";
-    const tight = list && (previous === "bullet" || previous === "numbered" || previous === "todo");
-    lines.push(`${tight ? "" : "\n"}${blockMarkdown(block, number)}`);
-    previous = block.type;
+    if (block.type !== "bullet" && block.type !== "numbered" && block.type !== "todo") {
+      items.length = 0;
+      lines.push(`\n${blockMarkdown(block)}`);
+      continue;
+    }
+    const first = items.length === 0;
+    // Markdown reads an item more than one step under the last one, or a nested list that starts at 2, as more of its text.
+    const depth = Math.min(block.indent ?? 0, items.length);
+    const number = block.type === "numbered" ? (items[depth]?.number ?? 0) + 1 : 0;
+    // A blank item can't start a list right under text, and an item ends at a blank second line, so a space counts as text.
+    const last = items[depth], starts = !first && (!last || last.number > 0 !== number > 0);
+    const shown = (starts ? /^[ \t]*(?:[\r\n]|$)/ : /^[ \t]*[\r\n]/).test(block.text ?? "") ? { ...block, text: `&#32;${block.text ?? ""}` } : block;
+    items.length = depth;
+    const pad = " ".repeat(items.reduce((room, { width }) => room + width, 0));
+    items.push({ number, width: number ? `${number}. `.length : 2 });
+    lines.push(`${first ? "\n" : ""}${blockMarkdown(shown, number, pad)}`);
   }
   return `${lines.join("\n")}\n`;
 }
