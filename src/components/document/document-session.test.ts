@@ -315,6 +315,28 @@ describe("saving", () => {
     }
   });
 
+  it.each(["lost", "offline"] as const)("is done with a failed save once the server has everything (%s)", async (mishap) => {
+    open(text("one", "two"));
+    mishaps = [mishap];
+    at(1, 3); type("!");
+    await settle(700);
+    expect(session.note).toBe("failed");
+    session.undo();
+    if (mishap === "lost") session.redo();
+    await settle(3_000);
+    expect([session.note, session.saving]).toEqual([null, false]);
+    expect(lines().map(([, line]) => line)).toEqual(shown());
+  });
+
+  it.each(["lost", "offline"] as const)("sends a title again whose save failed, and only until it is there (%s)", async (mishap) => {
+    open(text("one"));
+    mishaps = [mishap];
+    expect(await session.rename("New title", 3)).toBe(false);
+    await settle(31_000);
+    expect([doc.title, session.note]).toEqual(["New title", null]);
+    expect(writes).toHaveLength(mishap === "lost" ? 1 : 2);
+  });
+
   it("still saves a change that never arrived when someone else deleted the same block meanwhile", async () => {
     open(text("one", "two", "three"));
     mishaps = ["offline"];

@@ -142,6 +142,8 @@ export class DocumentSession {
   private unsure: LostWrite | null = null;
   /** The document the server refused as a whole. It goes again only once the person changes it. */
   private refusedDoc: Node | null = null;
+  /** The title that the person typed and the server has not answered for. */
+  private title: { title: string; base: number } | null = null;
   private closed = false;
   private others = new OthersWork();
 
@@ -345,11 +347,11 @@ export class DocumentSession {
   save(): Promise<boolean> { return this.send(); }
 
   /** `base`: the document's change when the person began to type the title, so a newer title is not written over. */
-  rename(title: string, base: number): Promise<boolean> { return this.send(title, base); }
+  rename(title: string, base: number): Promise<boolean> { this.title = { title, base }; return this.send(); }
 
-  private async send(title?: string, titleBase?: number): Promise<boolean> {
+  private async send(): Promise<boolean> {
     while (this.busy) await this.busy;
-    const job = this.exchange(title, titleBase);
+    const job = this.exchange();
     this.busy = job;
     this.tell();
     try {
@@ -363,7 +365,7 @@ export class DocumentSession {
     }
   }
 
-  private async exchange(title?: string, titleBase?: number): Promise<boolean> {
+  private async exchange(): Promise<boolean> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     let lost: DocumentSession["unsure"] = null;
     try {
@@ -371,6 +373,7 @@ export class DocumentSession {
         const doc = await this.server.read();
         if (doc.seq > this.seq) { this.take(doc); this.server.saved(doc); }
         this.unsure = null;
+        if (this.title?.title === doc.title) this.title = null;
       }
       while (!this.refused) {
         const doc = this.state.doc, { ops: all, added: allAdded } = this.pending();
@@ -393,13 +396,16 @@ export class DocumentSession {
         this.reached();
         if (answer.refused === null && ops.length === all.length) break;
       }
-      if (title !== undefined) {
-        const answer = await this.server.write(Math.min(this.seq, titleBase ?? this.seq), [], title);
+      const wanted = this.title;
+      if (wanted) {
+        const answer = await this.server.write(Math.min(this.seq, wanted.base), [], wanted.title);
+        if (this.title === wanted) this.title = null;
         if (answer.doc.seq > this.seq) this.take(answer.doc);
         this.server.saved(answer.doc);
         this.reached();
         if (answer.refused !== null) { this.note = "conflict"; return false; }
       }
+      this.reached();
       if (this.refused) return false;
       if (this.note === "refused") this.note = null;
       return true;
@@ -410,6 +416,7 @@ export class DocumentSession {
       this.failures += 1;
       const status = (error as { status?: unknown }).status;
       const final = typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+      if (final) this.title = null;
       if (!final && !this.closed) this.schedule(wait);
       return false;
     }
@@ -427,7 +434,7 @@ export class DocumentSession {
   /** The page closes: what is typed still goes out, once. */
   close(): void {
     this.closed = true;
-    if (this.pending().ops.length) void this.save();
+    if (this.title || this.pending().ops.length) void this.save();
     else if (this.timer) clearTimeout(this.timer);
   }
 
