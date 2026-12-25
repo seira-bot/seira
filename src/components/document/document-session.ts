@@ -291,8 +291,7 @@ export class DocumentSession {
   }
 
   private take(doc: DocumentState): void {
-    if (this.unsure) this.recognise(doc, this.unsure);
-    this.unsure = null;
+    if (this.unsure) this.unsure = this.recognise(doc, this.unsure);
     const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
     const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
     const { blocks, conflict } = rebase(this.base, now, newer);
@@ -306,8 +305,10 @@ export class DocumentSession {
   }
 
   /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
-   * since then still counts, and new blocks are not made a second time. */
-  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): void {
+   * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
+   * than that write. */
+  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): LostWrite | null {
+    const was = new Map(this.base.map((block) => [block.id, block.content]));
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
     const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
     const found = new Set<string>();
@@ -321,7 +322,7 @@ export class DocumentSession {
     const there = new Map(doc.blocks.map((block) => [this.toLocal(block.id), block]));
     let made = 0;
     // Each change counts for itself: another person can have deleted the same block while this write never arrived.
-    const taken = ops.filter((op) => {
+    let taken = ops.filter((op) => {
       if (op.op === "insert") return found.has(added[made++]!);
       const block = there.get(op.id);
       if (op.op === "delete") return !block;
@@ -330,7 +331,11 @@ export class DocumentSession {
     const next = (list: readonly DocumentOp[]) => afterOps(this.base, list, added.filter((id) => found.has(id)), nodes);
     const moved = next(taken), here = new Set(moved.map((block) => block.id));
     const order = (ids: readonly string[]) => ids.filter((id) => there.has(id) && here.has(id)).join();
-    this.base = order(moved.map((block) => block.id)) === order([...there.keys()]) ? moved : next(taken.filter((op) => op.op !== "move"));
+    if (order(moved.map((block) => block.id)) !== order([...there.keys()])) taken = taken.filter((op) => op.op !== "move");
+    this.base = next(taken);
+    const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
+    const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
+    return rest.length ? { ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 
   private schedule(ms: number): void {

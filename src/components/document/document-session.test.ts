@@ -369,6 +369,31 @@ describe("saving", () => {
     expect(shown()).toEqual(["one", ""]);
   });
 
+  it("still knows a save whose answer got lost when news from before it comes in", async () => {
+    open(text("one", "two"));
+    botWrites({ op: "update", id: "b2", set: { text: "two by Mira" } });
+    const news = doc;
+    mishaps = ["lost"];
+    at(0, 3); type("!\nnew");
+    await settle(700);
+    type(" words");
+    at(0, 4); type("?");
+    session.receive(news);
+    await settle(60_000);
+    expect([shown(), session.note]).toEqual([["one!?", "new words", "two by Mira"], null]);
+    expect(lines().map(([, line]) => line)).toEqual(shown());
+  });
+
+  it("does not write a bot's text again that was taken back after a save whose answer got lost", async () => {
+    open(text("one"));
+    mishaps = ["lost"];
+    at(0, 3); type("!");
+    await settle(700);
+    for (const line of ["one by Mira", "one!"]) { botWrites({ op: "update", id: "b1", set: { text: line } }); session.receive(doc); }
+    await settle(60_000);
+    expect([shown(), lines()]).toEqual([["one!"], [["paragraph", "one!"]]]);
+  });
+
   it("still saves a change that never arrived when someone else deleted the same block meanwhile", async () => {
     open(text("one", "two", "three"));
     mishaps = ["offline"];
