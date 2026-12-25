@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import type { AdminActionRow } from "../admin-activity.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { WaAgentError } from "../whatsapp-agent/client.ts";
+import { WaAgentError, waAgentFailureCode } from "../whatsapp-agent/client.ts";
 import { keyTail, WHATSAPP_AGENT_UNDO_MS } from "../whatsapp-agent/store.ts";
 import type { WhatsAppAgentStore } from "../whatsapp-agent/store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -105,7 +105,7 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
         ({ nextOffset } = await deps.probe(key));
       } catch (error) {
         const code = error instanceof WaAgentError && (error.kind === "key_rejected" || error.kind === "used_elsewhere") ? error.kind : "unreachable";
-        return void json(res, 422, { error: wordsFor(code), code });
+        return void json(res, 422, { error: wordsFor(code), code, errorCode: waAgentFailureCode(code) });
       }
       const previous = deps.store.get(botId);
       await deps.halt(botId);
@@ -130,7 +130,7 @@ export function createWhatsAppAgentRoutes(deps: WhatsAppAgentRouteDeps): RouteHa
         await deps.sendTest(botId);
       } catch (error) {
         const code = error instanceof WaAgentError ? error.kind : "unreachable";
-        return void json(res, 422, { error: wordsFor(code), code });
+        return void json(res, 422, { error: wordsFor(code), code, errorCode: waAgentFailureCode(code) });
       }
       return void json(res, 200, { sent: true });
     }

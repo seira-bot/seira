@@ -1,9 +1,19 @@
 import { z } from "zod";
 
+import { ERROR_CODE_BY_FAILURE, type ErrorCode, type ErrorFailureKey } from "../../shared/error-codes.ts";
 import { githubLevelPermissions, type GithubPermissions, type GithubRepoLevel } from "../../shared/github-app.ts";
 import { brokerAccess, type BrokerAccess } from "../composio-broker-access.ts";
 
 export type GithubBrokerErrorKind = "reconnect" | "unreachable" | "bad_code" | "gone";
+
+const FAILURE = {
+  reconnect: "github.reconnect",
+  gone: "github.reconnect",
+  unreachable: "github.unreachable",
+  bad_code: "github.bad_code",
+} as const satisfies Record<GithubBrokerErrorKind, ErrorFailureKey>;
+
+export const githubFailureCode = (kind: GithubBrokerErrorKind): ErrorCode => ERROR_CODE_BY_FAILURE[FAILURE[kind]].code;
 
 export const GITHUB_RECONNECT_MESSAGE = "GitHub needs to be connected again.";
 export const GITHUB_UNREACHABLE_MESSAGE = "GitHub is not reachable right now.";

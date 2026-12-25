@@ -3,7 +3,7 @@ import { ExternalLink, Loader2, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import {
-  GITHUB_CARD, githubBotHint, githubFindRepo, githubLevelHint, githubLevelLabel, githubOwnerName, githubPolicyFor,
+  GITHUB_CARD, githubBotHint, githubErrorText, githubFindRepo, githubLevelHint, githubLevelLabel, githubOwnerName, githubPolicyFor,
   githubTurnedOn, githubWithLevel, githubWithoutRepo, githubWithRepos, openGithubConnect, setGithubBotPolicy, useGithubApp,
 } from "@/lib/github-app";
 import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
@@ -215,7 +215,7 @@ function GithubAddRepos({ status, policy, busy, errorNote, onBack, onAdd }: {
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
   const [opening, setOpening] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const { waiting } = useGithubApp();
   const added = new Set(policy.repos.map((grant) => `${grant.installationId}:${grant.repositoryId}`));
@@ -232,13 +232,13 @@ function GithubAddRepos({ status, policy, busy, errorNote, onBack, onAdd }: {
   const openGithub = async () => {
     if (opening) return;
     setOpening(true);
-    setOpenFailed(false);
+    setOpenError(null);
     setBlockedUrl(null);
     try {
       const start = await openGithubConnect();
       if (!start.opened) setBlockedUrl(start.url);
-    } catch {
-      setOpenFailed(true);
+    } catch (cause) {
+      setOpenError(githubErrorText(cause));
     } finally {
       setOpening(false);
     }
@@ -287,7 +287,7 @@ function GithubAddRepos({ status, policy, busy, errorNote, onBack, onAdd }: {
         <LinkRow data-panel-link="missing-repo" icon={opening ? Loader2 : ExternalLink} onClick={() => void openGithub()}>{t("github.missing")}</LinkRow>
         {waiting?.codeEntry && <div className={rowCls}><GithubCodeForm className="w-full" /></div>}
       </Card>
-      {openFailed && <p role="alert" className="mx-1 text-[12px] text-danger">{t("github.error")}</p>}
+      {openError && <p role="alert" className="mx-1 text-[12px] text-danger">{openError}</p>}
       {blockedUrl && (
         <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="mx-1 text-[12px] text-accent-text underline underline-offset-2">
           {t("github.openLink")}

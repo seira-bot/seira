@@ -9,7 +9,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
 import { fakeInstallation, startGithubBrokerFake, type GithubBrokerFake } from "../testing/github-broker-fake.ts";
-import { createGithubBrokerClient } from "./broker-client.ts";
+import { createGithubBrokerClient, GithubBrokerError, type GithubBrokerClient } from "./broker-client.ts";
 import { createGithubRoutes } from "./routes.ts";
 import { createGithubStore, type GithubStore } from "./store.ts";
 
@@ -34,6 +34,7 @@ let dir: string;
 let store: GithubStore;
 let server: Server;
 let base: string;
+let broker: GithubBrokerClient;
 let enabled = true;
 let busy = false;
 let desktopManaged = false;
@@ -50,11 +51,12 @@ beforeEach(async () => {
   busy = false;
   desktopManaged = false;
   hiddenFrom.clear();
+  broker = createGithubBrokerClient({ access: () => ({ url: fake.url, token: fake.token }) });
   const handler = createGithubRoutes({
     cfg: () => ({ features: { githubApp: enabled }, profile: { name: "Rama" } }),
     env: {},
     store,
-    broker: createGithubBrokerClient({ access: () => ({ url: fake.url, token: fake.token }) }),
+    broker,
     botExists: (id) => bots.has(id),
     botVisible: (auth, id) => !hiddenFrom.get(auth)?.has(id),
     get desktopManaged() { return desktopManaged; },
@@ -300,6 +302,34 @@ describe("github routes", () => {
     const out = await call("POST", "/api/github-app/refresh", "desktop");
     expect(out.status).toBe(502);
     expect(out.body.error).toBe("GitHub is not reachable right now.");
+  });
+
+  const unreachable = { status: 502, body: { error: "GitHub is not reachable right now.", errorCode: "SEI-TOOL-306" } };
+  const reconnect = { status: 502, body: { error: "GitHub needs to be connected again.", errorCode: "SEI-TOOL-213" } };
+  const badCode = { status: 400, body: { error: "That code is not valid. Check it and try again.", errorCode: "SEI-TOOL-107" } };
+
+  it.each([
+    ["installations", "POST", "/api/github-app/refresh", undefined],
+    ["connect", "POST", "/api/github-app/connect", {}],
+    ["complete", "POST", "/api/github-app/complete", { code: "ABCDEFGHJK" }],
+    ["unlink", "DELETE", "/api/github-app/accounts/1", undefined],
+    ["unlink", "DELETE", "/api/github-app", undefined],
+  ] as const)("answers the code of a failed %s with %s %s, and nothing of GitHub, a key or an account", async (route, method, path, body) => {
+    if (route === "unlink") await connectAs("desktop");
+    fake.failNext(route, 503);
+    expect(await call(method, path, "desktop", body)).toEqual(unreachable);
+    fake.failNext(route, 401);
+    expect(await call(method, path, "desktop", body)).toEqual(reconnect);
+  });
+
+  it("answers the code of a connection that is gone as one to connect again", async () => {
+    broker.installations = async () => { throw new GithubBrokerError("gone"); };
+    expect(await call("POST", "/api/github-app/refresh")).toEqual(reconnect);
+  });
+
+  it("answers one code for a wrong code, whether Seira or GitHub refused it", async () => {
+    expect(await call("POST", "/api/github-app/complete", "desktop", { code: "nope" })).toEqual(badCode);
+    expect(await call("POST", "/api/github-app/complete", "desktop", { code: "ZZZZZZZZZZ" })).toEqual(badCode);
   });
 });
 
