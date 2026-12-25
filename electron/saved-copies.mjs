@@ -118,7 +118,9 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
     }));
   }
   const opens = (origin) => entries().some((entry) => entry.origin === origin && !entry.gone && entry.opens === true) && !owed.has(origin);
-  const justLeft = createJustLeft({ opens, now });
+  // Security: a server that was added through a tunnel can have had the app's own address, and its files are still kept
+  // there. This computer must not open with them.
+  const justLeft = createJustLeft({ opens: (origin) => origin !== localOrigin() && opens(origin), now });
 
   return { navigated, listChanged, unpaired, opensAlone, opens, justLeft };
 }

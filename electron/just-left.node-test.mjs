@@ -7,11 +7,11 @@ const A = "https://a.example.test", B = "https://b.example.test", C = "https://c
 
 /** One run of the app, with three servers connected by hand. `kept` is what an earlier run left on disk. */
 function run(kept = null) {
-  const state = { kept, at: 1_000_000, servers: [A, B, C] };
+  const state = { kept, at: 1_000_000, servers: [A, B, C], local: LOCAL };
   const copies = createSavedCopies({
     store: { read: () => { if (!state.kept) throw new Error("ENOENT"); return state.kept; }, write: (value) => { state.kept = structuredClone(value); } },
     clear: async () => {}, saved: () => ({ environments: state.servers.map((origin) => ({ id: origin, origin })) }),
-    localOrigin: () => LOCAL, localDir: () => "/data", exists: () => true, now: () => state.at,
+    localOrigin: () => state.local, localDir: () => "/data", exists: () => true, now: () => state.at,
   });
   const { justLeft } = copies;
   /** The window loads the page at `url`: whether it opens at once, as its worker and then the page itself learn it. */
@@ -112,6 +112,28 @@ test("not from an earlier run of the app, nor when this run's server has not ans
   await load(`${A}/`);
   await visit(B);
   assert.deepEqual(await load(`${A}/`), WAITS);
+});
+
+test("never the app's own address, though a server that was added through a tunnel had it and left its files there", async () => {
+  const { state, copies, load, visit } = run();
+  state.servers.push(LOCAL);
+  state.local = "http://127.0.0.1:18799";
+  await visit(LOCAL);
+  await visit(B);
+  assert.deepEqual(await visit(LOCAL), AT_ONCE, "a server like any other while the app has another address");
+  await visit(B);
+  state.local = LOCAL;
+  assert.equal(copies.opens(LOCAL), true, "its files are still there");
+  assert.deepEqual(await load(`${LOCAL}/`), WAITS);
+});
+
+test("nor while that tunnel still answers at the app's own address", async () => {
+  const { state, copies, load, visit } = run({ opened: [{ origin: LOCAL, dir: null, at: 1, opens: true }] });
+  state.servers.push(LOCAL);
+  await visit(LOCAL);
+  await visit(B);
+  assert.equal(copies.opens(LOCAL), true);
+  assert.deepEqual(await load(`${LOCAL}/`), WAITS);
 });
 
 test("never this computer, a Cloud, or another page than the server's own", async () => {
