@@ -24,11 +24,13 @@ export interface RestartableServer {
   hooksUrl: string;
   stop(): Promise<void>;
   start(): Promise<void>;
+  /** End the server process with no chance to shut down, as a crash or a power cut does. */
+  kill(): Promise<void>;
   /** Stop and delete the temporary home. */
   close(): Promise<void>;
 }
 
-export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string } = {}): Promise<RestartableServer> {
+export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string; env?: NodeJS.ProcessEnv } = {}): Promise<RestartableServer> {
   const port = await freePortBlock([0, 1]);
   // Native browser daemons use UNIX sockets, and a macOS temp home can exceed their path limit.
   const dataDir = mkdtempSync(join(options.dataDirRoot ?? tmpdir(), "seira-restartable-"));
@@ -47,7 +49,7 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
   let child: ChildProcess | undefined;
 
   const start = async () => {
-    const env = verificationServerEnvironment(process.env, dataDir, port);
+    const env = verificationServerEnvironment({ ...process.env, ...options.env }, dataDir, port);
     const log = openSync(logPath, "a", 0o600);
     child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
     closeSync(log);
@@ -66,10 +68,14 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
     await waitForExit(child, { signal: "SIGTERM", graceMs: 15_000 });
     child = undefined;
   };
+  const kill = async () => {
+    await waitForExit(child, { signal: "SIGKILL" });
+    child = undefined;
+  };
   await start();
   return {
     url, port, dataDir, logPath, planPath, hooksUrl: `http://127.0.0.1:${port + 1}`,
-    start, stop,
+    start, stop, kill,
     close: async () => { await stop(); await removeTempDir(dataDir); },
   };
 }
