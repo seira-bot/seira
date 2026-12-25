@@ -1,5 +1,6 @@
 import { announcementCounter, parseCountEvent } from "../announcements/counts.ts";
 import { announcementCardsForPage, announcementsUpdatedAt, announcementStore } from "../announcements/feed.ts";
+import { loadBrand } from "../brand.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export const ANNOUNCEMENTS_PATH = "/api/announcements";
@@ -10,14 +11,16 @@ const EVENT_BODY_BYTES = 1024;
  * Seira's own team feed, and when the newer of the two last changed (`updatedAt`, the date Announcements gives a card
  * without `starts`), for every signed-in page alike (request-auth.ts lets
  * a Team Cloud's members read it). Each page decides for itself which card, if any, it shows. Asking refreshes this
- * server's copies when they are an hour old; it never fails for want of the network. */
+ * server's copies when they are an hour old; it never fails for want of the network. A branded build shows no cards, and
+ * `branded` says so to a phone, which cannot read the brand itself. */
 export const announcementRoutes: RouteHandler = async (ctx) => {
   const { res, path, method, json } = ctx;
   if (path === ANNOUNCEMENT_EVENTS_PATH) return countRoute(ctx);
   if (path !== ANNOUNCEMENTS_PATH) return PASS;
   if (method !== "GET") return json(res, 405, { error: "Use GET." });
+  if (loadBrand().source === "file") return json(res, 200, { cards: [], branded: true });
   const cards = await announcementCardsForPage();
-  return json(res, 200, announcementStore().disabled ? { cards, disabled: true } : { cards, updatedAt: announcementsUpdatedAt() });
+  return json(res, 200, announcementStore().disabled ? { cards, disabled: true } : { cards, updatedAt: announcementsUpdatedAt(), branded: false });
 };
 
 /** POST /api/announcements/events: one card step to count, `{ id, action }`. A card this server does not serve is dropped

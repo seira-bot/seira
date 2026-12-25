@@ -49,6 +49,14 @@ export function stays(order: readonly number[]): Set<number> {
   return kept;
 }
 
+/** The blocks that stay where they are when `now` turns into `next`; the rest goes, comes or moves. */
+export function standing(now: readonly Node[], next: readonly Node[]): Set<string> {
+  const place = new Map(next.map((node, index) => [idOf(node), index]));
+  const common = now.map(idOf).filter((id) => place.has(id));
+  const still = stays(common.map((id) => place.get(id)!));
+  return new Set(common.filter((_id, index) => still.has(index)));
+}
+
 /** What turns the saved blocks into the ones in the editor. New blocks come last: the server puts several blocks after the
  * same one in the order they are sent, and their own ids are not known until it answers. */
 export function changesFrom(saved: readonly SavedBlock[], now: readonly Node[]): { ops: DocumentOp[]; added: string[] } {

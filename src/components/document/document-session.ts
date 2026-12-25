@@ -1,5 +1,5 @@
 import { baseKeymap } from "prosemirror-commands";
-import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
+import { redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node } from "prosemirror-model";
 import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
@@ -9,8 +9,9 @@ import { tableEditing } from "prosemirror-tables";
 import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
 import { DOCUMENT_LIMITS } from "../../../shared/document";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
+import { keepHistory, ownHistory } from "./document-history";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
-import { afterOps, changesFrom, rebase, sameContent, savedBlocks, stays, type SavedBlock } from "./document-sync";
+import { afterOps, changesFrom, rebase, sameContent, savedBlocks, standing, type SavedBlock } from "./document-sync";
 
 export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
@@ -21,6 +22,8 @@ export interface SessionServer {
   /** The server took a write or sent a newer document. */
   saved(doc: DocumentState): void;
 }
+
+interface LostWrite { ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
 
 const TYPING_MS = 600;
 const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
@@ -74,11 +77,8 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
   if (now.length === wanted.length && now.every((node, index) => node.attrs.id === wanted[index]!.attrs.id && sameBlock(node, wanted[index]!))) return null;
   if (!target.length && isBlank(state.doc)) return null;
   const tr = state.tr;
-  const place = new Map(wanted.map((node, index) => [node.attrs.id as string, index]));
-  const common = now.filter((node) => place.has(node.attrs.id as string));
-  if (!common.length) return tr.replaceWith(0, state.doc.content.size, wanted);
-  const still = stays(common.map((node) => place.get(node.attrs.id as string)!));
-  const kept = new Set(common.filter((_node, index) => still.has(index)).map((node) => node.attrs.id as string));
+  const kept = standing(now, wanted);
+  if (!kept.size) return tr.replaceWith(0, state.doc.content.size, wanted);
   let end = state.doc.content.size;
   for (const node of [...now].reverse()) {
     const start = end - node.nodeSize;
@@ -97,7 +97,7 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
           const step = new ReplaceStep(at + 1 + start, at + 1 + stop.a + overlap, next.slice(start, stop.b + overlap));
           if (tr.maybeStep(step).failed) tr.replaceWith(at + 1, at + 1 + here.content.size, next.content);
         }
-        tr.setNodeMarkup(at, undefined, next.attrs);
+        if (!here.hasMarkup(next.type, next.attrs)) tr.setNodeMarkup(at, undefined, next.attrs);
       } else tr.replaceWith(at, at + here.nodeSize, next);
     }
     at += next.nodeSize;
@@ -110,7 +110,6 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
 export class DocumentSession {
   state: EditorState;
   note: EditorNote = null;
-  private base: SavedBlock[];
   private seq: number;
   private server: SessionServer;
   private listeners = new Set<() => void>();
@@ -118,27 +117,38 @@ export class DocumentSession {
   private serverIds = new Map<string, string>();
   private localIds = new Map<string, string>();
   private made = 0;
+  private fresh = () => `new${++this.made}`;
   private busy: Promise<unknown> | null = null;
   private waiting: DocumentState | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failures = 0;
   /** A write whose answer never came: the server may have its new blocks already. */
-  private unsure: { nodes: Map<string, Node>; added: string[] } | null = null;
+  private unsure: LostWrite | null = null;
   /** The document the server refused as a whole. It goes again only once the person changes it. */
   private refusedDoc: Node | null = null;
+  /** The title that the person typed and the server has not answered for. */
+  private title: { title: string; base: number } | null = null;
   private closed = false;
 
   readonly documentId: string;
+  /** The pictures this document keeps, also those a person took out of it a moment ago. */
+  private pictures = new Set<string>();
+  private savedList: SavedBlock[] = [];
+  /** The saved document under the page. */
+  private get base(): SavedBlock[] { return this.savedList; }
+  private set base(blocks: SavedBlock[]) {
+    this.savedList = blocks;
+    for (const { content } of blocks) if (content.attachment) this.pictures.add(content.attachment);
+  }
 
   constructor(doc: DocumentState, server: SessionServer, options: { plugins?: Plugin[] } = {}) {
     this.server = server;
     this.documentId = doc.id;
     this.seq = doc.seq;
     this.base = savedBlocks(doc.blocks, (id) => id);
-    const fresh = () => `new${++this.made}`;
     this.state = EditorState.create({
       schema: documentSchema,
-      doc: documentSchema.node("doc", null, this.base.length ? this.base.map((block) => block.node) : [N.paragraph!.create({ id: fresh() })]),
+      doc: documentSchema.node("doc", null, this.base.length ? this.base.map((block) => block.node) : [N.paragraph!.create({ id: this.fresh() })]),
       plugins: [
         ...(options.plugins ?? []),
         typingShortcuts(),
@@ -146,9 +156,9 @@ export class DocumentSession {
         keymap(blockCommands),
         keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }),
         keymap(baseKeymap),
-        history(),
+        ownHistory,
         slashMenu,
-        ownIds(fresh),
+        ownIds(this.fresh),
         withinLimits(() => { this.note = "limit"; }),
       ],
     });
@@ -194,9 +204,7 @@ export class DocumentSession {
   changedByBots(since: number): Set<string> {
     return new Set(this.base.filter((block) => block.by?.kind === "bot" && block.seq > since).map((block) => block.id));
   }
-  /** The pictures this document keeps, also those a person took out of it a moment ago. */
-  private pictures = new Set<string>();
-  hasPicture = (attachment: string): boolean => this.pictures.has(attachment) || this.base.some((block) => block.content.attachment === attachment);
+  hasPicture = (attachment: string): boolean => this.pictures.has(attachment);
   /** Pictures on their way to the server. */
   uploading = 0;
 
@@ -221,7 +229,15 @@ export class DocumentSession {
   clearNote = (): void => { this.note = null; this.tell(); };
 
   private toServer = (id: string) => this.serverIds.get(id) ?? id;
-  private toLocal = (id: string) => this.localIds.get(id) ?? id;
+  /** The page's id for a block of the server. A block that was deleted there can come back after the page saved its text as
+   * a new block. That one keeps the id on the page, so the one that comes back gets another. */
+  private toLocal = (id: string): string => {
+    const known = this.localIds.get(id);
+    if (known !== undefined || !this.serverIds.has(id)) return known ?? id;
+    const local = this.fresh();
+    this.name(local, id);
+    return local;
+  };
   private name(local: string, server: string) {
     const old = this.serverIds.get(local);
     if (old) this.localIds.delete(old);
@@ -237,33 +253,51 @@ export class DocumentSession {
   }
 
   private take(doc: DocumentState): void {
-    if (this.unsure) this.recognise(doc, this.unsure);
-    this.unsure = null;
+    if (this.unsure) this.unsure = this.recognise(doc, this.unsure);
     const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
     const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
     const { blocks, conflict } = rebase(this.base, now, newer);
+    const tr = showBlocks(this.state, blocks), news = tr && keepHistory(this.state, tr).setMeta("addToHistory", false).setMeta(REMOTE, true);
     this.base = newer;
     this.seq = doc.seq;
     if (conflict) this.note = "conflict";
-    const tr = showBlocks(this.state, blocks);
-    if (tr) this.dispatch(tr.setMeta("addToHistory", false).setMeta(REMOTE, true));
+    if (news) this.dispatch(news);
     else this.tell();
     if (this.pending().ops.length) this.schedule(TYPING_MS);
   }
 
-  /** Finds the new blocks of a write whose answer got lost, so they are not made a second time. */
-  private recognise(doc: DocumentState, lost: { nodes: Map<string, Node>; added: string[] }): void {
+  /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
+   * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
+   * than that write. */
+  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): LostWrite | null {
+    const was = new Map(this.base.map((block) => [block.id, block.content]));
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
     const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
-    let from = 0;
-    for (const id of lost.added) {
-      const content = blockContent(lost.nodes.get(id)!);
-      const at = strangers.findIndex((block, index) => index >= from && sameContent(content, block));
+    const found = new Set<string>();
+    for (const id of added) {
+      const content = blockContent(nodes.get(id)!);
+      const at = strangers.findIndex((block) => sameContent(content, block));
       if (at < 0) continue;
-      this.name(id, strangers[at]!.id);
-      this.base = [...this.base, { id, content, node: lost.nodes.get(id)!, seq: 0, by: null }];
-      from = at + 1;
+      this.name(id, strangers.splice(at, 1)[0]!.id);
+      found.add(id);
     }
+    const there = new Map(doc.blocks.map((block) => [this.toLocal(block.id), block]));
+    let made = 0;
+    // Each change counts for itself: another person can have deleted the same block while this write never arrived.
+    let taken = ops.filter((op) => {
+      if (op.op === "insert") return found.has(added[made++]!);
+      const block = there.get(op.id);
+      if (op.op === "delete") return !block;
+      return op.op === "move" || (block !== undefined && sameContent(blockContent(nodes.get(op.id)!), block));
+    });
+    const next = (list: readonly DocumentOp[]) => afterOps(this.base, list, added.filter((id) => found.has(id)), nodes);
+    const moved = next(taken), here = new Set(moved.map((block) => block.id));
+    const order = (ids: readonly string[]) => ids.filter((id) => there.has(id) && here.has(id)).join();
+    if (order(moved.map((block) => block.id)) !== order([...there.keys()])) taken = taken.filter((op) => op.op !== "move");
+    this.base = next(taken);
+    const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
+    const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
+    return rest.length ? { ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 
   private schedule(ms: number): void {
@@ -280,11 +314,11 @@ export class DocumentSession {
   save(): Promise<boolean> { return this.send(); }
 
   /** `base`: the document's change when the person began to type the title, so a newer title is not written over. */
-  rename(title: string, base: number): Promise<boolean> { return this.send(title, base); }
+  rename(title: string, base: number): Promise<boolean> { this.title = { title, base }; return this.send(); }
 
-  private async send(title?: string, titleBase?: number): Promise<boolean> {
+  private async send(): Promise<boolean> {
     while (this.busy) await this.busy;
-    const job = this.exchange(title, titleBase);
+    const job = this.exchange();
     this.busy = job;
     this.tell();
     try {
@@ -298,7 +332,7 @@ export class DocumentSession {
     }
   }
 
-  private async exchange(title?: string, titleBase?: number): Promise<boolean> {
+  private async exchange(): Promise<boolean> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     let lost: DocumentSession["unsure"] = null;
     try {
@@ -306,6 +340,7 @@ export class DocumentSession {
         const doc = await this.server.read();
         if (doc.seq > this.seq) { this.take(doc); this.server.saved(doc); }
         this.unsure = null;
+        if (this.title?.title === doc.title) this.title = null;
       }
       while (!this.refused) {
         const doc = this.state.doc, { ops: all, added: allAdded } = this.pending();
@@ -313,7 +348,7 @@ export class DocumentSession {
         const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
-        lost = { nodes, added };
+        lost = { ops, added, nodes };
         const answer = await this.server.write(this.seq, ops.map(this.forServer));
         lost = null;
         if (answer.refused === null) {
@@ -328,21 +363,27 @@ export class DocumentSession {
         this.reached();
         if (answer.refused === null && ops.length === all.length) break;
       }
-      if (title !== undefined) {
-        const answer = await this.server.write(Math.min(this.seq, titleBase ?? this.seq), [], title);
+      const wanted = this.title;
+      if (wanted) {
+        const answer = await this.server.write(Math.min(this.seq, wanted.base), [], wanted.title);
+        if (this.title === wanted) this.title = null;
         if (answer.doc.seq > this.seq) this.take(answer.doc);
         this.server.saved(answer.doc);
         this.reached();
         if (answer.refused !== null) { this.note = "conflict"; return false; }
       }
-      return !this.refused;
+      this.reached();
+      if (this.refused) return false;
+      if (this.note === "refused") this.note = null;
+      return true;
     } catch (error) {
       this.note = "failed";
-      this.unsure = lost;
+      if (lost) this.unsure = lost;
       const wait = RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]!;
       this.failures += 1;
       const status = (error as { status?: unknown }).status;
       const final = typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+      if (final) this.title = null;
       if (!final && !this.closed) this.schedule(wait);
       return false;
     }
@@ -360,7 +401,7 @@ export class DocumentSession {
   /** The page closes: what is typed still goes out, once. */
   close(): void {
     this.closed = true;
-    if (this.pending().ops.length) void this.save();
+    if (this.title || this.pending().ops.length) void this.save();
     else if (this.timer) clearTimeout(this.timer);
   }
 

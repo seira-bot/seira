@@ -45,12 +45,13 @@ const TEAM_CHOICE = "On a team, an automation reports either to the person's own
 const requestedBy = (operation: RoutineRequestOperation): RoutineRequestResultsTo | undefined =>
   operation.action === "create" ? operation.routine.resultsTo : operation.action === "update" ? operation.changes.resultsTo : undefined;
 
-const OWN = "Reports: ";
-type Routines = Pick<RoutineManager, "listRoutines">;
+type Routines = Pick<RoutineManager, "listRoutines" | "ownReportsThread">;
+/** Where a change sends a routine's reports; `openedThreadId`: the thread that was opened for them. */
+export interface RoutinePlacement { resultsThreadId?: string | null; openedThreadId?: string }
 
 /** Never a title an old results thread has: those are sent back to the main thread. */
 export function ownThreadTitle(routineName: string): string {
-  return threadTitleFrom(`${OWN}${routineName.replace(/(?:\s*·\s*Results)+$/, "")}`);
+  return threadTitleFrom(`Reports: ${routineName.replace(/(?:\s*·\s*Results)+$/, "")}`);
 }
 
 /** What the card says: null when the change says nothing about it. */
@@ -65,10 +66,8 @@ export type RoutineDestinations = ReturnType<typeof createRoutineDestinations>;
 
 export function createRoutineDestinations(deps: RoutineDestinationDeps) {
   const { store, team } = deps;
-  /** A thread opened for reports, still named so, that no other routine reports in. Undo removes it only while it is empty. */
-  const itsOwn = (botId: string, threadId: string, routines: Routines, routineId?: string): boolean =>
-    store.taskByThread(botId, threadId)?.title.startsWith(OWN) === true
-      && !routines.listRoutines().some((other) => other.id !== routineId && other.resultsThreadId === threadId);
+  const shared = (threadId: string, routines: Routines, routineId: string): boolean =>
+    routines.listRoutines().some((other) => other.id !== routineId && other.resultsThreadId === threadId);
   const find = (input: { wanted: string; botId: string; from: { botId: string; threadId: string }; name: string; routine?: Routine }): RoutineRequestResultsTo => {
     const { wanted, botId, from, name, routine } = input;
     const refuse = (message: string, status = 409): never => { throw new RoutineDestinationError(message, status); };
@@ -108,7 +107,7 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
     named: (wanted: string, operation: RoutineRequestOperation, from: { botId: string; threadId: string }, routines: Routines): RoutineRequestResultsTo =>
       find({ wanted: wanted.trim(), ...context(operation, from, routines) }),
     /** Applies the change with its destination checked again: the thread can have gone, or changed hands, since the card. */
-    apply<T>(payload: Pick<RoutineRequestCardData, "operation" | "botId" | "threadId">, routines: Routines, work: (place: { resultsThreadId?: string | null }) => T): T {
+    apply<T>(payload: Pick<RoutineRequestCardData, "operation" | "botId" | "threadId">, routines: Routines, work: (place: RoutinePlacement) => T): T {
       const to = requestedBy(payload.operation);
       if (!to) return work({});
       const at = context(payload.operation, payload, routines);
@@ -116,20 +115,27 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
       if (found === "main") return work(payload.operation.action === "create" ? {} : { resultsThreadId: null });
       if (found !== "own") return work({ resultsThreadId: found.threadId });
       const current = at.routine?.resultsThreadId;
-      if (current && store.taskByThread(at.botId, current)?.archivedAt === undefined && itsOwn(at.botId, current, routines, at.routine!.id)) return work({ resultsThreadId: current });
+      const kept = current && routines.ownReportsThread(at.routine!.id) === current ? store.taskByThread(at.botId, current) : undefined;
+      if (kept && kept.archivedAt === undefined && !shared(kept.threadId, routines, at.routine!.id)) return work({ resultsThreadId: current });
       const threadId = deps.open(at.botId, ownThreadTitle(at.name));
       if (!threadId) throw new RoutineDestinationError("Seira could not open a thread for this automation's reports.", 409);
       try {
-        return work({ resultsThreadId: threadId });
+        return work({ resultsThreadId: threadId, openedThreadId: threadId });
       } catch (error) {
         deps.discard(at.botId, threadId);
         throw error;
       }
     },
-    /** An undone change leaves no empty thread behind. */
-    undone(operation: RoutineRequestOperation, from: string, threadId: string | undefined, routines: Routines): void {
-      const botId = operation.forBot?.botId ?? from;
-      if (requestedBy(operation) === "own" && threadId && itsOwn(botId, threadId, routines)) deps.discard(botId, threadId);
+    /** Where Undo puts the reports back: the main thread when the earlier one was deleted, as the routine's runs do. On a
+     * team the reports thread can be all that makes a routine one person's, so there only a shared routine falls back. */
+    earlier(routine: Routine, threadId: string | undefined): string | null {
+      if (!threadId) return null;
+      if (store.taskByThread(routine.botId, threadId)) return threadId;
+      return team && team.home(routine) !== null ? threadId : null;
+    },
+    /** An undone change leaves no empty thread behind. `own`: the thread that was opened for the routine's reports. */
+    undone(operation: RoutineRequestOperation, routine: Routine, own: string | undefined, routines: Routines): void {
+      if (requestedBy(operation) === "own" && own && routine.resultsThreadId === own && !shared(own, routines, routine.id)) deps.discard(routine.botId, own);
     },
   };
 }
@@ -157,7 +163,7 @@ export function nameDestination(Refusal: RequestError, destinations: RoutineDest
 }
 
 export function applyPlaced<T>(Refusal: RequestError, destinations: RoutineDestinations | undefined, payload: Pick<RoutineRequestCardData, "operation" | "botId" | "threadId">,
-  routines: Routines, work: (place: { resultsThreadId?: string | null }) => T): T {
+  routines: Routines, work: (place: RoutinePlacement) => T): T {
   if (!changesResultsTo(payload.operation)) return work({});
   if (!destinations) throw new Refusal(CANNOT);
   return refusedAs(Refusal, () => destinations.apply(payload, routines, work));

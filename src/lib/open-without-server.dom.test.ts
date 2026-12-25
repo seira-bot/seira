@@ -124,6 +124,32 @@ describe.each([["an app from before the kept files", undefined], ["an app that d
   });
 });
 
+describe("when the app gives no answer about the kept files", () => {
+  let dropped: string[];
+  beforeEach(() => {
+    dropped = [];
+    Object.assign(window, { ogb: { appFiles: { allowed: async () => { throw new Error("switching"); }, ready: async () => {} } } });
+    vi.stubGlobal("caches", { keys: async () => ["seira-app-files:a"], delete: async (name: string) => dropped.push(name) });
+  });
+
+  it.each([["does not answer", () => answer(null)], ["never answers", () => {}]])("leaves them and shows no copy while the server %s", async (_what, reply) => {
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(0);
+    reply();
+    await vi.advanceTimersByTimeAsync(lib.SESSION_AT_LAST_MS);
+    expect(await opening).toMatchObject({ session: { kind: "unreachable" } });
+    expect([dropped, reloads]).toEqual([[], 0]);
+  });
+
+  it("leaves them and goes on when the server names someone", async () => {
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(5_000);
+    says(session("ben"));
+    expect(await opening).toMatchObject({ session: { id: "ben" } });
+    expect([dropped, reloads]).toEqual([[], 0]);
+  });
+});
+
 it("goes on in place when the same person is named late", async () => {
   const opening = open();
   await late();

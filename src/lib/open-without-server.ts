@@ -49,7 +49,9 @@ export async function readSessionOrCopy(signedIn: (session: SessionState) => voi
     if (!answered) reload();
     return { session: last ?? { kind: "unreachable", error: "" } };
   };
-  if (!(await appFilesAllowed())) return onlyWithServer(await within(SESSION_AT_LAST_MS), true);
+  const allowed = await appFilesAllowed();
+  if (allowed === undefined) return { session: (await within(SESSION_AT_LAST_MS)) ?? { kind: "unreachable", error: "" } };
+  if (!allowed) return onlyWithServer(await within(SESSION_AT_LAST_MS), true);
   const first = await within(serverWasThere() ? SESSION_AT_LAST_MS : SESSION_WITHIN_MS);
   // Only a page of a signed-in person keeps files, so any other 200 comes from something in the server's place.
   if (first && first.kind !== "unreachable" && first.kind !== "loopback") return { session: first };
