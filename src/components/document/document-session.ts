@@ -194,10 +194,11 @@ export class DocumentSession {
   composed = (): void => { const news = this.waiting; if (news && !this.busy) { this.waiting = null; this.receive(news); } };
 
   dispatch = (tr: Transaction): void => {
+    const before = this.state;
     this.state = this.state.apply(tr);
     this.view?.show(this.state);
     if (tr.docChanged && !tr.getMeta(REMOTE)) {
-      if (!isHistoryTransaction(tr)) this.others.changed(this.state);
+      if (!isHistoryTransaction(tr)) this.others.changed(before, this.state);
       this.schedule(TYPING_MS);
     }
     this.tell();

@@ -523,6 +523,90 @@ describe("saving", () => {
       expect(shown()).toEqual(["start", "p2 by Mira"]);
     });
 
+    it("takes back what the person typed right beside someone else's word, and leaves that word", async () => {
+      const changes: DocumentOp[] = [{ op: "update", id: "b1", set: { type: "bullet" } }, { op: "move", id: "b1", after: "b2" }, { op: "delete", id: "b1" }];
+      for (const change of changes) {
+        open(text("ALPHA BRAVO", "END"));
+        at(0, 6);
+        session.dispatch(session.state.tr.replaceSelection(pastedBlocks(pastedText("| a | b |\n| --- | --- |\n| c | d |", session.state.selection.$from, false), () => false)));
+        type("mine");
+        await settle(700);
+        expect(serverTakes(doc.seq, [change], { kind: "person", id: "ada" }).refused).toBeNull();
+        session.receive(doc);
+        const page = shown(), there = ids();
+        expect(page).toContain("mineBRAVO");
+        session.undo();
+        expect([change, shown(), ids()]).toEqual([change, page.map((line) => line.replace("mine", "")), there]);
+        await settle(700);
+        expect(lines().map(([, line]) => line)).toContain("BRAVO");
+        session.close();
+      }
+    });
+
+    it("leaves the rest of a word that the person split when a bot deleted its start", async () => {
+      open(text("one", "DELTA", "two"));
+      run(moveBlock(5, 1));
+      at(2, 3); type("\n");
+      await settle(700);
+      botWrites({ op: "delete", id: "b2" });
+      session.receive(doc);
+      session.undo();
+      await settle(700);
+      expect(shown()).toEqual(["one", "two", "TA"]);
+      expect(lines().map(([, line]) => line)).toEqual(["one", "two", "TA"]);
+    });
+
+    it.each([
+      ["word", /[A-Z]+/g, / |$/g], ["letter", /[A-Z]/g, /(?:)/g],
+    ])("never loses a %s of others that nobody deleted, whatever they do with the halves of a split block", async (_name, part, cut) => {
+      const count = (where: string) => { const parts = new Map<string, number>(); for (const [one] of where.matchAll(part)) parts.set(one, (parts.get(one) ?? 0) + 1); return parts; };
+      for (let seed = 1; seed <= 200; seed += 1) {
+        let state = seed * 7919;
+        const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+        made = 100; mishaps = []; deafness = 0;
+        open(text("ALPHA BRAVO CHARLIE", "DELTA ECHO", "FOXTROT GOLF HOTEL"));
+        const theirs = count("ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL");
+        const missing = (where: string) => { const here = count(where); return [...theirs].filter(([one, times]) => (here.get(one) ?? 0) < times).map(([one]) => one); };
+        const start = (index: number) => { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; return pos; };
+        for (let step = 0; step < 30; step += 1) {
+          const index = random(session.state.doc.childCount), node = session.state.doc.child(index), deed = random(12);
+          const gaps = [...node.textContent.matchAll(cut)].map((match) => match.index);
+          const gap = gaps[random(gaps.length)]!;
+          const { nodes } = session.state.schema;
+          if (deed <= 1) { at(index, gap); type("\n"); }
+          else if (deed === 2) { at(index, gap); type(`my${step}`); }
+          else if (deed === 3) {
+            const block = [nodes.heading!.create({ id: null, level: 2 }, session.state.schema.text(`my${step}`)), nodes.bullet!.create({ id: null, indent: 0 }, session.state.schema.text(`my${step}`)), nodes.divider!.create({ id: null })][random(3)]!;
+            session.dispatch(session.state.tr.replaceWith(start(index) + 1 + gap, start(index) + 1 + gap, block));
+          }
+          else if (deed === 4) run(moveBlock(start(index), random(2) ? 1 : -1));
+          else if (deed <= 7) {
+            for (let wait = 0; wait < 3; wait += 1) await settle(31_000);
+            const block = doc.blocks[random(doc.blocks.length)]!, other = doc.blocks[random(doc.blocks.length)]!, way = random(4);
+            if (way === 0 && block.type !== "divider") botWrites({ op: "update", id: block.id, set: { type: "heading", level: 1 } });
+            else if (way === 1 && block !== other) botWrites({ op: "move", id: block.id, after: other.id });
+            else if (way === 2 && doc.blocks.length > 1) {
+              for (const [one, times] of count(block.text ?? "")) theirs.set(one, theirs.get(one)! - times);
+              botWrites({ op: "delete", id: block.id });
+            } else {
+              botWrites({ op: "insert", after: block.id, block: { type: "paragraph", text: "INDIA" } });
+              for (const [one, times] of count("INDIA")) theirs.set(one, (theirs.get(one) ?? 0) + times);
+            }
+            session.receive(doc);
+          }
+          else if (deed === 8) { mishaps.push(random(2) ? "lost" : "offline"); deafness = random(3); }
+          else if (random(3)) session.undo();
+          else session.redo();
+          if (random(3) === 0) await settle(700);
+          expect({ seed, step, missing: missing(shown().join("|")) }).toEqual({ seed, step, missing: [] });
+        }
+        mishaps = []; deafness = 0;
+        for (let wait = 0; wait < 4; wait += 1) await settle(31_000);
+        expect({ seed, missing: missing(doc.blocks.map((block) => block.text ?? "").join("|")) }).toEqual({ seed, missing: [] });
+        session.close();
+      }
+    });
+
     it("never changes others' blocks, whatever the order", async () => {
       for (let seed = 1; seed <= 150; seed += 1) {
         let state = seed * 7919;
