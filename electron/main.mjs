@@ -1508,7 +1508,7 @@ async function workspaceMenuAction(action) {
 function navigateMainWindow(url, keepingRecovery = false) {
   if (!keepingRecovery) homeWindow.cancel();
   if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve(false);
-  return localServer.load(url, at => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.loadURL(at).then(() => true, () => false) : Promise.resolve(false)));
+  return localServer.load(url, at => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.loadURL(at, savedCopies().justLeft.loadOptions(at)).then(() => true, () => false) : Promise.resolve(false)));
 }
 
 const workspaceStarting = createWorkspaceStarting({ page: () => (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents }) ? mainWindow.webContents : null), inFront: () => mainWindow.isFocused() }); let rememberedHome = null;
@@ -3009,7 +3009,7 @@ app.whenReady().then(async () => {
   startCompanionWithApp();
   phoneLinkRoutes.start();
   setLocalOrigin(localServer.held() ? null : rendererOrigin()); // Security: another program may answer on a held server's port
-  session.defaultSession.webRequest.onCompleted({ urls: ["https://*/api/*"] }, details => homeWindow.responded(details));
+  session.defaultSession.webRequest.onCompleted({ urls: ["https://*/api/*", "http://*/api/auth/session"] }, details => { homeWindow.responded(details); savedCopies().justLeft.responded(details); });
   appPermissions = appPermissionHandlers({
     rendererOrigin,
     mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),

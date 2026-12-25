@@ -25,6 +25,8 @@ export interface ChromePage {
   navigate(url: string): Promise<{ errorText?: string }>;
   /** Runs `script` in every document from here on, before the page's own scripts. */
   prepare(script: string): Promise<void>;
+  /** Sends `headers` with every request of the page from here on, in place of the ones given before. */
+  headers(headers: Record<string, string>): Promise<void>;
   evaluate<T = unknown>(expression: string, timeoutMs?: number): Promise<T>;
   /** Waits until the page at `url` finished loading. */
   loaded(url: string, timeoutMs?: number): Promise<void>;
@@ -121,6 +123,10 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
       return {
         navigate: (url) => send("Page.navigate", { url }, sessionId),
         prepare: (source) => send("Page.addScriptToEvaluateOnNewDocument", { source }, sessionId),
+        async headers(headers) {
+          await send("Network.enable", {}, sessionId);
+          await send("Network.setExtraHTTPHeaders", { headers }, sessionId);
+        },
         evaluate,
         async loaded(url, timeoutMs = 20_000) {
           const deadline = Date.now() + timeoutMs;

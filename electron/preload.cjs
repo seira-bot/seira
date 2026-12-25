@@ -201,7 +201,8 @@ const bridge = {
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
   app: { version: appVersion, ownPage: isLocalPage },
   // The page of a server connected by hand: whether it may keep its app files here, and that it now opens without its server.
-  appFiles: { allowed: () => ipcRenderer.invoke("app-files:allowed"), ready: (ready) => ipcRenderer.invoke("app-files:ready", ready === true) },
+  appFiles: { allowed: () => ipcRenderer.invoke("app-files:allowed"), ready: (ready) => ipcRenderer.invoke("app-files:ready", ready === true),
+    answered: (person) => ipcRenderer.invoke("app-files:answered", person === true), cameBack: () => ipcRenderer.invoke("app-files:came-back") },
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {

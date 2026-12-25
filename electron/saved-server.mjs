@@ -60,7 +60,8 @@ export async function reopenSavedServer({ origin }, { saved, fetch: fetchImpl, s
 /**
  * What the page of a server connected by hand may ask about its own kept files (src/lib/app-files.ts). Its address comes from
  * the sender and never from what the page says, and a Cloud is not one of them; `workspaceOnly` lets only the main window's own page through.
- * @param {{ ipcMain: Electron.IpcMain, workspaceOnly: (handler: Function) => Function, saved: () => object[], copies: () => { opensAlone(origin: string, ready: boolean): void } }} deps
+ * `justLeft`: see just-left.mjs. The page says what its server answered about the session, and asks whether the window just went back to it.
+ * @param {{ ipcMain: Electron.IpcMain, workspaceOnly: (handler: Function) => Function, saved: () => object[], copies: () => { opensAlone(origin: string, ready: boolean): void, justLeft: { answered(origin: string, person: boolean): void, cameBack(origin: string): boolean } } }} deps
  */
 export function installAppFiles({ ipcMain, workspaceOnly, saved, copies }) {
   const own = (event) => { const origin = localOrigin.senderOrigin(event); return saved().some((entry) => handSaved(entry) && entry.origin === origin) ? origin : null; };
@@ -68,6 +69,8 @@ export function installAppFiles({ ipcMain, workspaceOnly, saved, copies }) {
   const allowed = (event) => own(event) !== null && !localOrigin.isLocalSender(event);
   ipcMain.handle("app-files:allowed", workspaceOnly(allowed));
   ipcMain.handle("app-files:ready", workspaceOnly((event, ready) => { const origin = own(event); if (origin) copies().opensAlone(origin, ready === true && allowed(event)); }));
+  ipcMain.handle("app-files:answered", workspaceOnly((event, person) => { const origin = own(event); if (origin) copies().justLeft.answered(origin, person === true && allowed(event)); }));
+  ipcMain.handle("app-files:came-back", workspaceOnly((event) => allowed(event) && copies().justLeft.cameBack(own(event))));
 }
 
 /**

@@ -73,26 +73,34 @@ test("a server whose page opens from this device opens at once: no look, no dial
 });
 
 test("only the page of a server connected by hand may keep its files, under its own address", async () => {
-  const handlers = {}, said = [];
+  const handlers = {}, said = [], answered = [];
   installAppFiles({ ipcMain: { handle: (channel, handler) => { handlers[channel] = handler; } }, saved: () => [office, { ...office, id: "cloud", origin: "https://my-cloud.example.test", cloud: { id: "c" } }],
     workspaceOnly: (handler) => (event, ...args) => { if (event.other) throw new Error("not the main window"); return handler(event, ...args); },
-    copies: () => ({ opensAlone: (...args) => said.push(args) }) });
+    copies: () => ({ opensAlone: (...args) => said.push(args), justLeft: { answered: (...args) => answered.push(args), cameBack: (origin) => origin === office.origin } }) });
   const from = (origin, more = {}) => ({ senderFrame: { url: `${origin}/` }, ...more });
   assert.equal(handlers["app-files:allowed"](from(office.origin)), true);
   for (const origin of ["http://127.0.0.1:8799", "https://my-cloud.example.test"]) {
     assert.equal(handlers["app-files:allowed"](from(origin)), false);
+    assert.equal(handlers["app-files:came-back"](from(origin)), false);
     handlers["app-files:ready"](from(origin), true);
+    handlers["app-files:answered"](from(origin), true);
   }
-  assert.deepEqual(said, []);
+  assert.deepEqual([said, answered], [[], []]);
+  assert.equal(handlers["app-files:came-back"](from(office.origin)), true);
+  handlers["app-files:answered"](from(office.origin), true, "https://elsewhere.example.test");
+  handlers["app-files:answered"](from(office.origin), "yes");
+  assert.deepEqual(answered, [[office.origin, true], [office.origin, false]]);
   handlers["app-files:ready"](from(office.origin), true, "https://elsewhere.example.test");
   handlers["app-files:ready"](from(office.origin), "yes");
   assert.deepEqual(said, [[office.origin, true], [office.origin, false]]);
   localOrigin.setLocalOrigin(office.origin);
   try {
     assert.equal(handlers["app-files:allowed"](from(office.origin)), false, "this computer's own server answers there now");
-    said.length = 0;
+    assert.equal(handlers["app-files:came-back"](from(office.origin)), false);
+    said.length = answered.length = 0;
     handlers["app-files:ready"](from(office.origin), true);
-    assert.deepEqual(said, [[office.origin, false]]);
+    handlers["app-files:answered"](from(office.origin), true);
+    assert.deepEqual([said, answered], [[[office.origin, false]], [[office.origin, false]]]);
   } finally { localOrigin.setLocalOrigin(null); }
   for (const channel of Object.keys(handlers)) assert.throws(() => handlers[channel](from(office.origin, { other: true }), true));
 });

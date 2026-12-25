@@ -12,6 +12,12 @@ let answer: (response: Response | null) => void, reloads: number, signedIn: stri
 const says = (body: unknown, status = 200) => answer(new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
 const open = () => lib.readSessionOrCopy((found) => { signedIn.push(found.kind); }, () => { reloads += 1; });
 const late = () => vi.advanceTimersByTimeAsync(lib.SESSION_WITHIN_MS);
+/** A new page of the same window: what the one before kept in memory is gone. */
+const newPage = async () => {
+  vi.resetModules();
+  [page, lib, server] = [await import("./saved-copy-page"), await import("./open-without-server"), await import("./server-answer")];
+  await page.openSavedCopies();
+};
 
 beforeEach(async () => {
   db = fakeIndexedDb();
@@ -25,10 +31,8 @@ beforeEach(async () => {
   await page.openSavedCopies();
   await page.showSavedCopy(anna);
   await page.writeSavedCopy(copyOf(anna));
-  vi.resetModules();
   vi.useFakeTimers();
-  [page, lib, server] = [await import("./saved-copy-page"), await import("./open-without-server"), await import("./server-answer")];
-  await page.openSavedCopies();
+  await newPage();
   reloads = 0; signedIn = [];
   vi.stubGlobal("fetch", () => new Promise((done, fail) => { answer = (response) => (response ? done(response) : fail(new TypeError("Failed to fetch"))); }));
 });
@@ -170,6 +174,7 @@ it.each([["another person", session("ben"), 0], ["other rights", session("anna",
   await vi.advanceTimersByTimeAsync(4_000);
   expect([signedIn, reloads]).toEqual([[], 1]);
   expect(db.rows("seira-saved-copy", "copies")).toHaveLength(copies);
+  await newPage();
   const again = open();
   await vi.advanceTimersByTimeAsync(10_000);
   says(found);
@@ -224,6 +229,78 @@ it("deletes the copy when the server refuses late", async () => {
   await vi.advanceTimersByTimeAsync(4_000);
   expect(db.rows("seira-saved-copy", "copies")).toEqual([]);
   expect((await import("./session-ended")).sessionEnded()).toBe(true);
+});
+
+describe("when the app brought the window back a moment after it left", () => {
+  let told: boolean[];
+  const app = (cameBack?: () => Promise<boolean>) => {
+    told = [];
+    Object.assign(window, { ogb: { appFiles: { allowed: async () => true, ready: async () => {}, answered: async (person: boolean) => { told.push(person); }, cameBack } } });
+  };
+  const atOnce = async () => {
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await opening).toEqual({ withoutServer: anna });
+  };
+  beforeEach(() => { app(async () => true); });
+
+  it("shows the copy before the server answers, and goes on in place when it names the same person", async () => {
+    await atOnce();
+    expect(told).toEqual([]);
+    says(session("anna"));
+    await vi.advanceTimersByTimeAsync(0);
+    server.noteLiveData();
+    expect([signedIn, reloads, told]).toEqual([["session"], 0, [true]]);
+  });
+
+  it("deletes the copy at once when the server ended that session", async () => {
+    await atOnce();
+    says({ error: "no" }, 403);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.savedCopyOwner()).toBeNull();
+    expect(db.rows("seira-saved-copy", "copies")).toEqual([]);
+    expect((await import("./session-ended")).sessionEnded()).toBe(true);
+    expect([reloads, told]).toEqual([0, [false]]);
+  });
+
+  it.each([["another person", session("ben"), 0], ["other rights", session("anna", ["admin"]), 1]])("loads again once for %s, and that load waits for the server whatever the app says", async (_what, found, copies) => {
+    await atOnce();
+    says(found);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([signedIn, reloads]).toEqual([[], 1]);
+    expect(db.rows("seira-saved-copy", "copies")).toHaveLength(copies);
+    await newPage();
+    const again = open();
+    await vi.advanceTimersByTimeAsync(10_000);
+    says(found);
+    expect(await again).toMatchObject({ session: { kind: "session" } });
+    expect(reloads).toBe(1);
+  });
+
+  it.each([["nothing when no answer comes", () => answer(null), []], ["that nobody was named when something else answers in the server's place", () => says("<html>Sign in to this network</html>"), [false]]])("tells the app %s", async (_what, reply, tells) => {
+    await atOnce();
+    reply();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([told, reloads, server.serverDown()]).toEqual([tells, 0, true]);
+  });
+
+  it("waits for the server when this device has no copy", async () => {
+    await page.endSavedCopies();
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(10_000);
+    says(session("ben"));
+    expect(await opening).toMatchObject({ session: { id: "ben" } });
+  });
+
+  it.each([["is from before this", undefined], ["says no", async () => false], ["gives no answer", async () => { throw new Error("switching"); }]])("gives the server its time when the app %s", async (_what, cameBack) => {
+    app(cameBack);
+    let opened = false;
+    const opening = open().finally(() => { opened = true; });
+    await vi.advanceTimersByTimeAsync(lib.SESSION_WITHIN_MS - 1);
+    expect(opened).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await opening).toEqual({ withoutServer: anna });
+  });
 });
 
 it("does not open for a session that was signed out while the server was down", async () => {

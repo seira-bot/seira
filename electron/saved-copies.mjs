@@ -2,6 +2,8 @@
 // can reach. So the app keeps the two rules that cross addresses: at most five servers have a copy, and a server that left
 // the list has none.
 
+import { createJustLeft } from "./just-left.mjs";
+
 export const SAVED_SERVERS_MAX = 5;
 
 const known = (value) => (Array.isArray(value?.opened) ? value.opened : []).filter((entry) =>
@@ -80,6 +82,7 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
 
   /** The window went to `url`. */
   function navigated(url) {
+    justLeft.navigated(url);
     let page;
     try { page = new URL(url); } catch { return Promise.resolve(); }
     const { origin } = page, local = origin === localOrigin();
@@ -107,6 +110,7 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
 
   /** The page at `origin` said whether it has a saved copy and its app files, so that it opens while its server does not answer. */
   function opensAlone(origin, ready) {
+    if (!ready) justLeft.answered(origin, false);
     keep(entries().map((entry) => {
       if (entry.origin !== origin || entry.dir !== null || entry.gone) return entry;
       const { opens: _, ...rest } = entry;
@@ -114,6 +118,7 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
     }));
   }
   const opens = (origin) => entries().some((entry) => entry.origin === origin && !entry.gone && entry.opens === true) && !owed.has(origin);
+  const justLeft = createJustLeft({ opens, now });
 
-  return { navigated, listChanged, unpaired, opensAlone, opens };
+  return { navigated, listChanged, unpaired, opensAlone, opens, justLeft };
 }
