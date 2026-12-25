@@ -225,7 +225,7 @@ describe("what it may not", () => {
       ["POST", "/api/announcements"], ["PUT", "/api/announcements"], ["PATCH", "/api/announcements"], ["DELETE", "/api/announcements"],
       ["HEAD", "/api/announcements"], ["OPTIONS", "/api/announcements"], ["get", "/api/announcements"],
       ["POST", "/api/announcements/events"], ["GET", "/api/announcements/events"],
-      ["GET", "/api/announcements/"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
+      ["GET", "/api/announcements/"], ["GET", "/API/announcements"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
     ] as const) {
       expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
