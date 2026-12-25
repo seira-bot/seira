@@ -53,3 +53,9 @@ resumed for each in its own place.
   again to stop the work that still runs.
   Resuming stops nothing.
 - `POST /api/paused` with `{ "kind": "all", "paused": true | false }` pauses or resumes every bot, with the same answer.
+- `GET /api/sidebar-sections/paused`: `{ departments, bots, heldBots, all }`, the same state for a phone: only the bots
+  that the caller sees, and `all` is always there.
+- `POST /api/sidebar-sections/paused` with `{ "name": "<department name>", "paused": true | false }` pauses or resumes one
+  department and nothing else. It answers with that state, `stopped` and `mayStillRun`. A paired phone reaches these two
+  and not `/api/paused` through its computer. It must see every bot, manager and group of the department: if it does not,
+  the department is left out of the `GET`, and the `POST` answers 404, as for a department that does not exist.
