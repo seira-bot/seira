@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, UserPlus, Users } from "lucide-react";
-import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused, type PauseResult } from "@/lib/bot-pause";
+import { isBotHeld, isEveryBotPaused, isPausedHere } from "@/lib/bot-pause";
 import { api, useStore, openBot, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useHeldMenuMotion } from "./MenuMotion";
@@ -11,7 +11,7 @@ import { allThreadRows, BotDeleteMenuItem, useDeleteAllThreads } from "./BotMenu
 import { DemoteDefaultBotItem, HideDefaultBotItem } from "./DefaultBotControls";
 import { UnreadDot } from "./SidebarRowMarkers";
 import { navigateThreadMenu } from "./BotProjects";
-import { showMayStillRun } from "@/lib/power";
+import { savePause, type PauseTarget } from "@/lib/power";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { userBotMenu } from "@/lib/own-team-bot";
 import { botUnreadThreadIds, markBotRead } from "@/lib/folder-read";
@@ -218,17 +218,17 @@ export function BotContextMenu({
 
   // Only the owner or an admin pauses; a bot paused with its department is resumed from the department's menu.
   const pausedHere = isPausedHere(state.config, "bot", bot.id), everyBotPaused = isEveryBotPaused(state.config);
-  const savePause = (send: (paused: boolean) => Promise<PauseResult>, paused: boolean) => {
-    void send(paused).then((result) => { if (paused) showMayStillRun(result, () => savePause(send, true)); })
+  const setPause = (target: PauseTarget, paused: boolean) => {
+    void savePause(target, paused, { tryAgain: () => setPause(target, true) })
       .catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
   };
   const pause = admin !== true ? null : item(pausedHere ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
     t(pausedHere ? "pause.resumeBot" : "pause.pauseBot"),
-    () => savePause((paused) => setPaused("bot", bot.id, paused), !pausedHere),
+    () => setPause({ kind: "bot", id: bot.id }, !pausedHere),
     !pausedHere && isBotHeld(state.config, bot.id) ? { disabled: true, hint: t(everyBotPaused ? "pause.byAll" : "pause.byDepartment") } : undefined);
   const pauseAll = admin !== true ? null : item(everyBotPaused ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
     t(everyBotPaused ? "pause.resumeAll" : "pause.pauseAll"),
-    () => savePause(setEveryBotPaused, !everyBotPaused));
+    () => setPause({ kind: "all" }, !everyBotPaused));
 
   const invite = onInvite ? item(<UserPlus size={16} className="text-ink-secondary" />, t("invite.botMenu"), () => onInvite(bot.id)) : null;
 
