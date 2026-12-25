@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -182,6 +182,14 @@ describe("the scope of the phone workflow capture", () => {
     for (const file of ["scripts/capture-companion-fixtures.mjs", "server/routes/workflows.ts", "packages/phone-protocol/src/workflows.ts", "companion/src/routes.ts", ".github/workflows/ci.yml"]) {
       expect(phoneFixturesFor([file]), file).toBe(true);
     }
+  });
+
+  it("runs for a change of the workflow and routine files that the workflow routes import", () => {
+    const source = readFileSync(join(root, "server/routes/workflows.ts"), "utf8");
+    const imported = [...source.matchAll(/from "(\.[^"]+)"/g)].map((match) => posix.join("server/routes", match[1]));
+    const files = imported.filter((file) => /workflow|routines/.test(file));
+    expect(files).toContain("shared/workflows.ts");
+    for (const file of files) expect(phoneFixturesFor([file]), file).toBe(true);
   });
 
   it("names existing files", () => {
