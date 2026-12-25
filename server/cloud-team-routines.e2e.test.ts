@@ -245,6 +245,8 @@ it("a bot asked in chat moves reports only between places the same people read",
     expect([403, 404, 409], place).toContain((await his.move(quince, place)).status);
     expect([403, 404, 409], place).toContain((await his.create(`Plum ${place}`, `Check the plums for ${place}`, place)).status);
   }
+  // Made in the editor, so no chat asked for them: his stays his, and the team's stays the team's.
+  for (const [routine, place] of [[justMe, "main"], [justMe, scout.mainThreadId], [standup, "here"], [standup, bobThread]] as const) expect((await his.move(routine, place)).status, place).toBe(409);
   // From the shared chat, neither person's private chat is a place, or told apart from one that does not exist.
   const answers = await Promise.all([bobThread, benThread, "no-such-thread"].map(async (place) => { const refused = await shared.move(fig, place); return [refused.status, await refused.text()]; }));
   expect(answers[0]![0]).toBe(404);

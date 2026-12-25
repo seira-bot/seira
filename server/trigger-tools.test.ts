@@ -50,6 +50,7 @@ describe("listTriggers", () => {
     const listed = listTriggers(input).triggers!;
     expect(listed.find((one) => one.id === "r1")).toMatchObject({ resultsTo: "main" });
     expect(listed.find((one) => one.id === "r2")).toMatchObject({ resultsTo: "thread-9" });
+    expect(JSON.stringify(listTriggers({ ...input, threadShown: () => false }))).not.toContain("thread-9");
   });
 
   it("leaves out the runs the person in this turn may not know of, in the list and in the history", () => {

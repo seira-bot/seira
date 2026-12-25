@@ -1122,7 +1122,7 @@ export class RoutineRequestService {
         case "create": {
           routineId = payload.resultId ?? "";
           const made = routineId ? ownedRoutine(this.routines, routineId, owner) : null; if (!made) return stale;
-          this.routines.remove(routineId); this.destinations?.undone(operation, payload.botId, made.resultsThreadId);
+          this.routines.remove(routineId); this.destinations?.undone(operation, payload.botId, made.resultsThreadId, this.routines);
           break;
         }
         case "update":
@@ -1138,7 +1138,7 @@ export class RoutineRequestService {
             ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: undo.before!.resultsThreadId ?? null } : {}) }
             : { enabled: operation.action === "pause" };
           if (!this.routines.update(routineId, patch)) return stale;
-          if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, payload.botId, current.resultsThreadId);
+          if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, payload.botId, current.resultsThreadId, this.routines);
           break;
         }
         case "delete": {

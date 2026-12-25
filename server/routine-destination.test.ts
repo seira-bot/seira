@@ -14,7 +14,7 @@ type Task = { threadId: string; title: string; routineRunId?: string; archivedAt
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { team?: Record<string, string>; hidden?: string[]; refusal?: string; outside?: boolean; failOpen?: boolean } = {}) {
+function setup(options: { team?: Record<string, string>; hidden?: string[]; refusal?: string; outside?: boolean; notOwners?: boolean; failOpen?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-routine-destination-"));
   dirs.push(dir);
   const tasks: Record<string, Task[]> = {
@@ -39,7 +39,7 @@ function setup(options: { team?: Record<string, string>; hidden?: string[]; refu
   let opened = 0;
   const deps: RoutineDestinationDeps = {
     store: { bot, taskByThread } as never, mainThread: (id) => (id === "scout" ? "main" : "other-main"),
-    refusal: () => options.refusal ?? null, outsideWrote: () => options.outside === true,
+    refusal: () => options.refusal ?? null, outsideWrote: () => options.outside === true, mainRefused: () => options.notOwners === true,
     readableFrom: () => (threadId) => !["secret", ...(options.hidden ?? [])].includes(threadId),
     team: options.team ? { privateTo, home: (routine) => routineHome(routine, { privateTo, task: taskByThread }) } : null,
     open: (botId, title) => { if (options.failOpen) return undefined; const threadId = `own-${++opened}`; tasks[botId]!.push({ threadId, title }); return threadId; },
@@ -129,6 +129,37 @@ describe("where a routine set up in chat reports", () => {
     expect(f.discarded).toEqual(["own-1"]);
   });
 
+  it("keeps one thread of its own after a rename", async () => {
+    const f = setup();
+    const { id } = await f.create("own");
+    await f.update(id, { name: "Evening brief" });
+    await f.update(id, { resultsTo: "own" });
+    expect(f.at(id)).toBe("own-1");
+  });
+
+  it("never discards on Undo a thread the person chose since, or one another routine reports in", async () => {
+    const f = setup();
+    const own = await f.create("own");
+    f.routines.update(own.id, { resultsThreadId: "reports" });
+    f.undo(own.requestId);
+    const shared = await f.create("own"), other = await f.create(f.at(shared.id));
+    const apart = await f.update(other.id, { resultsTo: "own" });
+    expect(f.at(other.id), "another routine's thread is not its own").not.toBe(f.at(shared.id));
+    f.undo(apart.requestId);
+    expect(f.at(other.id)).toBe(f.at(shared.id));
+    const before = f.discarded.length;
+    f.undo(shared.requestId);
+    expect(f.discarded).toHaveLength(before);
+    expect(f.discarded).not.toContain("reports");
+  });
+
+  it("does not promise the main thread to a routine that a Cloud keeps out of it", async () => {
+    const f = setup({ notOwners: true });
+    const { id } = await f.create("reports");
+    await expect(f.update(id, { resultsTo: "main" })).rejects.toMatchObject({ status: 403 });
+    expect(f.at(id)).toBe("reports");
+  });
+
   it("deletes with Undo back to the same thread", async () => {
     const f = setup();
     const { id } = await f.create("reports");
@@ -198,6 +229,19 @@ describe("where a routine set up in chat reports", () => {
       expect(f.at(id)).toBe("main");
       for (const wanted of ["own", "side", "ask", "ben"]) await expect(f.update(id, { resultsTo: wanted }, "main"), wanted).rejects.toMatchObject({ status: 409 });
       expect(f.at(id)).toBe("main");
+    });
+
+    it("never changes who reads a routine made in the editor, which no chat asked for", async () => {
+      const f = setup({ team });
+      const make = (resultsThreadId: string) => f.routines.create({ name: "Pay rise", prompt: `Case ${resultsThreadId}`, botId: "scout", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 }, resultsThreadId } as never).id;
+      const mine = make("ask"), everyones = make("main");
+      for (const wanted of ["main", "own"]) await expect(f.update(mine, { resultsTo: wanted }), wanted).rejects.toMatchObject({ status: 409 });
+      await expect(f.update(mine, { resultsTo: "here" }, "main")).rejects.toMatchObject({ status: 409 });
+      for (const wanted of ["here", "reports", "main"]) await expect(f.update(everyones, { resultsTo: wanted }), wanted).rejects.toMatchObject({ status: 409 });
+      expect([f.at(mine), f.at(everyones)]).toEqual(["ask", "main"]);
+      expect((await f.update(everyones, { resultsTo: "main" }, "main")).detail).toContain("Reports go to #Shared chat");
+      await f.update(mine, { resultsTo: "reports" });
+      expect(f.at(mine)).toBe("reports");
     });
 
     it("never sends one person's routine to another person's chat, also when it could be read", async () => {

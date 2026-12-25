@@ -64,7 +64,7 @@ function agentSchedule(schedule: Routine["schedule"]) {
 
 export type WorkflowNameOf = (workflowId: string) => string | undefined;
 
-export function agentRoutine(routine: Routine, latestRun?: RoutineRun, workflowName?: WorkflowNameOf) {
+export function agentRoutine(routine: Routine, latestRun?: RoutineRun, workflowName?: WorkflowNameOf, threadShown: (threadId: string) => boolean = () => true) {
   return {
     id: routine.id,
     kind: "schedule" as const,
@@ -75,7 +75,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, workflowN
     sameConversation: routine.sameConversation === true,
     overlap: routine.overlap ?? "skip",
     runOnStartup: routine.runOnStartup === true,
-    ...(routine.target === "bot" ? { resultsTo: routine.resultsThreadId ?? "main" } : {}),
+    ...(routine.target === "bot" ? { resultsTo: !routine.resultsThreadId ? "main" : threadShown(routine.resultsThreadId) ? routine.resultsThreadId : "a thread this conversation cannot see" } : {}),
     skippedRuns: routine.skippedRuns ?? 0,
     lastSkippedAt: timestamp(routine.lastSkippedAt),
     failureStreak: routine.failureStreak ?? 0,
@@ -157,6 +157,8 @@ export function listTriggers(input: {
   workflowName?: WorkflowNameOf;
   /** Whether the person in this turn may know of a run: its output is what the workflow it ran produced. */
   runShown?: (run: RoutineRun) => boolean;
+  /** Whether this turn may name a thread that a routine reports in. */
+  threadShown?: (threadId: string) => boolean;
 }): TriggerListing {
   const runs = input.runShown ? input.runs.filter(input.runShown) : input.runs;
   const latest = new Map<string, RoutineRun>();
@@ -173,14 +175,14 @@ export function listTriggers(input: {
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
     const fires = runs.filter((run) => run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map(agentRun);
-    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.workflowName) : webhook ? agentWebhook(webhook, latest.get(webhook.id)) : agentAppTrigger(app!, latest.get(app!.id));
+    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.workflowName, input.threadShown) : webhook ? agentWebhook(webhook, latest.get(webhook.id)) : agentAppTrigger(app!, latest.get(app!.id));
     const prompt = (routine ?? webhook ?? app)!.prompt;
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true), recentFires: fires } };
   }
   return {
     ...header,
     triggers: [
-      ...routines.map((routine) => agentRoutine(routine, latest.get(routine.id), input.workflowName)),
+      ...routines.map((routine) => agentRoutine(routine, latest.get(routine.id), input.workflowName, input.threadShown)),
       ...webhooks.map((webhook) => agentWebhook(webhook, latest.get(webhook.id))),
       ...apps.map((trigger) => agentAppTrigger(trigger, latest.get(trigger.id))),
     ].slice(0, 100),
