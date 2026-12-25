@@ -43,6 +43,8 @@ describe("stopping what paused bots do", () => {
     expect(stopLeftovers.mock.calls).toEqual([["ada"], ["bo"]]);
     expect(stopThread).not.toHaveBeenCalled();
     expect(deps.log).toHaveBeenCalledExactlyOnceWith("ada", new Error("still there"));
+    stopLeftovers.mockImplementation(async () => { throw new Error("still there"); });
+    expect(await stop(["ada", "bo"])).toEqual({ stopped: 0, mayStillRun: 2 });
     stopLeftovers.mockImplementation(async () => {});
     expect(await stop(["ada", "bo"])).toEqual({ stopped: 0, mayStillRun: 0 });
   });

@@ -217,6 +217,7 @@ describe("a pause that was resumed", () => {
   });
 
   it("hears a bot resumed elsewhere, each time", async () => {
+    notePaused({ bots: [], departments: [] });
     for (let round = 0; round < 2; round++) {
       notePaused({ bots: ["ada"], departments: [] });
       const late = answer(), waiting = savePause(ada, true, { send: late.send, tryAgain });

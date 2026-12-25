@@ -2960,12 +2960,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
     await vi.waitFor(() => expect(instance.adapter.hasSession("t-ending")).toBe(false));
 
+    process.env.FAKE_CODEX_INTERRUPT_SILENT = "1";
+    process.env.FAKE_CODEX_INTERRUPT_GRACE_MS = "60";
     await create({ mode: "approval" });
     await instance.adapter.sendTurn({ threadId: "t-working", botId: "ada", text: "hi" });
     await recorder.until((e) => e.type === "request.opened", 10_000);
     expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
     expect(instance.adapter.hasSession("t-working")).toBe(true);
-    await instance.adapter.interruptTurn("t-working");
+
+    const stuck = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    expect(await instance.adapter.interruptTurn("t-working")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    stuck.mockRestore();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
   });
 
   it("remembers the process that a failed relaunch leaves, for its own bot and thread", async () => {
