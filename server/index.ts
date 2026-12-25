@@ -30,7 +30,7 @@ import { SharedComputerControl } from "./shared-computer-control.ts";
 import { defaultLineName, desktopPeoplePlace, memberAudiences, memberCardRefusal, memberMemoryHits, memberPartFilter, memberRequestRefusal, memberTurnSettings, memberWrote, sharedDesktopMember, sharedSignInRow, startMemberTurns, turnIdentity } from "./shared-desktop.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { plainRootResult } from "./plain-root-result.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
-import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
+import { createPersonWaits } from "./host/person-waits.ts"; import { createSettledAsks } from "./host/settled-asks.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
 import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
 import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
@@ -235,7 +235,7 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 import { forgetChangedRecipients, modelConsentStatus, modelConsentUrl, safeModelUrl } from "./model-consent.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
-import { goalRunOf, forgetNotificationReader, liveAppRows, openCardRows, readMessageText, recallMessages, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, lastRowAt, threadsWithCardsSince } from "./message-db.ts";
+import { goalRunOf, forgetNotificationReader, markNotificationLogRead, unreadAskEntries, liveAppRows, openCardRows, readMessageText, recallMessages, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, lastRowAt, threadsWithCardsSince } from "./message-db.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
 import { parseSince, parseUntil, recentWork, recentWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
 import { createChiefNotices } from "./host/chief-notices.ts"; import { sessionHolds } from "./routine-recovery.ts"; import { dismissLeftoverPeerCards } from "./host/leftover-peer-cards.ts";
@@ -4954,12 +4954,12 @@ const providerLabel = (provider: string): string => {
 };
 
 // Rewritten by every dispatch, so a quiet turn never silences the next one.
-const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince }); const threadReplies = createThreadReplies({ store, notify, nameOf: (threadId, line) => (line.sender?.id && teamMessages.reader(line.sender.id)?.name) || speakerOf(userNameFor(threadId), line), people: () => (CLOUD_TEAM ? { ofLine: (line) => line.sender?.id ?? null, view: (person) => teamMessages.reader(person) } : placePeople.reading()), tagged: (person, texts) => teamMessages.reader(person)?.taggedIn(texts) === true, asked: (person, botId, threadId) => { if (!CLOUD_TEAM) return true; const asked = teamOwners.routing.askedPerson(botId, threadId); return asked === null ? teamMessages.reader(person)?.admin === true : asked === person; } });
+const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince }), settledAsks = createSettledAsks({ store, unread: unreadAskEntries, markRead: markNotificationLogRead, broadcast }); const threadReplies = createThreadReplies({ store, notify, nameOf: (threadId, line) => (line.sender?.id && teamMessages.reader(line.sender.id)?.name) || speakerOf(userNameFor(threadId), line), people: () => (CLOUD_TEAM ? { ofLine: (line) => line.sender?.id ?? null, view: (person) => teamMessages.reader(person) } : placePeople.reading()), tagged: (person, texts) => teamMessages.reader(person)?.taggedIn(texts) === true, asked: (person, botId, threadId) => { if (!CLOUD_TEAM) return true; const asked = teamOwners.routing.askedPerson(botId, threadId); return asked === null ? teamMessages.reader(person)?.admin === true : asked === person; } });
 const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]);
 
-function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
+function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean; asked?: { threadId: string; requestId: string } }) {
   if (notification && QUIET_TURN_NEWS.has(notification.kind) && quietTurnThreads.has(notification.threadId)) return;
-  const routed = notification && teamMessages.route(notification, how); if (routed) { broadcast({ kind: "notify", notification: logNotification(routed) }); briefing.rhythm.notified(); } teamAway.notified(notification, routed, how);
+  const routed = notification && teamMessages.route(notification, how); if (routed) { broadcast({ kind: "notify", notification: logNotification(routed, {}, how?.asked) }); briefing.rhythm.notified(); } teamAway.notified(notification, routed, how);
 }
 
 const roomTurnLevels = createRoomTurnLevels();
@@ -6407,7 +6407,7 @@ bus.subscribe((event: RuntimeEvent) => {
             notificationThread,
             routineRun?.attention ? `${routineRun.routineName}: ${routineRun.attention}` : event.summary,
             event.requestId && notificationThread === event.threadId ? { requestId: event.requestId } : undefined,
-          ), routineRun ? { routine: true } : undefined);
+          ), { ...(routineRun ? { routine: true } : {}), ...(event.requestId ? { asked: { threadId: event.threadId, requestId: event.requestId } } : {}) });
         }
       }
       break;
@@ -15235,7 +15235,7 @@ ownerHandoff?.start(); server.listen(PORT, listenHost(server), async () => {
   companyRuntimeReady(); cloudHealth?.speed.ready(); if (!macAppStore()) void tailnetShare.start(process.env);
   console.log(`seira server on http://127.0.0.1:${PORT}`);
   const gateLine = gateStartLine(gateHost()); if (gateLine) console.log(gateLine);
-  personWaits.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions, vouched: keyMakerWord.vouched, notInTeam: (email) => { try { subagentGroups.approverLeft(personKey({ id: "", email })); } finally { keyMakerWord.notInTeam(email); } }, alsoAsk: () => [...keyMakerWord.keyMakers(), ...keyMakerAddresses(teamOwners.people?.list() ?? [], (email) => personKey({ id: "", email }), subagentGroups.approversIn())] }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startServerConnectedApps({ cloudHome: CLOUD_HOME !== null, selfHosted: SELF_HOSTED && !DESKTOP_MANAGED, packaged: !import.meta.url.endsWith(".ts"), dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.SEIRA_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
+  personWaits.boot(); settledAsks.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions, vouched: keyMakerWord.vouched, notInTeam: (email) => { try { subagentGroups.approverLeft(personKey({ id: "", email })); } finally { keyMakerWord.notInTeam(email); } }, alsoAsk: () => [...keyMakerWord.keyMakers(), ...keyMakerAddresses(teamOwners.people?.list() ?? [], (email) => personKey({ id: "", email }), subagentGroups.approversIn())] }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startServerConnectedApps({ cloudHome: CLOUD_HOME !== null, selfHosted: SELF_HOSTED && !DESKTOP_MANAGED, packaged: !import.meta.url.endsWith(".ts"), dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.SEIRA_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
   void afterFirstEngineRead().then(() => { if (builtInBrowserEnabled(cfg)) chromeLauncher.start(); });
   followupsReady = true;
   if (!macAppStore()) engineUpdates.start();
