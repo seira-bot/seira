@@ -241,7 +241,8 @@ export function openDocumentStore(dataDir: string, options: {
       });
     },
     /** Applies a batch of ops, and a new title, as one change. The same author's write with the same `key` counts once, and
-     * one that arrives after a later save of the same page is refused. */
+     * one that arrives after a later save of the same page is refused, and so is one that was made without an earlier save
+     * of the same page that is in the document. */
     write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; key?: string; pictureOk?(name: string): boolean }): DocumentWrite {
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
@@ -257,6 +258,10 @@ export function openDocumentStore(dataDir: string, options: {
         if (again) return { ok: true, state: stateOf(row), seen: input.base, writeId: null, added: again.added, changed: [], removed: [] } as const;
         // The page gave this save up and sent what it held again in a later one, so its text is older than the document's.
         if (key && saves.some((one) => laterSave(one.key, key))) return refuse({ index: -1, code: "late_save", message: "A later save of the same page is already in the document." });
+        // The page sent this save before it knew that an earlier one of its own had arrived, so both hold the same new blocks.
+        if (key && writers.some(([at, kind, who, saved]) => at > base && kind === author.kind && who === author.id && saved && laterSave(key, saved))) {
+          return refuse({ index: -1, code: "unseen_save", message: "An earlier save of the same page arrived after your last read. Read the document again." });
+        }
         const renamed = input.title === undefined ? null : title(input.title);
         const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
         if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {

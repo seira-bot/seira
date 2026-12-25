@@ -126,6 +126,18 @@ describe("a document", () => {
     expect(DOCUMENT_SAVE_KEY_PATTERN.test(documentSaveKey(pages[0], 999_999))).toBe(true);
   });
 
+  it("refuses a save made without an earlier one of the same page that is in the document, so no block is there twice", () => {
+    const { store, doc } = fresh();
+    const page = "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", other = "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002";
+    const save = (key: string, base: number, author: DocumentAuthor = ADA) => store.write(doc.id, { author, base, key, ops: [{ op: "insert", block: { type: "paragraph", text: key } }] });
+    expect(save(documentSaveKey(page, 1), 0).ok).toBe(true);
+    expect(save(documentSaveKey(page, 2), 0)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "unseen_save" })] });
+    expect(store.get(doc.id)!.seq).toBe(1);
+    expect(save(documentSaveKey(page, 3), 1).ok).toBe(true);
+    expect(save(documentSaveKey(other, 4), 0).ok).toBe(true);
+    expect(save(documentSaveKey(page, 4), 0, { kind: "person", id: "grace" }).ok).toBe(true);
+  });
+
   it("remembers no key of a save with more new blocks than a page sends at once", () => {
     const { store, doc } = fresh();
     const save = (count: number) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-for-${count}-blocks`, ops: Array.from({ length: count }, () => ({ op: "insert", block: { type: "divider" } })) });
