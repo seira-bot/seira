@@ -7,7 +7,7 @@ import { chatNotice } from "./chat-notices.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
 import {
-  classifyRoutineFailure, dispatchRefusal, nextScheduledRun, retryNote, ROUTINE_BUSY_RECHECK_MS, ROUTINE_BUSY_WAIT_MS, weekRuns, type RoutineAlert,
+  classifyRoutineFailure, engineFacts, dispatchRefusal, nextScheduledRun, retryNote, ROUTINE_BUSY_RECHECK_MS, ROUTINE_BUSY_WAIT_MS, weekRuns, type RoutineAlert,
 } from "./routine-recovery.ts";
 import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 import { claudeLimitError } from "./drivers/claude-limits.ts";
@@ -91,6 +91,11 @@ function harness(extra: Partial<RoutineManagerOptions> = {}) {
 }
 
 describe("classifyRoutineFailure", () => {
+  it("tells the owner about a missing plan from the runtime error itself", () => {
+    const facts = engineFacts({ eventId: "e", createdAt: "", threadId: "t", type: "runtime.error", message: NO_PLAN, setup: true, limit: "model", errorCode: "SEI-ENG-214" } as Parameters<typeof engineFacts>[0]);
+    expect(classifyRoutineFailure(NO_PLAN, { ...facts, stopReason: "auth_required" })).toEqual({ kind: "owner", cause: "setup" });
+  });
+
   it.each<[string, Parameters<typeof classifyRoutineFailure>[1], ReturnType<typeof classifyRoutineFailure>]>([
     // The turn watchdog's stall is never retried; an engine's own stall is.
     [STALL, { cause: "stalled" }, { kind: "final" }],
