@@ -157,13 +157,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Copy signed-in sites",
     place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
     does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Turn off New browser there first. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
+    releaseNotes: ["copySites"],
   },
   {
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
-    releaseNotes: ["savedCopyRetry", "typeOffline"],
+    releaseNotes: ["serverReturn", "savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -191,7 +192,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Power button",
     place: "The power button at the bottom of the sidebar, in the desktop app and on a self-hosted server's page",
     does: "Hold Shut down or Restart to quit or restart the app. Restart to update installs a ready update. Pause every bot stops all bot work, with Undo. On a self-hosted server's page, admins get Restart and Update for the server.",
-    releaseNotes: ["pauseTriesAll", "powerButton"],
+    releaseNotes: ["pauseMessageEnds", "pauseTriesAll", "powerButton"],
   },
   {
     id: "automations",
@@ -225,7 +226,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools at the top or /. Opens a Word .docx; downloads as .docx, PDF or Markdown. Share puts a read-only copy at a link. Bot changes have Undo; a newer edit stays.",
     tools: ["document"],
-    releaseNotes: ["documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -233,7 +234,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A chat's spreadsheet that the person and the bot fill in: tabs, formulas with help, formats, sort, filter, Undo. Opens an Excel or CSV file. Bot changes are cards with Undo. Downloads as .xlsx or .csv. Share puts a read-only copy at a link.",
     tools: ["sheet"],
-    releaseNotes: ["sheetTools", "sheets"],
+    releaseNotes: ["shareCopy", "sheetTools", "sheets"],
   },
   {
     id: "page-beside-chat",
@@ -377,7 +378,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time invite, pick the bots each link reaches, set its approval limit, or remove it. Same for A2A agents. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
+    releaseNotes: ["linkedRestart", "linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
@@ -809,7 +810,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "app-tour",
