@@ -97,7 +97,13 @@ function isOrigin(value: unknown): value is SavedOrigin {
 }
 
 export function hostOfCookie(cookie: Cookie): string {
-  return cookie.domain.replace(/^\./u, "").toLowerCase();
+  return cookie.domain.toLowerCase().replace(/^\.|^\[|\]$/gu, "");
+}
+
+/** The web addresses of a host. An IPv6 address has its brackets only there. */
+export function originsOf(host: string): string[] {
+  const name = host.includes(":") ? `[${host}]` : host;
+  return [`https://${name}`, `http://${name}`];
 }
 
 export function hostOfOrigin(origin: string): string | null {
@@ -287,7 +293,7 @@ async function signOutLive(cdp: Cdp, site: string | null, live: SavedState): Pro
   await onPage(cdp, first, async (sessionId) => {
     const { cookies } = await cdp.send("Network.getAllCookies", {}, sessionId) as { cookies?: unknown[] };
     const doomed = (cookies ?? []).filter(isCookie).filter((cookie) => matches(hostOfCookie(cookie)));
-    for (const cookie of doomed) for (const scheme of ["https", "http"]) origins.add(`${scheme}://${hostOfCookie(cookie)}`);
+    for (const cookie of doomed) for (const origin of originsOf(hostOfCookie(cookie))) origins.add(origin);
     if (site === null) await cdp.send("Network.clearBrowserCookies", {}, sessionId);
     else {
       for (const cookie of doomed) {

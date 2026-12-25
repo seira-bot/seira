@@ -1,7 +1,7 @@
 // The signed-in sites of a browser on Seira's own Chrome driver: listed, signed out of and added to over the driver's
 // connection. A closed browser starts for it on a blank tab and closes after.
 import {
-  cdpCookie, hostOfCookie, hostOfOrigin, inSite, isCookie, ORIGIN_STORAGE, originOf, signedInSites,
+  cdpCookie, hostOfCookie, hostOfOrigin, inSite, isCookie, ORIGIN_STORAGE, originOf, originsOf, signedInSites,
   type ImportCookie, type SavedOrigin, type SignedInSites,
 } from "../browser-sites.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
@@ -76,7 +76,7 @@ async function clearOpenPages(page: CdpPage, matches: (host: string | null) => b
   }
 }
 
-async function clear({ browser, visited }: BrowserVisit, site: string | null): Promise<void> {
+async function clear({ browser, visited, forget }: BrowserVisit, site: string | null): Promise<void> {
   const page = browser.pages()[0];
   if (!page) throw new Error("No page is open.");
   const all = (await cookiesOf(browser)).filter(isCookie);
@@ -84,10 +84,11 @@ async function clear({ browser, visited }: BrowserVisit, site: string | null): P
   const seen = [...visited(), ...shown.flat()].flatMap((url) => originOf(url) ?? []);
   // Security: "com" is no site, and would take every .com site with it. A name without a dot has to be a host seen here.
   if (site !== null && !site.includes(".") && ![...all.map(hostOfCookie), ...seen.map(hostOfOrigin)].includes(site)) return;
+  forget(site === null);
   const matches = (host: string | null) => host !== null && (site === null || inSite(host, site));
   const cookies = all.filter((cookie) => matches(hostOfCookie(cookie)));
   const origins = new Set([
-    ...[...(site === null ? [] : [site]), ...cookies.map(hostOfCookie)].flatMap((host) => [`https://${host}`, `http://${host}`]),
+    ...[...(site === null ? [] : [site]), ...cookies.map(hostOfCookie)].flatMap(originsOf),
     ...seen.filter((origin) => matches(hostOfOrigin(origin))),
   ]);
   if (site === null) await browser.connection.root.send("Storage.clearCookies");
@@ -108,7 +109,6 @@ export async function listChromeSites(target: ChromeSitesTarget): Promise<Signed
 export function signOutOfChromeSites(target: ChromeSitesTarget, site: string | null): Promise<SignedInSites> {
   if (!target.used()) return Promise.resolve(NONE);
   return target.visit((visit) => inOwnWords(UNFINISHED, async () => {
-    visit.forget(site === null);
     await clear(visit, site);
     return read(visit);
   }));
