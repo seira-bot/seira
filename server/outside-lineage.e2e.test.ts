@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -248,6 +249,35 @@ describe("a Team Cloud", () => {
     const results = bots.find((bot) => bot.id === scout.id).tasks.find((task: any) => task.title === "Follow-up hook · Results");
     expect((await team.as(ada, "POST", `/api/bots/${scout.id}/messages`, { text: "person-line-in-results", threadId: results.threadId })).status).toBe(202);
     expect(confined(await turnWith("person-line-in-results"))).toBe(true);
+    await finish(scout.id);
+  }, hostTimeout(120_000));
+
+  it("counts a conversation as outside work once its bot read a document that a guest wrote in, and lets the bot read on", async () => {
+    const scout = await newBot("Document reader");
+    const thread = scout.threadId;
+    const make = async (title: string) => {
+      const id = (await team.as(ada, "POST", "/api/documents", { threadId: thread, title })).body.id as string;
+      const ops = ["ada's words", "guest's words"].map((text) => ({ op: "insert", block: { type: "paragraph", text } }));
+      expect((await team.as(ada, "POST", `/api/documents/${id}/write`, { seq: 0, ops })).status).toBe(200);
+      return id;
+    };
+    const plain = await make("Plain"), marked = await make("Shared");
+    const db = new DatabaseSync(join(team.home, ".seira", "documents.db"));
+    db.prepare("UPDATE documents SET guest_wrote = 1 WHERE id = ?").run(marked);
+    db.close();
+    const outside = async () => ((await team.as(ada, "GET", "/api/bots")).body.bots as any[]).find((bot) => bot.id === scout.id).tasks.find((task: any) => task.threadId === thread)?.outside === true;
+    const capability = await team.capability(scout.id, thread);
+    const read = (documentId: string, part: object = {}) => internal(scout.id, thread, "/api/internal/document", { action: "read", documentId, ...part }, capability);
+    const write = () => internal(scout.id, thread, "/api/internal/document", { action: "write", documentId: plain, seq: 1, ops: [{ op: "delete", id: "b2" }] }, capability);
+    expect((await read(plain)).status).toBe(200);
+    expect(await outside()).toBe(false);
+    expect((await write()).status).toBe(200);
+    expect((await read(marked, { ids: ["b1"] })).body.blocks).toHaveLength(1);
+    expect(await outside()).toBe(true);
+    expect((await read(marked)).body.text).toContain("guest's words");
+    expect(await write()).toMatchObject({ status: 403, body: { code: "document_read_only" } });
+    expect((await team.as(ada, "POST", `/api/bots/${scout.id}/messages`, { text: "person-after-document", threadId: thread })).status).toBe(202);
+    expect(confined(await turnWith("person-after-document"))).toBe(true);
     await finish(scout.id);
   }, hostTimeout(120_000));
 

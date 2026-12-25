@@ -30,6 +30,8 @@ const EXACT: ReadonlySet<string> = new Set([
   "GET /api/internal/engine-limits",
   "GET /api/internal/triggers",
   "GET /api/internal/trigger-events",
+  // Reads the documents of its own conversation; the route refuses a confined turn's changes (server/routes/document-agent.ts).
+  "POST /api/internal/document",
   "GET /api/internal/waits",
   "POST /api/internal/waits",
   "POST /api/internal/waits/cancel",
