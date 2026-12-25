@@ -67,7 +67,7 @@ describe("a guest's ops", () => {
     expect(says(`\`a\n- ${PICTURE} \``)).toBe("guest_picture");
     expect(codes([insert({ type: "heading", text: `\`a\n${PICTURE} \`` })])).toBe("guest_picture");
     for (const cell of [PICTURE, "![x\n\ny](https://x.test/x.png)", `\`a\r- ${PICTURE} \``]) expect(codes([insert({ type: "table", rows: [["a"], [cell]] })]), cell).toBe("guest_picture");
-    for (const text of ["<img src=https://x.test/x.png>", "https://x.test/`a <img src=x> `", "a <b onclick=x>b</b>", "<!-- x -->", "<div\nx", "**<b>**", "\\\\<b>", "<img src=x"]) expect(says(text), text).toBe("guest_html");
+    for (const text of ["<img src=https://x.test/x.png>", "https://x.test/`a <img src=x> `", "a <b onclick=x>b</b>", "<!-- x -->", "<div\nx", "**<b>**", "<IMG src=x>", "\\\\<b>", "<img src=x"]) expect(says(text), text).toBe("guest_html");
   });
 
   it("start no code or formula that runs on into the next block", () => {
