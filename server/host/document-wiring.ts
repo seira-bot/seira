@@ -16,7 +16,7 @@ export interface DocumentWiringDeps {
   emit(frame: DocumentFrame): void;
   visible(auth: RequestAuth): VisibleSet;
   person(auth: RequestAuth): string;
-  /** The language the chat's lines are written in. */
+  /** The language the chat's lines, and the words a printed page adds, are written in. */
   language?(): string | undefined;
   /** The names the server must never delete. Null while the server starts. */
   kept?(): ReadonlySet<string> | null;
@@ -91,7 +91,7 @@ export function createDocuments(deps: DocumentWiringDeps) {
     deps.store.appendMessage(threadId, { role: "bot", kind: "text", text: cardText(card, created), documentCard: card, from: { botId: from.id, name: from.name, color: from.color } });
   };
   const routes = createDocumentRoutes({
-    store: () => store, visible: deps.visible, threadBots, person: deps.person, pictures,
+    store: () => store, visible: deps.visible, threadBots, person: deps.person, pictures, ...(deps.language ? { language: deps.language } : {}),
     changed: (change) => {
       if ("removed" in change) deps.emit({ kind: "document.deleted", documentId: change.removed.id, threadId: change.removed.threadId });
       else announce(change.state.id, change.state.threadId, change.state.seq);

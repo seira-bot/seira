@@ -252,6 +252,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/documents/:id
 /api/documents/:id/docx
 /api/documents/:id/markdown
+/api/documents/:id/print
 /api/documents/:id/write
 /api/documents/import
 /api/draft-pages
@@ -504,6 +505,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/published-apps/delete
 /api/published-apps/framing
 /api/published-pages/:id/unpublish
+/api/documents/:id/share
+/api/sheets/:id/share
 /api/push/activity
 /api/push/device
 /api/repo/status

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { productName } from "./brand";
 import { t } from "./i18n";
-import { setEveryBotPaused, type PauseResult } from "./bot-pause";
+import { setEveryBotPaused, setPaused, type PausedByPerson, type PauseKind, type PauseResult } from "./bot-pause";
 
 export type PowerKind = "restart" | "shutdown";
 export type PowerUpdate = { version: string };
@@ -386,31 +386,69 @@ export interface PauseDeps {
   onError?: (message: string) => void;
 }
 
-/** After a pause that could not stop everything: says so, and offers to pause again, which tries the stop again. */
-export function showMayStillRun(result: PauseResult, tryAgain: () => void, more: ToastAction[] = []): boolean {
-  if (!result.mayStillRun) return false;
-  const shown = showToast(t("pause.mayStillRun"), {
-    ttl: 20_000,
-    actions: [{ label: t("common.tryAgain"), run: () => { dismissToast(shown); tryAgain(); } }, ...more],
-  });
-  return true;
+/** What a pause covers: one bot, one department, or every bot. */
+export type PauseTarget = { kind: PauseKind; id: string } | { kind: "all" };
+
+const pauseKey = (target: PauseTarget): string => (target.kind === "all" ? "all" : `${target.kind}:${target.id.trim()}`);
+/** The toast on screen that speaks of a pause, and which one. */
+let pauseToast: { id: number; key: string } | null = null;
+/** How often each target was resumed since this page opened. */
+const resumes = new Map<string, number>();
+let pausedKeys: ReadonlySet<string> | null = null;
+
+/** A pause that was resumed: its message goes, and so does the message of a pause that has yet to answer. */
+function pauseResumed(key: string): void {
+  resumes.set(key, (resumes.get(key) ?? 0) + 1);
+  if (pauseToast?.key === key) dismissToast(pauseToast.id);
+}
+
+/** The server's list of what is paused, each time it changes: a resume made in another window or by someone else counts too. */
+export function notePaused(state: PausedByPerson | null | undefined): void {
+  if (!state) return;
+  const next = new Set([
+    ...state.bots.map((id) => pauseKey({ kind: "bot", id })),
+    ...state.departments.map((id) => pauseKey({ kind: "department", id })),
+    ...(state.all ? [pauseKey({ kind: "all" })] : []),
+  ]);
+  for (const key of pausedKeys ?? []) if (!next.has(key)) pauseResumed(key);
+  pausedKeys = next;
+}
+
+export interface SavePauseOptions {
+  send?: (paused: boolean) => Promise<PauseResult>;
+  /** What Try again runs. */
+  tryAgain: () => void;
+  /** What a pause that stopped everything says; without it, nothing. */
+  done?: string;
+  more?: ToastAction[];
+}
+
+/** Pauses or resumes. A pause that could not stop everything says so and offers to pause again, which tries the stop
+ * again. Rejects when the server refused. */
+export async function savePause(target: PauseTarget, paused: boolean, { send, tryAgain, done, more = [] }: SavePauseOptions): Promise<void> {
+  const key = pauseKey(target), before = resumes.get(key) ?? 0;
+  const result = await (send ?? ((on) => (target.kind === "all" ? setEveryBotPaused(on) : setPaused(target.kind, target.id, on))))(paused);
+  if (!paused) return pauseResumed(key);
+  if ((resumes.get(key) ?? 0) !== before) return;
+  if (result.mayStillRun) {
+    const shown = showToast(t("pause.mayStillRun"), {
+      ttl: 20_000,
+      actions: [{ label: t("common.tryAgain"), run: () => { dismissToast(shown); tryAgain(); } }, ...more],
+    });
+    pauseToast = { id: shown, key };
+  } else if (done) pauseToast = { id: showToast(done, { ttl: 4200, actions: more }), key };
 }
 
 /** Pauses or resumes every bot, and says so with an Undo. */
 export async function pauseEveryBot(paused: boolean, deps: PauseDeps = {}): Promise<boolean> {
-  let result: PauseResult;
+  const undo: ToastAction = { label: t("common.undo"), quiet: true, run: () => { void pauseEveryBot(false, deps); } };
   try {
-    result = await (deps.set ?? setEveryBotPaused)(paused);
+    await savePause({ kind: "all" }, paused, { send: deps.set, tryAgain: () => { void pauseEveryBot(true, deps); }, done: t("power.toast.paused"), more: [undo] });
   } catch (error) {
     deps.onError?.(error instanceof Error ? error.message : String(error));
     return false;
   }
-  if (!paused) {
-    showToast(t("power.toast.resumed"), { ttl: 2400 });
-    return true;
-  }
-  const undo: ToastAction = { label: t("common.undo"), quiet: true, run: () => { void pauseEveryBot(false, deps); } };
-  if (!showMayStillRun(result, () => { void pauseEveryBot(true, deps); }, [undo])) showToast(t("power.toast.paused"), { ttl: 4200, actions: [undo] });
+  if (!paused) showToast(t("power.toast.resumed"), { ttl: 2400 });
   return true;
 }
 
@@ -420,6 +458,9 @@ export function resetPowerForTest(): void {
   toast = null;
   wait = null;
   waitDeps = undefined;
+  pauseToast = null;
+  pausedKeys = null;
+  resumes.clear();
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = null;
   emit();

@@ -1,26 +1,14 @@
-import { fork as forkNode } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
-import { createServer, request } from "node:https";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSiteCopyTransfers, openSiteCopy } from "../server/browser/site-copy-transfer.ts";
-import { makeFakeHome, writeFakeBrowser } from "../server/browser/chrome-import/testing/fake-profile.ts";
 import { json, readBody } from "../server/harness/http.ts";
-import { createSiteCopyRoutes } from "../server/routes/site-copy.ts";
-import { dispatchRoutes } from "../server/routes/table.ts";
-import { makeTestTls, TEST_TLS_HOST } from "../server/testing/test-tls.ts";
+import * as fixture from "./site-copy.test.fixture.mjs";
+import { SECRETS, VALUE, WORKER } from "./site-copy.test.fixture.mjs";
 import { acceptsBadCertificates, createSiteCopy, siteCopyWorkerEntry } from "./site-copy-sender.mjs";
-
-const WORKER = fileURLToPath(new URL("../server/site-copy-sender.worker.ts", import.meta.url));
-/** Electron's private port, over the channel of a plain child process. */
-const PARENT_PORT = `data:text/javascript,${encodeURIComponent(`process.parentPort = {
-  on: (_event, listen) => process.on("message", (data) => listen({ data })), postMessage: (message) => process.send(message) };`)}`;
-const VALUE = "synthetic-cookie-value-c41d";
-const OTHER_VALUE = "synthetic-cookie-value-other";
 
 const cleanup = [];
 afterEach(async () => {
@@ -28,62 +16,12 @@ afterEach(async () => {
   for (const undo of cleanup.splice(0).reverse()) await undo();
 });
 
-const tlsDir = () => { const dir = mkdtempSync(path.join(tmpdir(), "seira-site-copy-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
-
-/** The receiving server's real routes behind real TLS, with a certificate that only `ca` vouches for. */
-async function remoteServer({ answer } = {}) {
-  const tls = makeTestTls(tlsDir());
-  const written = [], asked = [];
-  const target = () => ({ binaryPath: "/engine", session: "bot-pepper", env: {}, encryptionKey: "a1".repeat(32) });
-  const routes = [createSiteCopyRoutes({ target, owner: () => true, write: async (_to, cookies) => { written.push(...cookies); return { running: false, sites: [] }; } })];
-  const auth = { kind: "session", session: { id: "s-owner", label: "Computer", scopes: ["admin"] }, via: "cookie", scopes: ["admin"] };
-  const server = createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {
-    // What the proxy that ends TLS in front of a Seira server adds.
-    req.headers["x-forwarded-proto"] = "https";
-    const url = new URL(req.url, "https://localhost");
-    const read = async (...args) => { const body = await readBody(...args); asked.push({ path: url.pathname, body }); return body; };
-    if (answer?.(url.pathname, req, res)) return;
-    if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method, auth, json, readBody: read })) json(res, 404, {});
-  });
-  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
-  cleanup.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
-  return { origin: `https://${TEST_TLS_HOST}:${server.address().port}`, ca: tls.cert, written, asked };
-}
-
-/** fetch as the default session does it: it checks the certificate, here against `ca`. */
-const fetchWith = (ca) => vi.fn((url, init) => new Promise((resolve, reject) => {
-  const { hostname, port, pathname } = new URL(url);
-  const sent = request({ host: "127.0.0.1", servername: hostname, port, path: pathname, method: init.method, ca, headers: { ...init.headers, host: `${hostname}:${port}` }, signal: init.signal }, (res) => {
-    const chunks = [];
-    res.on("data", (chunk) => chunks.push(chunk));
-    res.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode })));
-    res.on("error", reject);
-  });
-  sent.on("error", reject);
-  sent.end(init.body);
-}));
+const remoteServer = (options) => fixture.remoteServer(cleanup, options);
+const fetchWith = (ca) => vi.fn(fixture.fetchWith(ca));
 
 function computer({ origin, fetch, ...more }) {
-  const home = makeFakeHome();
-  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-  writeFakeBrowser(path.join(home, ".config", "google-chrome"), [{ cookies: [
-    { hostKey: ".shop.example.com", name: "sid_name", value: VALUE },
-    { hostKey: ".news-site.org", name: "news_name", value: OTHER_VALUE },
-    { hostKey: ".google.com", name: "mail_name", value: OTHER_VALUE },
-  ] }]);
-  const printed = [], children = [];
-  const fork = (entry, args, options) => {
-    expect(options.stdio).toBe("ignore");
-    const child = forkNode(entry, args, { execArgv: ["--import", PARENT_PORT], env: { PATH: process.env.PATH, HOME: home, TMPDIR: home }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
-    child.stdout.on("data", (data) => printed.push(String(data)));
-    child.stderr.on("data", (data) => printed.push(String(data)));
-    child.postMessage = (message) => child.send(message);
-    children.push(child);
-    cleanup.push(() => child.kill("SIGKILL"));
-    return child;
-  };
-  const siteCopy = createSiteCopy({ servers: () => [{ id: "vps", origin }, { id: "local" }], fetch, fork, entry: WORKER, lenient: () => false, platform: "linux", store: false, ...more });
-  return { siteCopy, printed, children, home };
+  const { fork, ...own } = fixture.computer(cleanup);
+  return { ...own, siteCopy: createSiteCopy({ servers: () => [{ id: "vps", origin }, { id: "local" }], fetch, fork, entry: WORKER, lenient: () => false, platform: "linux", store: false, ...more }) };
 }
 
 const gone = (child) => (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((done) => child.once("exit", done)));
@@ -115,7 +53,7 @@ describe.runIf(process.platform === "linux")("copying sign-ins from this compute
     for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ redirect: "error", credentials: "include", cache: "no-store" });
 
     const everything = [JSON.stringify([profiles, listed, result, fetch.mock.calls]), ...said, ...printed].join("\n");
-    for (const secret of [VALUE, OTHER_VALUE, "sid_name", "news_name", "mail_name"]) expect(everything).not.toContain(secret);
+    for (const secret of SECRETS) expect(everything).not.toContain(secret);
     expect(readdirSync(home).filter((name) => name.startsWith("seira-chrome-import-"))).toEqual([]);
     expect(await copy.send({ target: { bot: "pepper" }, listing: listed.value.listing, sites: ["shop.example.com"] })).toEqual({ ok: false, problem: "closed" });
   });
@@ -283,11 +221,15 @@ describe("what a page can reach", () => {
   const folder = fileURLToPath(new URL(".", import.meta.url));
   const source = (name) => readFileSync(path.join(folder, name), "utf8");
 
-  it("has no way to the sender: no preload function and no ipc channel names it", () => {
-    const shipped = readdirSync(folder).filter((name) => /\.[cm]js$/.test(name) && !/\.(?:node-)?test\.mjs$/.test(name) && name !== "site-copy-sender.mjs");
-    expect(shipped).toContain("preload.cjs");
+  it("has no way to the sender: only the app's own copy window starts it, and only that window's preload names a channel of it", () => {
+    const shipped = readdirSync(folder).filter((name) => /\.[cm]js$/.test(name) && !/\.(?:node-)?test\.(?:fixture\.)?mjs$/.test(name));
+    const naming = (words) => shipped.filter((name) => words.test(source(name))).sort();
     expect(shipped).toContain("main.mjs");
-    expect(shipped.filter((name) => /site-?copy/i.test(source(name)))).toEqual([]);
+    expect(naming(/createSiteCopy\(/)).toEqual(["site-copy-main.mjs", "site-copy-sender.mjs"]);
+    expect(naming(/site-copy-sender\.mjs"/)).toEqual(["site-copy-main.mjs", "site-copy-server.mjs"]);
+    expect(naming(/["'`]site-copy:/)).toEqual(["site-copy-main.mjs", "site-copy-preload.cjs"]);
+    expect(naming(/site-copy-preload/)).toEqual(["site-copy-main.mjs", "site-copy-page.mjs"]);
+    expect(source("preload.cjs")).not.toMatch(/site-?copy/i);
     expect(source("site-copy-sender.mjs")).not.toMatch(/ipcMain|contextBridge|webContents|from "electron"/);
   });
 

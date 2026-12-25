@@ -15,7 +15,8 @@ Right away, for every bot it pauses:
 - a routine run in progress is cancelled.
 
 If some work can't be stopped, the pause stays, every other bot is still stopped, and the app says "Paused. Some work
-may still be running." **Try again** tries once more to stop what still runs.
+may still be running." **Try again** tries once more to stop what still runs. The message goes away when the bot, the
+department or every bot is resumed, here or in another window.
 
 Until it is resumed, a paused bot takes no new work:
 
@@ -50,7 +51,8 @@ resumed for each in its own place.
   answers with the new state, `stopped`, how many conversations it stopped, and `mayStillRun`, how many bots may still
   be working because a stop failed. `0` does not prove that nothing runs: the number leaves out work handed to other
   bots, helper groups, and an engine that does not report a failed stop. Pausing again what is already paused tries
-  again to stop the work that still runs.
+  again to stop the work that still runs, and to end a Codex process that outlived its turn: its bot counts until that
+  process ends.
   Resuming stops nothing.
 - `POST /api/paused` with `{ "kind": "all", "paused": true | false }` pauses or resumes every bot, with the same answer.
 - `GET /api/sidebar-sections/paused`: `{ departments, bots, heldBots, all }`, the same state for a phone: only the bots

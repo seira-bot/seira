@@ -300,6 +300,10 @@ export class Runtime {
   /** The nodes whose place was away when last asked. */
   private readonly awayNow = new Set<string>();
 
+  private elsewhere(n: Assignment): boolean {
+    return this.runner.elsewhere !== undefined && this.safe("elsewhere", () => this.runner.elsewhere!(n)) === true;
+  }
+
   private away(n: Assignment): boolean {
     if ((n.status !== "queued" && n.status !== "running") || this.runner.away === undefined) return false;
     if (this.safe("away", () => this.runner.away!(n)) !== true) {
@@ -498,7 +502,7 @@ export class Runtime {
       input = {
         turn,
         resumed: turn !== "first",
-        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee),
+        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee, child => this.elsewhere(child)),
         envelope: composeEnvelope(n, names, parent),
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),

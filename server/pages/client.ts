@@ -155,6 +155,8 @@ export function createPagesClient(options: { access: () => PagesAccess | null; c
     async publish(input: { title: string; files: readonly PageFile[]; pageId?: string;
       /** Who may open it. Without one, a new page gets a link anyone can open and an existing page keeps what it has. */
       access?: EstateAccess;
+      /** The page that is gone and that the new one takes the place of, so it doesn't count as one more. */
+      replaces?: string;
       /** Persists the minted id before the PUT, so a lost answer cannot leave an unknown public page. */
       beforeUpload: (page: { pageId: string; url: string; audience?: OwnEstateAudience }) => void }, call: PagesCall = {}): Promise<Published | PagesFailure> {
       const minted = await mint(input.pageId ? "update" : "create", call, input.pageId, input.access);

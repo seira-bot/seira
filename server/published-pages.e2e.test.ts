@@ -115,6 +115,37 @@ it("publishes a bot's page to a link shown inline, keeps the link and the card o
     .toEqual([["app", "[App] Bake sale\nBake sale, Saturday", "unpublished"]]);
 }, 120_000);
 
+it("shares a document by the bot's tool and by the person's Share at one link, and lists it with the document until it is taken down", async () => {
+  const cli = (...args: string[]) => runControlSeira(args, { env: { SEIRA_URL: fixture.info.url } }) as Promise<any>;
+  const api = async (path: string, body?: unknown) => (await fetch(`${fixture.info.url}${path}`, { headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) })).json() as Promise<any>;
+  const bot = (await cli("new-bot", "--name", "Writer")).bot, threadId = bot.activeTaskId;
+  const { id } = await api("/api/documents", { threadId, title: "Launch brief" });
+  await api(`/api/documents/${id}/write`, { seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "Bread and **cake**" } }] });
+  const planPath = join(fixture.info.dataDir, "room-plan.json");
+  writeFileSync(planPath, JSON.stringify({ [bot.id]: { steps: [{ tool: "publish_page", arguments: { path: id, title: "Brief" } }], reply: "Done." } }));
+  await cli("send", "--bot", bot.id, "--task", threadId, "--text", "Share the brief at a link.");
+  expect((await cli("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+  const { evidence } = readJsonLines(`${planPath}.evidence.jsonl`).filter((entry: any) => entry.botId === bot.id).at(-1);
+  expect(evidence.find((entry: any) => entry.step).response.result.content[0].text).toContain("read-only copy of the document as it is now");
+  const { messages } = await api(`/api/threads/${threadId}/messages?limit=50`);
+  expect(messages.filter((message: any) => message.publishedPage).map((message: any) => [message.kind, message.publishedPage.title, message.publishedPage.state])).toEqual([["text", "Launch brief", "live"]]);
+
+  const shared = (await api(`/api/documents/${id}/share`)).copy;
+  const page = () => stub.service.pages.get(shared.pageId)?.files.get("index.html");
+  expect(page()).toContain("Bread and <strong>cake</strong>");
+  await api(`/api/documents/${id}/write`, { seq: 1, ops: [{ op: "insert", block: { type: "paragraph", text: "and coffee" } }] });
+  expect(page()).not.toContain("and coffee");
+  expect((await api(`/api/documents/${id}/share`, { seq: 2, pageId: shared.pageId })).copy).toMatchObject({ pageId: shared.pageId, url: shared.url, seq: 2 });
+  expect(page()).toContain("and coffee");
+
+  const { apps } = await api("/api/published-apps"), app = apps.find((one: any) => one.url === shared.url);
+  expect(app).toMatchObject({ title: "Launch brief", threadId, copyOf: { kind: "document", id }, canDelete: true });
+  expect(await api("/api/published-apps/delete", { id: app.id })).toEqual({ ok: true });
+  expect(page()).toBeUndefined();
+  expect((await api(`/api/documents/${id}/share`)).copy).toBeNull();
+  expect((await api(`/api/documents/${id}`)).title).toBe("Launch brief");
+}, 90_000);
+
 it.each([false, true])("keeps an Unpublish card when Stop aborts an upload whose Worker committed: %s", async (committed) => {
   const cli = (...args: string[]) => runControlSeira(args, { env: { SEIRA_URL: fixture.info.url } }) as Promise<any>;
   const api = async (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const opened = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/document-open", () => ({ openDocument: opened }));
 
-const { deleteUntouchedDocument, importDocument } = await import("./documents");
+const { deleteUntouchedDocument, importDocument, writeDocument } = await import("./documents");
 
 afterEach(() => { vi.unstubAllGlobals(); opened.mockClear(); });
 
@@ -30,4 +30,11 @@ it("lets the server decide whether a document is still untouched", async () => {
   vi.stubGlobal("fetch", fetched);
   await deleteUntouchedDocument("doc_0123456789abcdef");
   expect(fetched.mock.calls[0]).toMatchObject(["/api/documents/doc_0123456789abcdef?untouched=1", { method: "DELETE" }]);
+});
+
+it("sends the key of a save with its ops", async () => {
+  const fetched = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ id: "doc_0123456789abcdef", seq: 4, added: ["b2"] }));
+  vi.stubGlobal("fetch", fetched);
+  expect(await writeDocument("doc_0123456789abcdef", 3, [], undefined, "a-key-of-the-page-1")).toMatchObject({ added: ["b2"], refused: null });
+  expect(JSON.parse(fetched.mock.calls[0]![1].body as string)).toEqual({ seq: 3, ops: [], key: "a-key-of-the-page-1" });
 });

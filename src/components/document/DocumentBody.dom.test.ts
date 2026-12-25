@@ -4,12 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TextSelection } from "prosemirror-state";
-import type { DocumentBlock, DocumentOp, DocumentState } from "../../../shared/document";
+import { DOCUMENT_SAVE_KEY_PATTERN, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
 
-const writes: { seq: number; ops: DocumentOp[] }[] = [];
+const writes: { seq: number; ops: DocumentOp[] }[] = [], keys: unknown[] = [];
 let current: DocumentState;
 vi.mock("@/state/documents", () => ({
-  writeDocument: async (_id: string, seq: number, ops: DocumentOp[]) => { writes.push({ seq, ops }); return { doc: current, added: [], refused: null }; },
+  writeDocument: async (_id: string, seq: number, ops: DocumentOp[], _title?: string, key?: string) => { writes.push({ seq, ops }); keys.push(key); return { doc: current, added: [], refused: null }; },
   readDocument: async () => current,
 }));
 vi.mock("../ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => `formula ${text}` }));
@@ -34,7 +34,7 @@ const show = (props: { canWrite: boolean; since?: number }) => act(async () => r
 const all = (query: string) => [...host.querySelectorAll<HTMLElement>(query)];
 
 beforeEach(() => {
-  writes.length = 0; selected = [];
+  writes.length = 0; keys.length = 0; selected = [];
   current = { id: "doc_0000000000000001", threadId: "t", title: "Brief", seq: 7, blockCount: 4, createdBy: by, createdAt: 0, updatedAt: 0, blocks: [
     block("b1", 1, { text: "**Goal** [site](https://seira.bot) [bad](javascript:alert(1)) $a^2$" }),
     block("b2", 6, { type: "numbered", text: "by a bot", by: { kind: "bot", id: "mira" } }),
@@ -74,6 +74,7 @@ describe("the page of a document", () => {
     expect(editor.canUndo).toBe(true);
     await act(async () => { await editor.flush(); });
     expect(writes).toEqual([{ seq: 7, ops: [{ op: "update", id: "b3", set: { checked: true } }] }]);
+    expect(keys).toEqual([expect.stringMatching(DOCUMENT_SAVE_KEY_PATTERN)]);
     act(() => editor.undo());
     expect(host.querySelector("[role=checkbox]")!.getAttribute("aria-checked")).toBe("false");
     expect([editor.canUndo, editor.canRedo]).toEqual([false, true]);

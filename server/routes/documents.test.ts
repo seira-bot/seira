@@ -95,6 +95,12 @@ describe("the document routes", () => {
       "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "content-disposition": 'attachment; filename="Notes.docx"',
     });
     expect(unzipText(docx.text as unknown as Buffer)["word/document.xml"]).toContain('<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">Plan</w:t></w:r>');
+    const print = await call("GET", `/api/documents/${id}/print`);
+    expect(print.headers).toMatchObject({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    // Opened by its address the page is nobody's: no origin, no script, and nothing loaded but the pictures inside it.
+    expect(print.headers!["content-security-policy"]!.split("; ")).toEqual(expect.arrayContaining(["sandbox", "default-src 'none'", "img-src data:", "frame-ancestors 'none'"]));
+    expect(print.text).toContain('<h3 dir="auto">Plan</h3>');
+    expect((await call("POST", `/api/documents/${id}/print`)).status).toBe(405);
     expect(changes).toHaveLength(2);
     expect((await call("DELETE", `/api/documents/${id}`)).status).toBe(200);
     expect((await call("GET", `/api/documents/${id}`)).status).toBe(404);
@@ -103,7 +109,7 @@ describe("the document routes", () => {
   it("answers a hidden conversation's document as missing, everywhere, and lists none of it", async () => {
     const id = (await call("POST", "/api/documents", { threadId: "t-2" })).body.id as string;
     hidden = ["t-2"];
-    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["GET", `/api/documents/${id}/docx`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
+    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["GET", `/api/documents/${id}/docx`], ["GET", `/api/documents/${id}/print`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
       expect((await call(method!, path!, { seq: 0, ops: [] })).status, `${method} ${path}`).toBe(404);
     }
     expect((await call("GET", "/api/documents?recent=1")).body.documents).toEqual([]);
@@ -128,6 +134,21 @@ describe("the document routes", () => {
     expect(stale.body.error).toBe("Someone else changed this document. It was loaded again.");
     const shape = await call("POST", `/api/documents/${id}/write`, { seq: 2, ops: [{ op: "insert", block: { type: "heading", level: 9 } }] });
     expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
+  });
+
+  it("gives a save's key back to the person who sent it, to no bot and no download, and refuses a wrong one", async () => {
+    const { body: doc } = await call("POST", "/api/documents", { threadId: "t-1" });
+    const key = "0f8fad5b-d9cb-469f-a165-70867728950e", ops = [{ op: "insert", block: { type: "paragraph", text: "Mine" } }];
+    for (const wrong of ["short", "x".repeat(65), "with a space in the key", 7]) {
+      expect((await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key: wrong })).status).toBe(400);
+    }
+    const written = await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key });
+    const { added } = written.body;
+    expect((await call("GET", `/api/documents/${doc.id}`)).body.saves).toEqual([{ key, added }]);
+    // The same request delivered twice.
+    expect((await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key })).body).toMatchObject({ seq: 1, added });
+    expect((await call("GET", `/api/documents/${doc.id}/markdown`)).text).not.toContain(key);
+    expect(JSON.stringify((await agent().send({ action: "read", documentId: doc.id })).body)).not.toContain(key);
   });
 
   it("deletes an untouched document only while nobody wrote in it", async () => {

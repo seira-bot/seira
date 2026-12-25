@@ -10,6 +10,10 @@ export const PHONE_WORKSPACE_SWITCH_ROUTE = "/api/phones/self/workspaces/switch"
 /** The read route of one switch: `GET` this path with the operation `id` that the switch answered with. */
 export const phoneWorkspaceSwitchStatusRoute = (id: string): string => `${PHONE_WORKSPACE_SWITCH_ROUTE}/${encodeURIComponent(id)}`;
 
+/** Cancels one switch of this phone while it waits: `POST` this path with the operation `id`. It never ends a switch of the
+ * computer or of another phone. The answer is a `PhoneWorkspaceSwitchResponse`; a switch that no longer waits is answered as it is. */
+export const phoneWorkspaceSwitchCancelRoute = (id: string): string => `${PHONE_WORKSPACE_SWITCH_ROUTE}/${encodeURIComponent(id)}/cancel`;
+
 /** `ready`: can be opened. `waiting`: the computer opens it once the bot named in `waitingFor` finishes its turn.
  * `unavailable`: cannot be opened now. */
 export const PHONE_WORKSPACE_STATES = ["ready", "waiting", "unavailable"] as const;
@@ -43,6 +47,8 @@ export interface PhoneWorkspaceSwitch {
   workspaceId: string;
   environmentId?: string;
   state: PhoneWorkspaceSwitchState;
+  /** Present while the switch waits and `phoneWorkspaceSwitchCancelRoute` can end it. An older computer never sends it. */
+  canCancel?: true;
 }
 
 /** The answer to a switch request: the list as it is a moment later, and `switch` when the computer started, hurried or
@@ -112,7 +118,8 @@ export function parsePhoneWorkspaceSwitch(value: unknown): PhoneWorkspaceSwitch 
   if (!raw || !id || !workspaceId) return null;
   const state = PHONE_WORKSPACE_SWITCH_STATES.find((known) => known === raw.state) ?? "pending";
   const environmentId = environmentIdOf(raw.environmentId);
-  return { id, workspaceId, ...(environmentId ? { environmentId } : {}), state };
+  const canCancel = state === "pending" && raw.canCancel === true;
+  return { id, workspaceId, ...(environmentId ? { environmentId } : {}), state, ...(canCancel ? { canCancel: true as const } : {}) };
 }
 
 /** The proof that a switch finished, version 1. After a switch the address shows another environment, so its own answer proves

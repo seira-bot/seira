@@ -5,6 +5,7 @@ export type { DocumentCardData, DocumentFrame, DocumentMessageFields } from "../
 
 export const DOCUMENT_ID_PATTERN = /^doc_[0-9a-z]{16}$/;
 export const DOCUMENT_BLOCK_ID_PATTERN = /^b[0-9a-z]{1,10}$/;
+export const DOCUMENT_SAVE_KEY_PATTERN = /^[\w-]{16,64}$/;
 
 export const DOCUMENT_LIMITS = {
   title: 120,
@@ -15,6 +16,8 @@ export const DOCUMENT_LIMITS = {
   /** The whole document, as JSON. */
   bytes: 1_000_000,
   opsPerWrite: 200,
+  /** Writes remembered per document: who wrote, and the key of a save. */
+  keptWriters: 200,
   /** Blocks one read shows in full. */
   readBlocks: 400,
   /** A bot's change can be taken back until the document has changed this many times since. */
@@ -88,7 +91,12 @@ export interface DocumentSummary {
 
 export interface DocumentState extends DocumentSummary {
   blocks: DocumentBlock[];
+  /** Only in a person's read: their own newest saves that the server took and that came with a key. */
+  saves?: DocumentSave[];
 }
+
+/** A save the server took whole. `key` is the page's own random name for it, `added` its new blocks in the order of its ops. */
+export interface DocumentSave { key: string; added: string[] }
 
 /** What a Word file held that its new document does not, as counts. */
 export interface DocumentImportDropped {

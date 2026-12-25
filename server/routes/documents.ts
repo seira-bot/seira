@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { atLeast } from "../../shared/bot-access.ts";
-import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentImported, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, type DocumentAuthor, type DocumentImported, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { DocumentPictures } from "../documents/pictures.ts";
 import { DocxTooBig, documentDocx } from "../documents/docx.ts";
@@ -9,6 +9,7 @@ import { readDocxFile } from "../documents/docx-job.ts";
 import { DOCX_BYTES, DocxRefused, type DocxContent } from "../documents/docx-read.ts";
 import type { DocumentStore } from "../documents/store.ts";
 import { rawBodyRefusal } from "../harness/http.ts";
+import { PRINT_CSP, printPage } from "../pages/copy-page.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { readBytes } from "./read-bytes.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -24,7 +25,7 @@ const THREAD_FULL = { error: `This conversation already has ${L.perThread} docum
 const IMPORT_ROUTE = "/api/documents/import";
 const DOCX_TYPES: ReadonlySet<string> = new Set(["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"]);
 const UPLOAD_TOO_BIG = { error: `This Word file is larger than ${DOCX_BYTES / 1_000_000} MB.`, code: "docx_upload_too_big" };
-const ROUTE = /^\/api\/documents(?:\/(?:writes\/([\w-]+)\/undo|(doc_[0-9a-z]{16})(?:\/(write|markdown|docx|pictures))?))?$/;
+const ROUTE = /^\/api\/documents(?:\/(?:writes\/([\w-]+)\/undo|(doc_[0-9a-z]{16})(?:\/(write|markdown|docx|print|pictures))?))?$/;
 
 export interface DocumentRoutesDeps {
   store(): DocumentStore | null;
@@ -35,6 +36,8 @@ export interface DocumentRoutesDeps {
   person(auth: RequestAuth): string;
   /** The attachment store, for the pictures in documents. Without it no picture can be added. */
   pictures?: DocumentPictures;
+  /** The language of the few words that a printed page adds to the document. */
+  language?(): string | undefined;
   /** A document changed or went away: tell the open windows. */
   changed(input: { state: DocumentState } | { removed: DocumentSummary }): void;
   /** A person took a bot's change back: its chat card can show the outcome. */
@@ -42,7 +45,7 @@ export interface DocumentRoutesDeps {
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
-const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional() });
+const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional(), key: z.string().regex(DOCUMENT_SAVE_KEY_PATTERN).optional() });
 
 /** The person's side of documents: list, open, create, make from a Word file, edit, take a bot's change back, delete and download. A document is seen only by
  * someone who can see its conversation, and changed only by someone who may chat in it. */
@@ -155,7 +158,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     if (!summary || !visible.thread(summary.threadId)) return notFound();
 
     if (!action) {
-      if (method === "GET") return json(res, 200, store.get(documentId));
+      if (method === "GET") return json(res, 200, store.get(documentId, author));
       if (method !== "DELETE") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
       const untouched = url.searchParams.get("untouched") === "1";
@@ -193,6 +196,18 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       return;
     }
 
+    if (action === "print") {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const page = printPage(store.get(documentId)!, deps.language?.(), (name, most) => deps.pictures?.read(name, most) ?? null);
+      // Security: opened by its address, the page has no origin of its own and still runs nothing.
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+        "content-security-policy": `sandbox; ${PRINT_CSP}; frame-ancestors 'none'`,
+      });
+      res.end(page);
+      return;
+    }
+
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!allowWrite(summary.threadId)) return;
 
@@ -219,7 +234,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "document_shape" });
     const pictures = deps.pictures?.forWrite(summary.threadId);
-    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}), ...(parsed.data.key ? { key: parsed.data.key } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return notFound();
       const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")

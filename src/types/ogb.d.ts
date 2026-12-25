@@ -253,6 +253,9 @@ const __APP_VERSION__: string;
         icon?: (id: string, key: import("../../electron/rail-arrange.mjs").PlaceIcon | null) => Promise<{ outcome: "saved" | "failed" | "unsupported" }>;
         /** Make a server of the person's own, which the rail lists with `makeHome`, their bots' home: the move starts. */
         makeHome?: (id: string) => Promise<{ started: true }>;
+        /** Opens the app's own window that copies signed-in sites from this computer to a server the rail lists with
+         * `copySites`. Only this app's own pages have it, and only the rail's may use it. Absent on an older app. */
+        copySites?: (id: string) => Promise<true>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
         homeOffers?: () => Promise<string[]>;
         /** Main's word that the places or the sign-in changed: read them again. */
@@ -527,6 +530,8 @@ const __APP_VERSION__: string;
       saveFile?(filePath: string): Promise<string | null>;
       /** Desktop only: opens HTML this page already showed in the default browser, from a temp copy main writes. */
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
+      /** The PDF of a page that this app wrote, drawn without scripts or a network. Absent on an older app. */
+      htmlToPdf?(html: string): Promise<Uint8Array<ArrayBuffer>>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;

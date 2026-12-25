@@ -394,6 +394,19 @@ describe("drafts on the Estates page", () => {
     expect(fixture.boardsOpened).toEqual([{ threadId: "ada-chat", documentId: "doc_0000000000000001" }]);
   });
 
+  it("lists a shared document once, as an Estate that opens the document, and says it outlives its link", async () => {
+    docs = [{ id: "doc_0000000000000001", threadId: "ada-chat", title: "Launch brief", seq: 4, blockCount: 6, createdBy: { kind: "bot", id: "mira" }, createdAt: NOW - 86_400_000, updatedAt: NOW - 60_000 }];
+    apps = [{ ...PAGE, title: "Launch brief", threadId: "ada-chat", copyOf: { kind: "document", id: "doc_0000000000000001" } }];
+    await show();
+    expect(host.querySelectorAll("[data-draft-document]")).toHaveLength(0);
+    const shared = card(PAGE.id);
+    expect(shared.querySelector("[data-app-source]")!.textContent).toBe("Document");
+    act(() => button(shared, "Open Launch brief beside its chat").click());
+    expect(fixture.boardsOpened).toEqual([{ threadId: "ada-chat", documentId: "doc_0000000000000001" }]);
+    act(() => button(shared, "Delete Launch brief").click());
+    expect(dialog()!.textContent).toContain("The original stays in its chat.");
+  });
+
   it("lists a whiteboard a bot made as a page as a Whiteboard, counted and filtered with the others", async () => {
     boards = [board("wb-1", "main", "Launch map")];
     pages = [{ ...draftPage("m-board", "Funnel sketch", 60_000), whiteboard: true }, draftPage("m-deck", "Pitch slides", 120_000)];

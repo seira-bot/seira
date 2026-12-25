@@ -4,7 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayou
 import { flushSync } from "react-dom";
 
 import { createEvaluator, FormulaError, formulaParses, isFormula, type CellValue } from "../../../shared/sheet-formula";
-import { alignsRight, formatCellValue } from "../../../shared/sheet-format";
+import { alignsRight, formatCellValue, shownCell } from "../../../shared/sheet-format";
 import { cellAddress, columnName, parseCellAddress, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStyle, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -69,10 +69,12 @@ export interface SheetHandle {
 /** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
  * and a formula bar above it, and the tabs and the sum of the selection below. With `since`, the cells a bot changed after
  * that change number are marked. */
-function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: {
+function SheetGrid({ sheet, editor, canWrite, since, onSelection, onFilter, onAsk, ref }: {
   sheet: SheetState; editor: SheetEditor; canWrite: boolean; since?: number;
   /** The selected cells, such as "B2:C9" ("B2:B2" for one), and the id of their tab. */
   onSelection?: (selection: { tab: string; range: string }) => void;
+  /** Whether a filter hides rows of any tab, each time that changes. */
+  onFilter?: (on: boolean) => void;
   /** Asks the bot about a cell with an error. */
   onAsk?: (text: string) => void;
   ref?: Ref<SheetHandle>;
@@ -125,13 +127,11 @@ function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: 
   const shown = (at: CellPosition): { text: string; value: CellValue } => {
     const typed = raw(at);
     const value = typed === "" ? null : evaluator.value(tab.id, cellAddress(at));
-    const format = formatOf(at.col);
-    if (!isFormula(typed) && format?.kind === "text") return { text: typed, value: typed };
-    // A typed date counts as a number; with no format chosen it still shows as the date.
-    if (!format && typeof value === "number" && /^\d{4}-\d{2}-\d{2}$/.test(typed)) return { text: typed, value };
-    return { text: formatCellValue(value, format, locale), value };
+    return shownCell(typed, value, formatOf(at.col), locale);
   };
   const filter = useSheetFilter(tab, (at) => shown(at).text, evaluator);
+  const filtered = sheet.tabs.some(filter.filters);
+  useEffect(() => onFilter?.(filtered), [filtered]);
   const [hiddenError, setHiddenError] = useState<string | null>(null);
   const [filtering, setFiltering] = useState(false);
   const visible = filter.rows;

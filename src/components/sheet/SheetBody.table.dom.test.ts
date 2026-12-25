@@ -67,6 +67,19 @@ it("shows only the rows a filter picks, and keeps their numbers", () => {
   expect(rowsShown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
+it("tells the pane around it while a filter hides rows, on a tab that doesn't show too", () => {
+  const second = { ...tab, id: "t2", name: "Second" }, onFilter = vi.fn();
+  act(() => root.render(createElement(SheetBody, { sheet: { ...sheet(), tabs: [tab, second] }, editor, canWrite: true, onFilter })));
+  hideFood();
+  expect(onFilter).toHaveBeenLastCalledWith(true);
+  act(() => host.querySelector<HTMLButtonElement>('[data-sheet-tab="t2"]')!.click());
+  expect(host.querySelector("[data-sheet-filtered]")).toBeNull();
+  expect(onFilter).toHaveBeenLastCalledWith(true);
+  act(() => host.querySelector<HTMLButtonElement>('[data-sheet-tab="t1"]')!.click());
+  click(named("button", "Show all rows"));
+  expect(onFilter).toHaveBeenLastCalledWith(false);
+});
+
 it("ends a filter when a column is added or removed, since its letter may name another one", () => {
   show();
   hideFood();

@@ -30,6 +30,8 @@ export interface PublishedAppsDeps {
   /** The folder that is one conversation's alone: only its own turns work there. */
   ownFolder(botId: string, threadId: string): string;
   pages(): readonly PublishedPageRecord[];
+  /** Whether the document or sheet a page is a copy of is still in its conversation. */
+  hasOriginal?(copyOf: NonNullable<PublishedPageRecord["copyOf"]>): boolean;
   /** Whether a page opens at its link now; absent, every page does. */
   pageOnline?(page: PublishedPageRecord): boolean;
   /** The page in the person's Seira account where they choose who can open a Seira link; null or absent, none. */
@@ -148,8 +150,8 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     return pages.map((page) => ({
       app: { id: `page-${page.pageId}`, source: "page" as const, title: page.title || page.pageId, url: page.url, bot: { id: page.botId, name: names.get(page.botId) ?? "" },
         publishedAt: page.updatedAt, access: page.audience ?? current?.get(page.pageId) ?? (current === null && page.access ? "unknown" : page.access) ?? "link", ...(deps.pageOnline?.(page) === false ? { status: "not_live" as const } : {}),
-        ...shareOf(page) },
-      threads: () => page.cards.map((card) => card.threadId).reverse(),
+        ...(page.copyOf && deps.hasOriginal?.(page.copyOf) ? { copyOf: { kind: page.copyOf.kind, id: page.copyOf.id } } : {}), ...shareOf(page) },
+      threads: () => (page.copyOf ? [page.copyOf.threadId] : page.cards.map((card) => card.threadId).reverse()),
       needsThread: true,
       remove: async () => {
         const { status, reason } = await deps.unpublishPage(page.pageId);

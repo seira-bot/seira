@@ -8,6 +8,7 @@ import { tableEditing } from "prosemirror-tables";
 
 import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
 import { DOCUMENT_LIMITS } from "../../../shared/document";
+import { randomUuid } from "@/lib/random-uuid";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
 import { keepHistory, ownHistory } from "./document-history";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
@@ -16,14 +17,16 @@ import { afterOps, changesFrom, rebase, sameContent, savedBlocks, standing, type
 export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
 export interface SessionServer {
-  write(seq: number, ops: readonly DocumentOp[], title?: string): Promise<WriteAnswer>;
+  /** `key` names this write in the `saves` of a later read, so the page knows it even when the answer gets lost. */
+  write(seq: number, ops: readonly DocumentOp[], title?: string, key?: string): Promise<WriteAnswer>;
   read(): Promise<DocumentState>;
   upload(file: File): Promise<DocumentBlockContent>;
   /** The server took a write or sent a newer document. */
   saved(doc: DocumentState): void;
 }
 
-interface LostWrite { ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
+/** `seq`: the document's change that the write was made on. */
+interface LostWrite { key: string; seq: number; ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
 
 const TYPING_MS = 600;
 const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
@@ -207,9 +210,17 @@ export class DocumentSession {
   hasPicture = (attachment: string): boolean => this.pictures.has(attachment);
   /** Pictures on their way to the server. */
   uploading = 0;
+  /** Settles once those pictures are in the document. */
+  private adding: Promise<void> = Promise.resolve();
 
   /** Stores the files and puts them in at this block, wherever it is by then. */
-  async addPictures(files: readonly File[], blockId: string): Promise<void> {
+  addPictures(files: readonly File[], blockId: string): Promise<void> {
+    const added = this.storePictures(files, blockId);
+    this.adding = Promise.allSettled([this.adding, added]).then(() => {});
+    return added;
+  }
+
+  private async storePictures(files: readonly File[], blockId: string): Promise<void> {
     this.uploading += files.length;
     this.tell();
     const stored: DocumentBlockContent[] = [];
@@ -269,10 +280,25 @@ export class DocumentSession {
   /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
    * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
    * than that write. */
-  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): LostWrite | null {
-    const was = new Map(this.base.map((block) => [block.id, block.content]));
+  private recognise(doc: DocumentState, lost: LostWrite): LostWrite | null {
+    const { key, seq, ops, added, nodes } = lost;
+    const save = doc.saves?.find((one) => one.key === key);
+    if (save) {
+      added.forEach((id, index) => this.name(id, save.added[index]!));
+      this.base = afterOps(this.base, ops, added, nodes);
+      return null;
+    }
+    // Where this document has another version of a block, the page shows that one. The write then no longer says what the page holds.
+    const was = new Map(this.base.map((block) => [block.id, block.content])), now = new Map(doc.blocks.map((block) => [block.id, block]));
+    const untouched = (id: string) => was.has(id) && now.has(this.toServer(id)) && sameContent(was.get(id)!, now.get(this.toServer(id))!);
+    // A deletion that the person took back since stays: the block is on the page again.
+    const back = (op: DocumentOp) => op.op === "delete" && blocksOf(this.state.doc).some((node) => node.attrs.id === op.id);
+    const left = (some: readonly DocumentOp[]) => some.filter((op) => op.op === "insert" || op.op === "move" || untouched(op.id) || back(op));
+    // With so few changes since, the server can't have forgotten the key: the write is not in this document.
+    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return { ...lost, ops: left(ops) };
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
-    const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
+    // A new block taken for someone else's is there twice. The other way round, a line of someone else could go.
+    const strangers = doc.saves ? [] : doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
     const found = new Set<string>();
     for (const id of added) {
       const content = blockContent(nodes.get(id)!);
@@ -295,9 +321,8 @@ export class DocumentSession {
     const order = (ids: readonly string[]) => ids.filter((id) => there.has(id) && here.has(id)).join();
     if (order(moved.map((block) => block.id)) !== order([...there.keys()])) taken = taken.filter((op) => op.op !== "move");
     this.base = next(taken);
-    const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
-    const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
-    return rest.length ? { ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
+    const rest = left(ops.filter((op) => !taken.includes(op)));
+    return rest.length ? { key, seq, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 
   private schedule(ms: number): void {
@@ -312,6 +337,12 @@ export class DocumentSession {
 
   /** Sends what is not saved yet, one write at a time, until nothing is left. */
   save(): Promise<boolean> { return this.send(); }
+
+  /** Saves all that the person put in, the pictures that are still on their way too. */
+  async flush(): Promise<boolean> {
+    while (this.uploading) await this.adding;
+    return this.save();
+  }
 
   /** `base`: the document's change when the person began to type the title, so a newer title is not written over. */
   rename(title: string, base: number): Promise<boolean> { this.title = { title, base }; return this.send(); }
@@ -348,8 +379,9 @@ export class DocumentSession {
         const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
-        lost = { ops, added, nodes };
-        const answer = await this.server.write(this.seq, ops.map(this.forServer));
+        const key = randomUuid();
+        lost = { key, seq: this.seq, ops, added, nodes };
+        const answer = await this.server.write(this.seq, ops.map(this.forServer), undefined, key);
         lost = null;
         if (answer.refused === null) {
           added.forEach((id, index) => { if (answer.added[index]) this.name(id, answer.added[index]!); });

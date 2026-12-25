@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
 import { SKIN_MODE, readSkin, subscribeSkin } from "@/lib/skins";
 import type { AppState } from "@/state/store";
+import { ShareCopy } from "../page/ShareCopy";
 import { useSeenInView } from "../whiteboard/WhiteboardCard";
 
 export type ThreadChat = { type: "switchTask"; botId: string; threadId: string } | { type: "select"; id: string; thread?: string };
@@ -62,8 +63,8 @@ export function DraftBoardCard({ board, place, onOpen }: { board: WhiteboardSumm
   );
 }
 
-/** A document of a chat: its title, where it is, and Open beside that chat. */
-export function DraftDocumentCard({ doc, place, onOpen, kind = "document" }: { doc: Pick<DocumentSummary, "id" | "title" | "updatedAt">; place?: string; onOpen?: () => void; kind?: "document" | "sheet" }) {
+/** A document or a sheet of a chat: its title, where it is, Open beside that chat, and Share. */
+export function DraftDocumentCard({ doc, place, onOpen, onShared, kind = "document" }: { doc: Pick<DocumentSummary, "id" | "title" | "seq" | "updatedAt">; place?: string; onOpen?: () => void; onShared?: () => void; kind?: "document" | "sheet" }) {
   const Icon = kind === "sheet" ? Sheet : FileText;
   const pill = "inline-block rounded-full bg-inset px-2 py-0.5 text-[12px] text-ink-secondary";
   const facts = [place, relativeTime(doc.updatedAt)].filter(Boolean).join(" · ");
@@ -86,6 +87,7 @@ export function DraftDocumentCard({ doc, place, onOpen, kind = "document" }: { d
             <button type="button" className="ui-button ui-button-md" onClick={onOpen} aria-label={t("publishedApps.drafts.openOf", { name: doc.title })}>
               <PanelRight size={14} aria-hidden="true" />{t("whiteboard.card.open")}
             </button>
+            <ShareCopy card origin={{ kind, id: doc.id }} title={doc.title} seq={doc.seq} onChange={onShared} />
           </div>
         )}
       </div>

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi
 import {
   parsePhoneWorkspaceList,
   parsePhoneWorkspaceSwitch,
+  phoneWorkspaceSwitchCancelRoute,
   phoneWorkspaceSwitchStatusRoute,
   PHONE_WORKSPACE_SWITCH_ROUTE,
   PHONE_WORKSPACES_ROUTE,
@@ -66,7 +67,7 @@ beforeAll(async () => {
     },
     redeem: () => ({ error: "no", code: "pairing_invalid" }) as never,
     serverName: () => "Test computer",
-    workspaces: { list: () => workspaces.list(), switchTo: (body, owner) => workspaces.switchTo(body, owner), operation: (id, owner) => workspaces.operation(id, owner), proof: (id, owner, body, context) => workspaces.proof(id, owner, body, context) },
+    workspaces: { list: () => workspaces.list(), switchTo: (body, owner) => workspaces.switchTo(body, owner), operation: (id, owner) => workspaces.operation(id, owner), cancel: (id, owner) => workspaces.cancel(id, owner), proof: (id, owner, body, context) => workspaces.proof(id, owner, body, context) },
   });
   sidecar = createServer((req, res) => proxy(req, res, listener));
   await new Promise<void>((resolve) => sidecar.listen(0, "127.0.0.1", resolve));
@@ -481,6 +482,94 @@ describe("the target environment of each workspace", () => {
 
   it("is read by the phone protocol, and a bad value reads as absent", () => {
     expect(parsePhoneWorkspaceList({ workspaces: [{ id: "a", environmentId: ENV_WORK, state: "ready" }, { id: "b", environmentId: "nope", state: "ready" }] }).workspaces.map((workspace) => workspace.environmentId)).toEqual([ENV_WORK, undefined]);
+  });
+});
+
+describe("the cancel of one switch", () => {
+  const WAITS = [FACTS[0], { ...FACTS[1], state: "waiting", waitingFor: "Scout" }, { ...FACTS[2], state: "unavailable" }];
+  const cancel = (id: string, token: string | null = TOKEN) => call("POST", phoneWorkspaceSwitchCancelRoute(id), {}, token);
+  const start = async () => {
+    facts(FACTS);
+    const { id } = (await call("POST", WORKSPACE_SWITCH_ROUTE, { id: "work" })).json.switch;
+    facts(WAITS);
+    sent = [];
+    return id as string;
+  };
+
+  it("offers a cancel only while the switch waits, and the phone protocol reads it", async () => {
+    facts(FACTS);
+    const { id, canCancel } = (await call("POST", WORKSPACE_SWITCH_ROUTE, { id: "work" })).json.switch;
+    expect(canCancel).toBeUndefined();
+    facts(WAITS);
+    const waiting = (await statusOf(id)).json.switch;
+    expect(waiting.canCancel).toBe(true);
+    expect(parsePhoneWorkspaceSwitch(waiting)?.canCancel).toBe(true);
+    const hurry = (await call("POST", WORKSPACE_SWITCH_ROUTE, { id: "work", now: true })).json.switch;
+    expect(hurry.canCancel, "a switch that opens now has no wait to end").toBeUndefined();
+    finish(id, "superseded");
+    expect((await statusOf(id)).json.switch.canCancel).toBeUndefined();
+    expect(parsePhoneWorkspaceSwitch({ ...waiting, state: "done" })?.canCancel).toBeUndefined();
+    expect(parsePhoneWorkspaceSwitch({ ...waiting, canCancel: "yes" })?.canCancel).toBeUndefined();
+  });
+
+  it("names the switch to the app, and starts no switch of its own", async () => {
+    const id = await start();
+    const { status, json } = await cancel(id);
+    expect(status).toBe(200);
+    expect(json.switch.id).toBe(id);
+    expect(json.workspaces).toHaveLength(3);
+    expect(sent).toEqual([{ type: WORKSPACE_SWITCH_MESSAGE, action: "withdraw", id: "work", operation: id }]);
+    finish(id, "cancelled");
+    expect((await statusOf(id)).json.switch.state).toBe("cancelled");
+  });
+
+  it("answers as soon as the app says that the switch ended", async () => {
+    workspaces = createWorkspaces({ send: (message) => {
+      sent.push(message as Record<string, unknown>);
+      const { action, operation } = message as { action?: string; operation?: string };
+      if (action === "open") facts(WAITS);
+      if (action === "withdraw") { facts(FACTS); finish(operation as string, "cancelled"); }
+    }, settleMs: 60_000 });
+    facts(FACTS);
+    const { id } = (await call("POST", WORKSPACE_SWITCH_ROUTE, { id: "work" })).json.switch;
+    const { json } = await cancel(id);
+    expect(json.switch).toEqual({ id, workspaceId: "work", environmentId: ENV_WORK, state: "cancelled" });
+    expect(json.workspaces[1].state).toBe("ready");
+  });
+
+  it("answers a switch that finished as it is, and asks the app nothing", async () => {
+    const id = await start();
+    facts([{ ...FACTS[0], current: false }, { ...FACTS[1], current: true }]);
+    finish(id, "done");
+    expect((await cancel(id)).json.switch.state).toBe("done");
+    expect(sent).toEqual([]);
+  });
+
+  it("answers 404 for a switch of another phone and for one it does not know, and asks the app nothing", async () => {
+    const id = await start();
+    for (const reply of [await cancel(id, PEER_TOKEN), await cancel("f".repeat(32)), await cancel("..%2fx")]) {
+      expect([reply.status, reply.json]).toEqual([404, { error: "switch_not_found" }]);
+    }
+    expect(sent).toEqual([]);
+    expect(harnessHits).toEqual([]);
+  });
+
+  it("refuses a phone that may not open other workspaces, also when that changes during the wait", async () => {
+    const id = await start();
+    expect((await cancel(id, OTHER_TOKEN)).status).toBe(403);
+    expect((await cancel(id, null)).status).toBe(401);
+    otherWorkspaces = false;
+    expect((await cancel(id)).status).toBe(403);
+    expect(sent).toEqual([]);
+    otherWorkspaces = true;
+    workspaces = createWorkspaces({ send: (message) => sent.push(message as Record<string, unknown>), settleMs: 200 });
+    const next = await start();
+    const pending = cancel(next);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    otherWorkspaces = false;
+    const refused = await pending;
+    expect(refused.status).toBe(403);
+    expect(refused.json.workspaces).toBeUndefined();
   });
 });
 

@@ -1,5 +1,12 @@
 import type { PublishedApp } from "../../shared/published-apps";
+import type { LocaleKey } from "@/locales";
 import { isAppOrigin } from "./web-panels";
+
+/** Who can open an app or a shared copy; nothing is said while that isn't known. */
+export const ACCESS_LABEL: Record<PublishedApp["access"], LocaleKey | null> = {
+  public: "publishedApps.access.public", "netlify-team": "publishedApps.access.netlifyTeam", link: "publishedApps.access.link", tailnet: "publishedApps.access.tailnet",
+  invited: "publishedApps.access.invited", team: "publishedApps.access.team", unknown: null,
+};
 
 /** Security: a published site is untrusted content. Its frame keeps the site's own origin (so it runs like a normal
  * site, with its own storage) and gets scripts, forms and new tabs, never the top window, downloads, pointer lock or

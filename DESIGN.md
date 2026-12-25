@@ -122,6 +122,8 @@ where they belong instead of adding new places.
   never a message, a command or an ask. It never takes keyboard focus and it
   answers nothing: a click opens the chat, and its × turns it off. It is not
   offered on Linux Wayland. Don't add other surfaces outside the window.
+  The window of **Copy signed-in sites** (2026-12-25) is a task the person opens, not such a surface: the main window
+  shows the server's own page then, which must not see this computer's sites or press the button.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.

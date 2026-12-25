@@ -15,7 +15,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
   if (doc && kept.current?.documentId !== doc.id) {
     kept.current?.close();
     kept.current = new DocumentSession(doc, {
-      write: (seq, ops, title) => writeDocument(doc.id, seq, ops, title),
+      write: (seq, ops, title, key) => writeDocument(doc.id, seq, ops, title, key),
       read: () => readDocument(doc.id),
       upload: (file) => uploadDocumentPicture(doc.id, file),
       saved: (next) => show.current(next),
@@ -44,7 +44,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
     canRedo: session?.canRedo ?? false,
     /** `base`: the document's seq when the person began to type the title, so a newer title is not written over. */
     rename: async (title: string, base: number): Promise<boolean> => session?.rename(title, base) ?? false,
-    flush: async (): Promise<boolean> => session?.save() ?? false,
+    flush: async (): Promise<boolean> => session?.flush() ?? false,
   };
 }
 

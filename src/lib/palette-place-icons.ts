@@ -1,7 +1,7 @@
 import {
   Activity, AtSign, Bot, Brain, CalendarClock, CaseSensitive, Clock, Copy, Cpu, Ellipsis, FilePlus2, FileText, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
   Library, ListTodo, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Monitor, MoreHorizontal, Paperclip, Phone, Plus,
-  Presentation, Puzzle, RefreshCw, Reply, Landmark, RotateCcw, Search, Server, Settings, Sheet, Slash, Smile, Square, SquareKanban,
+  Presentation, Puzzle, RefreshCw, Reply, Landmark, RotateCcw, Search, Server, Settings, Share2, Sheet, Slash, Smile, Square, SquareKanban,
   SquarePen, Target, Trash2, UserPlus, UserRound, Users, UsersRound, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import type { UiPlaceId } from "../../shared/ui-places";
@@ -47,7 +47,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "panel.settings": Settings,
   "panel.memory": Brain,
   "panel.whiteboard": Presentation,
-  "page.menu": FileText, "page.full": Maximize2,
+  "page.menu": FileText, "page.full": Maximize2, "page.share": Share2,
   "panel.newDocument": FilePlus2,
   "panel.newSheet": Sheet,
   "composer.field": MessageSquare,

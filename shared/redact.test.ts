@@ -1,7 +1,7 @@
 // Cost of `redactSecretsInText`: long input must cost linear time and must still be masked.
 import { describe, expect, it } from "vitest";
 
-import { REDACT_SCAN_LIMIT, addHeldSecretScrubber, holdsCredential, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactSecretsInText } from "./redact.ts";
+import { HELD_SECRET_MASK, REDACT_SCAN_LIMIT, addHeldSecretScrubber, heldSecretSpans, holdsCredential, joinSpans, mask, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactSecretsInText, secretSpans } from "./redact.ts";
 
 const LONG = 400_000;
 // Before the fix these shapes cost minutes at this size. The limit is far above a healthy run (a few ms) and far below that.
@@ -211,6 +211,35 @@ describe("maskPrivateAddresses", () => {
       maskPrivateAddresses(text);
       expect(performance.now() - start).toBeLessThan(TIME_LIMIT_MS);
     }
+  });
+});
+
+describe("the places of secrets", () => {
+  it.each([
+    "Use sk-a1B2a1B2a1B2a1B2a1B2 and ghp_a1B2a1B2a1B2a1B2a1B2a1B2 today", `token ${JWT} sent`, "Authorization: Bearer abcdefgh12345678", "Authorization: Basic dXNlcjpwYXNz", 'password="hunter2hunter2" stays',
+    "API-KEYS=abc, X_KEY=1 and x_key: a1b2c3d4e5f6a7b8", "call --token abc --password=x9 now", "redis://:p@ss@host.test/0 and https://ada:secret@host.test/x", "nothing here: tokens are 200 wide", "",
+  ])("are the ones that redactSecretsInText masks: %s", (text) => {
+    let shown = "", at = 0;
+    for (const [from, to] of secretSpans(text)) {
+      shown += text.slice(at, from) + mask(text.slice(from, to));
+      at = to;
+    }
+    expect(shown + text.slice(at)).toBe(redactSecretsInText(text));
+  });
+
+  it("run from the first held secret of a text to its last, since a scrubber doesn't say how long one was", () => {
+    const remove = addHeldSecretScrubber((text) => text.split("kittens").join(HELD_SECRET_MASK));
+    try {
+      expect(heldSecretSpans("the kittens key")).toEqual([[4, 11]]);
+      expect(heldSecretSpans("a kittens b kittens c")).toEqual([[2, 19]]);
+      expect(heldSecretSpans("nothing")).toEqual([]);
+    } finally {
+      remove();
+    }
+  });
+
+  it("come in order, with those that touch as one", () => {
+    expect(joinSpans([[8, 9], [0, 3], [2, 5], [5, 6], [8, Infinity]])).toEqual([[0, 6], [8, Infinity]]);
   });
 });
 

@@ -366,6 +366,10 @@ export interface ProviderAdapter {
    * still run: call it again. A process that other threads share goes on for them. A driver whose guestTurns is "confined"
    * has it, unless no process outlives a turn there. A driver without it runs no task that changes files. */
   endSession?(threadId: ThreadId): Promise<boolean>;
+  /** Tries again to end each process that a turn of this bot left behind because it was never seen to stop, also while
+   * the driver still retries that by itself. False while one may still run. It leaves turns that nobody stopped alone.
+   * A driver without it completes no turn before its process ended, or cannot tell. */
+  stopLeftovers?(botId: string): Promise<boolean>;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */
   enginePid?(threadId: ThreadId): number | undefined;
   stopAll(): Promise<void>;

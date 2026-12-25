@@ -5,11 +5,12 @@
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
 // first); a server saved by hand is renamed there too (a name this app keeps, never sent to the server); for the rest, its colour, changed
 // here for every place whatever its server runs, Remove from list for a Cloud of the person's own that ended or was
-// never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
-// main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
+// never paid for (asked first; main takes it off their list on the Admin), Copy signed-in sites… for a server connected by
+// hand (main opens the app's own window for it), and Make … my home for a server of theirs that main says this computer's
+// bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { ArrowDown, ArrowUp, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, RotateCcw, Search, Server, UserRound } from "lucide-react";
+import { ArrowDown, ArrowUp, Cloud, House, Laptop, Loader2, type LucideIcon, MoreHorizontal, Plus, RotateCcw, Search, Server, Upload, UserRound } from "lucide-react";
 import type { PlaceIcon } from "../../electron/rail-arrange.mjs";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
@@ -21,7 +22,7 @@ import { localizedRelativeTime } from "@/lib/relative-time";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
 import { PLACE_ICON_COMPONENT, PLACE_ICON_LABEL, PLACE_ICON_ORDER } from "@/lib/place-icons";
-import { arrangePlaces, computerName, editLocal, groupOf, makeHome, movedOrder, moveWithinGroup, placeInitials, placesInOrder, recolorPlace, removeLocal, removePlace, renameServer, setPlaceIcon, usePlaces, type RailPlace } from "@/lib/places";
+import { arrangePlaces, computerName, copySites, editLocal, groupOf, makeHome, movedOrder, moveWithinGroup, placeInitials, placesInOrder, recolorPlace, removeLocal, removePlace, renameServer, setPlaceIcon, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
@@ -197,24 +198,24 @@ function RemoveRow({ place, onRemoved }: { place: RailPlace; onRemoved: () => vo
   </div>;
 }
 
-/** Make … my home in a server's menu: one tap starts the move, and the menu closes once main has started it; the account
- * area then says how it goes. Main's own words when it can't start. */
-function MakeHomeRow({ place, onStarted }: { place: RailPlace; onStarted: () => void }) {
+/** Make … my home and Copy signed-in sites… in a server's menu: one tap, and the menu closes once main has started it (the
+ * account area then says how a move goes; the copy has a window of its own). Main's own words when it can't start. */
+function StartRow({ mark, icon: Icon, label, sub, start, onStarted }: { mark: "make-home" | "copy-sites"; icon: LucideIcon; label: string; sub: string; start: () => Promise<true | string>; onStarted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
-  const start = () => {
+  const run = () => {
     setBusy(true); setSaid(null);
-    void makeHome(place.id).then((outcome) => {
+    void start().then((outcome) => {
       setBusy(false);
       if (outcome === true) onStarted(); else setSaid(outcome);
     });
   };
-  return <div data-rail-make-home className="flex flex-col gap-0.5 border-t border-hairline/50 px-0.5 pt-1.5">
-    <button type="button" data-rail-make-home-start className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} disabled={busy} aria-busy={busy || undefined} onClick={start}>
-      {busy ? <Loader2 size={15} aria-hidden="true" className="mt-0.5 shrink-0 animate-spin motion-reduce:animate-none" /> : <House size={15} aria-hidden="true" className="mt-0.5 shrink-0" />}
+  return <div {...{ [`data-rail-${mark}`]: true }} className="flex flex-col gap-0.5 border-t border-hairline/50 px-0.5 pt-1.5">
+    <button type="button" {...{ [`data-rail-${mark}-start`]: true }} className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} disabled={busy} aria-busy={busy || undefined} onClick={run}>
+      {busy ? <Loader2 size={15} aria-hidden="true" className="mt-0.5 shrink-0 animate-spin motion-reduce:animate-none" /> : <Icon size={15} aria-hidden="true" className="mt-0.5 shrink-0" />}
       <span className="flex min-w-0 flex-col text-start">
-        <span className="text-[13px] text-ink">{t("rail.makeHome", { name: place.name })}</span>
-        <span className="text-[12px] leading-snug text-ink-secondary">{t("rail.makeHomeSub", { name: place.name })}</span>
+        <span className="text-[13px] text-ink">{label}</span>
+        <span className="text-[12px] leading-snug text-ink-secondary">{sub}</span>
       </span>
     </button>
     {said && <p role="alert" className="px-1.5 pb-1 text-[12px] text-danger">{said}</p>}
@@ -322,7 +323,8 @@ function ListedMenu({ place, top, arrange, onClose }: { place: RailPlace; top: n
       {outcome === "failed" && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
     </>}
     <ArrangeRows place={place} arrange={arrange} onReset={onClose} />
-    {place.makeHome && <MakeHomeRow place={place} onStarted={onClose} />}
+    {place.copySites && <StartRow mark="copy-sites" icon={Upload} label={t("rail.copySites")} sub={t("rail.copySitesSub", { name: place.name })} start={() => copySites(place.id)} onStarted={onClose} />}
+    {place.makeHome && <StartRow mark="make-home" icon={House} label={t("rail.makeHome", { name: place.name })} sub={t("rail.makeHomeSub", { name: place.name })} start={() => makeHome(place.id)} onStarted={onClose} />}
     {place.removable && <RemoveRow place={place} onRemoved={onClose} />}
   </div>;
 }

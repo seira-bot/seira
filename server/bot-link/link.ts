@@ -34,6 +34,7 @@ import type { Level } from "../runtime/types.ts";
 import { endedSchema, stateSchema, type EndedLink, type LinkState, type Work } from "./link-state.ts";
 import { BRIEF_MAX, EXCHANGE_BYTES, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, frameSchema, guestFrameSchema, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
   type FileMeta, type FileWay, type Frame, type HandoffFrame, type LinkedBot, type Numbered, type Place, type ResultFrame } from "./protocol.ts";
+import { createEarly } from "./early.ts";
 import type { LinkEvent, LinkPolicy, LinkRefusal } from "./link-policy.ts";
 import { UNREACHED, createUnsent } from "./unsent.ts";
 
@@ -179,6 +180,7 @@ export function createBotLink(deps: BotLinkDeps) {
   const pending = new Map<string, Pending>();
   /** Hand-offs whose result came: the rest that end here (cut by restarts, refused, stopped) are stopped where they run. */
   const resulted = new Set<string>();
+  const early = createEarly((id) => deps.coordinator().node(id), (id) => resulted.has(id));
   let alive: NodeJS.Timeout | undefined;
   let toldBots = "";
   /** Hand-offs whose files are being taken in, and results whose files are being sent: one at a time each. */
@@ -387,7 +389,8 @@ export function createBotLink(deps: BotLinkDeps) {
       keepAlive();
       if (signal.aborted) { abort(); return; }
       signal.addEventListener("abort", abort, { once: true });
-      dispatch(entry);
+      const came = early.take(address.peer, node.id);
+      if (came) take(address.peer, came); else dispatch(entry);
     });
   }
   /** The hand-off ends here without its result. The peer is told, since it may have it although it never said so. */
@@ -401,9 +404,7 @@ export function createBotLink(deps: BotLinkDeps) {
   function acknowledged(peer: string, frame: Frame): void {
     unsent.took(frame);
     if (frame.t !== "cancel" || !pending.get(frame.id)?.cancelled || !unsent.untaken(frame.id)) return;
-    pending.delete(frame.id);
-    unspool(peer, frame.id);
-    keepAlive();
+    pending.delete(frame.id); unspool(peer, frame.id); keepAlive();
   }
   /** Sends a hand-off, its files first where a computer sends them. Files that could not go yet are tried again on a
    * timer and with the next session; ones the Cloud refuses three times end the hand-off with the reason. */
@@ -577,7 +578,7 @@ export function createBotLink(deps: BotLinkDeps) {
       case "handoff": return accept(peer, frame);
       case "result": {
         const entry = pending.get(frame.id);
-        if (entry && entry.peer !== peer) return;
+        if (entry ? entry.peer !== peer : early.hold(peer, frame)) return;
         const finish = (note = "") => {
           settled(`got:${frame.id}`);
           if (entry) unsent.took(entry.frame);
@@ -660,11 +661,10 @@ export function createBotLink(deps: BotLinkDeps) {
   }
 
   function failPending(peer: string | null, reason: string): void {
+    early.drop(peer);
     for (const [id, entry] of pending) {
       if (peer !== null && entry.peer !== peer) continue;
-      pending.delete(id);
-      resulted.add(id);
-      unspool(entry.peer, id);
+      pending.delete(id); resulted.add(id); unspool(entry.peer, id);
       if (!entry.cancelled) entry.settle({ ok: false, text: reason });
     }
     keepAlive();
@@ -703,10 +703,8 @@ export function createBotLink(deps: BotLinkDeps) {
     if (!told && was.role === "dialer" && was.origin && was.token) writeEnded([...readEnded().filter((one) => one.token !== was.token), { origin: was.origin, token: was.token, at: now() }]);
     if (was.role === "acceptor") for (const known of Object.values(was.peers)) if (known.sessionId) deps.revoke?.(known.sessionId);
     const peers = [...live.keys()];
-    live.clear();
     for (const retry of retries.values()) clearTimeout(retry.timer);
-    retries.clear();
-    fetching.clear();
+    for (const all of [live, retries, fetching]) all.clear();
     rmSync(spoolRoot, { recursive: true, force: true });
     failPending(null, `The link between this place and ${words.otherSide} was turned off before the work came back.`);
     for (const peer of peers) for (const listener of outboundListeners) listener(peer);
@@ -827,7 +825,7 @@ export function createBotLink(deps: BotLinkDeps) {
         const { thread: _thread, ...names } = inner.names(node);
         return { ...names, requester: `${work.from} (${placeName(work.peer)})`, ...(work.person ? { person: work.person } : {}) };
       },
-      park: (node, question, restored) => { if (!awayNode(node)) inner.park(node, question, restored); },
+      elsewhere: (node) => awayNode(node) || (inner.elsewhere?.(node) ?? false), park: (node, question, restored) => { if (!awayNode(node)) inner.park(node, question, restored); },
       remind: (node, closesAt) => { if (!awayNode(node)) inner.remind?.(node, closesAt); },
       levelOf: (target, source) => (owned(target.botId) ? { level: policy ? "ask" : remoteOf(target.botId)?.bot.level ?? "full" } : inner.levelOf(target, source)),
       chiefOf: (address) => (owned(address.botId) ? false : inner.chiefOf(address)),
@@ -837,6 +835,8 @@ export function createBotLink(deps: BotLinkDeps) {
     };
   }
 
+  /** The files of this hand-off's result are wanted here. */
+  const expects = (peer: string, id: string) => (pending.has(id) ? pending.get(id)!.peer === peer : early.waits(peer, id));
   const cloudPeer = () => (state?.role === "dialer" ? Object.keys(state.peers)[0] ?? null : null);
 
   return {
@@ -919,7 +919,7 @@ export function createBotLink(deps: BotLinkDeps) {
     /** A session with a place began: each side sends again what the other has not acknowledged. */
     sessionStarted(peer: string): void {
       if (!state?.peers[peer]) return;
-      Object.assign(linkOf(peer), { outbox: [], results: new Map() });
+      early.drop(peer); Object.assign(linkOf(peer), { outbox: [], results: new Map() });
       prune();
       hello(peer);
       for (const [id, entry] of pending) { if (entry.peer !== peer) continue; if (entry.cancelled) send(peer, { t: "cancel", id }); else dispatch(entry); }
@@ -944,13 +944,13 @@ export function createBotLink(deps: BotLinkDeps) {
      * hand-off or result it belongs to is already known, finished or given up. */
     holds(peer: string, id: string, way: FileWay, index: number, name: string, bytes: number): boolean {
       if (!state?.peers[peer] || !deps.files) return true;
-      if (way === "sent" ? Boolean(state.work[id]) : pending.get(id)?.peer !== peer) { unspool(peer, id); return true; }
+      if (way === "sent" ? Boolean(state.work[id]) : !expects(peer, id)) { unspool(peer, id); return true; }
       try { return statSync(spoolFile(peer, id, way, index, name)).size === bytes; } catch { return false; }
     },
     /** On the Cloud: where the bytes of a file a computer puts go. Null when they are not wanted. */
     incoming(peer: string, id: string, way: FileWay, index: number, name: string): string | null {
       if (!state?.peers[peer] || !deps.files || index < 0 || index >= FILES_MAX) return null;
-      if (way === "sent" ? Boolean(state.work[id]) : pending.get(id)?.peer !== peer) return null;
+      if (way === "sent" ? Boolean(state.work[id]) : !expects(peer, id)) return null;
       return spoolFile(peer, id, way, index, name);
     },
     /** On the Cloud: a file a computer gets: one a hand-off out to that computer carries, or one a result for it returns. */
