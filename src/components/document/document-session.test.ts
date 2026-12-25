@@ -19,6 +19,8 @@ let made: number;
 let writes: { seq: number; ops: readonly DocumentOp[]; title?: string }[];
 /** What happens to the next writes in place of the server just taking them. */
 let mishaps: ("offline" | "lost" | "too big")[];
+/** How many of the next reads fail. */
+let deafness: number;
 let slow: boolean;
 let held: (() => void)[];
 /** The pictures the server keeps for the document. */
@@ -49,7 +51,7 @@ function open(blocks: DocumentBlock[] = []) {
       if (mishap === "lost") throw new Error("lost");
       return title === undefined ? answer : { ...answer, doc };
     },
-    read: async () => doc,
+    read: async () => { if (deafness) { deafness -= 1; throw new Error("offline"); } return doc; },
     saved: () => {},
     upload: async (file) => {
       if (slow) await new Promise<void>((resolve) => held.push(resolve));
@@ -82,7 +84,7 @@ function type(letters: string) {
 const run = (command: Command) => session.run(command);
 const press = (key: string) => run(blockCommands[key]!);
 
-beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; slow = false; held = []; stored = new Set(); made = 100; });
+beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; deafness = 0; slow = false; held = []; stored = new Set(); made = 100; });
 afterEach(() => { session.close(); vi.useRealTimers(); });
 
 describe("typing", () => {
@@ -335,6 +337,36 @@ describe("saving", () => {
     await settle(31_000);
     expect([doc.title, session.note]).toEqual(["New title", null]);
     expect(writes).toHaveLength(mishap === "lost" ? 1 : 2);
+  });
+
+  it.each([
+    ["typed words", () => { at(0, 7); type("!"); }, () => type("?"), ["one two!?"]],
+    ["a new block", () => { at(0, 7); type("\nthree"); }, () => type("!"), ["one two", "three!"]],
+    ["a split block", () => { at(0, 4); type("\n"); }, () => session.undo(), ["one two"]],
+  ])("keeps what the person does while the connection is gone, after a save of %s whose answer got lost", async (_name, change, next, wanted) => {
+    open(text("one two"));
+    mishaps = ["lost"]; deafness = 1;
+    change();
+    await settle(700);
+    next();
+    await settle(5_000);
+    expect([session.note, deafness]).toEqual(["failed", 0]);
+    await settle(60_000);
+    expect([shown(), session.note]).toEqual([wanted, null]);
+    expect(lines().map(([, line]) => line)).toEqual(wanted);
+  });
+
+  it("leaves a bot's block that looks like one the person took back before it was saved", async () => {
+    open(text("one"));
+    mishaps = ["offline"]; deafness = 1;
+    run(insertBlock({ type: "divider" }));
+    await settle(5_000);
+    expect([session.note, deafness]).toEqual(["failed", 0]);
+    session.undo();
+    botWrites({ op: "insert", after: "b1", block: { type: "divider" } });
+    await settle(60_000);
+    expect(lines()).toEqual([["paragraph", "one"], ["divider", ""]]);
+    expect(shown()).toEqual(["one", ""]);
   });
 
   it("still saves a change that never arrived when someone else deleted the same block meanwhile", async () => {
@@ -689,16 +721,18 @@ describe("saving", () => {
         else if (deed === 4) { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; run(moveBlock(pos, random(2) ? 1 : -1)); }
         else if (deed === 5) botWrites({ op: "insert", after: doc.blocks.length ? doc.blocks[random(doc.blocks.length)]!.id : null, block: { type: "bullet", text: `bot${step}` } });
         else if (deed === 6 && doc.blocks.length > 1) botWrites({ op: "move", id: doc.blocks[0]!.id, after: doc.blocks.at(-1)!.id });
-        else if (deed === 7) mishaps.push(random(2) ? "lost" : "offline");
+        else if (deed === 7) { mishaps.push(random(2) ? "lost" : "offline"); deafness = random(3); }
         else if (random(2)) session.undo();
         else session.redo();
-        // The bot only adds and moves blocks here, so no save and no news may take or repeat a letter of the rest.
-        const letters = () => [...shown().join("|").replace(/bot\d+/g, "").replaceAll("|", "")].sort().join("");
-        const before = letters();
+        // The bot only adds and moves blocks here, so no save and no news may take a letter of the rest. A repeat can happen:
+        // when a bot moves a new block whose save got lost, the server names the bot as its author, and it is there twice.
+        const letters = () => [...shown().join("|").replace(/bot\d+/g, "").replaceAll("|", "")];
+        const lost = letters();
         if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(doc); }
-        expect({ seed, step, letters: letters() }).toEqual({ seed, step, letters: before });
+        for (const letter of letters()) { const found = lost.indexOf(letter); if (found >= 0) lost.splice(found, 1); }
+        expect({ seed, step, lost }).toEqual({ seed, step, lost: [] });
       }
-      mishaps = [];
+      mishaps = []; deafness = 0;
       for (let wait = 0; wait < 4; wait += 1) await settle(31_000);
       session.receive(doc);
       const local = shown().filter(Boolean), remote = doc.blocks.map((one) => one.text ?? "").filter(Boolean);

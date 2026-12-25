@@ -309,7 +309,7 @@ export class DocumentSession {
    * since then still counts, and new blocks are not made a second time. */
   private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): void {
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
-    const strangers = doc.blocks.filter((block) => !known.has(block.id));
+    const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
     const found = new Set<string>();
     for (const id of added) {
       const content = blockContent(nodes.get(id)!);
@@ -411,7 +411,7 @@ export class DocumentSession {
       return true;
     } catch (error) {
       this.note = "failed";
-      this.unsure = lost;
+      if (lost) this.unsure = lost;
       const wait = RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]!;
       this.failures += 1;
       const status = (error as { status?: unknown }).status;
