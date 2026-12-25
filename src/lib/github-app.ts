@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
+import { withCode } from "@/lib/server-error";
+import { ApiError } from "@/state/api";
 import { api, type Bot } from "@/state/store";
 import {
   DEFAULT_GITHUB_BOT_POLICY,
@@ -114,6 +116,9 @@ export class GithubCodeError extends Error {
     super(t("github.codeInvalid"));
   }
 }
+
+/** What a failed GitHub action shows: one generic line, with the server's `SEI-` code after it when there is one. */
+export const githubErrorText = (error: unknown): string => withCode(t("github.error"), error instanceof ApiError ? error.body?.errorCode : undefined);
 
 export async function completeGithub(raw: string): Promise<GithubAppStatus> {
   const code = normalizeGithubCompletionCode(raw);

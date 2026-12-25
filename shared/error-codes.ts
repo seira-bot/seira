@@ -307,12 +307,14 @@ export const ERROR_CODE_BY_CHECK = {
 
 export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
 
-/** Failures with no `serverError.*` key: engine, provider, MCP, import, voice and research failures. Engine and provider failures end a turn, and the failed-turn row shows the code
+/** Failures with no `serverError.*` key: engine, provider, MCP, import, voice, research, GitHub and WhatsApp failures. Engine and provider failures end a turn, and the failed-turn row shows the code
  * after its sentence; an MCP failure is one failed step, and its line ends with the code. Keyed by
  * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts), `provider.<ProviderErrorCode>` (server/contracts.ts) and
  * `mcp.<McpFailureKind>` (server/mcp-failure.ts); an import that stopped shows its code after the reason, keyed as
  * shared/import-error-codes.ts lists. `voice.<OpenAiVoiceErrorCode>` (shared/openai-voice.ts) is an OpenAI readout that failed, and
- * `research.<XResearchErrorCode>` (server/x-research.ts) a failed X or research call. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+ * `research.<XResearchErrorCode>` (server/x-research.ts) a failed X or research call. `github.<GithubBrokerErrorKind>`
+ * (server/github/broker-client.ts) is a failed GitHub connection, and `whatsapp.<WaAgentErrorKind>` (server/whatsapp-agent/client.ts) a failed
+ * connect or test of a WhatsApp agent; kinds that mean the same to a person share an entry. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
 export const ERROR_CODE_BY_FAILURE = {
   "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
   "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
@@ -377,7 +379,17 @@ export const ERROR_CODE_BY_FAILURE = {
   "research.rate_limited": { code: "SEI-TOOL-303", text: "The research service is limiting calls, or the plan's calls for this month are used up. Wait and try again, or add your own treg key." },
   "research.unavailable": { code: "SEI-TOOL-304", text: "The research service, or the provider behind it, did not give a usable answer. Try again shortly." },
   "research.in_progress": { code: "SEI-TOOL-305", text: "The same research call is still running. Try again in a moment." },
-} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import" | "voice" | "research"}.${string}`, { code: ErrorCode; text: string }>;
+  "github.bad_code": { code: "SEI-TOOL-107", text: "The code that was entered to connect GitHub is wrong, too old or already used. Copy it again from GitHub, or connect again to get a new one." },
+  "github.reconnect": { code: "SEI-TOOL-213", text: "GitHub, or the account that was linked, is no longer connected to Seira. Connect GitHub again in Apps." },
+  "github.unreachable": { code: "SEI-TOOL-306", text: "Seira could not reach GitHub through its connection service, or could not use the answer. Try again in a few minutes." },
+  "whatsapp.not_creator": { code: "SEI-TOOL-108", text: "The WhatsApp agent can write only to the person who made it, and that person has to write first. Send a message to the agent in WhatsApp, then try again." },
+  "whatsapp.key_rejected": { code: "SEI-TOOL-214", text: "WhatsApp did not accept the agent's key. Make a new key in WhatsApp and paste it in the bot's settings." },
+  "whatsapp.used_elsewhere": { code: "SEI-TOOL-215", text: "Another program already uses the WhatsApp agent's key. Stop that program, or make a new key in WhatsApp and paste it in the bot's settings." },
+  "whatsapp.rate_limited": { code: "SEI-TOOL-307", text: "WhatsApp is limiting how often Seira may ask. Wait a minute, then try again." },
+  "whatsapp.unreachable": { code: "SEI-TOOL-308", text: "Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again." },
+  "whatsapp.uncertain": { code: "SEI-TOOL-309", text: "WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again." },
+  "whatsapp.bad_request": { code: "SEI-TOOL-310", text: "WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp." },
+} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import" | "voice" | "research" | "github" | "whatsapp"}.${string}`, { code: ErrorCode; text: string }>;
 
 export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
-import { completeGithub, GithubCodeError } from "@/lib/github-app";
+import { completeGithub, GithubCodeError, githubErrorText } from "@/lib/github-app";
 import { t } from "@/lib/i18n";
 
 const field = "h-8 min-w-0 flex-1 rounded-full bg-inset px-3 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none focus:ring-1 focus:ring-accent";
@@ -20,7 +20,7 @@ export function GithubCodeForm({ className = "mt-2" }: { className?: string }) {
       await completeGithub(code);
       setCode("");
     } catch (cause) {
-      setError(cause instanceof GithubCodeError ? cause.message : t("github.error"));
+      setError(cause instanceof GithubCodeError ? cause.message : githubErrorText(cause));
     } finally {
       setBusy(false);
     }

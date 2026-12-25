@@ -31,7 +31,7 @@ const typeKey = async (value: string) => {
   });
 };
 const submit = () => act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
-const refused = (message: string, status: number, code: string) => new ApiError(message, status, { error: message, code });
+const refused = (message: string, status: number, code: string, errorCode?: string) => new ApiError(message, status, { error: message, code, errorCode });
 const callsTo = (method: string) => fixture.api.mock.calls.filter(([, init]) => init?.method === method);
 
 /** Mounts the entry with the first status read answered as `first`, then opens its panel. */
@@ -81,6 +81,28 @@ describe("WhatsApp Agents actions in Bot Settings", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("WhatsApp did not accept this key. Make a new key in WhatsApp and paste it here.");
     expect(host.innerHTML).not.toContain(SECRET);
     expect(host.querySelector<HTMLInputElement>('input[name="whatsapp-agent-key"]')!.value).toBe("");
+  });
+
+  it("shows the server's code after its own reason, for a connect and for a test message", async () => {
+    await open({ state: "not_set_up", canUndo: false });
+    fixture.api.mockRejectedValueOnce(refused(`Rejected ${SECRET}`, 422, "key_rejected", "SEI-TOOL-214"));
+    await typeKey(SECRET);
+    await submit();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("WhatsApp did not accept this key. Make a new key in WhatsApp and paste it here. (SEI-TOOL-214)");
+    expect(host.innerHTML).not.toContain(SECRET);
+    fixture.api.mockResolvedValueOnce({ available: true, state: "connected", canUndo: false });
+    await typeKey(SECRET);
+    await submit();
+    fixture.api.mockRejectedValueOnce(refused("x", 422, "too_big", "SEI-TOOL-310"));
+    await click("Send test message");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Something went wrong. Try again. (SEI-TOOL-310)");
+  });
+
+  it("shows nothing for a code that is not a Seira code", async () => {
+    await open({ state: "connected", canUndo: false });
+    fixture.api.mockRejectedValueOnce(refused("x", 422, "unreachable", SECRET));
+    await click("Send test message");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Seira could not reach WhatsApp. Check the connection and try again.");
   });
 
   it("answers an unknown failure with one generic line that has no server text", async () => {

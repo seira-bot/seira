@@ -12,6 +12,7 @@ When a turn fails because of its engine or AI provider, the chat shows a code su
 When a step fails because its MCP server does, the step's line ends with a code such as `SEI-TOOL-302`.
 When a bot package or an export from another AI app can't be imported, the reason ends with a code such as `SEI-BOT-147`.
 When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as `SEI-VOICE-204` or `SEI-TOOL-304`.
+When GitHub or a bot's WhatsApp agent can't be connected, the message ends with a code such as `SEI-TOOL-306`.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -840,6 +841,14 @@ Input or refusal. You see: The X or research request was refused because of what
 
 Input or refusal. You see: The X post, X account or research endpoint was not found. A post may be deleted or private.
 
+### SEI-TOOL-107
+
+Input or refusal. You see: The code that was entered to connect GitHub is wrong, too old or already used. Copy it again from GitHub, or connect again to get a new one.
+
+### SEI-TOOL-108
+
+Input or refusal. You see: The WhatsApp agent can write only to the person who made it, and that person has to write first. Send a message to the agent in WhatsApp, then try again.
+
 ### SEI-TOOL-201
 
 Setup. You see: Only the Seira app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.
@@ -888,6 +897,18 @@ Setup. You see: The treg balance is too low for the call, or the Seira Cloud acc
 
 Setup. You see: Research is not on for this Seira Cloud account.
 
+### SEI-TOOL-213
+
+Setup. You see: GitHub, or the account that was linked, is no longer connected to Seira. Connect GitHub again in Apps.
+
+### SEI-TOOL-214
+
+Setup. You see: WhatsApp did not accept the agent's key. Make a new key in WhatsApp and paste it in the bot's settings.
+
+### SEI-TOOL-215
+
+Setup. You see: Another program already uses the WhatsApp agent's key. Stop that program, or make a new key in WhatsApp and paste it in the bot's settings.
+
 ### SEI-TOOL-301
 
 Outside service. You see: The MCP server didn't answer in time. Try again in a moment, and if it keeps happening, test it in Apps → MCP servers.
@@ -907,6 +928,26 @@ Outside service. You see: The research service, or the provider behind it, did n
 ### SEI-TOOL-305
 
 Outside service. You see: The same research call is still running. Try again in a moment.
+
+### SEI-TOOL-306
+
+Outside service. You see: Seira could not reach GitHub through its connection service, or could not use the answer. Try again in a few minutes.
+
+### SEI-TOOL-307
+
+Outside service. You see: WhatsApp is limiting how often Seira may ask. Wait a minute, then try again.
+
+### SEI-TOOL-308
+
+Outside service. You see: Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again.
+
+### SEI-TOOL-309
+
+Outside service. You see: WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again.
+
+### SEI-TOOL-310
+
+Outside service. You see: WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp.
 
 ### SEI-TOOL-401
 

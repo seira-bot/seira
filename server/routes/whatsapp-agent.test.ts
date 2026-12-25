@@ -51,7 +51,7 @@ async function setup(options: { enabled?: boolean; available?: boolean; server?:
     check: (id) => void calls.check.push(id),
     sendTest: async () => {
       const to = store.get("bot-1")?.creatorId;
-      await createWaAgentClient({ baseUrl, key: KEY }).sendMessage(to!, { type: "text", text: { body: "hi" } });
+      await createWaAgentClient({ baseUrl, key: KEY, sleep: async () => undefined }).sendMessage(to!, { type: "text", text: { body: "hi" } });
     },
     record: (_auth, row) => void rows.push(row),
   };
@@ -176,6 +176,37 @@ describe("WhatsApp agent routes", () => {
     const refused = await call("POST", "/bot-1/whatsapp-agent/test");
     expect(refused.status).toBe(422);
     expect(refused.body.code).toBe("not_creator");
+  });
+
+  const leak = `Upstream words for ${KEY} and user:1000001`;
+  const refusal = (code: string, errorCode: string, error: string) => ({ status: 422, body: { error, code, errorCode } });
+
+  it.each([
+    [{ status: 401, code: 190 }, refusal("key_rejected", "SEI-TOOL-214", "WhatsApp did not accept this key. Make a new key in WhatsApp and paste it here.")],
+    [{ status: 409, code: 1752041 }, refusal("used_elsewhere", "SEI-TOOL-215", "This key is already in use somewhere else. Make a new key in WhatsApp and paste it here.")],
+    [{ status: 503, code: 131016 }, refusal("unreachable", "SEI-TOOL-308", "Seira could not reach WhatsApp. Check the connection and try again.")],
+  ])("answers a refused connect (%o) with its code, and nothing of the platform's words", async (answer, expected) => {
+    const { call, fake } = await setup();
+    fake.failNext("updates", { ...answer, message: leak });
+    expect(await call("PUT", "/bot-1/whatsapp-agent", { key: KEY })).toEqual(expected);
+  });
+
+  const notSent = refusal("bad_request", "SEI-TOOL-310", "WhatsApp could not send the message.");
+  it.each([
+    [{ status: 401, code: 190 }, 1, refusal("key_rejected", "SEI-TOOL-214", "WhatsApp did not accept this key. Make a new key in WhatsApp and paste it here.")],
+    [{ status: 409, code: 1752041 }, 1, refusal("used_elsewhere", "SEI-TOOL-215", "This key is already in use somewhere else. Make a new key in WhatsApp and paste it here.")],
+    [{ status: 429, code: 130429 }, 4, refusal("rate_limited", "SEI-TOOL-307", "WhatsApp is busy. Try again in a minute.")],
+    [{ status: 503, code: 131016 }, 1, refusal("unreachable", "SEI-TOOL-308", "Seira could not reach WhatsApp. Check the connection and try again.")],
+    [{ status: 403, code: 131005 }, 1, refusal("not_creator", "SEI-TOOL-108", "WhatsApp did not accept the message. Send a message to the agent in WhatsApp first, then try again.")],
+    [{ status: 500, code: 2 }, 1, refusal("uncertain", "SEI-TOOL-309", "WhatsApp did not confirm the message. Look in WhatsApp before you try again.")],
+    [{ status: 400, code: 100 }, 1, notSent],
+    [{ status: 400, code: 131053 }, 1, { ...notSent, body: { ...notSent.body, code: "too_big" } }],
+  ])("answers a refused test message (%o) with its code, and nothing of the platform's words", async (answer, times, expected) => {
+    const { call, store, fake } = await setup();
+    await call("PUT", "/bot-1/whatsapp-agent", { key: KEY });
+    store.patch("bot-1", { creatorId: fake.creator });
+    for (let sent = 0; sent < times; sent += 1) fake.failNext("messages", { ...answer, message: leak });
+    expect(await call("POST", "/bot-1/whatsapp-agent/test")).toEqual(expected);
   });
 
   it("wakes the poller on a check", async () => {

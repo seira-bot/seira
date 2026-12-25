@@ -30,7 +30,7 @@ interface DocumentBodyProps {
   canWrite: boolean;
   /** Marks the blocks a bot changed after this change of the document. */
   since?: number;
-  /** The saved blocks the selection touches, each time that changes. */
+  /** The saved blocks the selected text touches, each time that changes. None while there is only a cursor. */
   onSelection?(blockIds: string[]): void;
 }
 
@@ -196,7 +196,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
     }
   }, [view, menuRow]);
 
-  const selected = onSelection ? session.savedIds(selectedBlocks(state).map(({ node }) => node.attrs.id as string)).join() : "";
+  const selected = onSelection && !state.selection.empty ? session.savedIds(selectedBlocks(state).map(({ node }) => node.attrs.id as string)).join() : "";
   const tell = useRef(onSelection);
   tell.current = onSelection;
   useEffect(() => { tell.current?.(selected ? selected.split(",") : []); }, [selected]);

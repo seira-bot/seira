@@ -61,8 +61,8 @@
 .doc-surface > figure:hover > figcaption[data-hint]::before, .doc-surface > figure.doc-here > figcaption[data-hint]::before { opacity: 1; }
 .doc-picture-missing { padding: 8px 12px; border-radius: 8px; background: var(--color-inset); color: var(--color-ink-secondary); font-size: 14px; }
 
-.doc-surface > [data-changed] { box-shadow: -3px 0 0 -1px var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, transparent); }
-.doc-surface > [data-changed]:dir(rtl) { box-shadow: 3px 0 0 -1px var(--color-accent); }
+.doc-surface > [data-changed] { box-shadow: -3px 0 0 -1px var(--color-success); background: color-mix(in srgb, var(--color-success) 7%, transparent); }
+.doc-surface > [data-changed]:dir(rtl) { box-shadow: 3px 0 0 -1px var(--color-success); }
 
 .doc-raw { display: inline-block; vertical-align: baseline; white-space: normal; border-radius: 4px; }
 .doc-raw p { margin: 0; }
