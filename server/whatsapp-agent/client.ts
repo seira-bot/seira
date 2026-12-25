@@ -1,3 +1,5 @@
+import { ERROR_CODE_BY_FAILURE, type ErrorCode, type ErrorFailureKey } from "../../shared/error-codes.ts";
+
 export type WaAgentErrorKind =
   | "key_rejected"
   | "used_elsewhere"
@@ -7,6 +9,19 @@ export type WaAgentErrorKind =
   | "uncertain"
   | "bad_request"
   | "too_big";
+
+const FAILURE = {
+  key_rejected: "whatsapp.key_rejected",
+  used_elsewhere: "whatsapp.used_elsewhere",
+  rate_limited: "whatsapp.rate_limited",
+  unreachable: "whatsapp.unreachable",
+  not_creator: "whatsapp.not_creator",
+  uncertain: "whatsapp.uncertain",
+  bad_request: "whatsapp.bad_request",
+  too_big: "whatsapp.bad_request",
+} as const satisfies Record<WaAgentErrorKind, ErrorFailureKey>;
+
+export const waAgentFailureCode = (kind: WaAgentErrorKind): ErrorCode => ERROR_CODE_BY_FAILURE[FAILURE[kind]].code;
 
 /** The message names only the HTTP status and the numeric code: never a key, an id, or upstream text. */
 export class WaAgentError extends Error {

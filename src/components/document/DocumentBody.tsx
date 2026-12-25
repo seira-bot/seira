@@ -8,11 +8,11 @@ import type { DocumentState } from "../../../shared/document";
 import { t } from "@/lib/i18n";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 import { ChatMarkdown } from "../ChatMarkdown";
-import { clipboardSerializer, copiedText, pastedHtml, pastedText, withoutIds } from "./document-clipboard";
-import { insertBlock, instead, linkAt, selectedBlocks, setLink, slashKey } from "./document-commands";
+import { clipboardSerializer, copiedText, pastedHtml, pastedBlocks, pastedText } from "./document-clipboard";
+import { blockAt, insertBlock, instead, linkAt, selectedBlocks, setLink, slashKey } from "./document-commands";
 import { Floating, type Spot } from "./document-floating";
 import { insertItems, type InsertItem } from "./document-insert";
-import { N, isBlank } from "./document-schema";
+import { N, isBlank, isLine, isPlain } from "./document-schema";
 import type { DocumentSession } from "./document-session";
 import { cellAt } from "./document-tables";
 import { documentDecorations, nodeViews, type RawPiece } from "./document-view";
@@ -30,7 +30,7 @@ interface DocumentBodyProps {
   canWrite: boolean;
   /** Marks the blocks a bot changed after this change of the document. */
   since?: number;
-  /** The saved blocks the selection touches, each time that changes. */
+  /** The saved blocks the selected text touches, each time that changes. None while there is only a cursor. */
   onSelection?(blockIds: string[]): void;
 }
 
@@ -38,6 +38,9 @@ interface DocumentBodyProps {
 export function DocumentBody({ editor, ...props }: DocumentBodyProps) {
   return editor.session ? <Page key={editor.session.documentId} session={editor.session} {...props} /> : null;
 }
+
+const PICTURE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const pictureFiles = (data: DataTransfer | null) => [...data?.files ?? []].filter((file) => PICTURE_TYPES.includes(file.type));
 
 type InsertAt = { from: "button"; spot: Spot; pos: number | null } | null;
 type LinkAt = { from: number; to: number; href: string } | null;
@@ -60,8 +63,15 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   useEffect(() => setActive(0), [query, slash?.from, insert]);
 
   const run = (command: Command) => { session.run(command); view?.focus(); };
+  const files = useRef<HTMLInputElement>(null), pictureAt = useRef("");
   const pick = (item: InsertItem) => {
     const { doc, selection } = session.state;
+    if (item.key === "image") {
+      if (!insert && slash) run(instead(slash.from, selection.from, (now, dispatch) => { dispatch?.(now.tr); return true; }));
+      pictureAt.current = (blockAt(session.state, insert?.pos === null || !insert ? undefined : insert.pos + 1)?.node.attrs.id as string | undefined) ?? "";
+      setInsert(null);
+      return void files.current?.click();
+    }
     if (insert) {
       const pos = insert.pos;
       const at = pos === null ? selection.to : pos + 1;
@@ -76,7 +86,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   };
   const openLink = () => {
     const { from, to, $from } = session.state.selection;
-    if (!$from.parent.inlineContent || $from.parent.type === N.code) return;
+    if (!$from.parent.inlineContent || isPlain($from.parent)) return;
     setLinkAt(linkAt(session.state) ?? { from, to, href: "" });
   };
 
@@ -130,16 +140,27 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
         window.open(anchor.href, "_blank", "noopener,noreferrer");
         return true;
       },
+      handleDrop: (now, event, _slice, moved) => {
+        const pictures = moved || !now.editable ? [] : pictureFiles(event.dataTransfer);
+        const at = now.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!pictures.length || !at) return false;
+        event.preventDefault();
+        void session.addPictures(pictures, blockAt(now.state, at.pos)?.node.attrs.id as string);
+        return true;
+      },
       handlePaste: (now, event) => {
+        // Word and Excel put a picture of the copied text beside the text itself.
+        const pictures = event.clipboardData?.getData("text/plain") ? [] : pictureFiles(event.clipboardData);
+        if (pictures.length) { void session.addPictures(pictures, blockAt(now.state)?.node.attrs.id as string); return true; }
         const { from, to, empty, $from, $to } = now.state.selection;
-        const address = empty || !$from.sameParent($to) || $from.parent.type === N.code ? null : linkAddress(event.clipboardData?.getData("text/plain") ?? "");
+        const address = empty || !$from.sameParent($to) || isPlain($from.parent) ? null : linkAddress(event.clipboardData?.getData("text/plain") ?? "");
         return address?.startsWith("http") ? setLink({ from, to }, address)(now.state, now.dispatch) : false;
       },
       clipboardSerializer,
       clipboardTextSerializer: copiedText,
       clipboardTextParser: (text, $context, plain) => pastedText(text, $context, plain),
       transformPastedHTML: pastedHtml,
-      transformPasted: withoutIds,
+      transformPasted: (slice) => pastedBlocks(slice, session.hasPicture),
     });
     const detach = session.attach({ show: (next) => made.updateState(next), composing: () => made.composing });
     setView(made);
@@ -175,7 +196,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
     }
   }, [view, menuRow]);
 
-  const selected = onSelection ? session.savedIds(selectedBlocks(state).map(({ node }) => node.attrs.id as string)).join() : "";
+  const selected = onSelection && !state.selection.empty ? session.savedIds(selectedBlocks(state).map(({ node }) => node.attrs.id as string)).join() : "";
   const tell = useRef(onSelection);
   tell.current = onSelection;
   useEffect(() => { tell.current?.(selected ? selected.split(",") : []); }, [selected]);
@@ -186,7 +207,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   };
   const spotUnder = (button: HTMLElement): Spot => { const box = button.getBoundingClientRect(); return { left: box.left, top: box.top, bottom: box.bottom }; };
   const { selection } = state;
-  const inText = selection.$from.parent.inlineContent && selection.$from.parent.type !== N.code;
+  const inText = selection.$from.parent.inlineContent && !isPlain(selection.$from.parent);
   const inLink = focused && selection.empty && !link ? linkAt(state) : null;
   const picked = focused && !pressing && !link && !selection.empty && inText && (selection instanceof TextSelection || selection instanceof CellSelection);
   const cell = canWrite && !pressing ? cellAt(state) : null;
@@ -194,17 +215,19 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
 
   return (
     <div className="@container relative min-h-full">
-      {canWrite && view && <DocumentTools state={state} run={run} onLink={openLink} onInsert={(button) => { view.focus(); setInsert({ from: "button", spot: spotUnder(button), pos: null }); }} />}
+      {canWrite && view && <DocumentTools uploading={session.uploading > 0} state={state} run={run} onLink={openLink} onInsert={(button) => { view.focus(); setInsert({ from: "button", spot: spotUnder(button), pos: null }); }} />}
       <div data-document-body className="relative mx-auto w-full max-w-[760px] px-6 pt-4 pb-24 @min-[480px]:px-14"
         onMouseDown={(event) => {
           if (!view || !canWrite || event.target !== event.currentTarget) return;
           event.preventDefault();
           if (event.clientY > view.dom.getBoundingClientRect().bottom) {
             const { doc } = session.state;
-            if (!doc.lastChild!.isTextblock) run((now, dispatch) => { const tr = now.tr.insert(now.doc.content.size, N.paragraph!.create()); dispatch?.(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView()); return true; });
+            if (!isLine(doc.lastChild!)) run((now, dispatch) => { const tr = now.tr.insert(now.doc.content.size, N.paragraph!.create()); dispatch?.(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView()); return true; });
             else run((now, dispatch) => { dispatch?.(now.tr.setSelection(Selection.atEnd(now.doc)).scrollIntoView()); return true; });
           } else view.focus();
         }}>
+        {canWrite && <input ref={files} type="file" accept={PICTURE_TYPES.join()} multiple hidden data-document-picture-file tabIndex={-1}
+          onChange={(event) => { const list = [...event.target.files ?? []]; event.target.value = ""; view?.focus(); if (list.length) void session.addPictures(list, pictureAt.current); }} />}
         {!canWrite && isBlank(state.doc) && <p className="text-[14px] leading-5 text-ink-secondary">{t("document.empty")}</p>}
         <div ref={host} className="contents" />
         {pieces.map((piece, index) => createPortal(<ChatMarkdown text={piece.source} />, piece.dom, `${index}`))}

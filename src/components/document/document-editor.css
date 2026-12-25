@@ -52,8 +52,17 @@
 .doc-surface td.selectedCell::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--color-accent) 16%, transparent); pointer-events: none; }
 .doc-surface .column-resize-handle { display: none; }
 
-.doc-surface > [data-changed] { box-shadow: -3px 0 0 -1px var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, transparent); }
-.doc-surface > [data-changed]:dir(rtl) { box-shadow: 3px 0 0 -1px var(--color-accent); }
+.doc-surface > figure { padding-block: 8px; }
+.doc-surface > figure > img { display: block; max-width: 100%; height: auto; border-radius: 8px; cursor: default; }
+.doc-surface > figure > img[hidden] { display: none; }
+.doc-surface > figure.doc-here > img, .doc-surface > figure.ProseMirror-selectednode > img { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.doc-surface > figure > figcaption { min-height: 20px; margin-block-start: 6px; color: var(--color-ink-secondary); font-size: 13px; line-height: 20px; }
+.doc-surface > figure > figcaption[data-hint]::before { content: attr(data-hint); float: inline-start; height: 0; pointer-events: none; opacity: 0; color: var(--color-ink-tertiary); }
+.doc-surface > figure:hover > figcaption[data-hint]::before, .doc-surface > figure.doc-here > figcaption[data-hint]::before { opacity: 1; }
+.doc-picture-missing { padding: 8px 12px; border-radius: 8px; background: var(--color-inset); color: var(--color-ink-secondary); font-size: 14px; }
+
+.doc-surface > [data-changed] { box-shadow: -3px 0 0 -1px var(--color-success); background: color-mix(in srgb, var(--color-success) 7%, transparent); }
+.doc-surface > [data-changed]:dir(rtl) { box-shadow: 3px 0 0 -1px var(--color-success); }
 
 .doc-raw { display: inline-block; vertical-align: baseline; white-space: normal; border-radius: 4px; }
 .doc-raw p { margin: 0; }

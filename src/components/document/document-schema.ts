@@ -11,6 +11,8 @@ const indentOf = (dom: HTMLElement): number => Math.max(0, Math.min(4, Number(do
 const box = (node: Node, kind: string, extra: Record<string, string> = {}) => ({ "data-document-block": String(node.attrs.id ?? ""), "data-block-type": kind, dir: "auto", ...extra });
 const id = { id: { default: null as string | null } };
 
+export const pictureAddress = (attachment: string) => `/api/attachments/${encodeURIComponent(attachment)}`;
+
 /** One text surface for the whole document: a flat list of blocks, as `shared/document.ts` keeps them. */
 export const documentSchema = new Schema({
   nodes: {
@@ -67,6 +69,13 @@ export const documentSchema = new Schema({
       parseDOM: [{ tag: "td" }, { tag: "th" }],
       toDOM: () => ["td", { dir: "auto" }, 0],
     },
+    /** A picture. Its text is the caption. */
+    image: {
+      group: "block", content: "text*", marks: "", attrs: { ...id, attachment: { default: "" }, width: { default: null as number | null } }, defining: true, isolating: true, selectable: true,
+      parseDOM: [{ tag: "figure[data-attachment]", contentElement: "figcaption", getAttrs: (dom) => ({ attachment: dom.dataset.attachment!, width: Number(dom.dataset.width) || null }) }],
+      toDOM: (node) => ["figure", { ...box(node, "image"), "data-attachment": node.attrs.attachment as string, "data-width": String(node.attrs.width ?? "") },
+        ["img", { src: pictureAddress(node.attrs.attachment as string), alt: node.textContent }], ["figcaption", 0]],
+    },
     text: { group: "inline" },
     hard_break: { group: "inline", inline: true, selectable: false, linebreakReplacement: true, parseDOM: [{ tag: "br" }], toDOM: () => ["br"], leafText: () => "\n" },
     raw: {
@@ -95,6 +104,11 @@ export const documentSchema = new Schema({
 export const { nodes: N, marks: M } = documentSchema;
 const MARK: Record<InlineMark, MarkType> = { bold: M.bold!, italic: M.italic!, strike: M.strike!, code: M.mono! };
 export const isListNode = (node: Node) => node.type === N.bullet || node.type === N.numbered || node.type === N.todo;
+
+/** Text that takes no formatting: code, and the caption of a picture. */
+export const isPlain = (node: Node) => node.type === N.code || node.type === N.image;
+/** A line of words, which can turn into another kind of line. */
+export const isLine = (node: Node) => node.isTextblock && node.type !== N.image;
 
 export function inlineNodes(text: string): Node[] {
   return parseInline(text).map((piece) => {
@@ -129,6 +143,7 @@ export function blockNode(block: DocumentBlockContent, blockId: string | null): 
     case "quote": return N.quote!.create(attrs, content());
     case "code": return N.code!.create({ ...attrs, language: block.language ?? "" }, block.text ? documentSchema.text(block.text.replace(/\r\n?/g, "\n")) : null);
     case "divider": return N.divider!.create(attrs);
+    case "image": return N.image!.create({ ...attrs, attachment: block.attachment ?? "", width: block.width ?? null }, block.text ? documentSchema.text(block.text) : null);
     case "table": return N.table!.create(attrs, (block.rows?.length ? block.rows : [[""]]).map((row) => N.table_row!.create(null, (row.length ? row : [""]).map(cell))));
     default: return N.paragraph!.create(attrs, content());
   }
@@ -145,6 +160,8 @@ export function blockContent(node: Node): DocumentBlockContent {
     case N.quote: return { type: "quote", text: text() };
     case N.code: return { type: "code", text: node.textContent, language: node.attrs.language as string };
     case N.divider: return { type: "divider" };
+    // The server takes null as the picture's own size, and a missing width as no change.
+    case N.image: return { type: "image", attachment: node.attrs.attachment as string, text: node.textContent.replace(/\s+/g, " ").trim(), width: node.attrs.width as number };
     case N.table: {
       const rows: string[][] = [];
       node.forEach((row) => { const cells: string[] = []; row.forEach((one) => cells.push(inlineText(one.content))); rows.push(cells); });

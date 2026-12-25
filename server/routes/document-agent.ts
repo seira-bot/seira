@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import { DOCUMENT_ID_PATTERN, DOCUMENT_LIMITS as L, documentOutline, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
+import type { DocumentPictures, WritePictures } from "../documents/pictures.ts";
 import type { DocumentStore } from "../documents/store.ts";
+import type { Refusal } from "../documents/ops.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export const DOCUMENT_AGENT_ROUTE = "/api/internal/document";
@@ -10,8 +12,13 @@ const GUEST_REFUSAL = "Only the Cloud's owner can change documents. Answer in th
 const NOT_FOUND = "This document does not exist in this conversation. Call document action=list to see them.";
 const BODY_BYTES = 2_000_000;
 
+/** Copies a file this turn may send into the attachment store and returns its stored path. */
+export type CopyFile = (path: string) => Promise<string>;
+
 export interface DocumentAgentDeps {
   store(): DocumentStore | null;
+  /** The attachment store, for the pictures in documents. Without it no picture can be added. */
+  pictures?: DocumentPictures;
   /** A document changed: tell the open windows and show it in the chat. */
   changed(input: { state: DocumentState; from: InternalTriggerContext["from"]; writeId?: string; added: number; changed: number; removed: number; created?: boolean }): void;
 }
@@ -29,9 +36,50 @@ const body = z.object({
 const brief = (summary: DocumentSummary) => ({ id: summary.id, title: summary.title, seq: summary.seq, blocks: summary.blockCount });
 const listed = (summary: DocumentSummary) => ({ id: summary.id, title: summary.title, blocks: summary.blockCount });
 
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A picture of the chat by its place, the newest first. */
+const CHAT_PICTURE = /^chat:(\d{1,4})$/;
+
+/** Puts a stored picture in place of each `path` a bot gave an image: one the conversation has already, else a copy of the bot's file. */
+async function storePictures(ops: readonly unknown[], usable: WritePictures, pictures: DocumentPictures, copy: CopyFile): Promise<{ ops: unknown[]; copied: string[]; refused: Refusal[] }> {
+  const names = new Map<string, string>(), copied: string[] = [], refused: Refusal[] = [], out: unknown[] = [];
+  for (const [index, op] of ops.entries()) {
+    const key = record(op) ? (op.op === "insert" ? "block" : op.op === "update" ? "set" : null) : null;
+    const fields = key && record(op) ? op[key] : null;
+    if (!key || !record(op) || !record(fields) || typeof fields.path !== "string" || (key === "block" && fields.type !== "image")) {
+      out.push(op);
+      continue;
+    }
+    const { path, ...rest } = fields as { path: string };
+    let name = names.get(path);
+    if (name === undefined) {
+      const stored = path.split(/[\\/]/).at(-1)!, chat = CHAT_PICTURE.exec(path);
+      if (chat) {
+        name = usable.chat.at(Number(chat[1]));
+        const count = name === undefined ? usable.chat.count() : 0;
+        if (name === undefined) refused.push({ index, code: "picture_not_found", message: count ? `This chat has ${count} pictures: chat:1 to chat:${count}.` : "This chat has no pictures yet." });
+      } else if (usable.allowed(stored)) name = stored;
+      else if (copied.length >= L.picturesPerWrite) refused.push({ index, code: "too_big", message: `One write brings in at most ${L.picturesPerWrite} pictures.` });
+      else {
+        try {
+          name = await pictures.take(path, copy);
+          copied.push(name);
+        } catch (error) {
+          const status = (error as { status?: unknown }).status;
+          refused.push({ index, code: "bad_picture", message: status === 404 ? `No file was found at ${path}.` : typeof status === "number" && status < 500 ? (error as Error).message : "This picture could not be stored." });
+        }
+      }
+      if (name !== undefined) names.set(path, name);
+    }
+    out.push({ ...op, [key]: { ...rest, ...(name !== undefined ? { attachment: name } : {}) } });
+  }
+  return { ops: out, copied, refused };
+}
+
 /** The `document` tool's route. A bot reads and writes only the documents of the conversation its turn runs in. */
-export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: InternalTriggerContext) => RouteHandler {
-  return (context) => async ({ req, res, path, method, json, readBody }: RouteContext) => {
+export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: InternalTriggerContext, copyFile?: CopyFile) => RouteHandler {
+  return (context, copyFile) => async ({ req, res, path, method, json, readBody }: RouteContext) => {
     if (path !== DOCUMENT_AGENT_ROUTE || method !== "POST") return PASS;
     const store = deps.store();
     if (!store) return json(res, 503, { error: "Documents are unavailable." });
@@ -71,8 +119,20 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
 
     if (input.seq === undefined && input.title !== undefined) return json(res, 400, { error: "Send seq from a read of the whole document to rename it.", code: "document_shape" });
     if (!input.ops?.length && input.title === undefined) return json(res, 400, { error: "Send ops: insert, update, delete or move steps.", code: "document_shape" });
-    const outcome = store.write(doc.id, { ops: input.ops ?? [], author, base: input.seq ?? null, ...(input.title !== undefined ? { title: input.title } : {}) });
+    const { pictures } = deps, usable = pictures?.forWrite(doc.threadId);
+    const stored = pictures && usable && copyFile ? await storePictures(input.ops ?? [], usable, pictures, copyFile) : { ops: input.ops ?? [], copied: [], refused: [] };
+    const giveUp = () => { for (const name of stored.copied) pictures?.discard(doc.threadId, name); };
+    if (!context.canCommit()) {
+      giveUp();
+      return json(res, 401, { error: "The requesting turn ended before this change could be saved" });
+    }
+    if (stored.refused.length) {
+      giveUp();
+      return json(res, 409, { error: "Nothing was changed.", code: "document_refused", refused: stored.refused });
+    }
+    const outcome = store.write(doc.id, { ops: stored.ops, author, base: input.seq ?? null, pictureOk: (name) => stored.copied.includes(name) || usable?.allowed(name) === true, ...(input.title !== undefined ? { title: input.title } : {}) });
     if (!outcome.ok) {
+      giveUp();
       if (outcome.code === "document_not_found") return json(res, 404, { error: NOT_FOUND, code: outcome.code });
       return json(res, 409, { error: "Nothing was changed.", code: "document_refused", refused: outcome.refused });
     }

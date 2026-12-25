@@ -1,7 +1,7 @@
 import type { DocumentBlockContent } from "../../../shared/document";
 import { t } from "@/lib/i18n";
 
-export type TypeKey = "paragraph" | "heading1" | "heading2" | "heading3" | "bullet" | "numbered" | "todo" | "quote" | "code" | "divider" | "table";
+export type TypeKey = "paragraph" | "heading1" | "heading2" | "heading3" | "bullet" | "numbered" | "todo" | "quote" | "code" | "divider" | "table" | "image";
 
 export interface InsertItem { key: TypeKey; block: DocumentBlockContent; sign?: string; group: "text" | "more" }
 
@@ -12,6 +12,7 @@ export const INSERT: readonly InsertItem[] = [
   { key: "numbered", block: { type: "numbered" }, sign: "1.", group: "text" },
   { key: "todo", block: { type: "todo" }, sign: "[]", group: "text" },
   { key: "table", block: { type: "table", rows: [["", "", ""], ["", "", ""], ["", "", ""]] }, group: "more" },
+  { key: "image", block: { type: "image" }, group: "more" },
   { key: "quote", block: { type: "quote" }, sign: ">", group: "more" },
   { key: "code", block: { type: "code" }, sign: "```", group: "more" },
   { key: "divider", block: { type: "divider" }, sign: "---", group: "more" },

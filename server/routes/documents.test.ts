@@ -131,6 +131,7 @@ describe("the document routes", () => {
     expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef/markdown")).toBe("client");
     expect(requiredScope("GET", "/api/documents/doc_0123456789abcdef/docx")).toBe("client");
     expect(requiredScope("POST", "/api/documents/doc_0123456789abcdef/write")).toBe("admin");
+    expect(requiredScope("POST", "/api/documents/doc_0123456789abcdef/pictures")).toBe("admin");
     expect(requiredScope("DELETE", "/api/documents/doc_0123456789abcdef")).toBe("admin");
     expect(requiredScope("POST", "/api/documents")).toBe("admin");
   });

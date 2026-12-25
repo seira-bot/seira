@@ -1,12 +1,14 @@
 import type { DocumentCardData, DocumentFrame } from "../../shared/document.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import { createDocumentPictures } from "../documents/pictures.ts";
 import { openDocumentStore, type DocumentStore } from "../documents/store.ts";
 import { createDocumentAgentRoutes } from "../routes/document-agent.ts";
 import { createDocumentRoutes } from "../routes/documents.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Store } from "../store.ts";
+import { createPictureRelease } from "./picture-release.ts";
 
 export interface DocumentWiringDeps {
   dataDir: string;
@@ -16,11 +18,18 @@ export interface DocumentWiringDeps {
   person(auth: RequestAuth): string;
   /** The language the chat's lines are written in. */
   language?(): string | undefined;
+  /** The names the server must never delete. Null while the server starts. */
+  kept?(): ReadonlySet<string> | null;
 }
 
 let current: DocumentStore | null = null;
 const goneThreads = new Set<string>();
 const countsNothing = (card: DocumentCardData) => card.added + card.changed + card.removed === 0;
+
+/** The conversations whose documents keep the picture. Empty while no documents run. */
+export function documentThreadsOf(name: string): readonly string[] {
+  return current?.threadsUsingPicture(name) ?? [];
+}
 
 /** Removes the documents of a deleted conversation. One that goes before documents start is removed at the start. */
 export function dropDocumentsOf(threadId: string): void {
@@ -35,10 +44,23 @@ export function dropDocumentsOf(threadId: string): void {
 /** The document store, its routes, and the chat card a bot's change shows. A bot's next change to the same document
  * updates the card when nothing was said after it, so a long piece of writing is one card. */
 export function createDocuments(deps: DocumentWiringDeps) {
-  const store = openDocumentStore(deps.dataDir);
+  const releases = createPictureRelease({
+    label: "documents",
+    pending: () => store.pendingReleases(),
+    done: (name) => store.releaseDone(name),
+    holds: (name) => store.pictures().includes(name),
+    ...(deps.kept ? { kept: deps.kept } : {}),
+  });
+  const store = openDocumentStore(deps.dataDir, { onReleased: releases.schedule });
+  const pictures = createDocumentPictures({
+    hasPicture: (threadId, name) => store.hasPicture(threadId, name),
+    messages: (threadId) => deps.store.messagesFor(threadId),
+    discard: (threadId, name) => store.dropPicture(threadId, name),
+  });
   current = store;
   for (const threadId of goneThreads) dropDocumentsOf(threadId);
   goneThreads.clear();
+  releases.schedule();
   const cardText = (card: DocumentCardData, created: boolean): string => {
     const language = deps.language?.();
     if (created) return serverLine(language, "server.document.started", { title: card.title });
@@ -69,7 +91,7 @@ export function createDocuments(deps: DocumentWiringDeps) {
     deps.store.appendMessage(threadId, { role: "bot", kind: "text", text: cardText(card, created), documentCard: card, from: { botId: from.id, name: from.name, color: from.color } });
   };
   const routes = createDocumentRoutes({
-    store: () => store, visible: deps.visible, threadBots, person: deps.person,
+    store: () => store, visible: deps.visible, threadBots, person: deps.person, pictures,
     changed: (change) => {
       if ("removed" in change) deps.emit({ kind: "document.deleted", documentId: change.removed.id, threadId: change.removed.threadId });
       else announce(change.state.id, change.state.threadId, change.state.seq);
@@ -81,10 +103,11 @@ export function createDocuments(deps: DocumentWiringDeps) {
   });
   const agentRoutes = createDocumentAgentRoutes({
     store: () => store,
+    pictures,
     changed: ({ state, from, writeId, added, changed, removed, created }) => {
       announce(state.id, state.threadId, state.seq);
       postCard({ threadId: state.threadId, from, created: created === true, card: { documentId: state.id, title: state.title, seq: state.seq, ...(writeId ? { writeId } : {}), added, changed, removed } });
     },
   });
-  return { store, routes, agentRoutes };
+  return { store, routes, agentRoutes, close: () => { releases.stop(); store.close(); } };
 }

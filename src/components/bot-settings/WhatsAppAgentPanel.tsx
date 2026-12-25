@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { t } from "@/lib/i18n";
+import { withCode } from "@/lib/server-error";
 import type { LocaleKey } from "@/locales";
 import { ApiError } from "@/state/api";
 import { api } from "@/state/store";
@@ -34,7 +35,7 @@ const failure = (error: unknown): LocaleKey => {
   return (typeof code === "string" ? errorLabels.get(code) : undefined) ?? "botWhatsAppAgent.error.generic";
 };
 
-type Notice = { kind: "ok" | "error"; label: LocaleKey };
+type Notice = { kind: "ok" | "error"; label: LocaleKey; errorCode?: unknown };
 
 export function WhatsAppAgentPanel({ botId, answer, onAnswer }: {
   botId: string;
@@ -59,7 +60,7 @@ export function WhatsAppAgentPanel({ botId, answer, onAnswer }: {
     try {
       await work();
     } catch (error) {
-      setNotice({ kind: "error", label: failure(error) });
+      setNotice({ kind: "error", label: failure(error), errorCode: error instanceof ApiError ? error.body?.errorCode : undefined });
     } finally {
       setBusy(false);
     }
@@ -148,7 +149,7 @@ export function WhatsAppAgentPanel({ botId, answer, onAnswer }: {
       )}
       {notice && (
         <p role={notice.kind === "error" ? "alert" : "status"} className={notice.kind === "error" ? "text-[13px] text-danger" : "text-[13px] text-ink-secondary"}>
-          {t(notice.label)}
+          {withCode(t(notice.label), notice.errorCode)}
         </p>
       )}
     </div>

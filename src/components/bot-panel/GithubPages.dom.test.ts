@@ -12,6 +12,7 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: {}, dispatch: fixtur
 vi.mock("@/lib/connector-oauth", () => ({ reserveConnectionPage: () => ({ open: fixture.open, cancel: () => {} }) }));
 
 import { resetGithubApp } from "@/lib/github-app";
+import { ApiError } from "@/state/api";
 import { GithubBotFlow, GithubRepositoriesBlock, GithubRepositoriesRow } from "./GithubPages";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,6 +85,9 @@ describe("a bot's GitHub pages", () => {
       fixture.api.mockRejectedValueOnce(new Error("down"));
       await click(missing());
       expect(host.querySelector("[data-github-page=add] [role=alert]")?.textContent).toBe("Something went wrong with GitHub. Try again.");
+      fixture.api.mockRejectedValueOnce(new ApiError("down", 502, { error: "down", errorCode: "SEI-TOOL-306" }));
+      await click(missing());
+      expect(host.querySelector("[data-github-page=add] [role=alert]")?.textContent).toBe("Something went wrong with GitHub. Try again. (SEI-TOOL-306)");
     });
 
     it("offers the link when the browser blocked the page", async () => {

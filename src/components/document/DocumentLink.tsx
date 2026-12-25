@@ -25,7 +25,7 @@ export function DocumentLink({ href, editing, onEdit, onSave, onClose }: { href:
   if (!editing) return (
     <div data-document-link className={surface} onMouseDown={(event) => event.preventDefault()}>
       <span dir="ltr" className="min-w-0 flex-1 truncate px-2 text-[13px] leading-5 text-ink-secondary">{href}</span>
-      <a href={href} target="_blank" rel="noreferrer noopener" aria-label={t("document.link.open")} title={t("document.link.open")} className="ui-icon-button"><ExternalLink size={16} aria-hidden /></a>
+      {SAFE_LINK.test(href) && <a href={href} target="_blank" rel="noreferrer noopener" aria-label={t("document.link.open")} title={t("document.link.open")} className="ui-icon-button"><ExternalLink size={16} aria-hidden /></a>}
       <button type="button" aria-label={t("document.link.edit")} title={t("document.link.edit")} onClick={onEdit} className="ui-icon-button"><Pencil size={16} aria-hidden /></button>
       <button type="button" aria-label={t("document.link.remove")} title={t("document.link.remove")} onClick={() => onSave("")} className="ui-icon-button"><Unlink size={16} aria-hidden /></button>
     </div>

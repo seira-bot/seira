@@ -4,7 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { openExternalLink } from "@/lib/app-links";
 import {
-  dismissGithubManageLink, GITHUB_CARD, githubBotsUsing, githubOwnerName, githubRepoCount, openGithubConnect,
+  dismissGithubManageLink, GITHUB_CARD, githubBotsUsing, githubErrorText, githubOwnerName, githubRepoCount, openGithubConnect,
   removeGithubAccount, useGithubApp,
 } from "@/lib/github-app";
 import { t } from "@/lib/i18n";
@@ -65,8 +65,8 @@ export function GithubCard({ onChange }: {
     try {
       const start = await openGithubConnect();
       if (!start.opened && mounted.current) setBlockedUrl(start.url);
-    } catch {
-      if (mounted.current) setError(t("github.error"));
+    } catch (cause) {
+      if (mounted.current) setError(githubErrorText(cause));
     } finally {
       if (mounted.current) setBusy(null);
     }
@@ -77,8 +77,8 @@ export function GithubCard({ onChange }: {
     setError(null);
     try {
       await removeGithubAccount(account.installationId);
-    } catch {
-      if (mounted.current) setError(t("github.error"));
+    } catch (cause) {
+      if (mounted.current) setError(githubErrorText(cause));
     } finally {
       if (mounted.current) setBusy(null);
     }

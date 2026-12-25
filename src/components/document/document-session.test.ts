@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { TextSelection, type Command } from "prosemirror-state";
+import { deleteSelection } from "prosemirror-commands";
+import { NodeSelection, TextSelection, type Command } from "prosemirror-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
 import { applyDocumentOps } from "../../../server/documents/ops";
-import { pastedText, withoutIds } from "./document-clipboard";
-import { blockCommands, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, slashKey, turnInto } from "./document-commands";
+import { pastedBlocks, pastedText } from "./document-clipboard";
+import { blockCommands, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
 import { DocumentSession } from "./document-session";
 import { addColumn, addRow, cellAt, deleteColumn, deleteRow } from "./document-tables";
 
@@ -20,11 +21,14 @@ let writes: { seq: number; ops: readonly DocumentOp[]; title?: string }[];
 let mishaps: ("offline" | "lost" | "too big")[];
 let slow: boolean;
 let held: (() => void)[];
+/** The pictures the server keeps for the document. */
+let stored: Set<string>;
+const PICTURE = "0f8fad5b-d9cb-469f-a165-70867728950e.png";
 let session: DocumentSession;
 
 /** The server: its own code for the ops, and the same answers. */
 function serverTakes(seq: number, ops: readonly DocumentOp[], author: DocumentBlock["by"] = by) {
-  const result = applyDocumentOps(doc.blocks, ops, { author, base: seq, seq: doc.seq + 1, newId: () => `b${++made}` });
+  const result = applyDocumentOps(doc.blocks, ops, { author, base: seq, seq: doc.seq + 1, newId: () => `b${++made}`, pictureOk: (name) => stored.has(name) });
   if (!result.ok) return { doc, added: [], refused: result.refused.map(({ id, code }) => ({ ...(id ? { id } : {}), code })) };
   doc = { ...doc, seq: doc.seq + 1, blocks: result.blocks };
   return { doc, added: result.added, refused: null };
@@ -47,6 +51,12 @@ function open(blocks: DocumentBlock[] = []) {
     },
     read: async () => doc,
     saved: () => {},
+    upload: async (file) => {
+      if (slow) await new Promise<void>((resolve) => held.push(resolve));
+      if (file.size > 5) throw Object.assign(new Error("too big"), { status: 413 });
+      stored.add(PICTURE);
+      return { type: "image", attachment: PICTURE };
+    },
   });
 }
 const settle = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); while (held.length) { held.shift()!(); await vi.advanceTimersByTimeAsync(0); } };
@@ -72,7 +82,7 @@ function type(letters: string) {
 const run = (command: Command) => session.run(command);
 const press = (key: string) => run(blockCommands[key]!);
 
-beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; slow = false; held = []; made = 100; });
+beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; slow = false; held = []; stored = new Set(); made = 100; });
 afterEach(() => { session.close(); vi.useRealTimers(); });
 
 describe("typing", () => {
@@ -158,6 +168,61 @@ describe("typing", () => {
 });
 
 describe("moving blocks and tables", () => {
+  it("puts an uploaded picture at its line while the person types on, and saves its caption", async () => {
+    open(text("one", "", "last"));
+    at(1, 0);
+    slow = true;
+    const adding = session.addPictures([new File(["abc"], "chart.png")], "b2");
+    expect(session.uploading).toBe(1);
+    at(0, 3);
+    type("!");
+    await settle();
+    await adding;
+    slow = false;
+    type("?");
+    await settle(700);
+    expect(session.uploading).toBe(0);
+    expect(lines()).toEqual([["paragraph", "one!?"], ["image", ""], ["paragraph", "last"]]);
+    expect(doc.blocks[1]!.attachment).toBe(PICTURE);
+    at(1, 0);
+    type("**Sales** # 1. ");
+    press("Enter");
+    type("after");
+    await settle(700);
+    expect(lines()).toEqual([["paragraph", "one!?"], ["image", "**Sales** # 1."], ["paragraph", "after"], ["paragraph", "last"]]);
+  });
+
+  it("resizes a picture and back, and deletes it only on the second Backspace", async () => {
+    stored.add(PICTURE);
+    open([...text("one"), block("b2", 1, { type: "image", attachment: PICTURE, text: "Sales" }), block("b3", 1, { text: "end" })]);
+    const place = () => session.state.doc.firstChild!.nodeSize;
+    run(setPictureWidth(place(), 33));
+    await settle(700);
+    expect(doc.blocks[1]).toMatchObject({ width: 33, text: "Sales" });
+    run(setPictureWidth(place(), null));
+    await settle(700);
+    expect(doc.blocks[1]!.width).toBeUndefined();
+    at(1, 0);
+    run(turnInto({ type: "bullet" }));
+    press("Shift-Enter");
+    press("Backspace");
+    expect(session.state.doc.child(1).type.name).toBe("image");
+    expect(session.state.selection).toBeInstanceOf(NodeSelection);
+    run(deleteSelection);
+    await settle(700);
+    expect(lines()).toEqual([["paragraph", "one"], ["paragraph", "end"]]);
+    session.undo();
+    await settle(700);
+    expect(lines()[1]).toEqual(["image", "Sales"]);
+  });
+
+  it("says why a picture was not added, and keeps the page", async () => {
+    open(text("one"));
+    await session.addPictures([new File(["far too big"], "a.png")], "b1");
+    expect(session.note).toBe("pictureSize");
+    expect(shown()).toEqual(["one"]);
+  });
+
   it("moves a block with the keys and by dropping it", async () => {
     open(text("one", "two", "three"));
     run(moveBlock(0, 1));
@@ -293,7 +358,7 @@ describe("saving", () => {
       open(text("one", ""));
       mishaps = [mishap, "offline"];
       at(1, 0);
-      session.dispatch(session.state.tr.replaceSelection(withoutIds(pastedText("# Title\nA line\n- an item\nThe end", session.state.selection.$from, false))));
+      session.dispatch(session.state.tr.replaceSelection(pastedBlocks(pastedText("# Title\nA line\n- an item\nThe end", session.state.selection.$from, false), () => false)));
       await settle(700);
       expect(session.note).toBe("failed");
       expect(shown()).toEqual(["one", "Title", "A line", "an item", "The end"]);

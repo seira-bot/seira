@@ -1,13 +1,14 @@
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 
 import type { WhiteboardFrame } from "../../shared/whiteboard.ts";
-import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "../attachments.ts";
+import { saveImageUpload } from "../attachments.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { threadCarriesAttachment, threadsReferencing } from "../message-db.ts";
+import { threadCarriesAttachment } from "../message-db.ts";
 import { createWhiteboardAgentRoutes } from "../routes/whiteboard-agent.ts";
 import { createWhiteboardRoutes } from "../routes/whiteboards.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Store } from "../store.ts";
+import { createPictureRelease } from "./picture-release.ts";
 import { createWhiteboardHost, type WhiteboardHost } from "./whiteboard-host.ts";
 import { createWhiteboardTurns, type WhiteboardTurns } from "./whiteboard-turns.ts";
 
@@ -25,7 +26,6 @@ export interface WhiteboardWiringDeps {
   releasePicture?(name: string): boolean;
 }
 
-const RELEASE_RETRY_MS = 5000;
 let live: WhiteboardTurns | null = null;
 let current: WhiteboardHost | null = null;
 const goneThreads = new Set<string>();
@@ -55,58 +55,19 @@ export function endWhiteboardTurn(botId: string, threadId: string): void {
 
 /** The whiteboard host and its routes. `attachments()` names the pictures a Settings clear of the attachment store must keep. */
 export function createWhiteboards(deps: WhiteboardWiringDeps) {
-  const release = deps.releasePicture ?? ((name: string) => deleteAttachment(join(ATTACHMENTS_DIR, name)));
-  let queued: ReturnType<typeof setTimeout> | null = null;
-  let retry: ReturnType<typeof setTimeout> | null = null;
-  let closed = false;
-  const keptNow = (): ReadonlySet<string> | null => {
-    try {
-      return deps.kept?.() ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const drain = () => {
-    if (closed || retry) return;
-    const kept = keptNow();
-    let failed = !kept;
-    if (kept) {
-      for (const name of host.store.pendingReleases()) {
-        try {
-          const held = kept.has(name) || threadsReferencing(name).length > 0 || host.usesAttachment(name);
-          if (held || release(name)) host.store.releaseDone(name);
-          else failed = true;
-        } catch (error) {
-          failed = true;
-          console.warn("whiteboards: could not release a picture", error);
-        }
-      }
-    }
-    if (failed) {
-      retry = setTimeout(() => {
-        retry = null;
-        drain();
-      }, RELEASE_RETRY_MS);
-      retry.unref();
-    }
-  };
-  const schedule = () => {
-    if (closed || queued) return;
-    queued = setTimeout(() => {
-      queued = null;
-      drain();
-    }, 0);
-    queued.unref();
-  };
+  const releases = createPictureRelease({
+    label: "whiteboards",
+    pending: () => host.store.pendingReleases(),
+    done: (name) => host.store.releaseDone(name),
+    holds: (name) => host.usesAttachment(name),
+    ...(deps.kept ? { kept: deps.kept } : {}),
+    ...(deps.releasePicture ? { release: deps.releasePicture } : {}),
+  });
   const host = createWhiteboardHost({
     dataDir: deps.dataDir,
     emit: deps.emit,
-    onPurged: schedule,
-    onClose: () => {
-      closed = true;
-      if (queued) clearTimeout(queued);
-      if (retry) clearTimeout(retry);
-    },
+    onPurged: releases.schedule,
+    onClose: releases.stop,
   });
   current = host;
   for (const threadId of goneThreads) {
@@ -117,7 +78,7 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     }
   }
   goneThreads.clear();
-  schedule();
+  releases.schedule();
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];
@@ -140,5 +101,5 @@ export function createWhiteboards(deps: WhiteboardWiringDeps) {
     guestDriven: (threadId) => deps.guestDriven?.(threadId) ?? false,
     postCard: ({ threadId, from, card, text }) => void deps.store.appendMessage(threadId, { role: "bot", kind: "text", text, whiteboardCard: card, from: { botId: from.id, name: from.name, color: from.color } }),
   });
-  return { host, routes, agentRoutes, attachments: () => host.store.attachments(), releasePending: schedule };
+  return { host, routes, agentRoutes, attachments: () => host.store.attachments(), releasePending: releases.schedule };
 }
