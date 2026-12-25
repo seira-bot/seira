@@ -32,7 +32,7 @@ beforeEach(async () => {
     open: async (name: string) => {
       if (!store.has(name)) store.set(name, new Map());
       const files = store.get(name)!;
-      return { match: async (path: string) => (files.has(path) ? new Response(files.get(path)) : undefined), keys: async () => [...files.keys()], delete: async (path: string) => files.delete(path), put: async (path: string, response: Response) => { if (full) throw new DOMException("", "QuotaExceededError"); files.set(path, await response.text()); } };
+      return { match: async (path: string) => (files.has(path) ? new Response(files.get(path)) : undefined), keys: async () => [...files.keys()].map((path) => ({ url: new URL(path, location.origin).href })), delete: async (path: string | { url: string }) => files.delete(typeof path === "string" ? path : new URL(path.url).pathname), put: async (path: string, response: Response) => { if (full) throw new DOMException("", "QuotaExceededError"); files.set(path, await response.text()); } };
     },
   });
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
@@ -67,6 +67,73 @@ it("fetches everything again when the kept page is not the list's any more", asy
   store.get(`seira-app-files:${NEW}`)!.set("/", "changed").set("/assets/index-1.js", "changed");
   await keep();
   expect([...store.get(`seira-app-files:${NEW}`)!].sort().map(([, text]) => text)).toEqual([PAGE, expect.stringContaining(NEW), "js", "css"]);
+});
+
+it("removes a file that is not in the list when the kept page was changed", async () => {
+  await keep();
+  const files = store.get(`seira-app-files:${NEW}`)!;
+  files.set("/", "changed").set("/assets/other.js", "changed");
+  await keep();
+  expect(paths()).toEqual(["/", "/app-files.json", ...FILES]);
+});
+
+it("two windows that repair at once never leave the list without its files", async () => {
+  await keep();
+  const name = `seira-app-files:${NEW}`, listed = ["/", ...FILES];
+  vi.resetModules();
+  const other: typeof lib = await import("./app-files");
+  const opened = caches.open.bind(caches), missing: string[] = [];
+  const pause = (turns: number) => Array.from({ length: turns }).reduce<Promise<void>>((wait) => wait.then(() => new Promise((done) => { setTimeout(done, 0); })), Promise.resolve());
+  const window = (lag: number) => async () => {
+    const files = await opened(name), slow = <A extends unknown[], T>(work: (...args: A) => Promise<T>) => async (...args: A) => {
+      await pause(lag);
+      const done = await work(...args), now = store.get(name)!;
+      if (now.has("/app-files.json")) missing.push(...listed.filter((path) => !now.has(path) || now.get(path) === "changed"));
+      return done;
+    };
+    return { match: files.match.bind(files), keys: files.keys.bind(files), delete: slow(files.delete.bind(files)), put: slow(files.put.bind(files)) };
+  };
+  for (const [first, second] of [[0, 0], [1, 0], [0, 3], [5, 1], [1, 8]]) {
+    for (const path of listed) store.get(name)!.set(path, "changed");
+    let opens = 0;
+    const lags = [window(first!), window(second!)];
+    Object.assign(caches, { open: () => lags[opens++]!() });
+    await Promise.all([keep(), other.keepAppFiles(Promise.resolve(), () => {})]);
+    expect([opens, missing, paths()]).toEqual([2, [], ["/", "/app-files.json", ...FILES]]);
+  }
+});
+
+it.each([["are listed", "keys"], ["are deleted", "delete"]])("removes the worker also when the caches throw as they %s", async (_when, method) => {
+  keptBefore();
+  Object.assign(caches, { [method]: async () => { throw new DOMException("", "UnknownError"); } });
+  await lib.dropAppFiles();
+  expect(unregistered).toBe(1);
+});
+
+it("removes the files also when the worker can't be removed", async () => {
+  keptBefore();
+  Object.assign(navigator.serviceWorker, { getRegistration: async () => { throw new DOMException("", "InvalidStateError"); } });
+  await lib.dropAppFiles();
+  expect(paths()).toEqual([]);
+});
+
+it.each([["the new files can't be kept", () => { full = true; }], ["the server has no list", () => { answers["/app-files.json"] = typed("<html>older</html>", "text/html"); }]])("removes the worker and leaves the old build when %s and the caches throw", async (_what, change) => {
+  runs(OLD);
+  change();
+  Object.assign(caches, { keys: async () => { throw new DOMException("", "UnknownError"); } });
+  await keep();
+  expect([unregistered, reloads]).toEqual([1, 1]);
+});
+
+it("tells no answer of the app from a refusal, and keeps and removes nothing then", async () => {
+  expect(await lib.appFilesAllowed()).toBe(true);
+  allowed = false;
+  expect(await lib.appFilesAllowed()).toBe(false);
+  keptBefore();
+  Object.assign(window.ogb!.appFiles!, { allowed: async () => { throw new Error("switching"); } });
+  expect(await lib.appFilesAllowed()).toBeUndefined();
+  await keep();
+  expect([paths().length, asked, unregistered, said]).toEqual([3, [], 0, []]);
 });
 
 it("a sign-out before there is a saved copy leaves none", async () => {

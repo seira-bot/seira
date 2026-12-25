@@ -20,8 +20,12 @@ const say = (ready: boolean) => bridge()?.ready(ready).catch(() => {});
 export const openedWithKeptFiles = () => here() && Boolean(navigator.serviceWorker.controller);
 
 /** Whether the app lets this page keep files. An app from before them does not know them, and one that has another server at
- * this address (this computer's own, where a tunnel used to end) refuses: what is still here must not open then. */
-export const appFilesAllowed = async () => (await bridge()?.allowed().catch(() => false)) === true;
+ * this address (this computer's own, where a tunnel used to end) refuses: what is still here must not open then. Undefined
+ * when the app gave no answer, as while the person goes to another place: that is no refusal, and no permission either. */
+export const appFilesAllowed = async (): Promise<boolean | undefined> => {
+  const app = bridge();
+  return app ? app.allowed().then((allowed) => allowed === true, () => undefined) : false;
+};
 
 /** The build this page runs. */
 const runningBuild = () => document.querySelector<HTMLMetaElement>('meta[name="seira-app-files"]')?.content || null;
@@ -57,15 +61,16 @@ async function fetched(path: string): Promise<Response> {
 
 async function copyFiles(list: FileList): Promise<void> {
   const name = KEPT + list.build, files = await caches.open(name);
-  // A page that is not the list's any more was changed on this device: everything is fetched again.
-  if (await files.match(LIST) && await files.match(PAGE).then((page) => page?.text()).then((text) => sha256(text ?? "")) !== list.page) {
-    for (const request of await files.keys()) await files.delete(request);
-  }
+  // A page that is not the list's any more was changed on this device: everything is fetched again. The list goes first, and
+  // the files of the list are replaced, not deleted: another window may be doing the same and finish in between.
+  const changed = Boolean(await files.match(LIST)) && await files.match(PAGE).then((page) => page?.text()).then((text) => sha256(text ?? "")) !== list.page;
+  if (changed) await files.delete(LIST);
   if (!(await files.match(LIST))) {
     // This page's own language and fonts are not in the list.
     const loaded = runningBuild() === list.build ? performance.getEntriesByType("resource").map((entry) => new URL(entry.name))
       .filter((url) => url.origin === location.origin && !url.search && FILE.test(url.pathname)).map((url) => url.pathname) : [];
-    const waiting = [...new Set([...list.files, ...loaded])];
+    const wanted = new Set([PAGE, ...list.files, ...loaded]), waiting = [...wanted].filter((path) => path !== PAGE);
+    if (changed) for (const request of await files.keys()) if (!wanted.has(new URL(request.url).pathname)) await files.delete(request);
     const next = async () => {
       for (let path = waiting.pop(); path !== undefined && !ended; path = waiting.pop()) await files.put(path, await fetched(path));
     };
@@ -90,9 +95,12 @@ export async function letGoOfAppFiles(loads: boolean): Promise<void> {
 async function removeFiles(tell = true): Promise<void> {
   if (!here()) return;
   if (tell) void say(false);
-  await Promise.all((await keptNames()).map((name) => caches.delete(name)));
-  const worker = await navigator.serviceWorker.getRegistration(PAGE);
-  await worker?.unregister();
+  // The worker goes first: without it, files that can't be removed open nothing.
+  try {
+    await (await navigator.serviceWorker.getRegistration(PAGE))?.unregister();
+  } finally {
+    await Promise.all((await keptNames()).map((name) => caches.delete(name)));
+  }
 }
 
 /** This page keeps nothing more from here on. */
@@ -122,8 +130,8 @@ export async function keepAppFiles(copyKept: Promise<void>, reload: () => void =
     const list = await serverList(), running = runningBuild();
     if (ended || list === undefined || !running) return;
     if (!list) {
-      if (!(await keptNames()).length) return;
-      await removeFiles();
+      if ((await keptNames().catch(() => null))?.length === 0) return;
+      await removeFiles().catch(() => {});
       if (!(await (await fetched(PAGE)).text()).includes(running)) loadBuild("none", reload);
       return;
     }
@@ -131,7 +139,7 @@ export async function keepAppFiles(copyKept: Promise<void>, reload: () => void =
       await copyFiles(list);
     } catch (error) {
       // Without the new files, a slow server would keep getting the old ones.
-      await removeFiles();
+      await removeFiles().catch(() => {});
       if (running === list.build) throw error;
     }
     if (ended) return await removeFiles();
