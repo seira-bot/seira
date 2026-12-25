@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -60,7 +60,8 @@ function setup(options: { team?: Record<string, string>; hidden?: string[]; refu
   const update = (routineId: string, changes: unknown, from = "ask") => submit({ action: "update", routineId, changes }, from);
   const at = (id: string) => routines.listRoutines().find((routine) => routine.id === id)?.resultsThreadId;
   const undo = (requestId: string, threadId = "ask") => service.undo({ botId: "scout", threadId, requestId });
-  return { tasks, discarded, routines, service, submit, create, update, at, undo, threads, deps };
+  const gone = (threadId: string) => { tasks.scout = tasks.scout!.filter((task) => task.threadId !== threadId); };
+  return { gone, file: join(dir, "routines.json"), tasks, discarded, routines, service, submit, create, update, at, undo, threads, deps };
 }
 
 describe("where a routine set up in chat reports", () => {
@@ -156,6 +157,52 @@ describe("where a routine set up in chat reports", () => {
     expect(f.discarded).not.toContain("reports");
   });
 
+  it("Undo goes to the main thread when the earlier thread was deleted, and takes the rest of the change back too", async () => {
+    const f = setup();
+    const { id } = await f.create("reports");
+    const own = await f.update(id, { resultsTo: "own", name: "Evening brief" });
+    f.gone("reports");
+    expect(f.undo(own.requestId)).toMatchObject({ state: "undone" });
+    expect(f.routines.listRoutines()[0]).toMatchObject({ name: "Morning brief" });
+    expect(f.at(id)).toBeUndefined();
+    expect(f.discarded).toEqual(["own-1"]);
+    expect(f.routines.runNow(id)).toMatchObject({ resultsThreadId: "main" });
+  });
+
+  it("uses its own thread again after the person renamed it, and Undo removes it while it is empty", async () => {
+    const f = setup();
+    const own = await f.create("own"), moved = await f.create("reports"), away = await f.update(moved.id, { resultsTo: "own" });
+    for (const threadId of ["own-1", "own-2"]) f.tasks.scout!.find((task) => task.threadId === threadId)!.title = "Inbox news";
+    await f.update(own.id, { resultsTo: "own" });
+    expect(f.at(own.id)).toBe("own-1");
+    f.undo(away.requestId);
+    expect(f.at(moved.id)).toBe("reports");
+    f.undo(own.requestId);
+    expect(f.discarded).toEqual(["own-2", "own-1"]);
+  });
+
+  it("takes no thread for its own by its name alone, and never removes one", async () => {
+    const f = setup();
+    f.tasks.scout!.push({ threadId: "mine", title: "Reports: Morning brief" });
+    const chosen = await f.create("mine");
+    await f.update(chosen.id, { resultsTo: "own" });
+    expect(f.at(chosen.id)).toBe("own-1");
+    const own = await f.create("own");
+    f.routines.update(own.id, { resultsThreadId: "mine" });
+    f.undo(own.requestId);
+    expect(f.discarded).toEqual([]);
+  });
+
+  it("remembers its own thread across a restart, and lists it to nobody", async () => {
+    const f = setup();
+    const { id } = await f.create("own");
+    expect(f.routines.listRoutines()[0]).not.toHaveProperty("ownReportsThreadId");
+    const saved = JSON.parse(readFileSync(f.file, "utf8")) as { requestReceipts?: object[] };
+    expect(JSON.stringify(saved)).not.toContain("openedThreadId");
+    const again = new RoutineManager({ file: f.file, botState: () => "busy", goalState: () => "busy", createTask: () => null, startTurn: async () => {} });
+    expect(again.ownReportsThread(id)).toBe("own-1");
+  });
+
   it("does not promise the main thread to a routine that a Cloud keeps out of it", async () => {
     const f = setup({ notOwners: true });
     const { id } = await f.create("reports");
@@ -245,6 +292,31 @@ describe("where a routine set up in chat reports", () => {
       expect((await f.update(everyones, { resultsTo: "main" }, "main")).detail).toContain("Reports go to #Shared chat");
       await f.update(mine, { resultsTo: "reports" });
       expect(f.at(mine)).toBe("reports");
+    });
+
+    it("Undo never makes one person's routine everyone's when their earlier chat was deleted", async () => {
+      const f = setup({ team: { ...team, plans: "bob" } });
+      f.tasks.scout!.push({ threadId: "plans", title: "Bob's plans" });
+      const { id } = await f.create("reports");
+      const editor = f.routines.create({ name: "Pay rise", prompt: "Case", botId: "scout", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 }, resultsThreadId: "reports" } as never).id;
+      for (const routineId of [id, editor]) {
+        const moved = await f.update(routineId, { resultsTo: "plans" });
+        const before = f.tasks.scout!;
+        f.gone("reports");
+        expect(f.undo(moved.requestId)).toMatchObject({ state: "invalid" });
+        expect(f.at(routineId)).toBe("plans");
+        f.tasks.scout = before;
+      }
+    });
+
+    it("Undo of a shared routine goes back to the shared chat when its earlier thread was deleted", async () => {
+      const f = setup({ team });
+      f.tasks.scout!.push({ threadId: "side", title: "Another shared thread" });
+      const id = f.routines.create({ name: "Standup", prompt: "Say it", botId: "scout", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 }, resultsThreadId: "side" } as never).id;
+      const moved = await f.update(id, { resultsTo: "main" }, "main");
+      f.gone("side");
+      expect(f.undo(moved.requestId, "main")).toMatchObject({ state: "undone" });
+      expect(f.at(id)).toBeUndefined();
     });
 
     it("never sends one person's routine to another person's chat, also when it could be read", async () => {

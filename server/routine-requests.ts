@@ -1,5 +1,5 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
-import { placeLostAs } from "./place-lost.ts"; import { applyPlaced, changesResultsTo, nameDestination, resultsToText, type RoutineDestinations } from "./routine-destination.ts";
+import { placeLostAs } from "./place-lost.ts"; import { applyPlaced, changesResultsTo, nameDestination, resultsToText, type RoutineDestinations, type RoutinePlacement } from "./routine-destination.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ROUTINE_RUN_LIMIT_MINUTES } from "../shared/routines.ts";
@@ -1122,7 +1122,8 @@ export class RoutineRequestService {
         case "create": {
           routineId = payload.resultId ?? "";
           const made = routineId ? ownedRoutine(this.routines, routineId, owner) : null; if (!made) return stale;
-          this.routines.remove(routineId); this.destinations?.undone(operation, payload.botId, made.resultsThreadId, this.routines);
+          const own = this.routines.ownReportsThread(routineId);
+          this.routines.remove(routineId); this.destinations?.undone(operation, made, own, this.routines);
           break;
         }
         case "update":
@@ -1135,10 +1136,10 @@ export class RoutineRequestService {
           const current = ownedRoutine(this.routines, routineId, owner);
           if (!current || current.updatedAt !== undo.appliedUpdatedAt) return stale;
           const patch = operation.action === "update"
-            ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: undo.before!.resultsThreadId ?? null } : {}) }
+            ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: this.destinations?.earlier(current, undo.before!.resultsThreadId) ?? null } : {}) }
             : { enabled: operation.action === "pause" };
           if (!this.routines.update(routineId, patch)) return stale;
-          if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, payload.botId, current.resultsThreadId, this.routines);
+          if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, current, this.routines.ownReportsThread(routineId), this.routines);
           break;
         }
         case "delete": {
@@ -1386,7 +1387,7 @@ export class RoutineRequestService {
     }
   }
 
-  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string, place: Pick<RoutineInput, "resultsThreadId">): string {
+  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string, { openedThreadId, ...place }: RoutinePlacement): string {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
@@ -1398,7 +1399,7 @@ export class RoutineRequestService {
           threadId: payload.threadId,
           action: "create",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-          fingerprint,
+          fingerprint, openedThreadId,
         }).id;
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
@@ -1412,7 +1413,7 @@ export class RoutineRequestService {
             threadId: payload.threadId,
             action: "update",
             fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
-            fingerprint,
+            fingerprint, openedThreadId,
           },
         );
         if (!updated) throw new RoutineRequestError("That routine no longer exists", 404);
