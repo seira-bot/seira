@@ -7,14 +7,14 @@ import { serverFacts } from "./site-copy.test.fixture.mjs";
 const ORIGIN = "https://office.example.com";
 
 /** A server that says `facts`, with `status` for the routes that answer another way. */
-function server(change = () => {}, status = {}) {
+function server(change = () => {}, status = {}, old = false) {
   const facts = serverFacts();
   change(facts);
   const says = { "/api/auth/session": facts.session, "/api/config": facts.config, "/api/bots?messages=0": facts.bots };
   return vi.fn(async (url) => {
     const route = url.slice(ORIGIN.length), code = status[route] ?? (route.endsWith("/ticket") ? 400 : 200);
     if (code instanceof Error) throw code;
-    return new Response(JSON.stringify(code === 200 ? says[route] : { error: "words of the server" }), { status: code });
+    return new Response(JSON.stringify(code === 200 ? says[route] : { error: "words of the server", ...(route.endsWith("/ticket") && !old ? { comparesSeen: true } : {}) }), { status: code });
   });
 }
 const TICKET = "/api/browser-sites/copy/ticket";
@@ -112,6 +112,10 @@ it.each([
   ["certificate", undefined, { "/api/auth/session": new Error("net::ERR_CERT_DATE_INVALID") }],
 ])("says %s", async (problem, change, status) => {
   expect(await readCopyServer(ORIGIN, server(change, status))).toEqual({ ok: false, problem });
+});
+
+it("stops at an older server, which would not compare what the person saw", async () => {
+  expect(await readCopyServer(ORIGIN, server(undefined, {}, true))).toEqual({ ok: false, problem: "oldServer" });
 });
 
 it("asks a server that is not the person's own nothing more", async () => {

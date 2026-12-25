@@ -329,6 +329,19 @@ describe("importing cookies into a bot browser", () => {
     expect(readFileSync(current).equals(unreadable)).toBe(true);
   });
 
+  it("asks last before it writes into a running or a stopped browser, and a no leaves both unchanged", async () => {
+    const { current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    const chrome = await fakeChrome([cookie("sid", "www.example.com")]);
+    let asked: string[] = [];
+    const beforeWrite = () => { asked = chrome.calls.map((call) => call.method); throw new Error("changed"); };
+    await expect(importIntoSites(target, [imported("a", ".fresh.test")], { engine: chrome.engine, beforeWrite })).rejects.toThrow("changed");
+    expect(asked.at(-1), "every wait before the write is over").toBe("Target.attachToTarget");
+    expect(chrome.calls.map((call) => call.method)).not.toContain("Network.setCookies");
+    await expect(importIntoSites(target, [imported("a", ".fresh.test")], { ...stopped, beforeWrite })).rejects.toThrow("changed");
+    expect(readFileSync(current).equals(SAVED_BY_ENGINE)).toBe(true);
+  });
+
   it("an imported site can be signed out again", async () => {
     const { target } = profile();
     await importIntoSites(target, [imported("a", ".fresh.test")], stopped);

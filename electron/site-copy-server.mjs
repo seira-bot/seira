@@ -1,7 +1,7 @@
 // What a saved server says about itself before a copy of sign-ins goes to it: whether it takes one from this sign-in,
 // which bots have a browser that keeps sign-ins, which bots share it, and whether every bot runs in a box. Nothing about
 // this computer goes along: the question to the copy route names no bot and no site, so a server that takes copies
-// answers 400.
+// answers 400, and says there that it compares what the person saw right before it writes.
 //
 // Security: every word here is the server's, and it may run anyone's code. Only these fields pass, names as short plain
 // text, and no answer or list is read past a limit.
@@ -67,6 +67,7 @@ export async function readCopyServer(origin, fetchImpl) {
   if (!takes) return problem("notOwner");
   if (takes.status === 404) return problem("oldServer");
   if (takes.status === 403) return problem("httpsUnseen");
+  if (takes.status === 400 && takes.body?.comparesSeen !== true) return problem("oldServer");
   if (takes.status !== 400 || !record(config.body) || listed.body === null) return problem("badAnswer");
   const engine = config.body.browserEngine;
   if (config.body.features?.browser === true && engine?.engine === "chrome") return problem("newBrowser");

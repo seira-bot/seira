@@ -166,6 +166,27 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.signedInSitesRefusal("work")).toContain("does not list signed-in sites yet");
   });
 
+  it("names every bot that uses a browser with saved sign-ins, as the settings are at that moment", () => {
+    const { cfg, host, bots } = setup("agent-browser", { bots: ["scout", "pepper", "iris", "temp"], server: true });
+    const at = (id: string) => bots.find((bot) => bot.id === id)! as { browserProfile?: string; browser: boolean };
+    at("temp").browserProfile = "guest";
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    at("scout").browserProfile = at("pepper").browserProfile = "work";
+    at("pepper").browser = false;
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "p-work", bots: ["scout", "pepper"] });
+    expect(host.signedInSitesUsers({ profile: "work" })?.bots).toEqual(["scout", "pepper"]);
+    at("iris").browserProfile = "work";
+    expect(host.signedInSitesUsers({ bot: "scout" })?.bots).toEqual(["scout", "pepper", "iris"]);
+    expect(host.temporaryBrowserSessions.size, "looking starts no temporary browser").toBe(0);
+
+    cfg.browserProfiles = [];
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    expect([{ bot: "temp" }, { bot: "gone" }, { profile: "work" }].map((which) => host.signedInSitesUsers(which as { bot: string }))).toEqual([null, null, null]);
+    seiraChrome(true);
+    cfg.browserEngine = { engine: "chrome" };
+    expect(host.signedInSitesUsers({ bot: "scout" }), "the new browser takes no copy").toBeNull();
+  });
+
   it("reports saved and active proxy status for both built-in browser engines", () => {
     const { cfg, host } = setup("chrome");
     cfg.browserEngine = { engine: "chrome", egress: { proxy: "socks5://127.0.0.1:1080" } };
