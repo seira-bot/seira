@@ -150,6 +150,13 @@ describe("a document as a page", () => {
     expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["https://example.com/plan"]);
   });
 
+  it("leaves a word alone elsewhere when only the name before it ends in key, unless it looks like a key", () => {
+    const plain = open(document([{ type: "code", text: "partition_key=us-east-1\ncache_key=v2.1.0-beta" }, { type: "paragraph", text: "v2.1.0-beta runs in us-east-1" }]));
+    expect(plain.texts("p")).toEqual(["v2.1.0-beta runs in us-east-1"]);
+    for (const name of ["partition_key", "API_KEY", "secret-key"]) expect(open(document([{ type: "code", text: `${name}=a1b2c3d4e5` }, { type: "paragraph", text: "It is a1b2c3d4e5" }])).says(), name).not.toContain("a1b2c3d4e5");
+    expect(open(document([{ type: "code", text: "API_KEY=blue-Kettle7" }, { type: "paragraph", text: "It is blue-Kettle7" }])).says()).not.toContain("blue-Kettle7");
+  });
+
   it("hides a password that Seira keeps for the person, in the text and in an address, and leaves the other texts whole", () => {
     const remove = addHeldSecretScrubber((text) => text.split("kittens").join(HELD_SECRET_MASK));
     try {
@@ -214,6 +221,21 @@ describe("a document as a page", () => {
       expect(rows(["Password", "Token"], ["hunter2", "none"])).toEqual(["Password", "Token", HIDDEN, "none"]);
     });
 
+    it("knows headings that end in a colon, and headings below a line of facts", () => {
+      expect(rows(["User:", "Password:", "Room:"], ["ada", "kittens", "4"], ["eve", "hunter2", "5"])).toEqual(["User:", "Password:", "Room:", "ada", HIDDEN, "4", "eve", HIDDEN, "5"]);
+      expect(rows(["Password:", "User:"], ["kittens", "ada"])).toEqual(["Password:", "User:", HIDDEN, "ada"]);
+      expect(rows(["Team", "Kitchen", "May"], ["User", "Password", "Room"], ["ada", "correct horse", "4"], ["eve", PASSWORD, "5"])).toEqual(["Team", "Kitchen", "May", "User", "Password", "Room", "ada", HIDDEN, "4", "eve", HIDDEN, "5"]);
+      // Not a heading for sure, and still nothing that looks like a password stays below it.
+      expect(rows(["Team", "Kitchen"], ["Password", "User"], ["dogs", "ada"], [PASSWORD, "eve"]).at(-2)).toEqual(HIDDEN);
+      expect(rows(["Team", "Kitchen", "May"], ["user_name", "user_password", "room"], ["ada", PASSWORD, "4"])).toEqual(["Team", "Kitchen", "May", "user_name", "user_password", "room", "ada", HIDDEN, "4"]);
+    });
+
+    it.each(["Senha", "Passwort", "Kennwort", "Contraseña", "Mot de passe", "Kata sandi", "Hasło", "Parola", "Mật khẩu", "Пароль", "पासवर्ड", "パスワード", "비밀번호", "密码", "密碼", "PIN"])("knows %s as a heading and as a label, only as the whole cell", (name) => {
+      expect(rows(["A", name], ["ada", "kittens"])).toEqual(["A", name, "ada", HIDDEN]);
+      expect(rows(["A", "ada"], [`${name}:`, "kittens"])).toEqual(["A", "ada", `${name}:`, HIDDEN]);
+      expect(rows(["A", `${name} 2 x`], ["ada", "kittens"])).toEqual(["A", `${name} 2 x`, "ada", "kittens"]);
+    });
+
     it("hides the cell beside a label that names a password, and keeps the other labels", () => {
       expect(rows(["Wi-Fi password:", "kittens"], ["Room", "Office2026"])).toEqual(["Wi-Fi password:", HIDDEN, "Room", "Office2026"]);
       expect(rows(["User", "ada"], ["Password", "kittens", "new in May"], ["Room", "Office2026"])).toEqual(["User", "ada", "Password", HIDDEN, "new in May", "Room", "Office2026"]);
@@ -254,6 +276,8 @@ describe("a document as a page", () => {
     ["words under Token with no digit beside a letter", [{ type: "table", rows: [["Token"], ...Array.from({ length: 199 }, () => [`${"a".repeat(1_990)}-1`])] }]],
     ["values that are a run of signs", Array.from({ length: 45 }, () => ({ type: "code", text: `password=${"-".repeat(19_900)}a` }))],
     ["a name of a password in every cell", [{ type: "table", rows: Array.from({ length: 200 }, () => Array.from({ length: 20 }, () => "Password")) }]],
+    ["5,000 names with many slashes", [{ type: "table", rows: Array.from({ length: 250 }, () => Array.from({ length: 20 }, () => `pwd${"/   ".repeat(14)}/`)) }]],
+    ["5,000 cells of colons", [{ type: "table", rows: Array.from({ length: 250 }, () => Array.from({ length: 20 }, () => `${":".repeat(59)}a`)) }]],
     ["a link in every word, each hiding one", Array.from({ length: 40 }, () => ({ type: "paragraph", text: "[ab](https://example.com/a)*c*password=hunter2hunter2 ".repeat(150) }))],
   ])("takes a moment for %s", (_what, blocks) => {
     const start = performance.now();
@@ -331,6 +355,14 @@ describe("a sheet as a page", () => {
     const { page, masked } = open(sheet(tab("Keys", { A1: "Name", B1: KEY, C1: "42" })));
     expect(masked).toBe(true);
     expect([...page.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual(["Name", expect.stringContaining("redacted"), "42"]);
+  });
+
+  it("hides everything when one secret is repeated more often than on any real page", () => {
+    const cells = Object.fromEntries(Array.from({ length: 1_000 }, (_, row) => [`A${row + 2}`, "hunter2a".repeat(600)])), start = performance.now();
+    const { html, masked } = open(sheet(tab("Many", { A1: "password=hunter2a", B1: "Unrelated", ...cells })));
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(masked).toBe(true);
+    expect(html).not.toMatch(/hunter2a|Unrelated/);
   });
 
   it("refuses one that is bigger than a page may be", () => {

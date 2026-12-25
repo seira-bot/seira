@@ -26,21 +26,27 @@ const rowsOf = (part: ShownPart): readonly (readonly ShownText[])[] => ("text" i
 
 /** No secret runs over it, so texts can be read in one go and still each alone. */
 const SEPARATOR = "\n\u0000\n";
-/** A secret with a look of its own is looked for everywhere, up to this many of them: each takes one more read of the whole. */
-const REPEATED = 100;
+/** A secret with a look of its own is looked for everywhere, up to this many of them: each takes one more read of the whole.
+ * None is longer than `LONGEST`, and past `PLACES`, more than any real page has, everything is hidden: each takes memory. */
+const REPEATED = 100, LONGEST = 256, PLACES = 250_000;
+/** What stands before the value of a name that only ends in "key", such as `partition_key=`. That is often no secret. */
+const SOME_KEY = /(?<!api|access|private|secret)[_-]keys?["']?\s*[:=]\s*["']?$/i;
 
-/** The end of a name: "Password", "Wi-Fi password:", "Password (new)", "Password / PIN", and not "Password rules". */
-const NAMED = String.raw`\s*(?:\([^)]*\)\s*)?(?:[/&,+]\s*[^/&,+]{1,30})*[:=*]*$`;
+/** The end of a name: "Password", "Wi-Fi password:", "Password (new)", "Password / PIN", and not "Password rules". Cost: no
+ * character fits two parts of it, so there is one way to read a cell. Two ways for each "/" would double the time each. */
+const NAMED = String.raw`\s*(?:\([^)]*\)\s*)?(?:[/&,+][^/&,+:=*]{1,30})*[:=*]*$`;
 const PASSWORD = new RegExp(String.raw`(?:^|[\s_./&-])(?:passwords?|passwd|pwd|passphrases?|passcodes?)${NAMED}`, "i");
 const KEY = new RegExp(String.raw`(?:^|[\s_./&-])(?:secrets?|tokens?|(?:api|access|private|secret)[\s_-]?keys?)${NAMED}`, "i");
-const NAME_MAX = 60;
+/** The word for a password in the app's other languages, only as the whole cell. */
+const PASSWORDS = new Set(["contraseña", "hasło", "kata sandi", "kennwort", "mot de passe", "mật khẩu", "parola", "passwort", "senha", "пароль", "पासवर्ड", "パスワード", "비밀번호", "密码", "密碼"]);
+const NAME_MAX = 60, COLON = /[:：=]$/;
 
 type Test = (text: string) => boolean;
 const anything: Test = () => true, nothing: Test = () => false;
 /** A name from a program, such as SMTP_PASSWORD or db.password. Beside it often stands what it is for, in words. */
 const fromCode: Test = (text) => /^\S*[_.-]\S*$/.test(text);
-/** One word of 8 or more characters with a letter and a digit, and no web address. */
-const likePassword: Test = (text) => /^(?!\w+:\/\/)(?=.*\p{L})(?=.*\p{N})\S{8,}$/u.test(text);
+/** One word of 8 or more characters with a letter and a digit, and no web address or name such as S3_BUCKET_NAME. */
+const likePassword: Test = (text) => /^(?!\w+:\/\/|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$)(?=.*\p{L})(?=.*\p{N})\S{8,}$/u.test(text);
 /** A word like that in which letters and digits take turns (a1b2c3), or make one long run. In color-red-500 they don't. */
 const likeKey: Test = (text) => likePassword(text)
   && /\p{L}\p{N}+\p{L}|\p{N}\p{L}+\p{N}|(?<![\p{L}\p{N}])(?=\p{L}*\p{N})(?=\p{N}*\p{L})[\p{L}\p{N}]{16,}/u.test(text);
@@ -51,47 +57,52 @@ const likeValue: Test = (text) => /[^\p{L}\p{M}\s'’.,&()/:-]|\p{L}{12,}/u.test
 interface Below {
   /** The next cell is alone in its row. */
   alone: boolean;
-  /** The next cell looks like a password. */
+  /** Any of them looks like a password. */
   secret: boolean;
   /** Any of them is hardly a name. */
   values: boolean;
 }
 
 /** The cells that hold what another cell names. A heading names all that stands below it, a label what stands beside it.
- * With "Password" that is hidden whatever it says. "Token" and "Secret" name other things too, and a name from a program
- * can have words beside it, so with those only what looks like a key or a password is hidden. */
+ * With "Password" that is hidden whatever it says, and below a label too what looks like a password. "Token" and "Secret"
+ * name other things too, and a name from a program can have words beside it, so with those only what looks like a key or a
+ * password is hidden. */
 function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownText> {
   const filled = rows.map((row) => row.filter(({ text }) => text.trim())), column = (cell: ShownText) => cell.col ?? 0;
   const nameOf = ({ text }: ShownText) => {
     const name = text.trim();
-    return name.length > NAME_MAX ? null : PASSWORD.test(name) ? "password" : KEY.test(name) ? "key" : null;
+    if (name.length > NAME_MAX) return null;
+    const word = name.length < 20 ? name.replace(/[\s:：=*]+$/, "") : "";
+    return PASSWORD.test(name) || PASSWORDS.has(word.toLowerCase()) || word === "PIN" ? "password" : KEY.test(name) ? "key" : null;
   };
 
   const below = new Map<ShownText, Below>(), seen = new Map<number, Below>();
   for (const row of [...filled].reverse()) for (const cell of row) {
     const under = seen.get(column(cell));
     if (under && nameOf(cell)) below.set(cell, under);
-    seen.set(column(cell), { alone: row.length === 1, secret: likePassword(cell.text.trim()), values: under?.values || likeValue(cell.text) });
+    seen.set(column(cell), { alone: row.length === 1, secret: under?.secret || likePassword(cell.text.trim()), values: under?.values || likeValue(cell.text) });
   }
 
   const columns = new Map<number, Test>();
   let above: ReadonlySet<number> = new Set();
   for (const row of filled) {
     let beside = nothing, along = nothing;
+    const headings = row.length > 1 && row.every(({ text }) => COLON.test(text.trim()));
     for (const [at, cell] of row.entries()) {
       const col = column(cell), text = cell.text.trim(), name = nameOf(cell);
       if (columns.get(col)?.(text) || (!name && (beside(text) || along(text)))) yield cell;
       beside = nothing;
       if (!name) continue;
       const next = row[at + 1], right = next && column(next) === col + 1 ? next : null, under = below.get(cell);
-      const top = !above.has(col), colon = /[:=]$/.test(text), code = fromCode(text);
-      const heading = under !== undefined && (code ? top && !colon && !(right && at === 0)
-        : right ? !colon && (top ? under.values || !likeValue(right.text) : under.secret)
+      const top = !above.has(col), colon = COLON.test(text), code = fromCode(text);
+      const heading = under !== undefined && (headings || (code ? top && !colon && !(right && at === 0)
+        : right ? !colon && (top ? under.values || !likeValue(right.text) : at > 0 && under.secret)
         // With nothing beside it, it can also be a label whose value was emptied: then the row above has one.
-        : !above.has(col + 1) && (!colon || under.alone));
-      if (heading && columns.get(col) !== anything) columns.set(col, name === "password" ? anything : likeKey);
+        : !above.has(col + 1) && (!colon || under.alone)));
+      const down = name === "password" ? (heading ? anything : likePassword) : heading ? likeKey : nothing;
+      if (down !== nothing && columns.get(col) !== anything) columns.set(col, down);
       // First in its row, a heading can be a label after all.
-      if (heading && at > 0) continue;
+      if (heading && (at > 0 || headings)) continue;
       along = name === "password" ? likePassword : likeKey;
       if (right) beside = name === "password" && !code ? anything : along;
     }
@@ -130,9 +141,15 @@ function givenAway(all: string): Span[] {
     if (repeated.size === REPEATED) break;
     // The dot that ends a sentence is no part of it.
     while (to > from && !/[\p{L}\p{N}]/u.test(all[to - 1]!)) to--;
-    if (likePassword(all.slice(from, to))) repeated.add(all.slice(from, to));
+    if (to - from > LONGEST) continue;
+    const secret = all.slice(from, to), like = SOME_KEY.test(all.slice(Math.max(from - 20, 0), from)) ? likeKey : likePassword;
+    if (like(secret)) repeated.add(secret);
   }
-  for (const secret of repeated) for (let at = all.indexOf(secret); at >= 0; at = all.indexOf(secret, at + secret.length)) spans.push([at, at + secret.length]);
+  let places = 0;
+  for (const secret of repeated) for (let at = all.indexOf(secret); at >= 0; at = all.indexOf(secret, at + secret.length)) {
+    if (++places > PLACES) return [[0, all.length]];
+    spans.push([at, at + secret.length]);
+  }
   return joinSpans(spans);
 }
 
