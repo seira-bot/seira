@@ -2304,7 +2304,7 @@
               },
               "at": {
                 "type": "string",
-                "description": "once: future RFC3339 with an offset."
+                "description": "once: future RFC3339 with an offset, e.g. 2026-09-01T09:00:00+05:30."
               },
               "time": {
                 "type": "string",

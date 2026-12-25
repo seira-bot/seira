@@ -47,7 +47,7 @@ const ROUTINE_SCHEDULE_SCHEMA = {
       description: "cron: five fields, e.g. 0 9 L * * = last day of each month, 0 9 * * MON#2 = second Monday. Never a daily date check instead.",
     },
     timeZone: { type: "string", maxLength: 128, description: "Only for cron, required there: an IANA zone such as Asia/Kolkata." },
-    at: { type: "string", description: "once: future RFC3339 with an offset." },
+    at: { type: "string", description: "once: future RFC3339 with an offset, e.g. 2026-09-01T09:00:00+05:30." },
     time: { type: "string", description: "weekly or daily: local HH:MM." },
     weekdays: { type: "array", items: { type: "string", enum: WEEKDAYS }, description: "weekly: required. interval: optional." },
     every_minutes: { type: "integer", minimum: 5, maximum: 1_440, description: "interval: 5 to 1440." },
