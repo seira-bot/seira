@@ -67,6 +67,7 @@ export function useWhatsAppChatsFixture(): WhatsAppChatsControls & { actions: Wh
     letBotsAnswer: async (chatId) => (setChats((list) => withoutQuiet(list, chatId)), null),
     handTo: async (chatId, handler) => (setChats((list) => handedTo(list, chatId, handler)), null),
     unsend: async (_chatId, messageId) => (setUnsent((ids) => new Set(ids).add(messageId)), null),
+    openFile: async () => null,
   }), []);
   const messages = useCallback(
     (chatId: string) => whatsappMessagesFixture(chatId).map((message) => (unsent.has(message.id) ? unsentMessage(message) : message)),

@@ -107,7 +107,7 @@ it.skipIf(process.platform === "win32")("links a number for the person who asked
   expect(await call("POST", rules, { ...rule, holder: "gone" })).toMatchObject({ status: 409, body: { code: "no_holder" } });
   expect((await call("POST", rules, rule)).status).toBe(200);
   expect((await call("GET", "/api/whatsapp/numbers")).body.numbers[0].rules).toEqual([{ id: expect.stringMatching(/^r_/), holder: bot.id, mentions: ["Mandolin"] }]);
-  expect((await call("GET", `/api/whatsapp/numbers/${number}/connection`)).body).toEqual({ lastSeenAt: expect.any(Number), storageBytes: expect.any(Number) });
+  expect((await call("GET", `/api/whatsapp/numbers/${number}/connection`)).body).toEqual({ lastSeenAt: expect.any(Number), storageBytes: expect.any(Number), downloadedBytes: expect.any(Number) });
   // Two changes at the same time both stay.
   const both = await Promise.all([call("POST", holders, { action: "change", ...holder }), call("PATCH", `/api/whatsapp/numbers/${number}`, { groups: "never", dailyLimit: 5 })]);
   expect(both.map(({ status }) => status)).toEqual([200, 200]);

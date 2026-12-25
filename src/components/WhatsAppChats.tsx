@@ -4,7 +4,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FolderOpen, Loader2, Lo
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls, type WhatsAppOlder } from "@/lib/whatsapp-chats";
+import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls, type WhatsAppFileProblem, type WhatsAppOlder } from "@/lib/whatsapp-chats";
+import { bringInView } from "./WhatsAppParts";
 import {
   canUnsend,
   chatTimeLabel,
@@ -211,16 +212,41 @@ const UNSEND_PROBLEM = {
   failed: "apps.whatsapp.chats.unsendFailed",
 } as const satisfies Record<WhatsAppActionProblem, string>;
 
-function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageView; group: boolean; now: number; onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null> }) {
+const FILE_PROBLEM = {
+  gone: "apps.whatsapp.chats.fileGone",
+  not_connected: "apps.whatsapp.chats.fileNotConnected",
+  not_running: "apps.whatsapp.chats.notRunning",
+  too_large: "apps.whatsapp.chats.fileTooLarge",
+  timeout: "apps.whatsapp.chats.fileTimeout",
+  failed: "apps.whatsapp.chats.fileFailed",
+} as const satisfies Record<WhatsAppFileProblem, string>;
+
+function Message({ message, group, now, onUnsend, onOpenFile }: {
+  message: WhatsAppMessageView;
+  group: boolean;
+  now: number;
+  onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null>;
+  onOpenFile?: (id: string) => Promise<WhatsAppFileProblem | null>;
+}) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<WhatsAppActionProblem | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileProblem, setFileProblem] = useState<WhatsAppFileProblem | null>(null);
   const itemRef = useRef<HTMLLIElement>(null);
   const unsendRef = useRef<HTMLButtonElement>(null);
   const out = message.side === "out";
   const stub = message.body === "text" ? null : WHATSAPP_STUB_LABEL[message.body];
   const StubIcon = message.body === "missedCall" ? PhoneMissed : message.body === "viewOnce" ? EyeOff : null;
   const unsendable = onUnsend !== undefined && canUnsend(message, now);
+  const openFile = async () => {
+    if (!onOpenFile || fileBusy) return;
+    setFileBusy(true);
+    setFileProblem(null);
+    const wrong = await onOpenFile(message.id);
+    setFileBusy(false);
+    setFileProblem(wrong);
+  };
   return (
     <li ref={itemRef} tabIndex={-1} className={cn("flex max-w-[85%] flex-col gap-0.5 focus:outline-none", out ? "self-end items-end" : "self-start items-start")}>
       {message.author && (out || group) && <span dir="auto" className="max-w-full truncate px-1 text-[11px] leading-4 text-ink-tertiary">{message.author}</span>}
@@ -235,7 +261,25 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
             {message.file && (
               <span className="flex items-center gap-1.5 text-ink-secondary">
                 <Paperclip size={14} aria-hidden="true" className="shrink-0" />
-                <span>{t(WHATSAPP_FILE_LABEL[message.file.kind])}{message.file.name && <> · <bdi>{message.file.name}</bdi></>}</span>
+                {onOpenFile ? (
+                  <button
+                    type="button"
+                    data-whatsapp-file={message.id}
+                    aria-disabled={fileBusy}
+                    onClick={() => { if (!fileBusy) void openFile(); }}
+                    className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 rounded text-start underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-disabled:opacity-70"
+                  >
+                    <span className="min-w-0">
+                      {t(WHATSAPP_FILE_LABEL[message.file.kind])}{message.file.name && <> · <bdi>{message.file.name}</bdi></>}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium">
+                      {fileBusy && <Loader2 size={12} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+                      {t(fileBusy ? "apps.whatsapp.chats.downloading" : "apps.whatsapp.chats.openFile")}
+                    </span>
+                  </button>
+                ) : (
+                  <span>{t(WHATSAPP_FILE_LABEL[message.file.kind])}{message.file.name && <> · <bdi>{message.file.name}</bdi></>}</span>
+                )}
               </span>
             )}
             {message.text && (
@@ -308,6 +352,7 @@ function Message({ message, group, now, onUnsend }: { message: WhatsAppMessageVi
         </span>
       )}
       {problem && <span role="alert" className="px-1 text-[12px] leading-5 text-danger">{t(UNSEND_PROBLEM[problem])}</span>}
+      {fileProblem && <span ref={bringInView} role="alert" data-whatsapp-file-problem={fileProblem} className="px-1 text-[12px] leading-5 text-danger">{t(FILE_PROBLEM[fileProblem])}</span>}
     </li>
   );
 }
@@ -406,7 +451,7 @@ function OlderRow({ older, onLoad }: { older: WhatsAppOlder; onLoad: () => void 
 }
 
 /** The messages with the newest one in view. A person who scrolled up stays at the same message when others come. */
-function MessageList({ messages, group, now, more, onMore, older, onUnsend }: {
+function MessageList({ messages, group, now, more, onMore, older, onUnsend, onOpenFile }: {
   messages: readonly WhatsAppMessageView[];
   group: boolean;
   now: number;
@@ -414,6 +459,7 @@ function MessageList({ messages, group, now, more, onMore, older, onUnsend }: {
   onMore: () => void;
   older?: WhatsAppOlder;
   onUnsend?: (id: string) => Promise<WhatsAppActionProblem | null>;
+  onOpenFile?: (id: string) => Promise<WhatsAppFileProblem | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const atEnd = useRef(true);
@@ -476,7 +522,7 @@ function MessageList({ messages, group, now, more, onMore, older, onUnsend }: {
         />
       )}
       {messages.map((message) => (
-        <Message key={message.id} message={message} group={group} now={now} onUnsend={onUnsend} />
+        <Message key={message.id} message={message} group={group} now={now} onUnsend={onUnsend} onOpenFile={onOpenFile} />
       ))}
     </ul>
   );
@@ -615,7 +661,7 @@ function ChatView({ chat, messages, more, onMore, older, handlers, actions, onKe
       ) : messages.length === 0 ? (
         <p className="py-8 text-center text-[13px] leading-5 text-ink-secondary">{t("apps.whatsapp.chats.noMessages")}</p>
       ) : (
-        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} older={older} onUnsend={actions && ((id) => actions.unsend(chat.id, id))} />
+        <MessageList messages={messages} group={chat.kind === "group"} now={now} more={more} onMore={onMore} older={older} onUnsend={actions && ((id) => actions.unsend(chat.id, id))} onOpenFile={actions && ((id) => actions.openFile(chat.id, id))} />
       )}
     </div>
   );

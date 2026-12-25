@@ -13,6 +13,7 @@ import { createOlderMessages, type OlderMessages } from "./older.ts";
 import { recordsOf } from "./access.ts";
 import { createWhatsAppSender } from "./send.ts";
 import { createWhatsAppLinks, type WhatsAppLinks } from "./links.ts";
+import { openMediaCache, type MediaCache, type MediaCacheResult } from "./media-cache.ts";
 import { openNumberRemovals } from "./number-removal.ts";
 import { createWhatsAppNumbers, type WhatsAppNumbers } from "./numbers.ts";
 import { openWhatsAppNumberSettings, type WhatsAppNumberSettings } from "./number-settings.ts";
@@ -80,7 +81,14 @@ export interface WhatsAppHost {
   inbox(): WhatsAppInbox | undefined;
   /** Asks the phone for older messages of a chat. Undefined while WhatsApp does not run. */
   older(): Pick<OlderMessages, "ask"> | undefined;
+  /** Opens the file of a message, downloading it first when it is not in the cache. */
+  file(numberId: string, chatId: string, message: number): Promise<WhatsAppFileResult>;
+  /** Deletes the downloaded files of the media cache. `failed` when a file could not be deleted. */
+  clearMedia(numberId: string): WhatsAppClearResult;
 }
+
+export type WhatsAppFileResult = MediaCacheResult | "not_running" | "no_number" | "no_chat";
+export type WhatsAppClearResult = "cleared" | "failed" | "not_running" | "no_number";
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
 export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | "installFromFile" | "uninstall">>(installer: T, start: () => void): T {
@@ -92,7 +100,7 @@ export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | 
   };
 }
 
-type Running = { driver: WhatsAppDriver; chats: ChatStore; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; settings: WhatsAppNumberSettings; connections: WhatsAppConnections; inbox: WhatsAppInbox; person: WhatsAppPersonActions; older: OlderMessages; detach: (() => void)[] };
+type Running = { driver: WhatsAppDriver; chats: ChatStore; media: MediaCache; delivery: WhatsAppDelivery; tools: WhatsAppTools; links: WhatsAppLinks; config: NumbersConfigStore; numbers: WhatsAppNumbers; settings: WhatsAppNumberSettings; connections: WhatsAppConnections; inbox: WhatsAppInbox; person: WhatsAppPersonActions; older: OlderMessages; detach: (() => void)[] };
 
 export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
   const log = deps.log ?? ((line: string) => console.warn(`whatsapp: ${line}`));
@@ -119,6 +127,8 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       detach.push(() => phones.stop());
       // Without `known`, a message could leave from another phone, and what the person wrote there is not stored yet.
       const request: WhatsAppDriver["request"] = async (command, sent) => (phones.known(command.number) ? driver.request(command, sent) : { ok: false, error: "not_connected", uncertain: false });
+      const media = openMediaCache({ store: chats, driver: { request }, log });
+      detach.push(() => media.close());
       const delivery = createWhatsAppDelivery(
         { chats, number: numbers.number, ownAddresses: chats.delivery.ownAddresses },
         { ...deps, log, mayStart: () => available() && !deps.turnHeld() },
@@ -182,7 +192,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
       }
       driver.start();
       delivery.run();
-      return { driver, chats, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, chats, driver, removals, phones, runningTurns: deps.runningTurns, departments: deps.departments, log }), settings, connections, inbox, person, older, detach };
+      return { driver, chats, media, delivery, tools, links, config: numbers, numbers: createWhatsAppNumbers({ numbers, chats, driver, removals, phones, runningTurns: deps.runningTurns, departments: deps.departments, log }), settings, connections, inbox, person, older, detach };
     } catch (error) {
       for (const run of detach) run();
       chats.close();
@@ -236,6 +246,19 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     inbox: () => (available() ? current?.inbox : undefined),
     older: () => (available() ? current?.older : undefined),
     person: () => (available() ? current?.person : undefined),
+    async file(numberId, chatId, message) {
+      if (!current || !available()) return "not_running";
+      if (!current.numbers.has(numberId)) return "no_number";
+      const inbox = current.inbox;
+      const key = inbox.message(numberId, chatId, message);
+      if (!key) return inbox.chatOf(numberId, chatId) === undefined ? "no_chat" : { ok: false, error: "not_found" };
+      return current.media.file(key);
+    },
+    clearMedia(numberId) {
+      if (!current || !available()) return "not_running";
+      if (!current.numbers.has(numberId)) return "no_number";
+      return current.media.clear() ? "cleared" : "failed";
+    },
     activity(numberId) {
       if (!current) return "not_running";
       if (!current.numbers.has(numberId)) return "no_number";

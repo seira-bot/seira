@@ -248,6 +248,12 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/desktop/shared-computer-control
 /api/diagnostics/bots
 /api/diagnostics/performance
+/api/documents
+/api/documents/:id
+/api/documents/:id/docx
+/api/documents/:id/markdown
+/api/documents/:id/write
+/api/documents/import
 /api/draft-pages
 /api/edition
 /api/email
@@ -686,6 +692,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/numbers/:id/chats/:id/answer-now
 /api/whatsapp/numbers/:id/chats/:id/hand-to
 /api/whatsapp/numbers/:id/chats/:id/messages
+/api/whatsapp/numbers/:id/chats/:id/messages/:id/file
 /api/whatsapp/numbers/:id/chats/:id/messages/:id/unsend
 /api/whatsapp/numbers/:id/chats/:id/older
 /api/whatsapp/numbers/:id/chats/:id/private
@@ -693,6 +700,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/numbers/:id/connection
 /api/whatsapp/numbers/:id/holders
 /api/whatsapp/numbers/:id/import
+/api/whatsapp/numbers/:id/media
 /api/whatsapp/numbers/:id/rules
 /api/whatsapp/numbers/:id/setup
 /api/window-prefs

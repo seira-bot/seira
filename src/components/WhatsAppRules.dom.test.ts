@@ -31,6 +31,8 @@ let host: HTMLDivElement;
 let root: Root;
 let connection: object | null;
 let listed: string[];
+let requests: { method: string; path: string }[];
+let clearFailure: { status: number; body: unknown } | null;
 /** What the server has, and how it answers the next changes. */
 let answer: (change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>;
 const setRule = vi.fn<(id: string, change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>>();
@@ -77,8 +79,17 @@ beforeEach(() => {
   answer = async () => null;
   listed = [CHAT];
   setRule.mockReset();
-  connection = { lastSeenAt: Date.UTC(2026, 0, 5, 12), storageBytes: 3 * 1024 * 1024 };
-  vi.stubGlobal("fetch", async (input: string) => {
+  connection = { lastSeenAt: Date.UTC(2026, 0, 5, 12), storageBytes: 3 * 1024 * 1024, downloadedBytes: 2 * 1024 * 1024 };
+  requests = [];
+  clearFailure = null;
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    requests.push({ method, path: input });
+    if (input.endsWith("/media") && method === "DELETE") {
+      if (clearFailure) return Response.json(clearFailure.body, { status: clearFailure.status });
+      if (connection) connection = { ...connection, downloadedBytes: 0 };
+      return Response.json({ ok: true });
+    }
     if (input.includes("/connection")) return connection === null ? new Response("{}", { status: 409 }) : Response.json(connection);
     return Response.json({ chats: listed.map((id) => ({ id, kind: "direct", phoneEnd: "0001", at: 0, unread: 0, waiting: false, private: false })), more: false });
   });
@@ -264,9 +275,39 @@ describe("who answers first", () => {
 describe("the connection", () => {
   const rows = () => Object.fromEntries([...host.querySelectorAll("[data-whatsapp-connection] > div > div")].map((row) => [...row.children].map((cell) => cell.textContent ?? "")));
 
-  it("says as what the number is linked, that it is connected, and how much storage there is", async () => {
+  it("says as what the number is linked, that it is connected, and how much storage and downloaded files there are", async () => {
     await show();
-    expect(rows()).toEqual({ "Linked as": "+15550100101", "Last seen": "Now", "StorageChats and files of all your numbers": "3.0 MB" });
+    expect(rows()).toEqual({
+      "Linked as": "+15550100101",
+      "Last seen": "Now",
+      "StorageChats and files of all your numbers": "3.0 MB",
+      "Downloaded filesFiles of chats from all your numbers, saved to open them here": "2.0 MBClear",
+    });
+  });
+
+  it("clears the downloaded files and reads their size again", async () => {
+    await show();
+    await click(button("Clear"));
+    await act(async () => {});
+    expect(requests.filter(({ method }) => method === "DELETE")).toEqual([{ method: "DELETE", path: "/api/whatsapp/numbers/n1/media" }]);
+    expect(rows()["Downloaded filesFiles of chats from all your numbers, saved to open them here"]).toBe("0 BClear");
+    clearFailure = { status: 409, body: { error: "WhatsApp is not running.", code: "not_running" } };
+    await click(button("Clear"));
+    await act(async () => {});
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("WhatsApp isn't running now. Try again later.");
+  });
+
+  it("shows how much is left when only some downloaded files could be cleared, and brings the reason in view", async () => {
+    const brought = vi.spyOn(Element.prototype, "scrollIntoView");
+    await show();
+    connection = { storageBytes: 2 * 1024 * 1024, downloadedBytes: 1024 * 1024 };
+    clearFailure = { status: 500, body: { error: "No.", code: "failed" } };
+    await click(button("Clear"));
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't clear the downloaded files. Try again.");
+    expect(rows()["StorageChats and files of all your numbers"]).toBe("2.0 MB");
+    expect(rows()["Downloaded filesFiles of chats from all your numbers, saved to open them here"]).toBe("1.0 MBClear");
+    expect(brought.mock.contexts).toEqual([host.querySelector("[role=alert]")]);
+    brought.mockRestore();
   });
 
   it("says when a number that is not connected was last seen", async () => {

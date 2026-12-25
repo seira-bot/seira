@@ -239,9 +239,16 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   return { numbers, removed: held, problem: shown?.kind === "list" && !shown.afterSave && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder, setRule };
 }
 
+/** Why downloaded files could not be cleared. */
+export type WhatsAppConnectionProblem = "not_running" | "failed";
+
 /** What the server knows about the connection of a number, read again when the status changes. Null until then. */
-export function useWhatsAppConnection(numberId: string, state: string): WhatsAppConnectionDetails | null {
+export function useWhatsAppConnection(numberId: string, state: string): {
+  details: WhatsAppConnectionDetails | null;
+  clear(): Promise<WhatsAppConnectionProblem | null>;
+} {
   const [details, setDetails] = useState<WhatsAppConnectionDetails | null>(null);
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     const stop = new AbortController();
     api<WhatsAppConnectionDetails>(`${NUMBERS}/${numberId}/connection`, { signal: stop.signal, timeoutMs: TIMEOUT_MS }).then(
@@ -250,6 +257,17 @@ export function useWhatsAppConnection(numberId: string, state: string): WhatsApp
       () => {},
     );
     return () => stop.abort();
-  }, [numberId, state]);
-  return details;
+  }, [numberId, state, version]);
+  const clear = useCallback(async (): Promise<WhatsAppConnectionProblem | null> => {
+    try {
+      await api(`${NUMBERS}/${numberId}/media`, { method: "DELETE", timeoutMs: TIMEOUT_MS });
+    } catch (error) {
+      const code = error instanceof ApiError ? error.body?.code : undefined;
+      return code === "not_running" ? "not_running" : "failed";
+    } finally {
+      setVersion((now) => now + 1);
+    }
+    return null;
+  }, [numberId]);
+  return { details, clear };
 }

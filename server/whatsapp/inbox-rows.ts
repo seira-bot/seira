@@ -45,6 +45,8 @@ export type InboxMessage = {
 export interface InboxRows {
   /** Every chat of a number that had a message, in no order. A community itself has none. */
   chats(numberId: string): InboxRow[];
+  /** The stored message of a chat with this `seq`, as its key for the chat store. */
+  message(numberId: string, chat: string, seq: number): { id: string; sender: string } | undefined;
   /** The title of a community. */
   title(numberId: string, chat: string): string | null;
   /** Every address that this chat has or had. */
@@ -105,6 +107,9 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
   );
   const lastFromHistory = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE number_id = ? AND chat_jid = ? AND source = 'history'");
   const newestUnread = db.prepare("SELECT MAX(seq) AS seq FROM wa_message WHERE unseen = 1 AND number_id = ? AND chat_jid = ?");
+  const message = db.prepare(
+    `SELECT id, sender FROM wa_message m WHERE m.number_id = ? AND m.chat_jid = ? AND m.seq = ? AND m.deleted = 0 AND ${kept}`,
+  );
   const mark = db.prepare("UPDATE wa_message SET unseen = 1 WHERE seq = ?");
   const see = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND seq <= ?");
   const seeUntil = db.prepare("UPDATE wa_message SET unseen = NULL WHERE unseen = 1 AND number_id = ? AND chat_jid = ? AND at <= ?");
@@ -122,6 +127,11 @@ export function openInboxRows(db: DatabaseSync, { keepPrivate, now, addresses }:
         owner: typeof row.owner_bot === "string" ? { bot: row.owner_bot, activeAt: Number(row.owner_at) } : null,
         quietUntil: row.quiet_until as number | null,
       })),
+    message(numberId, named, seq) {
+      if (keepPrivate(numberId, named)) return undefined;
+      const row = message.get(numberId, addresses.chatOf(numberId, named), seq, now()) as { id: string; sender: string } | undefined;
+      return row && { id: String(row.id), sender: String(row.sender) };
+    },
     title: (numberId, chat) => (title.get(numberId, chat) as { title: string | null } | undefined)?.title ?? null,
     addressesOf: addresses.addressesOf,
     chatOf: (numberId, address) => addresses.chatOf(numberId, address),

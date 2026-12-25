@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -527,7 +528,7 @@ describe("one turn for a new message", () => {
     expect(host.numbers()!.list()[0]!.rules.map(({ skipped }) => skipped)).toEqual([true, undefined]);
     await next("P3", "3");
     await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2", "b1"]);
-    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number) });
+    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number), downloadedBytes: expect.any(Number) });
     expect(host.connection("n9")).toBe("no_number");
     await host.stop();
     expect(host.connection("n1")).toBe("not_running");
@@ -1065,6 +1066,68 @@ describe("two chats of one person", () => {
     expect(second.turns).toHaveLength(1);
     expect(second.turns[0]!.prompt).toContain("words of L1");
     expect(second.look((chats) => chats.delivery.dueChats())).toEqual([]);
+  });
+});
+
+describe("files of chats", () => {
+  const bytes = "synthetic picture";
+  const media = { mime: "image/png", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), ref: Buffer.from(bytes).toString("base64url") };
+  const downloads = (received: { type: string }[]) => received.filter(({ type }) => type === "download");
+  const pathOf = (result: Awaited<ReturnType<WhatsAppHost["file"]>>) => (typeof result === "object" && result.ok ? result.path : "");
+
+  async function opened(options: Options = {}) {
+    const app = setup({ emit: [event("A1", { kind: "image", media })], ...options });
+    app.host.start();
+    await app.answered("A1").toEqual(["stored"]);
+    const id = app.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id;
+    return { ...app, id, seq: seqOf(app, "A1") };
+  }
+
+  it("opens a file on demand, keeps it for the second time, and clears the downloaded files", async () => {
+    const { host, id, seq, received } = await opened();
+    expect(downloads(received())).toEqual([]);
+    const first = await host.file("n1", id, seq);
+    expect(pathOf(first) && readFileSync(pathOf(first), "utf8")).toBe(bytes);
+    expect(downloads(received())).toHaveLength(1);
+    expect(downloads(received())[0]).not.toHaveProperty("ref");
+    const path = pathOf(first);
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: bytes.length });
+    const second = await host.file("n1", id, seq);
+    expect(second).toEqual(first);
+    expect(downloads(received())).toHaveLength(1);
+    expect(host.clearMedia("n1")).toBe("cleared");
+    expect(existsSync(path)).toBe(false);
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: 0 });
+    await host.file("n1", id, seq);
+    expect(downloads(received())).toHaveLength(2);
+  });
+
+  it("says when the phone no longer has the file or the number is not linked", async () => {
+    const gone = await opened({ args: ["--download=not_found"] });
+    await expect(gone.host.file("n1", gone.id, gone.seq)).resolves.toEqual({ ok: false, error: "not_found" });
+    await gone.host.stop();
+    const off = await opened({ args: ["--download=not_linked"] });
+    await expect(off.host.file("n1", off.id, off.seq)).resolves.toEqual({ ok: false, error: "not_linked" });
+  });
+
+  it("refuses an unknown chat, an unknown number, or a stopped host", async () => {
+    const { host, id, seq } = await opened();
+    await expect(host.file("n1", "c_00000000000000000000", seq)).resolves.toBe("no_chat");
+    await expect(host.file("n9", id, seq)).resolves.toBe("no_number");
+    expect(host.clearMedia("n9")).toBe("no_number");
+    await host.stop();
+    await expect(host.file("n1", id, seq)).resolves.toBe("not_running");
+    expect(host.clearMedia("n1")).toBe("not_running");
+  });
+
+  it("refuses a file of a chat in Keep private and deletes the downloaded copy", async () => {
+    const { host, id, seq } = await opened();
+    const file = await host.file("n1", id, seq);
+    expect(typeof file === "object" && file.ok).toBe(true);
+    expect(host.settings()!.keepPrivate("n1", id, true)).toBe("saved");
+    expect(existsSync(pathOf(file))).toBe(false);
+    await expect(host.file("n1", id, seq)).resolves.toEqual({ ok: false, error: "not_found" });
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: 0 });
   });
 });
 

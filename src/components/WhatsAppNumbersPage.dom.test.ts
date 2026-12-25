@@ -26,7 +26,7 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
-const NO_ACTIONS = { letBotsAnswer: async () => null, handTo: async () => null, unsend: async () => null };
+const NO_ACTIONS = { letBotsAnswer: async () => null, handTo: async () => null, unsend: async () => null, openFile: async () => null };
 const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,

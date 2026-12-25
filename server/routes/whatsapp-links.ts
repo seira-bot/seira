@@ -3,7 +3,8 @@
 // numbers/:id changes its name, when bots answer in groups or how many chats a bot may start, POST numbers/:id/holders adds,
 // changes or removes a bot or a department, POST numbers/:id/rules adds, changes, moves or removes a rule of who answers
 // first, GET numbers/:id/connection says when it was last connected and what the chats take on the disk, and DELETE
-// numbers/:id removes it with its chats and signs its device out.
+// numbers/:id removes it with its chats and signs its device out, and DELETE numbers/:id/media clears the downloaded
+// files.
 // Security invariants: a QR code and a pairing code give access to the person's WhatsApp account. Only the owner of this
 // server gets here, a code goes only to the person who started that link, every other request for it gets the same answer
 // as a link that does not exist, no answer may be cached, and no error text or Activity row holds a code or a phone number.
@@ -38,7 +39,7 @@ export function ownerRefusal({ enabled, available, owner }: WhatsAppOwnerGate, a
 export interface WhatsAppLinkRouteDeps extends WhatsAppOwnerGate {
   /** Who sends the request. Two requests of one person have the same key. */
   person(auth: RequestAuth): string;
-  host: Pick<WhatsAppHost, "links" | "numbers" | "settings" | "connection">;
+  host: Pick<WhatsAppHost, "links" | "numbers" | "settings" | "connection" | "clearMedia">;
   record(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
 
@@ -50,6 +51,7 @@ const SETUP = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/setup$/u;
 const HOLDERS = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/holders$/u;
 const RULES = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/rules$/u;
 const CONNECTION = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/connection$/u;
+const MEDIA = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/media$/u;
 
 const linkAgain = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).optional();
 const startBody = z.discriminatedUnion("method", [
@@ -130,7 +132,8 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
     const holdersOf = HOLDERS.exec(path)?.[1];
     const rulesOf = RULES.exec(path)?.[1];
     const connectionOf = CONNECTION.exec(path)?.[1];
-    if (path !== LINKS && path !== NUMBERS && holdersOf === undefined && rulesOf === undefined && connectionOf === undefined && linkId === undefined && numberId === undefined && oneNumber === undefined) return PASS;
+    const mediaOf = MEDIA.exec(path)?.[1];
+    if (path !== LINKS && path !== NUMBERS && mediaOf === undefined && holdersOf === undefined && rulesOf === undefined && connectionOf === undefined && linkId === undefined && numberId === undefined && oneNumber === undefined) return PASS;
     res.setHeader("cache-control", "no-store");
     const refuse = (status: number, error: string, code: string) => {
       req.resume();
@@ -162,6 +165,15 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
       if (method !== "GET") return refuse(405, "method not allowed", "bad_method");
       const details = host.connection(connectionOf);
       return details === "not_running" ? notRunning() : details === "no_number" ? noNumber() : void json(res, 200, details);
+    }
+    if (mediaOf !== undefined) {
+      if (method !== "DELETE") return refuse(405, "method not allowed", "bad_method");
+      const result = host.clearMedia(mediaOf);
+      if (result === "not_running") return notRunning();
+      if (result === "no_number") return noNumber();
+      if (result === "failed") return refuse(500, "The downloaded files could not be cleared. Try again.", "failed");
+      req.resume();
+      return void json(res, 200, { ok: true });
     }
     if (oneNumber !== undefined && method === "DELETE") {
       const numbers = host.numbers();

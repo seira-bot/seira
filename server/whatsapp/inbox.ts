@@ -9,7 +9,7 @@ import {
 import { type Departments, isPrivate, roleIn } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
 import { isSetApart } from "./chat-address.ts";
-import type { ChatStore } from "./chat-store.ts";
+import type { ChatStore, MessageKey } from "./chat-store.ts";
 import type { InboxMessage, InboxRow } from "./inbox-rows.ts";
 import type { WaNumber } from "./numbers-config.ts";
 import { WA_OWNER_ACTIVE_MS } from "./router.ts";
@@ -47,6 +47,8 @@ export interface WhatsAppInbox {
   chatOf(numberId: string, id: string): string | undefined;
   /** The address of each of these chats that is in the list, by its id. */
   chatsOf(numberId: string, ids: readonly string[]): Map<string, string>;
+  /** The stored message of a chat with this id of the page, as a key of the chat store. */
+  message(numberId: string, id: string, seq: number): MessageKey | undefined;
 }
 
 type Listed = InboxRow & { private: boolean };
@@ -154,6 +156,13 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
 
   const find = (number: WaNumber, id: string): Listed | undefined => rowsOf(number).find(({ chat }) => chatId(number.id, chat) === id);
 
+  function message(numberId: string, id: string, seq: number): MessageKey | undefined {
+    const number = numberOf(numberId), row = number && find(number, id);
+    if (!number || !row || row.private) return undefined;
+    const found = inbox.message(numberId, row.chat, seq);
+    return found && { numberId, chat: row.chat, ...found };
+  }
+
   return {
     list(numberId, filter, limit) {
       const number = numberOf(numberId);
@@ -198,5 +207,6 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       }
       return found;
     },
+    message,
   };
 }

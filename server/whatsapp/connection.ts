@@ -32,10 +32,11 @@ export function openWhatsAppConnections({ chats, driver, log }: WhatsAppConnecti
     }
   }
 
-  function storageBytes(): number | undefined {
+  function sizes(): { storageBytes: number; downloadedBytes: number } | undefined {
     try {
       const files = [chats.file, `${chats.file}-wal`, `${chats.file}-shm`].map((file) => statSync(file, { throwIfNoEntry: false })?.size ?? 0);
-      return [...files, ...listMediaFiles(chats.mediaDir).map(({ size }) => size)].reduce((sum, size) => sum + size, 0);
+      const downloadedBytes = listMediaFiles(chats.mediaDir).reduce((sum, { size }) => sum + size, 0);
+      return { storageBytes: [...files, downloadedBytes].reduce((sum, size) => sum + size, 0), downloadedBytes };
     } catch {
       return undefined;
     }
@@ -51,8 +52,8 @@ export function openWhatsAppConnections({ chats, driver, log }: WhatsAppConnecti
 
   return {
     details(numberId) {
-      const lastSeenAt = chats.delivery.lastSeen(numberId), bytes = storageBytes();
-      return { ...(lastSeenAt === undefined ? {} : { lastSeenAt }), ...(bytes === undefined ? {} : { storageBytes: bytes }) };
+      const lastSeenAt = chats.delivery.lastSeen(numberId), bytes = sizes();
+      return { ...(lastSeenAt === undefined ? {} : { lastSeenAt }), ...(bytes === undefined ? {} : bytes) };
     },
     stop() {
       detach();

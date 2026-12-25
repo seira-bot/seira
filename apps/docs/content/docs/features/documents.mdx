@@ -1,6 +1,6 @@
 ---
 title: Documents
-description: A document of one chat that you and your bot write together, block by block, beside the chat. Download it as a Word document or Markdown.
+description: A document of one chat that you and your bot write together, block by block, beside the chat. Open a Word file as one, or download it as a Word document or Markdown.
 icon: FileText
 ---
 
@@ -27,6 +27,10 @@ While a document is open, its name shows above the message box: your next messag
 
 When a bot changes the document while it is open, the changed blocks get a green mark, and a bar at the foot of the page says how much changed. The arrows on the bar go from one change to the next. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
 
+## Start one
+
+An empty document asks what it should say. Type it, or pick **Brief**, **Meeting notes** or **Report**, and the bot writes the first draft from the chat. **Start with a blank page** lets you write it yourself, and **Open a Word file** starts from a file you have.
+
 ## Write in it
 
 Click anywhere and type. Text shows the way it will read while you write it: bold is bold, a heading is large. Your changes are saved a moment after you stop.
@@ -38,6 +42,7 @@ Click anywhere and type. Text shows the way it will read while you write it: bol
 - **Move a line**: drag the handle beside it, or press **Alt+Shift+Up** or **Down**. Click the handle to duplicate or delete the line. The **⋯** button at the top does the same for the line you are in.
 - **Paste** from a web page, Word, Google Docs or a text file keeps headings, lists, links and tables. Each line becomes a line of its own.
 - **Undo** with **Ctrl+Z** and **Redo** with **Ctrl+Shift+Z** (**⌘Z** and **⇧⌘Z** on a Mac), or with the arrows at the top. They cover only your own changes, not the bot's.
+- **Ask bot**: select some text and choose **Ask bot** in the bar over it. The cursor goes to the message box, and what you ask is about that text.
 - To rename the document, click its name at the top, then **Rename**.
 
 ### Tables
@@ -73,6 +78,14 @@ Each change the bot makes shows as a Document card in the chat, with how many bl
 **Undo** on the card takes back everything that card counts: added blocks go away, changed blocks get their old text back, deleted blocks return to their old place, and a new title is replaced by the old one. A block that someone changed after the bot stays as it is, and the card says how many. In a room, the card shows no **Undo**. You need the same access as for editing the document.
 
 A block you changed after the bot last read the document is never overwritten: the bot's change to it is refused, and the bot reads the document again first. The same holds for you: if the bot changed a block you were typing in, your editor shows the bot's version and says so.
+
+## Open a Word file
+
+Make a new document, then choose **Open a Word file** on its empty page. A Word file (.docx, up to 25 MB) becomes a new document in the chat. The file itself does not change and is not kept.
+
+- **Kept:** the title, headings (level 4 and deeper become level 3), text with bold, italic, strikethrough, code and web or mail links, bulleted and numbered lists, checklists, quotes, code, dividers and tables. The text of merged cells goes into the first cell. A table with more than 20 columns, or with a very long cell, becomes text.
+- **Left out:** pictures, charts, text boxes, equations, footnotes, comments, headers and footers, tables of contents, fonts and colors. Tracked insertions are kept; tracked deletions and hidden text are not.
+- **Refused:** older .doc files, files with a password or with macros (.docm), and files too long for one document (2,000 blocks or 1 MB of text). Nothing is made then.
 
 ## Download it
 

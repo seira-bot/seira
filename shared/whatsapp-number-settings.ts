@@ -60,4 +60,6 @@ export interface WhatsAppConnectionDetails {
   lastSeenAt?: number;
   /** What the chats and files of all numbers take on the disk. */
   storageBytes?: number;
+  /** The downloaded files in the media cache. */
+  downloadedBytes?: number;
 }
