@@ -175,6 +175,7 @@ describe("a document", () => {
     const list = (...items: [DocumentBlock["type"], number, string][]) => documentMarkdown({ title: "T", blocks: items.map(([type, indent, text], index) => ({ id: `b${index}`, seq: 1, by: BOT, type, indent, text })) });
     expect(list(["numbered", 0, "a"], ["numbered", 1, "b"], ["numbered", 1, "c"], ["numbered", 0, "d"])).toBe("# T\n\n1. a\n   1. b\n   2. c\n2. d\n");
     expect(list(["bullet", 4, "a"], ["todo", 3, "b\n\nc"], ["bullet", 1, "d"], ["bullet", 2, ""])).toBe("# T\n\n- a\n  - [ ] b\n    \n    c\n  - d\n    - &#32;\n");
+    expect(list(["numbered", 0, "\n\na"], ["numbered", 0, "b"])).toBe("# T\n\n1. &#32;\n   \n   a\n2. b\n");
     expect(list(["bullet", 0, "a"], ["numbered", 0, ""], ["numbered", 0, ""])).toBe("# T\n\n- a\n1. &#32;\n2. \n");
   });
 

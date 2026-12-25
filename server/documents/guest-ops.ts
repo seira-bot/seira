@@ -1,14 +1,11 @@
-import { blockMarkdown, DOCUMENT_LIMITS as L, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
-import { markdownReadings, shownAsWritten, type MarkdownNode } from "../../shared/document-inline.ts";
+import { DOCUMENT_LIMITS as L, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
 import { applyDocumentOps, type ApplyResult, type Refusal } from "./ops.ts";
 
 type Rule = Pick<Refusal, "code" | "message">;
 
 const PICTURE: Rule = { code: "guest_picture", message: "Guests can't add or change pictures." };
-const LINK: Rule = { code: "guest_link", message: "A link goes to a web or mail address." };
-const HTML: Rule = { code: "guest_html", message: "Guests can't write HTML tags." };
-const MANY: Rule = { code: "too_big", message: "This changes too much text at once. Change fewer blocks." };
-const DENSE: Rule = { code: "guest_marks", message: "This text has too many formatting marks. Split it into more blocks." };
+const LINK: Rule = { code: "guest_link", message: "A link starts with https://, http:// or mailto:. Put other text with these signs in a code block." };
+const HTML: Rule = { code: "guest_html", message: "Guests can't write HTML tags, except in a code block." };
 const CODE: Rule = { code: "guest_code", message: "Put code and formulas that take whole lines in a code block." };
 
 /** Security: a field that is not named here is refused, so a new kind of op or field stays closed to guests until it is added. */
@@ -36,63 +33,32 @@ function shapeProblem(op: unknown): Rule | null {
   return names.some((name) => !BLOCK_FIELDS.has(name)) ? { code: "bad_op", message: `A block has ${[...BLOCK_FIELDS].join(", ")}.` } : null;
 }
 
-/** A picture's "![", unless its "!" is escaped. Also inside inline code, so nothing that hides or shows code hides a picture. */
-const PICTURE_START = /(?:^|[^\\])(?:\\\\)*!\[/;
-
-/** The start of a tag, unless its "<" is escaped. Programs differ on where a tag ends, and so on what is one. */
-const TAG_START = /(?:^|[^\\])(?:\\\\)*<[a-z!?/]/i;
-
 /** What a line can start with before its text: list, quote and note marks. */
 const LINE_MARK = String.raw`[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])|\[\^[^\]\r\n]*\]:)`;
-const DEEP = new RegExp(`^(?:${LINE_MARK}){11}`, "m");
 
 /** The start of code or a formula that runs on into the blocks after it in a Markdown file. */
 const FENCE = new RegExp(String.raw`^(?:${LINE_MARK})*[ \t]*(?:\x60{3,}[^\x60\r\n]*$|~{3}|\${2,}[^$\r\n]*$)`, "m");
 /** HTML that does the same. A guest can't write it, but others can. */
 const OPEN_HTML = new RegExp(String.raw`^(?:${LINE_MARK})*[ \t]*<(?:[!?]|(?:script|pre|style|textarea)\b)`, "im");
 
-function goesOut(address: string): boolean {
-  const url = URL.canParse(address) ? new URL(address) : null;
-  return url !== null && /^(?:https?|mailto):$/.test(url.protocol);
-}
-
-function nodeProblem(node: MarkdownNode, text: string): Rule | null {
-  if (node.type === "html" || (node.type === "text" && TAG_START.test(text.slice(node.position!.start.offset, node.position!.end.offset)))) return HTML;
-  // A definition gives an address to any "[name]" of the document, a picture's too.
-  // Without notes, a program reads a note as a definition.
-  if (node.type === "definition" || node.type === "footnoteDefinition" || (node.type === "link" && !goesOut(node.url ?? ""))) return LINK;
-  for (const child of node.children ?? []) {
-    const problem = nodeProblem(child, text);
-    if (problem) return problem;
-  }
-  return null;
-}
-
-function textProblem(block: DocumentBlockContent): Rule | null {
-  const text = block.text ?? "";
-  if (FENCE.test(text)) return CODE;
-  // Without a bracket only a bare web or mail address becomes a link.
-  if (!/[[<]/.test(text)) return null;
-  if (PICTURE_START.test(text)) return PICTURE;
-  // Reading takes seconds on marks this deep, and then fails.
-  if (shownAsWritten(text) || DEEP.test(text)) return DENSE;
-  for (const { text: source, tree } of markdownReadings(text, blockMarkdown(block))) {
-    const problem = nodeProblem(tree, source);
-    if (problem) return problem;
-  }
-  return null;
-}
+/** Security: these look at the letters as they are, also inside inline code and behind a backslash. Programs differ on what
+ * is code, an escape, a cell or an item of a list, so what one shows as text can be a tag or a link in another. */
+const REFUSED: readonly (readonly [RegExp, Rule])[] = [
+  [/!\[/, PICTURE],
+  [/<(?!https?:\/\/|mailto:)[a-z!?/]/i, HTML],
+  [/\]\((?![ \t\r\n]*<?(?:https?:\/\/|mailto:))/i, LINK],
+  // This gives an address to any "[name]" of the document, a picture's too.
+  [/\]:/, LINK],
+  [FENCE, CODE],
+];
+const textProblem = (text: string): Rule | null => REFUSED.find(([sign]) => sign.test(text))?.[1] ?? null;
 
 /** `open`: a block of the document can end the code block early in a Markdown file. */
 function blockProblem(block: DocumentBlockContent, open: boolean): Rule | null {
-  if (block.type === "code") return open ? textProblem({ type: "paragraph", text: block.text ?? "" }) : null;
-  if (block.type !== "table") return textProblem(block);
-  for (const cell of (block.rows ?? []).flat()) {
-    // A Markdown file has each cell on one line, which can join what a line break kept apart.
-    for (const text of new Set([cell, cell.replace(/[\r\n]/g, " ")])) {
-      const problem = textProblem({ type: "paragraph", text });
-      if (problem) return problem;
-    }
+  if (block.type === "code" && !open) return null;
+  for (const text of [block.text ?? "", ...(block.rows ?? []).flat()]) {
+    const problem = textProblem(text);
+    if (problem) return problem;
   }
   return null;
 }
@@ -111,15 +77,11 @@ export function applyGuestOps(current: readonly DocumentBlock[], ops: unknown, c
   const misshapen = ops.flatMap((op, index) => { const problem = shapeProblem(op); return problem ? [{ index, ...problem }] : []; });
   if (misshapen.length) return refuse(misshapen);
   const open = current.some(({ type, text = "" }) => type !== "code" && (FENCE.test(text) || OPEN_HTML.test(text)));
-  let read = 0;
   return applyDocumentOps(current, ops, {
     author: { kind: "guest", id: context.guest }, seq: context.seq, base: context.base, newId: context.newId, share: L.guestShare,
     forbidden: (before, next) => {
       if (before?.type === "image" || next?.type === "image") return PICTURE;
-      if (!next || sameText(before, next)) return null;
-      // A new type for a block sends no text, but all of its text is read again.
-      read += (next.text?.length ?? 0) + (next.rows ?? []).flat().join("").length;
-      return read > L.guestBytes * 2 ? MANY : blockProblem(next, open);
+      return !next || sameText(before, next) ? null : blockProblem(next, open);
     },
   });
 }

@@ -1,8 +1,6 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
-import type { MarkdownNode } from "../../shared/document-inline.ts";
+import { DOCUMENT_LIMITS as L, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
 import { applyGuestOps } from "./guest-ops.ts";
 
 const ADA = { kind: "person", id: "ada" } as const;
@@ -66,29 +64,14 @@ describe("a guest's ops", () => {
     for (const text of [PICTURE, `**a ${PICTURE}**`, `[a ${PICTURE}](https://x.test)`, `a\n\n${PICTURE}`, `$x^2 ${PICTURE}$`, `$\`$ ^ ${PICTURE} \`$`, "![x]\n\n[x]: https://x.test/x.png", "![x][y]\n\n[y]: <https://x.test/x.png>"]) {
       expect(says(text), text).toBe("guest_picture");
     }
-    // Text in the app, a picture in the Markdown file.
     expect(says(`\`a\n- ${PICTURE} \``)).toBe("guest_picture");
     expect(codes([insert({ type: "heading", text: `\`a\n${PICTURE} \`` })])).toBe("guest_picture");
     for (const cell of [PICTURE, "![x\n\ny](https://x.test/x.png)", `\`a\r- ${PICTURE} \``]) expect(codes([insert({ type: "table", rows: [["a"], [cell]] })]), cell).toBe("guest_picture");
     for (const text of ["<img src=https://x.test/x.png>", "https://x.test/`a <img src=x> `", "a <b onclick=x>b</b>", "<!-- x -->", "<div\nx", "**<b>**", "\\\\<b>", "<img src=x"]) expect(says(text), text).toBe("guest_html");
   });
 
-  it("hold no text with more marks than the app takes apart", () => {
-    expect([says(`${"\\* ".repeat(400)}[a](https://x.test)`), says(`${"\\* ".repeat(501)}[a](https://x.test)`)]).toEqual(["ok", "guest_marks"]);
-  });
-
-  it("hold no marks so deep that reading them takes seconds", () => {
-    const deep = ["- ", "1. ", "> ", "* 1) ", ">", "[^1]: "];
-    for (const mark of deep) expect(says(`a\n${mark.repeat(3_000)}[a`), mark).toBe("guest_marks");
-    expect([says(`${"- ".repeat(10)}[a`), says(`${"- ".repeat(11)}[a`), says(`${"-".repeat(40)}\n[a]`)]).toEqual(["ok", "guest_marks", "ok"]);
-    const steps = Array.from({ length: 170 }, (_, depth) => `${"  ".repeat(depth)}- [a`).join("\n");
-    const start = performance.now();
-    codes([insert({ type: "paragraph", text: steps }), insert({ type: "paragraph", text: steps })]);
-    expect(performance.now() - start).toBeLessThan(5_000);
-  });
-
   it("start no code or formula that runs on into the next block", () => {
-    for (const text of ["```", "a\n~~~", "```js", "- ```", "> 1. ```", "[^1]: ```", "$$", "a\r  $$x", "```\ncode\n```"]) expect(says(text), text).toBe("guest_code");
+    for (const text of ["```", "a\n~~~", "```js", "- ```", "> 1. ```", "$$", "a\r  $$x", "```\ncode\n```"]) expect(says(text), text).toBe("guest_code");
     for (const text of ["```a```", "a ```", "$$x$$", "~~a~~", "costs $$"]) expect(says(text), text).toBe("ok");
     // Another person's text can start one, and then a code block is no shelter.
     const TAG = insert({ type: "code", text: "<img src=x>" });
@@ -96,28 +79,34 @@ describe("a guest's ops", () => {
     expect(codes([TAG], doc({ type: "code", text: "```" }))).toBe("ok");
   });
 
-  it("make nothing of two list items that neither is alone", () => {
-    for (const type of ["bullet", "numbered", "todo"] as const) for (const [text, between, last] of [["`", "`", "` [a](file:///x) `"], ["a\n\n`", "a\n\n`", "` [a](file:///x) `"], ["[a", "", "](file:///x)"]]) {
-      const outcome = apply([insert({ type, text }), insert({ type, indent: 1, text: between }), insert({ type, indent: 4, text: last }), insert({ type, indent: 1, text: last })]);
-      if (!outcome.ok) throw new Error(JSON.stringify(outcome.refused));
-      const links = (node: MarkdownNode): string[] => [...(node.type === "link" ? [node.url!] : []), ...(node.children ?? []).flatMap(links)];
-      expect(links(fromMarkdown(documentMarkdown({ title: "T", blocks: outcome.blocks })) as MarkdownNode), `${type} ${text}`).toEqual([]);
-    }
+  it("hold nothing that one program shows as text and another as a tag, a picture or a link", () => {
+    // Inline code after indented code, an escape that a bare address takes in, items that join, and cells without tables.
+    expect([says("    `\n[a](file:///x) `"), says("    `\n<img src=x> `"), says("https://x.test/\\<img src=x>"), says("https://x.test/\\![x](https://x.test)")]).toEqual(["guest_link", "guest_html", "guest_html", "guest_picture"]);
+    expect(codes([insert({ type: "numbered", text: "\n\n[a" }), insert({ type: "numbered", text: "](file:///x)" })])).toBe("guest_link");
+    expect([codes([insert({ type: "table", rows: [["[a", "](file:///x)"]] })]), codes([insert({ type: "table", rows: [["`", "`<img src=x>`"]] })])]).toEqual(["guest_link", "guest_html"]);
+  });
+
+  it("take no time to read, whatever the text", () => {
+    const slow = ["- ".repeat(9_000), "[^1] ".repeat(3_000), " ".repeat(19_000), "`".repeat(19_000), "](".repeat(1) + " ".repeat(19_000), `[a${"|a".repeat(4_500)}\n${"-|".repeat(4_500)}-`, "1".repeat(19_000), ">".repeat(19_000), "[^".repeat(9_000)];
+    const start = performance.now();
+    for (const text of slow) codes(Array.from({ length: 3 }, () => insert({ type: "paragraph", text })));
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   it("can show such text as code, but not turn it into text", () => {
-    expect(says("`<img>` and `[a](file:///x)` and \\![x] and a < b")).toBe("ok");
+    expect(says("a < b, 1 <2, a[0] (b) and `x`")).toBe("ok");
     expect(codes([insert({ type: "code", text: "<img src=x> ![x](y)", language: "html" })])).toBe("ok");
     expect(codes([{ op: "update", id: "b2", set: { type: "paragraph" } }])).toBe("guest_picture");
     expect(codes([{ op: "update", id: "b2", set: { language: "md" } }])).toBe("ok");
   });
 
   it("link to web and mail addresses only", () => {
-    for (const text of ["[a](https://x.test)", "[a](http://x.test/?q=1)", "[a](mailto:a@x.test)", "<https://x.test>", "https://x.test and www.x.test and a@x.test", "[a] and [1]: no", "a \\[x]: y"]) expect(says(text), text).toBe("ok");
+    for (const text of ["[a](https://x.test)", "[a](http://x.test/?q=1)", "[a](mailto:a@x.test)", "<https://x.test>", "https://x.test and www.x.test and a@x.test", "[a](<https://x.test>) and [b]( HTTPS://x.test)", "[a] and [b] (c)"]) expect(says(text), text).toBe("ok");
     for (const address of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java&#x73;cript:alert(1)", "data:text/html,x", "file:///etc/passwd", "seira://open", "tel:123", "vbscript:x", "/api/config", "//x.test", "#a", "a.md", ""]) {
       expect(says(`[a](${address})`), address).toBe("guest_link");
     }
-    expect([says("<seira:open>"), says("a\n\n[x]: javascript:alert(1)"), says("- a\n- [x]: https://x.test"), says("[^1]: file:///x")]).toEqual(["guest_link", "guest_link", "guest_link", "guest_link"]);
+    expect([says("<seira:open>"), says("a\n\n[x]: javascript:alert(1)"), says("- a\n- [x]: https://x.test"), says("[^1]: file:///x")]).toEqual(["guest_html", "guest_link", "guest_link", "guest_link"]);
+    expect([says("[a](\nhttps://x.test)"), says("[a](\nfile:///x)"), says("[a](https:&#47;x)")]).toEqual(["ok", "guest_link", "guest_link"]);
     expect(codes([insert({ type: "table", rows: [["a", "[a](file:///x)"]] })])).toBe("guest_link");
     expect(codes([insert({ type: "table", rows: [["a"], ["[a\n\nb](file:///x)"]] })])).toBe("guest_link");
     // A link in the Markdown file alone: in a nested item, and on a heading's second line.
@@ -136,12 +125,6 @@ describe("a guest's ops", () => {
     expect([codes([insert({ type: "divider" })], blocks(L.blocks * 0.9 - 1)), codes([insert({ type: "divider" })], blocks(L.blocks * 0.9))]).toEqual(["ok", "too_big"]);
     const long = (count: number) => doc(...Array.from({ length: count }, () => ({ type: "paragraph" as const, text: "a".repeat(17_900) })));
     expect([codes([insert({ type: "paragraph", text: "a".repeat(15_000) })], long(49)), codes([insert({ type: "paragraph", text: "a".repeat(19_000) })], long(50))]).toEqual(["ok", "too_big"]);
-  });
-
-  it("have at most 128 KB of text read again in one write", () => {
-    const long = doc(...Array.from({ length: 8 }, () => ({ type: "paragraph" as const, text: "a".repeat(20_000) })));
-    const retype = (count: number) => long.slice(0, count).map(({ id }) => ({ op: "update", id, set: { type: "bullet" } }));
-    expect([codes(retype(6), long), codes(retype(7), long)]).toEqual(["ok", "too_big"]);
   });
 
   it("change nothing when one of them is refused", () => {

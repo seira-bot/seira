@@ -199,9 +199,9 @@ export function documentMarkdown(doc: Pick<DocumentState, "title" | "blocks">): 
     // Markdown reads an item more than one step under the last one, or a nested list that starts at 2, as more of its text.
     const depth = Math.min(block.indent ?? 0, items.length);
     const number = block.type === "numbered" ? (items[depth]?.number ?? 0) + 1 : 0;
-    // A blank item can't start a list right under text, so it gets a space that counts as text.
+    // A blank item can't start a list right under text, and an item ends at a blank second line, so a space counts as text.
     const last = items[depth], starts = !first && (!last || last.number > 0 !== number > 0);
-    const shown = starts && /^[ \t]*(?:[\r\n]|$)/.test(block.text ?? "") ? { ...block, text: `&#32;${block.text ?? ""}` } : block;
+    const shown = (starts ? /^[ \t]*(?:[\r\n]|$)/ : /^[ \t]*[\r\n]/).test(block.text ?? "") ? { ...block, text: `&#32;${block.text ?? ""}` } : block;
     items.length = depth;
     const pad = " ".repeat(items.reduce((room, { width }) => room + width, 0));
     items.push({ number, width: number ? `${number}. `.length : 2 });

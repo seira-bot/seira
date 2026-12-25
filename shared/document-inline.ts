@@ -11,7 +11,7 @@ export type InlinePiece =
   | { text: string; marks: readonly InlineMark[]; href?: string }
   | { raw: string };
 
-export interface MarkdownNode { type: string; value?: string; url?: string; children?: MarkdownNode[]; position?: { start: { offset?: number }; end: { offset?: number } } }
+interface Node { type: string; value?: string; url?: string; children?: Node[]; position?: { start: { offset?: number }; end: { offset?: number } } }
 type Extension = NonNullable<ParseOptions["extensions"]>[number];
 
 function inlineOnly(plugin: (this: never, options?: never) => unknown, options?: object): { micromark: Extension; mdast: unknown[] } {
@@ -31,43 +31,15 @@ const WITH_MATH = { extensions: [NO_BLOCKS, GFM.micromark, MATH.micromark], mdas
 const MARKS_MAX = 1_000;
 const MARK = /[*_~`[\]<>!\\&$\n]/g;
 
-/** The text has so many marks that it shows as it is written. */
-export const shownAsWritten = (source: string): boolean => (source.match(MARK)?.length ?? 0) > MARKS_MAX;
-
-/** Tables, notes, task boxes and strikethrough, without the search for bare addresses: that takes seconds on a long text. */
-const EXPORTED = (() => {
-  const data: { micromarkExtensions?: Extension[]; fromMarkdownExtensions?: unknown[] } = {};
-  remarkGfm.call({ data: () => data } as never, { singleTilde: false });
-  const SIGNS = ["[", "]", "~"].map((sign) => sign.charCodeAt(0));
-  const extensions = (data.micromarkExtensions ?? []).map((extension) => ({ ...extension, text: Object.fromEntries(Object.entries(extension.text ?? {}).filter(([code]) => SIGNS.includes(Number(code)))) }) as Extension);
-  const mdast = (data.fromMarkdownExtensions ?? []).flat().map((extension) => ({ ...(extension as object), transforms: [] }));
-  return { extensions, mdast };
-})();
-const NO_CODE: Extension = { disable: { null: ["codeIndented"] } };
-const BARE_ADDRESS = /(?:https?:\/\/|www\.)[^\s<]*/gi;
-
-/** Every way a block's text can be taken apart: as the app shows it, with and without formulas, and `exported`, the block
- * in a Markdown file, where another program reads lists, headings and definitions in it too. A bare web or mail address
- * stays text. `text` is what the positions in `tree` count in. */
-export function markdownReadings(source: string, exported: string): { text: string; tree: MarkdownNode }[] {
-  // A program that links a bare address takes its backquotes into it, and then they start no code.
-  const both = (text: string) => new Set([text, text.replace(BARE_ADDRESS, (address) => address.replace(/[`$]/g, "x"))]);
-  const read = (text: string, extensions: Extension[]) => ({ text, tree: fromMarkdown(text, { extensions, mdastExtensions: [...EXPORTED.mdast, ...MATH.mdast] } as ParseOptions) as MarkdownNode });
-  return [
-    ...[...both(source)].flatMap((text) => [read(text, [NO_BLOCKS, ...EXPORTED.extensions]), ...(text.includes("$") ? [read(text, [NO_BLOCKS, ...EXPORTED.extensions, MATH.micromark])] : [])]),
-    ...[...both(exported)].map((text) => read(text, [...EXPORTED.extensions, NO_CODE])),
-  ];
-}
-
 const isFormula = (value: string) => /[\\^_={}]/.test(value);
-const formulas = (node: MarkdownNode): MarkdownNode[] => (node.type === "inlineMath" || node.type === "math" ? [node] : (node.children ?? []).flatMap(formulas));
+const formulas = (node: Node): Node[] => (node.type === "inlineMath" || node.type === "math" ? [node] : (node.children ?? []).flatMap(formulas));
 
 /** Reads a block's inline Markdown. Dollar signs around something that is no formula, such as two prices, stay text. */
 export function parseInline(source: string): InlinePiece[] {
   if (!source) return [];
-  if (shownAsWritten(source)) return pieces([{ type: "text", value: source }], source, [], undefined);
-  let tree = fromMarkdown(source, source.includes("$") ? WITH_MATH : INLINE_MARKDOWN) as MarkdownNode;
-  if (formulas(tree).some((one) => !isFormula(one.value ?? ""))) tree = fromMarkdown(source, INLINE_MARKDOWN) as MarkdownNode;
+  if ((source.match(MARK)?.length ?? 0) > MARKS_MAX) return pieces([{ type: "text", value: source }], source, [], undefined);
+  let tree = fromMarkdown(source, source.includes("$") ? WITH_MATH : INLINE_MARKDOWN) as Node;
+  if (formulas(tree).some((one) => !isFormula(one.value ?? ""))) tree = fromMarkdown(source, INLINE_MARKDOWN) as Node;
   const out: InlinePiece[] = [];
   for (const paragraph of tree.children ?? []) {
     if (out.length) out.push({ text: "\n", marks: [] }, { text: "\n", marks: [] });
@@ -78,7 +50,7 @@ export function parseInline(source: string): InlinePiece[] {
 
 const MARK_OF: Record<string, InlineMark> = { strong: "bold", emphasis: "italic", delete: "strike" };
 
-function pieces(nodes: readonly MarkdownNode[], source: string, marks: readonly InlineMark[], href: string | undefined): InlinePiece[] {
+function pieces(nodes: readonly Node[], source: string, marks: readonly InlineMark[], href: string | undefined): InlinePiece[] {
   const text = (value: string, extra: readonly InlineMark[] = []): InlinePiece[] => value.split(/(\n)/).filter(Boolean)
     .map((part) => ({ text: part, marks: ORDER.filter((mark) => marks.includes(mark) || extra.includes(mark)), ...(href === undefined ? {} : { href }) }));
   return nodes.flatMap((node): InlinePiece[] => {
