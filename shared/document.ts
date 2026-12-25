@@ -41,13 +41,20 @@ export const DOCUMENT_LIMITS = {
   picturePixels: 100_000_000,
   /** Picture files one write of a bot may bring in. */
   picturesPerWrite: 20,
+  /** Ops in one write of a guest. */
+  guestOps: 50,
+  /** Those ops as JSON, in UTF-8. */
+  guestBytes: 64 * 1024,
+  /** The part of `blocks` and `bytes` that guests can fill. The rest is the owner's. */
+  guestShare: 0.9,
 } as const;
 
 export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;
 export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
 
-/** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
-export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
+/** Who wrote a block last, or made a document: a bot by id, a person by their key, or a guest: someone invited to edit
+ * this one document at its link, by an id that means nothing outside that link. */
+export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string } | { kind: "guest"; id: string };
 
 /** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead, and
  * an image an `attachment`, its `text` a plain caption that is also its alt text. */
@@ -85,6 +92,9 @@ export interface DocumentSummary {
   seq: number;
   blockCount: number;
   createdBy: DocumentAuthor;
+  /** Security: a guest has written in this document, so any part of it can hold outside text, whoever its blocks name. It
+   * never goes away. */
+  guestWrote?: true;
   createdAt: number;
   updatedAt: number;
 }

@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS documents (
   updated_at INTEGER NOT NULL,
   title_seq INTEGER NOT NULL DEFAULT 0,
   title_by TEXT NOT NULL DEFAULT 'null',
-  writers TEXT NOT NULL DEFAULT '[]'
+  writers TEXT NOT NULL DEFAULT '[]',
+  guest_wrote INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS documents_thread ON documents(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at);
@@ -65,6 +66,9 @@ type Writer = [seq: number, kind: DocumentAuthor["kind"], id: string, key?: stri
 const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id === b.id;
 const savesOf = (writers: readonly Writer[], author: DocumentAuthor): DocumentSave[] =>
   writers.flatMap(([, kind, id, key, added]) => (key && added && kind === author.kind && id === author.id ? [{ key, added }] : []));
+/** Security: this version reads what a guest wrote and writes none (data format 3), so no document gets a guest's words
+ * without its mark. */
+const noGuest = (author: DocumentAuthor): void => { if (author.kind === "guest") throw new Error("A guest cannot write in documents yet."); };
 const refuse = (refusal: Refusal): DocumentWrite => ({ ok: false, code: "refused", refused: [refusal] });
 
 /** Documents, one SQLite file in the data folder. Every write is one transaction, so a document is never half changed. */
@@ -84,6 +88,7 @@ export function openDocumentStore(dataDir: string, options: {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec(SCHEMA);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'guest_wrote'").get()) db.exec("ALTER TABLE documents ADD COLUMN guest_wrote INTEGER NOT NULL DEFAULT 0");
   // An older version of the app does not know these rows, so a document it deleted left them behind. The conversation of
   // its pictures is no longer known, so they wait for release without one.
   db.exec(`BEGIN IMMEDIATE;
@@ -94,9 +99,9 @@ export function openDocumentStore(dataDir: string, options: {
     COMMIT`);
   const q = {
     get: db.prepare("SELECT * FROM documents WHERE id = ?"),
-    byThread: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, created_at, updated_at FROM documents WHERE thread_id = ? ORDER BY created_at, id"),
+    byThread: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, guest_wrote, created_at, updated_at FROM documents WHERE thread_id = ? ORDER BY created_at, id"),
     count: db.prepare("SELECT COUNT(*) AS n FROM documents WHERE thread_id = ?"),
-    recent: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, created_at, updated_at FROM documents ORDER BY updated_at DESC, id LIMIT ?"),
+    recent: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, guest_wrote, created_at, updated_at FROM documents ORDER BY updated_at DESC, id LIMIT ?"),
     insert: db.prepare("INSERT INTO documents (id, thread_id, title, seq, next_b, block_count, blocks, creator, created_at, updated_at) VALUES (?, ?, ?, 0, 1, 0, '[]', ?, ?, ?)"),
     update: db.prepare("UPDATE documents SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM documents WHERE id = ?"),
@@ -127,7 +132,7 @@ export function openDocumentStore(dataDir: string, options: {
 
   const summaryOf = (row: Record<string, unknown>): DocumentSummary => ({
     id: row.id as string, threadId: row.thread_id as string, title: row.title as string, seq: row.seq as number, blockCount: row.block_count as number,
-    createdBy: JSON.parse(row.creator as string) as DocumentAuthor, createdAt: row.created_at as number, updatedAt: row.updated_at as number,
+    createdBy: JSON.parse(row.creator as string) as DocumentAuthor, ...(row.guest_wrote ? { guestWrote: true as const } : {}), createdAt: row.created_at as number, updatedAt: row.updated_at as number,
   });
   const stateOf = (row: Record<string, unknown>): DocumentState => ({ ...summaryOf(row), blocks: JSON.parse(row.blocks as string) as DocumentBlock[] });
   const transaction = <T>(run: () => T): T => {
@@ -143,6 +148,7 @@ export function openDocumentStore(dataDir: string, options: {
   };
   /** Saves the blocks and title as change `seq` of the document, and forgets the writes that are too old to take back. */
   const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }, kept?: DocumentSave): DocumentState => {
+    noGuest(author);
     const id = row.id as string, seq = (row.seq as number) + 1;
     const writer: Writer = kept ? [seq, author.kind, author.id, kept.key, kept.added] : [seq, author.kind, author.id];
     const writers = [...(JSON.parse(row.writers as string) as Writer[]), writer].slice(-L.keptWriters);
@@ -189,6 +195,7 @@ export function openDocumentStore(dataDir: string, options: {
 
   const full = (threadId: string) => (q.count.get(threadId) as { n: number }).n >= L.perThread;
   const insert = (input: { threadId: string; title: string; creator: DocumentAuthor }): DocumentState | null => {
+    noGuest(input.creator);
     if (full(input.threadId)) return null;
     const id = `doc_${randomBytes(10).toString("hex").slice(0, 16)}`, at = now();
     q.insert.run(id, input.threadId, title(input.title), JSON.stringify(input.creator), at, at);
