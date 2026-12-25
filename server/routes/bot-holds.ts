@@ -18,6 +18,18 @@ export interface BotHoldRouteDeps {
   audit(entry: { kind: PauseKind; id: string; name: string; paused: boolean }, auth: RequestAuth, req: IncomingMessage): void;
 }
 
+/** Pauses or resumes, records it, then stops the work that a pause covers. */
+export async function applyPause(
+  deps: Pick<BotHoldRouteDeps, "holds" | "stop" | "audit">,
+  entry: { kind: PauseKind; id: string; name: string; paused: boolean },
+  auth: RequestAuth,
+  req: IncomingMessage,
+): Promise<PauseStopResult> {
+  const { covered } = deps.holds.set(entry.kind, entry.id, entry.paused);
+  deps.audit(entry, auth, req);
+  return covered.length ? deps.stop(covered) : { stopped: 0, mayStillRun: 0 };
+}
+
 const body = z.union([
   z.object({ kind: z.enum(["bot", "department"]), id: z.string().trim().min(1).max(200), paused: z.boolean() }).strict(),
   z.object({ kind: z.literal("all"), paused: z.boolean() }).strict(),
@@ -36,9 +48,7 @@ export function createBotHoldRoutes(deps: BotHoldRouteDeps): RouteHandler {
     const id = parsed.data.kind === "all" ? ALL.id : parsed.data.id;
     const name = parsed.data.kind === "all" ? ALL.name : deps.named(parsed.data.kind, id);
     if (name === null) return void json(res, 404, { error: kind === "bot" ? "No such bot." : "No such department." });
-    const { state, covered } = deps.holds.set(kind, id, paused);
-    deps.audit({ kind, id, name, paused }, auth, req);
-    const { stopped, mayStillRun } = covered.length ? await deps.stop(covered) : { stopped: 0, mayStillRun: 0 };
-    json(res, 200, { ...state, heldBots: deps.holds.heldBots(), stopped, mayStillRun });
+    const { stopped, mayStillRun } = await applyPause(deps, { kind, id, name, paused }, auth, req);
+    json(res, 200, { ...deps.holds.state(), heldBots: deps.holds.heldBots(), stopped, mayStillRun });
   };
 }

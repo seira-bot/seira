@@ -2,7 +2,7 @@ import { packageFailureCode } from "../../shared/import-error-codes";
 import type { TeamTemplate, TemplateCard, TemplateDetails, TemplateRepoPublish } from "../../shared/share-card";
 import { SKILL_FILE_LIMITS, skillFilePathProblem } from "../../shared/skill-files";
 import { t } from "./i18n";
-import { withCode } from "./server-error";
+import { serverErrorText, withCode } from "./server-error";
 import { api, type Action, type Bot, type Group } from "@/state/store";
 import type { Routine } from "@/lib/routines";
 
@@ -87,7 +87,7 @@ export async function saveTemplateFolder(card: Pick<TemplateCard, "id" | "name">
     return (await api<{ path: string }>(`/api/share/${encodeURIComponent(card.id)}/save`, post({ path: chosen }))).path;
   }
   const response = await fetch(`/api/share/${encodeURIComponent(card.id)}/download`);
-  if (!response.ok) throw new Error(t("template.failed"));
+  if (!response.ok) throw new Error(serverErrorText(await response.json().catch(() => null), t("template.failed")));
   const url = URL.createObjectURL(new Blob([await response.blob()], { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;

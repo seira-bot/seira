@@ -402,6 +402,33 @@ Allowed in the first release:
   list, a change, a delete, a start, a restore and the bot picker of todos stay
   closed to a phone that connects through the computer. A phone that is paired
   with a server directly reaches them by its scope. An older computer answers 404.
+- Read the announcements (`GET /api/announcements`), the public cards that the
+  desktop's Announcements page chooses from. `cards` lists every card that has
+  not ended, and the phone decides which ones are for the person. Each has `id`, `kind`, `title`, `body`, `primary` and `ends`, and may
+  have `label`, `image`, `secondary`, `starts` and `audience`; `announcements.md`
+  describes them. A text is one string, or one per language with `en` among
+  them. `updatedAt` says when the cards last changed. `disabled: true` comes in
+  its place, with no cards, when the owner turned announcements off. Leave out a
+  card whose `kind` or button action the app does not know, or whose `starts` is
+  still ahead, and a card with an `audience` that the phone does not match or
+  cannot read. The desktop also shows no `sponsor` card to a Team Cloud's members
+  or under a policy that limits the AI providers, no card that opens `api_keys`,
+  `ai_engines` or `new_bot` to a person who may not change those, and no card at
+  all on a branded build: do the same, and leave such a card out when the phone
+  cannot tell. Counting a card (`POST /api/announcements/events`) stays closed
+  to a phone that connects through the computer. An older computer answers 404:
+  show no Announcements page then.
+- Pause or resume one department (`POST /api/sidebar-sections/paused` with
+  `{"name":"…","paused":true}`), and read what is paused
+  (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
+  `all`. Pausing stops the work that runs, and resuming does not bring it back,
+  so ask the person before a pause. `mayStillRun` above 0 means that some work
+  could not be stopped; the same request tries again. A bot can stay in
+  `heldBots` after its department is resumed, because it was paused by itself or
+  every bot is. A department with a bot or group that the person cannot see is
+  left out and answers 404, and an archived bot counts as one. After an error or a timeout, read the state again.
+  An older computer answers 404 to both. `/api/paused`, which also pauses one
+  bot or every bot, stays closed to a phone that connects through the computer.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it

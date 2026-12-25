@@ -260,6 +260,14 @@ describe("importing past five bots, and the workspace's ceiling", () => {
     expect(app.events).toEqual([]);
   });
 
+  it("counts one bot past the ceiling as one bot", async () => {
+    const app = await withBots(100, 100);
+    const { parseTeamManifest } = await import("./team-manifest.ts");
+    const manifest = parseTeamManifest({ format: "seira.team", version: 2, team: { name: "Desk", members: [{ key: "helper", name: "Helper", appearance: { color: "blue" } }] } });
+    expect(() => app.importer.importTeamManifest(manifest, { mode: "add", cwd: null }, app.deps))
+      .toThrow(expect.objectContaining({ code: "too_many_bots", message: "This adds 1 bot, and this workspace is limited to 100 bots." }));
+  });
+
   it("registers a preset library at the ceiling: it makes no bot", async () => {
     const app = await withBots(5, 5);
     const library = app.parsePackageDocument(fixture("library-only.v2.json"));

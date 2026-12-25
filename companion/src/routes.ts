@@ -112,6 +112,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Can only file visible bots. The harness refuses a move that changes the folders a bot may use.
   { method: "POST", path: /^\/api\/sidebar-sections$/ },
   { method: "PATCH", path: /^\/api\/sidebar-sections$/ },
+  // One department: no single bot and never every bot, so `/api/paused` stays closed. The harness shows and pauses only
+  // a department that the device sees whole.
+  { method: "GET", path: /^\/api\/sidebar-sections\/paused$/ },
+  { method: "POST", path: /^\/api\/sidebar-sections\/paused$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/respond$/ },
@@ -214,6 +218,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Adds one todo for one bot. The harness refuses a repeat, a start condition, a source message and any other field from
   // a phone. The list, a change, a delete, a start, a restore and the bot picker stay closed.
   { method: "POST", path: /^\/api\/todos$/ },
+  // The same public cards for everyone. Counting a card (POST /api/announcements/events) stays closed.
+  { method: "GET", path: /^\/api\/announcements$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
   { method: "GET", path: /^\/api\/whiteboards$/ },
   { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },
