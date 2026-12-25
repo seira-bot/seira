@@ -363,7 +363,7 @@ const writeDumpAtomic = (path: string, contents: string): void => {
 if (process.env.FAKE_ACP_DUMP) {
   writeDumpAtomic(process.env.FAKE_ACP_DUMP, JSON.stringify(dumpState, null, 2));
 }
-if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE) {
+if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE && !argv.includes("--version")) {
   let launches = 0;
   try {
     launches = Number.parseInt(readFileSync(process.env.FAKE_ACP_LAUNCH_COUNT_FILE, "utf8").trim(), 10) || 0;

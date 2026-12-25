@@ -21,9 +21,9 @@ const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursi
 const OUTSIDE = { action: "external_directory", resource: "*", effect: "deny" };
 const LIMITED: TurnFolders = { limited: true, grants: [] };
 
-function configure(env: Record<string, string | undefined> = {}, turn: { folders?: TurnFolders; fullAuto?: boolean; ownFolder?: boolean } = {}) {
+function configure(env: Record<string, string | undefined> = {}, turn: { folders?: TurnFolders; fullAuto?: boolean; ownFolder?: boolean; version1?: boolean } = {}) {
   const all: Record<string, string | undefined> = { HOME: root, USERPROFILE: root, OPENCODE_PERMISSION: '{"external_directory":{"*":"deny"}}', ...env };
-  configureOpenCodeFolders(all, { folders: "folders" in turn ? turn.folders : LIMITED, cwd, fullAuto: turn.fullAuto ?? false, globalDir, ownFolder: turn.ownFolder ?? false });
+  configureOpenCodeFolders(all, { folders: "folders" in turn ? turn.folders : LIMITED, cwd, fullAuto: turn.fullAuto ?? false, globalDir, ownFolder: turn.ownFolder ?? false, version1: turn.version1 });
   return { text: all.OPENCODE_CONFIG_CONTENT, config: all.OPENCODE_CONFIG_CONTENT ? JSON.parse(all.OPENCODE_CONFIG_CONTENT) : undefined };
 }
 
@@ -45,6 +45,14 @@ describe("OpenCode 2's folder rules", () => {
     expect(config).toEqual({ permission: { edit: "allow" }, permissions: [
       own, OUTSIDE, { action: "external_directory", resource: "/srv/a", effect: "allow" }, { action: "edit", resource: "*", effect: "ask" },
     ] });
+  });
+
+  it("gives OpenCode 1 no permissions, but still the instruction files of a turn with limits", () => {
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: { permission: { edit: "allow" } } } }));
+    put(join(cwd, "AGENTS.md"), "a");
+    const env = { OPENCODE_CONFIG_CONTENT: '{"model":"a/b"}', OPENCODE_PERMISSION: '{"external_directory":{"*":"deny"}}' };
+    expect(configure({ ...env }, { version1: true }).config).toEqual({ model: "a/b", instructions: [join(cwd, "AGENTS.md")] });
+    expect(configure({ OPENCODE_PERMISSION: '{"edit":"ask"}' }, { folders: undefined, version1: true }).text).toBeUndefined();
   });
 
   it("refuses changes in a read-only folder, and allows nothing for every folder", () => {

@@ -224,6 +224,26 @@ function sameModelIds(left: ModelCatalog | undefined, right: ModelCatalog): bool
   return ids.size === right.options.length && right.options.every((option) => ids.has(option.id));
 }
 
+/** What a turn's environment still needs once the version of its OpenCode is known. */
+const folderTurns = new WeakMap<Record<string, string | undefined>, Parameters<typeof configureOpenCodeFolders>[1]>();
+
+const VERSION_TTL_MS = 5 * 60_000;
+const notVersion1Until = new Map<string, number>();
+
+/** Whether `cli` is OpenCode 1. Asked again for each turn while it is, because rules kept from an OpenCode 2 that
+ * replaced it would leave a bot's folders open; a program that gives no version counts as OpenCode 2 for that reason. */
+function isOpenCode1(cli: string, environment: Record<string, string | undefined>): Promise<boolean> {
+  const key = JSON.stringify([cli, environment.PATH]);
+  if ((notVersion1Until.get(key) ?? 0) > Date.now()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execCliBoxed(cli, ["--version"], { timeout: 8_000, env: environment, box: { allowEnv: [] } }, (error, stdout) => {
+      const first = !error && /^(?:opencode )?v?1\.\d/u.test(stdout.trim());
+      if (!error && !first) notVersion1Until.set(key, Date.now() + VERSION_TTL_MS);
+      resolve(first);
+    });
+  });
+}
+
 /** The session's own effort choices win over `models --verbose`: they are what set_config_option accepts. */
 function withEfforts(
   option: ModelCatalog["options"][number],
@@ -312,6 +332,7 @@ export function resetOpenCodeModelCache() {
   lastSuccessfulCatalog.clear();
   catalogRevisions.clear();
   discoveryProbeCache.clear();
+  notVersion1Until.clear();
 }
 
 export const resetOpenCodeGoModelCache = resetOpenCodeModelCache;
@@ -733,7 +754,7 @@ const support = (
       if (!fullAuto) {
         allowOwnedDirectories(env, botId, cwd);
         applyFolderGrants(env, folders, botId, cwd);
-        configureOpenCodeFolders(env, { folders, cwd, fullAuto: false, globalDir: opencodeConfigDir(env), ownFolder });
+        folderTurns.set(env, { folders, cwd, fullAuto: false, globalDir: opencodeConfigDir(env), ownFolder });
         return;
       }
         // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
@@ -743,7 +764,13 @@ const support = (
         "todoread", "todowrite", "doom_loop",
       ].map((permission) => [permission, "allow"])));
       applyFolderGrants(env, folders, botId, cwd);
-      configureOpenCodeFolders(env, { folders, cwd, fullAuto: true, globalDir: opencodeConfigDir(env), ownFolder });
+      // OpenCode 2 needs nothing here for Full access without folder limits, so its version does not matter.
+      if (limitsFolders(folders)) folderTurns.set(env, { folders, cwd, fullAuto: true, globalDir: opencodeConfigDir(env), ownFolder });
+    },
+    resolveCommand: async (env, config) => {
+      const turn = folderTurns.get(env);
+      if (turn) configureOpenCodeFolders(env, { ...turn, version1: await isOpenCode1(config.cli, env) });
+      return { command: config.cli };
     },
     pickAuthMethod: () => null,
     authFailure: "continue",

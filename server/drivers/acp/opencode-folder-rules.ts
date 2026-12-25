@@ -159,9 +159,10 @@ const BRACE = randomUUID();
 const literal = (resource: string): string => resource.replaceAll("{", BRACE);
 const inFolder = (resource: string): string => literal(resource.replace(/^[~$]/u, "?"));
 
-/** Gives OpenCode 2 the turn's folder rules. It takes rules from its configuration, where OPENCODE_CONFIG_CONTENT comes
+/** Gives OpenCode the turn's folder rules. OpenCode 1 takes them from OPENCODE_PERMISSION and does not start with a
+ * `permissions` list in its configuration (1.18.27, 1.19.4), so it gets the instruction files only. OpenCode 2 takes rules from its configuration, where OPENCODE_CONFIG_CONTENT comes
  * after every file of the person's. An agent's own rules follow the general ones, so each agent that allows more gets the turn's rules again. */
-export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders; cwd: string; fullAuto: boolean; globalDir: string; ownFolder: boolean }): void {
+export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders; cwd: string; fullAuto: boolean; globalDir: string; ownFolder: boolean; version1?: boolean }): void {
   const limits = limitsFolders(turn.folders);
   if (turn.fullAuto && !limits) return;
   let policy: Json = {};
@@ -181,17 +182,21 @@ export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders
   if (!rules.length) return;
   const config = object(parseJsonc(env.OPENCODE_CONFIG_CONTENT ?? "")) ?? {};
   const after = (own: unknown) => [...(Array.isArray(own) ? own.filter(isRule) : []), ...rules];
-  const next: Json = { ...config, permissions: after(config.permissions) };
+  const next: Json = turn.version1 ? { ...config } : { ...config, permissions: after(config.permissions) };
   if (limits) {
-    const agents: Json = { ...object(config.agents) };
-    for (const name of looserAgents(env, turn.globalDir, config)) {
-      const own = object(agents[name]);
-      agents[name] = { ...readableFields(own), permissions: after(own?.permissions) };
+    if (!turn.version1) {
+      const agents: Json = { ...object(config.agents) };
+      for (const name of looserAgents(env, turn.globalDir, config)) {
+        const own = object(agents[name]);
+        agents[name] = { ...readableFields(own), permissions: after(own?.permissions) };
+      }
+      if (Object.keys(agents).length) next.agents = agents;
     }
-    if (Object.keys(agents).length) next.agents = agents;
     const instructions = turn.ownFolder ? [] : projectInstructions(turn.cwd).map(literal);
     if (instructions.length) next.instructions = [...(Array.isArray(config.instructions) ? config.instructions : []), ...instructions];
   }
+  // OpenCode 1 keeps its variable as it was when there is nothing to add.
+  if (turn.version1 && next.instructions === config.instructions) return;
   const content = JSON.stringify(next).replaceAll(BRACE, "\\u007b");
   // One variable holds at most 128 KB on Linux and 32,767 characters on Windows. The engine cannot start above that.
   if (Buffer.byteLength(content) > (process.platform === "win32" ? 32_000 : 128_000)) {

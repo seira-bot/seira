@@ -76,6 +76,9 @@ A kept engine process starts again on the bot's next turn when its folders chang
   settings: `opencode.json`, `.opencode/`, `.claude/` and `.agents/`, with their agents, skills and MCP servers. It still
   gets each `AGENTS.md` or `CLAUDE.md` from the repository's root down to the working folder, or only the one in the
   working folder when there is no repository. Your own global settings stay.
+- **Your own OpenCode 1.** Seira installs OpenCode 2, but an OpenCode 1 of your own works too. It takes the folder rules
+  from `OPENCODE_PERMISSION`. A rule that you set for one agent in your own OpenCode 1 settings comes after them, so an
+  agent with `edit: allow` can still change a read-only folder. OpenCode 2 does not have this limit.
 - **OpenCode path forms.** The `edit` deny rules use three path forms. Not every OpenCode version was checked against them.
 - **A folder swap during a call.** Seira's file tools check a path and then use it. A folder swapped between the two
   steps is not caught. The bot box binds real paths when the process starts.
