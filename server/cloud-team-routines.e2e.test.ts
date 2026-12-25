@@ -59,8 +59,9 @@ async function tools(botId: string, threadId: string) {
   return {
     list: async () => (await (await call(`/api/internal/triggers?fromBotId=${botId}`)).json()) as { triggers?: Array<{ id: string; name: string }> },
     change: (action: string, triggerId: string) => call("/api/internal/trigger-requests", { fromBotId: botId, fromThreadId: threadId, action, triggerId }),
-    create: (name: string, instructions: string) => call("/api/internal/trigger-requests", { fromBotId: botId, fromThreadId: threadId, action: "create", kind: "schedule",
-      routine: { name, instructions, schedule: { type: "weekly", time: "09:00", weekdays: ["monday"] } } }),
+    create: (name: string, instructions: string, resultsTo?: string) => call("/api/internal/trigger-requests", { fromBotId: botId, fromThreadId: threadId, action: "create", kind: "schedule",
+      routine: { name, instructions, schedule: { type: "weekly", time: "09:00", weekdays: ["monday"] }, ...(resultsTo ? { resultsTo } : {}) } }),
+    move: (triggerId: string, resultsTo: string) => call("/api/internal/trigger-requests", { fromBotId: botId, fromThreadId: threadId, action: "update", triggerId, changes: { resultsTo } }),
   };
 }
 async function runToEnd(token: string, routineId: string): Promise<Run> {
@@ -231,6 +232,30 @@ it("a member's routine for the shared chat lands where everyone reads it, run by
   seiraRoutine = own.body.routine.id;
   for (const token of [admin, owner]) expect((await routinesOf(token)).routines.map((routine) => routine.id)).not.toContain(seiraRoutine);
 }, hostTimeout(180_000));
+
+it("a bot asked in chat moves reports only between places the same people read", async () => {
+  const his = await tools(scout.id, bobThread), shared = await tools(scout.id, scout.mainThreadId);
+  const stored = () => readFileSync(dataDir("routines.json"), "utf8");
+  const made = await shared.create("Fig digest", "Post the fig digest", "main");
+  expect(made.status, await made.clone().text()).toBe(201);
+  const fig = ((await made.json()) as { result: { resultId: string } }).result.resultId;
+  const before = stored();
+  // Bob's private one stays Just me: not the shared chat, not Ben's chat, not a thread of its own.
+  for (const place of ["main", scout.mainThreadId, benThread, "own", "no-such-thread"]) {
+    expect([403, 404, 409], place).toContain((await his.move(quince, place)).status);
+    expect([403, 404, 409], place).toContain((await his.create(`Plum ${place}`, `Check the plums for ${place}`, place)).status);
+  }
+  // From the shared chat, neither person's private chat is a place, or told apart from one that does not exist.
+  const answers = await Promise.all([bobThread, benThread, "no-such-thread"].map(async (place) => { const refused = await shared.move(fig, place); return [refused.status, await refused.text()]; }));
+  expect(answers[0]![0]).toBe(404);
+  expect(answers).toEqual([answers[2], answers[2], answers[2]]);
+  expect(stored()).toBe(before);
+  expect((await his.move(quince, "here")).status).toBe(201);
+  expect((await shared.move(fig, "here")).status).toBe(201);
+  expect((await routinesOf(ben)).routines.map((routine) => routine.id)).toContain(fig);
+  expect((await routinesOf(ben)).routines.map((routine) => routine.id)).not.toContain(quince);
+  expect((await shared.change("delete", fig)).status).toBe(201);
+}, hostTimeout(60_000));
 
 it("when Bob leaves, his private routines go and the shared ones he wrote are handed over and keep running", async () => {
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: BOB.email });

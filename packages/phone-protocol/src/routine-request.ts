@@ -46,6 +46,10 @@ export type RoutineRequestScheduleChanges =
     endsAt?: number | null;
   };
 
+/** Where each run reports: the bot's main thread, a thread of the routine's own, or one of its bot's threads by id
+ * (with the title it had when the change was made). */
+export type RoutineRequestResultsTo = "main" | "own" | { threadId: string; title: string };
+
 export interface RoutineRequestDefinition {
   name: string;
   instructions: string;
@@ -65,6 +69,8 @@ export interface RoutineRequestDefinition {
   sameConversation?: boolean;
   /** The saved workflow the routine runs; its instructions are the workflow's steps. */
   workflowId?: string;
+  /** Missing: a new routine reports to the main thread, and an update leaves the destination as it is. */
+  resultsTo?: RoutineRequestResultsTo;
 }
 
 export type RoutineRequestChanges =

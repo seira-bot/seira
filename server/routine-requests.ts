@@ -1,5 +1,5 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
-import { placeLostAs } from "./place-lost.ts";
+import { placeLostAs } from "./place-lost.ts"; import { applyPlaced, changesResultsTo, nameDestination, resultsToText, type RoutineDestinations } from "./routine-destination.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ROUTINE_RUN_LIMIT_MINUTES } from "../shared/routines.ts";
@@ -118,7 +118,7 @@ export interface RoutineRequestServiceOptions {
   ) => { ok: true } | { ok: false; status: number; error: string };
   /** Re-authorizes a cross-bot target at propose and confirm time: the card can outlive the target's section. */
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
-  engines?: LimitResetEngines; workflows?: RoutineWorkflowLinks;
+  engines?: LimitResetEngines; workflows?: RoutineWorkflowLinks; destinations?: RoutineDestinations;
 }
 
 export interface ProposeRoutineRequestArgs {
@@ -693,7 +693,7 @@ function cardCopy(
       ...(definition.schedule.type === "cron" && nextRunAt !== null && operation.action !== "run_now"
         ? [`Next 3 runs (${plainTimeZone(scheduleTimeZone)}): ${nextCronRuns(definition.schedule, now, 3).map((at) => formatInstant(at, scheduleTimeZone)).join(" · ")}`]
         : []),
-      `Runs on: ${destination}`,
+      `Runs on: ${destination}`, ...(resultsToText(operation) ? [`Reports go to: ${resultsToText(operation)}`] : []),
       `Run limit: ${definition.timeoutMinutes === undefined ? "No limit" : `${definition.timeoutMinutes} minutes`}`,
       `Continuity: ${definition.sameConversation ? serverLine(language, "server.routines.card.conversationKept") : definition.continuity ? "Carries the previous run's report into the next run" : "Each run starts fresh"}`,
       `While busy: ${definition.overlap === "queue" ? "Queue one scheduled run; skip further occurrences until it starts" : "Skip overlapping scheduled occurrences"}`,
@@ -828,7 +828,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
       return isDeepStrictEqual(candidate, routine.schedule);
     });
     if (duplicate) {
-      // The tool cannot choose a result destination.
+      // The same work with another destination is still the same routine: an update moves its reports.
       throw new RoutineRequestError(
         `An enabled routine with the same instructions and execution settings already exists (${duplicate.id}). Use trigger_info to review it, then change or run that trigger instead.`,
         409,
@@ -936,7 +936,7 @@ export class RoutineRequestService {
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
-  private readonly engines?: LimitResetEngines; private readonly workflows?: RoutineWorkflowLinks;
+  private readonly engines?: LimitResetEngines; private readonly workflows?: RoutineWorkflowLinks; private readonly destinations?: RoutineDestinations;
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -947,7 +947,7 @@ export class RoutineRequestService {
     this.canPersist = options.canPersist;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
-    this.engines = options.engines; this.workflows = options.workflows;
+    this.engines = options.engines; this.workflows = options.workflows; this.destinations = options.destinations;
   }
 
   /** Writes the card without applying it, the first half of submit(); no production path stops here since Triggers v2. */
@@ -973,7 +973,7 @@ export class RoutineRequestService {
       throw new RoutineRequestError(schemaIssue(parsedProposal.error, "Invalid routine proposal"));
     }
     const operation = normalizedOperation(this.routines, botId, parsedProposal.data, at, this.engines);
-    const problem = workflowLinkProblem(operation, botId, this.routines, this.workflows, threadId); if (problem) throw new RoutineRequestError(problem.message, problem.status);
+    const problem = workflowLinkProblem(operation, botId, this.routines, this.workflows, threadId); if (problem) throw new RoutineRequestError(problem.message, problem.status); nameDestination(RoutineRequestError, this.destinations, operation, parsedProposal.data, { botId, threadId }, this.routines);
     if (operation.forBot && this.validateTarget) {
       const refusal = this.validateTarget(botId, operation.forBot);
       if (refusal) throw new RoutineRequestError(refusal, 403);
@@ -1121,8 +1121,8 @@ export class RoutineRequestService {
           return cannot("A routine run can't be undone.");
         case "create": {
           routineId = payload.resultId ?? "";
-          if (!routineId || !ownedRoutine(this.routines, routineId, owner)) return stale;
-          this.routines.remove(routineId);
+          const made = routineId ? ownedRoutine(this.routines, routineId, owner) : null; if (!made) return stale;
+          this.routines.remove(routineId); this.destinations?.undone(operation, payload.botId, made.resultsThreadId);
           break;
         }
         case "update":
@@ -1135,9 +1135,10 @@ export class RoutineRequestService {
           const current = ownedRoutine(this.routines, routineId, owner);
           if (!current || current.updatedAt !== undo.appliedUpdatedAt) return stale;
           const patch = operation.action === "update"
-            ? restorePatch(undo.before!, now)
+            ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: undo.before!.resultsThreadId ?? null } : {}) }
             : { enabled: operation.action === "pause" };
           if (!this.routines.update(routineId, patch)) return stale;
+          if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, payload.botId, current.resultsThreadId);
           break;
         }
         case "delete": {
@@ -1300,7 +1301,7 @@ export class RoutineRequestService {
         const refusal = this.validateTarget(payload.botId, payload.operation.forBot);
         if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       }
-      const resultId = this.apply(payload, message.id, fingerprint);
+      const resultId = applyPlaced(RoutineRequestError, this.destinations, payload, this.routines, (place) => this.apply(payload, message.id, fingerprint, place));
       return this.settleApplied(args.threadId, message.id, card, payload, resultId);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
@@ -1385,16 +1386,12 @@ export class RoutineRequestService {
     }
   }
 
-  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): string {
+  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string, place: Pick<RoutineInput, "resultsThreadId">): string {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
       case "create":
-        return this.routines.create(inputFromDefinition(
-          operation.routine,
-          operation.forBot?.botId ?? payload.botId,
-          confirmationAt,
-        ), {
+        return this.routines.create({ ...inputFromDefinition(operation.routine, operation.forBot?.botId ?? payload.botId, confirmationAt), ...place }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1407,7 +1404,7 @@ export class RoutineRequestService {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         const updated = this.routines.update(
           operation.routineId,
-          updateFromChanges(operation.changes, confirmationAt, current.schedule),
+          { ...updateFromChanges(operation.changes, confirmationAt, current.schedule), ...place },
           {
             requestId: payload.requestId,
             messageId,

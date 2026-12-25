@@ -45,6 +45,13 @@ describe("listTriggers", () => {
     expect(listed.find((one) => one.id === "r2")).not.toHaveProperty("workflow");
   });
 
+  it("says where each routine of a bot reports, so a bot can tell whether to move it", () => {
+    const input = { botId: "bot-a", routines: [routine("r1", "bot-a"), { ...routine("r2", "bot-a"), resultsThreadId: "thread-9" }], webhooks: [], appTriggers: [], runs: [], timeZone: "UTC", now };
+    const listed = listTriggers(input).triggers!;
+    expect(listed.find((one) => one.id === "r1")).toMatchObject({ resultsTo: "main" });
+    expect(listed.find((one) => one.id === "r2")).toMatchObject({ resultsTo: "thread-9" });
+  });
+
   it("leaves out the runs the person in this turn may not know of, in the list and in the history", () => {
     const hook = webhook("h1", "bot-a");
     const runs = [run("new", "h1", "bot-a", "hidden steps output"), run("old", "h1", "bot-a", "plain output")];

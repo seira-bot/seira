@@ -2440,6 +2440,11 @@
             "type": "boolean",
             "description": "Repeating schedules: also run when Seira starts."
           },
+          "results_to": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Schedules: where runs report: main (default), own (its own thread), here, or a thread_id from list_threads. To move reports, update this, not memory."
+          },
           "workflow_id": {
             "type": [
               "string",
