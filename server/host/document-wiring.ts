@@ -14,8 +14,8 @@ export interface DocumentWiringDeps {
   dataDir: string;
   store: Pick<Store, "botByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "messagesFor">;
   emit(frame: DocumentFrame): void;
-  /** Marks a conversation as holding outside text, for good. */
-  markOutside(threadId: string): void;
+  /** Marks a conversation as holding outside text, for good. False when it can't hold the mark. */
+  markOutside(threadId: string): boolean;
   visible(auth: RequestAuth): VisibleSet;
   person(auth: RequestAuth): string;
   /** The language the chat's lines, and the words a printed page adds, are written in. */

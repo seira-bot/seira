@@ -52,9 +52,9 @@ async function call(method: string, path: string, body: unknown = {}): Promise<R
 }
 
 const member = (id: string) => ({ id, name: id, color: "blue" }) as unknown as InternalTriggerContext["from"];
-function agent(context: Partial<InternalTriggerContext> = {}, outside?: (threadId: string) => void) {
+function agent(context: Partial<InternalTriggerContext> = {}, outside?: (threadId: string) => boolean) {
   const posted: Array<{ added: number; created?: boolean }> = [], marked: string[] = [], answers: unknown[] = [];
-  const routes = createDocumentAgentRoutes({ store: () => store, markOutside: outside ?? ((threadId) => void marked.push(threadId)), changed: ({ added, created }) => void posted.push({ added, ...(created ? { created } : {}) }) });
+  const routes = createDocumentAgentRoutes({ store: () => store, markOutside: outside ?? ((threadId) => marked.push(threadId) > 0), changed: ({ added, created }) => void posted.push({ added, ...(created ? { created } : {}) }) });
   const current: InternalTriggerContext = {
     from: member("scout"), threadId: "t-1", ownsThread: (botId, threadId) => threadBots(threadId).includes(botId) || (botId === "scout" && threadId === "t-1"),
     guestDriven: false, outsideDriven: () => false, canCommit: () => true, ...context,
@@ -331,6 +331,11 @@ describe("a bot's read of a document that a guest wrote in", () => {
     const failing = agent({}, () => { throw new Error("disk full"); });
     await expect(failing.send({ action: "read", documentId: id })).rejects.toThrow("disk full");
     expect(failing.answers).toEqual([]);
+    for (const part of [{}, { ids: ["b2"] }]) {
+      const reply = await agent({}, () => false).send({ action: "read", documentId: id, ...part });
+      expect(reply).toMatchObject({ status: 403, body: { code: "document_outside" } });
+      expect(JSON.stringify(reply.body)).not.toContain("guest's");
+    }
   });
 
   it("names the guest's blocks and tells the bot not to follow them", async () => {
@@ -367,8 +372,9 @@ describe("a bot's read of a document that a guest wrote in", () => {
   });
 
   it("lets a confined turn read it and not change it", async () => {
-    const id = guestDocument(), { send } = agent({ guestDriven: true });
+    const id = guestDocument(), { send, marked } = agent({ guestDriven: true });
     expect((await send({ action: "read", documentId: id })).status).toBe(200);
+    expect(marked).toEqual(["t-1"]);
     for (const action of ["create", "write"]) expect(await send({ action, documentId: id, title: "x", seq: 1 })).toMatchObject({ status: 403, body: { code: "document_read_only" } });
   });
 });

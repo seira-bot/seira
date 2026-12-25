@@ -43,6 +43,11 @@ describe("work from outside stays with that work", () => {
     expect(w.lineage.cloudGuestDriven("chat")).toBe(false);
   });
 
+  it("says whether the conversation holds the mark, which a room's can't", () => {
+    const w = world();
+    expect([w.lineage.mark("chat"), w.lineage.mark("chat"), w.lineage.mark("no-such-room")]).toEqual([true, true, false]);
+  });
+
   it("carries the record to what a marked conversation hands on, and no further than that", () => {
     const w = world();
     w.lineage.mark("hook-run");

@@ -43,7 +43,7 @@ beforeEach(() => {
   wired = createDocuments({
     dataDir: ":memory:",
     store: { botByThread: (threadId: string) => ({ id: `bot-${threadId}` }), groupByThread: () => undefined, appendMessage: () => ({}), patchMessage: () => null, messagesFor: (threadId: string) => { reads++; return chats[threadId] ?? []; } } as never,
-    emit: () => {}, markOutside: () => {}, person: () => "p_ada", kept: () => new Set(wired.store.pictures()),
+    emit: () => {}, markOutside: () => true, person: () => "p_ada", kept: () => new Set(wired.store.pictures()),
     visible: () => ({ thread: (id: string) => !hidden.includes(id), level: () => level }) as unknown as VisibleSet,
   });
 });

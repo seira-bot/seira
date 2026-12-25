@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
@@ -23,7 +23,7 @@ const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 const ada = { kind: "person", id: "p_ada" } as const, mira = { kind: "bot", id: "mira" } as const;
 
 let dir: string, documents: DocumentStore, sheets: SheetStore;
-let hidden: string[], levels: Record<string, BotAccessLevel>, guests: string[];
+let hidden: string[], levels: Record<string, BotAccessLevel>, guests: string[], marked: string[];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "seira-shared-copies-"));
   documents = openDocumentStore(":memory:");
@@ -31,6 +31,7 @@ beforeEach(() => {
   hidden = [];
   levels = {};
   guests = [];
+  marked = [];
   applyIncludedPagesMessage({ type: "seira:included-pages", access: { url: FAKE_TOKEN_URL, token: FAKE_DESKTOP_TOKEN } });
 });
 afterEach(() => {
@@ -49,7 +50,7 @@ function setup(options: Partial<Pages> & { access?: readonly string[]; quota?: n
   const cards: Array<{ threadId: string; card: PublishedPageCard }> = [];
   const made = createPublishedPages({
     dataDir: dir, cloudHome: null, patch: (_thread, messageId, _text, card) => { cards[Number(messageId)]!.card = card; }, fetch: (input, init) => service.fetch(input, init),
-    originals: { documents, sheets, visible: () => visible, language: () => "en", guestDriven: (threadId) => guests.includes(threadId),
+    originals: { documents, sheets, visible: () => visible, language: () => "en", guestDriven: (threadId) => guests.includes(threadId), markOutside: (threadId) => threadId === "chat" && marked.push(threadId) > 0,
       store: { botByThread: (threadId: string) => (threadId === "chat" ? { id: "mira" } : undefined), groupByThread: (threadId: string) => (threadId === "room" ? { memberIds: ["mira", "leo"] } : undefined) } as unknown as NonNullable<Pages["originals"]>["store"] },
     ...pages,
   });
@@ -301,6 +302,20 @@ describe("a bot sharing a copy", () => {
     expect(f.online()).toEqual([]);
     expect(f.cards.map(({ card }) => card.state)).toEqual(["unpublished", "unpublished"]);
     expect((await f.tool("unpublish", { path: id }, { threadId: "room" })).status).toBe(404);
+  });
+
+  it("counts as a read of what a guest wrote, and stays off where the conversation can't be marked; a person's Share does not", async () => {
+    const f = setup(), plain = brief(), id = brief(), inRoom = brief("room");
+    const get = documents.get.bind(documents);
+    vi.spyOn(documents, "get").mockImplementation((wanted, reader) => { const doc = get(wanted, reader); return doc && wanted !== plain ? { ...doc, guestWrote: true } : doc; });
+    expect((await f.tool("publish", { path: plain })).status).toBe(200);
+    expect((await f.share(id, { seq: 1 })).status).toBe(200);
+    expect(marked).toEqual([]);
+    expect((await f.tool("publish", { path: id })).status).toBe(200);
+    expect(marked).toEqual(["chat"]);
+    const pages = f.online().length;
+    expect((await f.tool("publish", { path: inRoom }, { threadId: "room" })).status).toBe(403);
+    expect(f.online()).toHaveLength(pages);
   });
 
   it("reaches only its own conversation's documents, and never for a guest", async () => {

@@ -9,6 +9,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export const DOCUMENT_AGENT_ROUTE = "/api/internal/document";
 const GUEST_REFUSAL = "In this conversation you can read documents but not change them, because others than the owner reach it. Answer in the chat instead, and say what a person would need to change.";
+const UNMARKED = "Someone from outside wrote in this document, and a bot can't read such a document in this conversation. Ask the person for what you need from it.";
 const NOT_FOUND = "This document does not exist in this conversation. Call document action=list to see them.";
 const BODY_BYTES = 2_000_000;
 
@@ -19,8 +20,9 @@ export interface DocumentAgentDeps {
   store(): DocumentStore | null;
   /** The attachment store, for the pictures in documents. Without it no picture can be added. */
   pictures?: DocumentPictures;
-  /** A guest's words are outside text: the conversation that read some is outside work from then on (server/host/outside-lineage.ts). */
-  markOutside(threadId: string): void;
+  /** A guest's words are outside text: the conversation that read some is outside work from then on (server/host/outside-lineage.ts).
+   * False when it can't hold the mark, as a room's: then the text stays here. */
+  markOutside(threadId: string): boolean;
   /** A document changed: tell the open windows and show it in the chat. */
   changed(input: { state: DocumentState; from: InternalTriggerContext["from"]; writeId?: string; added: number; changed: number; removed: number; created?: boolean }): void;
 }
@@ -113,7 +115,7 @@ export function createDocumentAgentRoutes(deps: DocumentAgentDeps): (context: In
     if (input.action === "read") {
       // Security: by the document's own mark and not by the blocks, because an edit, a split or a paste moves a guest's
       // words into blocks that name someone else. It comes before the answer: a failure here must not let the text out.
-      if (doc.guestWrote) deps.markOutside(context.threadId);
+      if (doc.guestWrote && !deps.markOutside(context.threadId)) return json(res, 403, { error: UNMARKED, code: "document_outside" });
       const outside = doc.guestWrote ? { guestWrote: true } : {};
       const { seq: _seq, ...part } = brief(doc);
       if (input.ids?.length) return json(res, 200, { document: part, ...outside, blocks: doc.blocks.filter((block) => input.ids!.includes(block.id)) });

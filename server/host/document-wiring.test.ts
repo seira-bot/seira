@@ -19,7 +19,7 @@ function fixture() {
   const messages: Array<Record<string, any>> = [];
   const frames: DocumentFrame[] = [];
   const docs = createDocuments({
-    dataDir: dir, emit: (frame) => void frames.push(frame), markOutside: () => {}, visible: () => ({ thread: () => true, level: () => "chat" }) as unknown as VisibleSet, person: () => "p", language: () => "en",
+    dataDir: dir, emit: (frame) => void frames.push(frame), markOutside: () => true, visible: () => ({ thread: () => true, level: () => "chat" }) as unknown as VisibleSet, person: () => "p", language: () => "en",
     store: {
       botByThread: () => ({ id: "scout" }) as never, groupByThread: () => undefined,
       messagesFor: () => messages as never,
