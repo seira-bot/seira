@@ -32,6 +32,7 @@ describe("what the app may do", () => {
     ["GET", "/api/phones/self/workspaces"],
     ["POST", "/api/phones/self/workspaces/switch"],
     ["GET", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef"],
+    ["POST", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef/cancel"],
     ["GET", "/api/phones/self/jobs"],
     ["POST", "/api/phones/self/jobs/j1/result"],
     ["PUT", "/api/push/device"],
@@ -664,10 +665,10 @@ describe("browser control", () => {
 });
 
 describe("the read of a workspace switch", () => {
-  it("is one GET below the switch route, and nothing else below it", () => {
+  it("is one GET below the switch route, next to its cancel, and nothing else below it", () => {
     const base = "/api/phones/self/workspaces/switch";
     expect(allowed("GET", `${base}/0123456789abcdef0123456789abcdef`)).toBe(true);
-    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`]] as const) {
+    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`], ["GET", `${base}/x/cancel`], ["POST", `${base}/x/y/cancel`], ["POST", `${base}/x/cancel/more`]] as const) {
       expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
     }
     expect(ask("GET", `${base}/x`, false)?.status).toBe(401);
