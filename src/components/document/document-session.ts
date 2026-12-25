@@ -1,5 +1,5 @@
 import { baseKeymap } from "prosemirror-commands";
-import { closeHistory, history, redo, isHistoryTransaction, redoDepth, undo, undoDepth } from "prosemirror-history";
+import { redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node } from "prosemirror-model";
 import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
@@ -9,9 +9,9 @@ import { tableEditing } from "prosemirror-tables";
 import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
 import { DOCUMENT_LIMITS } from "../../../shared/document";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
+import { keepHistory, ownHistory } from "./document-history";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
 import { afterOps, changesFrom, rebase, sameContent, savedBlocks, standing, type SavedBlock } from "./document-sync";
-import { OthersWork } from "./document-undo";
 
 export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
@@ -67,22 +67,6 @@ function withinLimits(over: () => void): Plugin {
       if (!grew && !crowded && blocksOf(tr.doc).every((node) => before.has(node) || fits(node))) return true;
       over();
       return false;
-    },
-  });
-}
-
-/** The browser's own Undo and Redo, from a menu or a touch keyboard. The history plugin would answer them without `step`. */
-function browserHistory(step: (from: "done" | "undone") => boolean): Plugin {
-  return new Plugin({
-    props: {
-      handleDOMEvents: {
-        beforeinput(view, event) {
-          const from = event.inputType === "historyUndo" ? "done" : event.inputType === "historyRedo" ? "undone" : null;
-          if (!from || !view.editable) return false;
-          event.preventDefault();
-          return step(from);
-        },
-      },
     },
   });
 }
@@ -145,7 +129,6 @@ export class DocumentSession {
   /** The title that the person typed and the server has not answered for. */
   private title: { title: string; base: number } | null = null;
   private closed = false;
-  private others = new OthersWork();
 
   readonly documentId: string;
   /** The pictures this document keeps, also those a person took out of it a moment ago. */
@@ -171,10 +154,9 @@ export class DocumentSession {
         typingShortcuts(),
         tableEditing(),
         keymap(blockCommands),
-        keymap({ "Mod-z": () => this.step("done"), "Mod-y": () => this.step("undone"), "Shift-Mod-z": () => this.step("undone") }),
+        keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }),
         keymap(baseKeymap),
-        browserHistory((from) => this.step(from)),
-        history(),
+        ownHistory,
         slashMenu,
         ownIds(this.fresh),
         withinLimits(() => { this.note = "limit"; }),
@@ -194,36 +176,15 @@ export class DocumentSession {
   composed = (): void => { const news = this.waiting; if (news && !this.busy) { this.waiting = null; this.receive(news); } };
 
   dispatch = (tr: Transaction): void => {
-    const before = this.state;
     this.state = this.state.apply(tr);
     this.view?.show(this.state);
-    if (tr.docChanged && !tr.getMeta(REMOTE)) {
-      if (!isHistoryTransaction(tr)) this.others.changed(before, this.state);
-      this.schedule(TYPING_MS);
-    }
+    if (tr.docChanged && !tr.getMeta(REMOTE)) this.schedule(TYPING_MS);
     this.tell();
   };
 
   run(command: Command): boolean { return command(this.state, this.dispatch); }
-  undo = (): void => { this.step("done"); };
-  redo = (): void => { this.step("undone"); };
-  /** Takes back or repeats the person's own change, and leaves what others did since then as it is. */
-  private step(from: "done" | "undone"): true {
-    (from === "done" ? undo : redo)(this.state, (tr) => {
-      const before = this.state;
-      this.dispatch(tr);
-      if (this.state === before) return;
-      const blocks = this.others.keep(from, before, tr, this.state);
-      if (blocks) this.show(blocks);
-    });
-    return true;
-  }
-  /** Shows these blocks. The person's Undo does not count this as a change of theirs. */
-  private show(blocks: readonly Node[]): boolean {
-    const tr = showBlocks(this.state, blocks);
-    if (tr) this.dispatch(closeHistory(tr).setMeta("addToHistory", false).setMeta(REMOTE, true));
-    return tr !== null;
-  }
+  undo = (): void => { this.run(undo); };
+  redo = (): void => { this.run(redo); };
   get canUndo(): boolean { return undoDepth(this.state) > 0; }
   get canRedo(): boolean { return redoDepth(this.state) > 0; }
 
@@ -299,8 +260,8 @@ export class DocumentSession {
     this.base = newer;
     this.seq = doc.seq;
     if (conflict) this.note = "conflict";
-    const before = blocksOf(this.state.doc);
-    if (this.show(blocks)) this.others.arrived(before, blocksOf(this.state.doc));
+    const tr = showBlocks(this.state, blocks);
+    if (tr) this.dispatch(keepHistory(this.state, tr).setMeta("addToHistory", false).setMeta(REMOTE, true));
     else this.tell();
     if (this.pending().ops.length) this.schedule(TYPING_MS);
   }

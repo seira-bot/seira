@@ -431,37 +431,69 @@ describe("saving", () => {
 
     it.each([
       ["the button", () => session.undo(), () => session.redo()], ["the keys", () => key("z"), () => key("y")], ["the browser's own Undo", () => native("historyUndo"), () => native("historyRedo")],
-    ])("leaves a bot's changes in a pasted draft with %s", async (_name, undo, redo) => {
+    ])("starts fresh when a bot changes a pasted draft, with %s", async (_name, undo, redo) => {
       await draft();
-      const p2 = idAt(2);
-      botWrites({ op: "update", id: p2, set: { text: "p2 by Mira" } }, { op: "insert", after: idAt(3), block: { type: "table", rows: [["a", "b"], ["c", "d"]] } });
+      botWrites({ op: "update", id: idAt(2), set: { text: "p2 by Mira" } }, { op: "insert", after: idAt(3), block: { type: "table", rows: [["a", "b"], ["c", "d"]] } });
       session.receive(doc);
+      const page = ["start", "p1", "p2 by Mira", "p3", "abcd", "p4"];
+      expect([shown(), session.canUndo, session.canRedo]).toEqual([page, false, false]);
+      undo(); redo();
+      expect(shown()).toEqual(page);
+      at(2, 10); type("!?");
       undo();
-      await settle(700);
-      expect(lines()).toEqual([["paragraph", "start"], ["paragraph", "p2 by Mira"], ["table", ""]]);
-      expect(idAt(1)).toBe(p2);
-      expect(shown()).toEqual(["start", "p2 by Mira", "abcd"]);
+      expect([shown(), session.canUndo, session.canRedo]).toEqual([page, false, true]);
       redo();
       await settle(700);
-      expect(shown().toSorted()).toEqual(["abcd", "p1", "p2 by Mira", "p3", "p4", "start"]);
-      expect(shown().slice(0, 4)).toEqual(["start", "p1", "p2 by Mira", "p3"]);
-      undo();
-      await settle(700);
-      expect(shown()).toEqual(["start", "p2 by Mira", "abcd"]);
+      expect(lines().map(([, line]) => line)).toEqual(["start", "p1", "p2 by Mira!?", "p3", "", "p4"]);
     });
 
-    it("leaves another person's change, and a block that was moved into the draft", async () => {
-      open(text("one", "two"));
-      const nodes = ["p1", "p2", "p3", "p4"].map((line) => session.state.schema.node("paragraph", { id: null }, session.state.schema.text(line)));
-      session.dispatch(session.state.tr.insert(session.state.doc.content.size, nodes));
+    const line = (words: string) => ({ type: "paragraph", text: words }) as const;
+    it.each<[string, DocumentBlock[], () => void, () => DocumentOp[]]>([
+      ["adds a line inside new lines", text("start"), () => { at(0, 5); type("\np1\np2\np3"); }, () => [{ op: "insert", after: idAt(1), block: line("p2") }]],
+      ["adds a line right above them", text("start"), () => { at(0, 5); type("\np1\np2\np3"); }, () => [{ op: "insert", after: "b1", block: line("p1") }]],
+      ["adds a line right under a new divider", text("start"), () => { at(0, 5); run(insertBlock({ type: "divider" })); }, () => [{ op: "insert", after: idAt(1), block: line("p1") }]],
+      ["writes in the same line", text("one"), () => { at(0, 3); type("!"); }, () => [{ op: "update", id: "b1", set: { text: "ONE" } }]],
+      ["changes the first of two lines typed before a word of theirs", text("May", "end"), () => { at(0, 0); type("Launch in May\nBudget: "); }, () => [{ op: "update", id: "b1", set: { text: "Launch in May 2027" } }]],
+      ["deletes the start of a word that was split", text("DELTA"), () => { at(0, 3); type("\n"); }, () => [{ op: "delete", id: "b1" }]],
+      ["deletes a line that was moved", text("one", "two", "three"), () => { run(moveBlock(0, 1)); }, () => [{ op: "delete", id: "b1" }]],
+      ["moves a line that was moved", text("one", "two", "three"), () => { run(moveBlock(0, 1)); }, () => [{ op: "move", id: "b1", after: "b3" }]],
+      ["writes in a line with new bold words", text("one two"), () => { at(0, 0, 0, 3); press("Mod-b"); }, () => [{ op: "update", id: "b1", set: { text: "**one** two three" } }]],
+      ["writes under a picture with a new width", [block("b1", 1, { type: "image", attachment: PICTURE, text: "Sales" })], () => { stored.add(PICTURE); run(setPictureWidth(0, 50)); }, () => [{ op: "update", id: "b1", set: { text: "Sales 2027" } }]],
+    ])("starts fresh, and leaves the page as it is, when someone else %s", async (_name, blocks, change, ops) => {
+      open(blocks);
+      change();
       await settle(700);
-      expect(serverTakes(doc.seq, [{ op: "update", id: idAt(5), set: { text: "p4 by Ada" } }, { op: "move", id: "b1", after: idAt(3) }], { kind: "person", id: "ada" }).refused).toBeNull();
+      expect(session.canUndo).toBe(true);
+      expect(serverTakes(doc.seq, ops(), { kind: "person", id: "ada" }).refused).toBeNull();
       session.receive(doc);
-      expect(shown()).toEqual(["two", "p1", "p2", "one", "p3", "p4 by Ada"]);
+      const page = shown(), saved = documentMarkdown(doc);
+      expect([session.canUndo, session.canRedo]).toEqual([false, false]);
+      session.undo(); session.redo();
+      await settle(700);
+      expect([shown(), documentMarkdown(doc)]).toEqual([page, saved]);
+    });
+
+    it.each<[string, DocumentOp[]]>([
+      ["rewrites the lines beside it", [{ op: "update", id: "b1", set: { text: "ONE" } }, { op: "update", id: "b3", set: { text: "THREE" } }]],
+      ["adds lines beside it", [{ op: "insert", after: "b1", block: line("two") }, { op: "insert", after: "b2", block: line("two") }]],
+      ["moves and deletes other lines", [{ op: "move", id: "b4", after: null }, { op: "delete", id: "b3" }]],
+    ])("keeps Undo and Redo of a line when someone else %s", async (_name, ops) => {
+      open(text("one", "two", "three", "four"));
+      at(1, 3); type("!");
+      await settle(700);
+      type("?");
+      await settle(700);
       session.undo();
       await settle(700);
-      expect(shown()).toEqual(["two", "one", "p4 by Ada"]);
-      expect(lines().map(([, line]) => line)).toEqual(["two", "one", "p4 by Ada"]);
+      expect(serverTakes(doc.seq, ops, { kind: "person", id: "ada" }).refused).toBeNull();
+      session.receive(doc);
+      const page = shown(), withLine = (mine: string) => page.map((one) => (one === "two!" ? mine : one));
+      session.undo();
+      expect([shown(), session.canUndo]).toEqual([withLine("two"), false]);
+      session.redo(); session.redo();
+      expect([shown(), session.canRedo]).toEqual([withLine("two!?"), false]);
+      await settle(700);
+      expect(lines().map(([, one]) => one)).toEqual(shown());
     });
 
     it("does not delete a block again that a bot changed after it came back", async () => {
@@ -478,95 +510,24 @@ describe("saving", () => {
       expect(shown()).toContain("two by Mira");
     });
 
-    it("loses no words when a bot changed half of a split block", async () => {
-      open(text("one two"));
-      at(0, 4); type("\n");
-      await settle(700);
-      botWrites({ op: "update", id: "b1", set: { text: "uno" } });
-      session.receive(doc);
-      session.undo();
-      expect(shown()).toEqual(["uno", "two"]);
-      session.redo();
-      expect(shown()).toEqual(["uno", "two"]);
-    });
-
-    it("does not bring back a block that a bot deleted", async () => {
-      open(text("one", "two", "three"));
-      run(moveBlock(0, 1));
-      await settle(700);
-      botWrites({ op: "delete", id: "b1" });
-      session.receive(doc);
-      session.undo();
-      expect(shown()).toEqual(["two", "three"]);
-    });
-
-    it("takes back a move and keeps what a bot wrote in the block", async () => {
-      open(text("one", "two"));
-      run(moveBlock(0, 1));
-      await settle(700);
-      botWrites({ op: "update", id: "b1", set: { text: "one by Mira" } });
-      session.receive(doc);
-      session.undo();
-      expect([...shown()].sort()).toEqual(["one by Mira", "two"]);
-    });
-
-    it("takes back what the person typed after a bot's change, up to that change", async () => {
-      await draft();
-      botWrites({ op: "update", id: idAt(2), set: { text: "p2 by Mira" } });
-      session.receive(doc);
-      at(2, 10); type("!?");
-      session.undo();
-      expect(shown()[2]).toBe("p2 by Mira");
-      session.redo();
-      expect(shown()[2]).toBe("p2 by Mira!?");
-      session.undo(); session.undo();
-      expect(shown()).toEqual(["start", "p2 by Mira"]);
-    });
-
-    it("takes back what the person typed right beside someone else's word, and leaves that word", async () => {
-      const changes: DocumentOp[] = [{ op: "update", id: "b1", set: { type: "bullet" } }, { op: "move", id: "b1", after: "b2" }, { op: "delete", id: "b1" }];
-      for (const change of changes) {
-        open(text("ALPHA BRAVO", "END"));
-        at(0, 6);
-        session.dispatch(session.state.tr.replaceSelection(pastedBlocks(pastedText("| a | b |\n| --- | --- |\n| c | d |", session.state.selection.$from, false), () => false)));
-        type("mine");
-        await settle(700);
-        expect(serverTakes(doc.seq, [change], { kind: "person", id: "ada" }).refused).toBeNull();
-        session.receive(doc);
-        const page = shown(), there = ids();
-        expect(page).toContain("mineBRAVO");
-        session.undo();
-        expect([change, shown(), ids()]).toEqual([change, page.map((line) => line.replace("mine", "")), there]);
-        await settle(700);
-        expect(lines().map(([, line]) => line)).toContain("BRAVO");
-        session.close();
-      }
-    });
-
-    it("leaves the rest of a word that the person split when a bot deleted its start", async () => {
-      open(text("one", "DELTA", "two"));
-      run(moveBlock(5, 1));
-      at(2, 3); type("\n");
-      await settle(700);
-      botWrites({ op: "delete", id: "b2" });
-      session.receive(doc);
-      session.undo();
-      await settle(700);
-      expect(shown()).toEqual(["one", "two", "TA"]);
-      expect(lines().map(([, line]) => line)).toEqual(["one", "two", "TA"]);
-    });
-
-    it.each([
-      ["word", /[A-Z]+/g, / |$/g], ["letter", /[A-Z]/g, /(?:)/g],
-    ])("never loses a %s of others that nobody deleted, whatever they do with the halves of a split block", async (_name, part, cut) => {
-      const count = (where: string) => { const parts = new Map<string, number>(); for (const [one] of where.matchAll(part)) parts.set(one, (parts.get(one) ?? 0) + 1); return parts; };
+    it.each([["word", / |$/g], ["letter", /(?:)/g]] as const)("never loses a %s of others that nobody deleted, also when everyone writes the same words", async (unit, cut) => {
+      const WORDS = ["a", "an", "and", "the", "on", "no"];
+      const count = (bold: readonly string[]) => {
+        const parts = new Map<string, number>();
+        for (const one of unit === "word" ? bold.flatMap((some) => some.split(" ")) : bold.join("").replaceAll(" ", "")) if (one) parts.set(one, (parts.get(one) ?? 0) + 1);
+        return parts;
+      };
+      // Only the words of others are bold.
+      const onPage = () => { const bold: string[] = []; session.state.doc.descendants((node) => { if (node.isText && node.marks.some((mark) => mark.type.name === "bold")) bold.push(node.text!); }); return bold; };
+      const onServer = (blocks = doc.blocks) => blocks.flatMap((one) => [...(one.text ?? "").matchAll(/\*\*(.+?)\*\*/g)].map((match) => match[1]!));
       for (let seed = 1; seed <= 200; seed += 1) {
         let state = seed * 7919;
         const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+        const some = () => Array.from({ length: 1 + random(3) }, () => WORDS[random(WORDS.length)]!).join(" ");
         made = 100; mishaps = []; deafness = 0;
-        open(text("ALPHA BRAVO CHARLIE", "DELTA ECHO", "FOXTROT GOLF HOTEL"));
-        const theirs = count("ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL");
-        const missing = (where: string) => { const here = count(where); return [...theirs].filter(([one, times]) => (here.get(one) ?? 0) < times).map(([one]) => one); };
+        open(text(`**${some()}**`, `**${some()}**`, `**${some()}**`));
+        const theirs = count(onServer());
+        const missing = (bold: readonly string[]) => { const here = count(bold); return [...theirs].filter(([one, times]) => (here.get(one) ?? 0) < times).map(([one]) => one); };
         const start = (index: number) => { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; return pos; };
         for (let step = 0; step < 30; step += 1) {
           const index = random(session.state.doc.childCount), node = session.state.doc.child(index), deed = random(12);
@@ -574,9 +535,10 @@ describe("saving", () => {
           const gap = gaps[random(gaps.length)]!;
           const { nodes } = session.state.schema;
           if (deed <= 1) { at(index, gap); type("\n"); }
-          else if (deed === 2) { at(index, gap); type(`my${step}`); }
+          else if (deed === 2) { at(index, gap); for (const letter of ` ${some()}`) session.dispatch(session.state.tr.setStoredMarks([]).insertText(letter)); }
           else if (deed === 3) {
-            const block = [nodes.heading!.create({ id: null, level: 2 }, session.state.schema.text(`my${step}`)), nodes.bullet!.create({ id: null, indent: 0 }, session.state.schema.text(`my${step}`)), nodes.divider!.create({ id: null })][random(3)]!;
+            const mine = session.state.schema.text(some());
+            const block = [nodes.heading!.create({ id: null, level: 2 }, mine), nodes.bullet!.create({ id: null, indent: 0 }, mine), nodes.divider!.create({ id: null })][random(3)]!;
             session.dispatch(session.state.tr.replaceWith(start(index) + 1 + gap, start(index) + 1 + gap, block));
           }
           else if (deed === 4) run(moveBlock(start(index), random(2) ? 1 : -1));
@@ -586,11 +548,12 @@ describe("saving", () => {
             if (way === 0 && block.type !== "divider") botWrites({ op: "update", id: block.id, set: { type: "heading", level: 1 } });
             else if (way === 1 && block !== other) botWrites({ op: "move", id: block.id, after: other.id });
             else if (way === 2 && doc.blocks.length > 1) {
-              for (const [one, times] of count(block.text ?? "")) theirs.set(one, theirs.get(one)! - times);
+              for (const [one, times] of count(onServer([block]))) theirs.set(one, theirs.get(one)! - times);
               botWrites({ op: "delete", id: block.id });
             } else {
-              botWrites({ op: "insert", after: block.id, block: { type: "paragraph", text: "INDIA" } });
-              for (const [one, times] of count("INDIA")) theirs.set(one, (theirs.get(one) ?? 0) + times);
+              const words = some();
+              botWrites({ op: "insert", after: block.id, block: line(`**${words}**`) });
+              for (const [one, times] of count([words])) theirs.set(one, (theirs.get(one) ?? 0) + times);
             }
             session.receive(doc);
           }
@@ -598,11 +561,11 @@ describe("saving", () => {
           else if (random(3)) session.undo();
           else session.redo();
           if (random(3) === 0) await settle(700);
-          expect({ seed, step, missing: missing(shown().join("|")) }).toEqual({ seed, step, missing: [] });
+          expect({ seed, step, missing: missing(onPage()) }).toEqual({ seed, step, missing: [] });
         }
         mishaps = []; deafness = 0;
         for (let wait = 0; wait < 4; wait += 1) await settle(31_000);
-        expect({ seed, missing: missing(doc.blocks.map((block) => block.text ?? "").join("|")) }).toEqual({ seed, missing: [] });
+        expect({ seed, missing: missing(onServer()) }).toEqual({ seed, missing: [] });
         session.close();
       }
     });
