@@ -92,6 +92,7 @@ export interface Routine extends RoutineTroubleCode {
   heldFor?: RoutineHoldCause;
   sourceThreadId?: string;
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
+  /** The thread last opened for its reports, whatever its name is now. */ ownReportsThreadId?: string;
   installedPackage?: RoutinePackageStamp;
   nextRunAt: number | null;
   createdAt: number;
@@ -185,6 +186,8 @@ export interface RoutineRequestCommit {
   action: RoutineRequestOperation["action"];
   fingerprintVersion: 1;
   fingerprint: string;
+  /** The thread this change opened for the routine's reports. */
+  openedThreadId?: string;
 }
 
 type RoutineRequestCommitFor<Action extends RoutineRequestOperation["action"]> =
@@ -401,6 +404,10 @@ export class RoutineManager {
     return this.routines.map(routine => this.routineWithHealth(routine));
   }
 
+  ownReportsThread(id: string): string | undefined { return this.routines.find((routine) => routine.id === id)?.ownReportsThreadId; }
+  /** Undo gave a routine its own thread back. That stands when the note cannot be saved: its next `own` then opens another. */
+  keepReportsThread(id: string, threadId: string): void { const routine = this.routines.find((candidate) => candidate.id === id); if (routine) try { this.commitMutation(() => { routine.ownReportsThreadId = threadId; }); } catch (error) { console.error("routine: could not note its reports thread", error); } }
+
   clearFrozenResultsThreads(): void {
     if (!this.frozenPending) return;
     for (const routine of this.routines) {
@@ -415,7 +422,7 @@ export class RoutineManager {
     const outcomes = outcomesNewestFirst(this.runs, routine.id);
     const success = outcomes.findIndex(run => run.status === "completed");
     const failures = success < 0 ? outcomes.length : success;
-    const { installedPackage: _installedPackage, ...visible } = cloneRoutine(routine);
+    const { installedPackage: _installedPackage, ownReportsThreadId: _ownReportsThreadId, ...visible } = cloneRoutine(routine);
     const warning = routineHostWarning(routine), week = weekRuns(this.runs, routine.id, this.now()), spaced = noStartSpacing(routine, this.runs);
     return { ...visible, ...(failures ? { failureStreak: failures } : {}), ...(spaced ? { noStartStreak: spaced.streak } : {}), ...(week ? { weekRuns: week } : {}), ...(warning ? { warning } : {}) };
   }
@@ -567,6 +574,7 @@ export class RoutineManager {
     };
     const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
     this.commitMutation(() => {
+      if (request?.openedThreadId) routine.ownReportsThreadId = request.openedThreadId;
       this.routines.unshift(routine);
       if (request) this.rememberRoutineRequest(request, routine.id, at);
     }, discardResults);
@@ -644,7 +652,7 @@ export class RoutineManager {
         delete routine.timeoutMinutes;
       }
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
-      if (request) this.rememberRoutineRequest(request, routine.id, now);
+      if (request?.openedThreadId) routine.ownReportsThreadId = request.openedThreadId; if (request) this.rememberRoutineRequest(request, routine.id, now);
     }, discardResults);
     for (const run of stopped?.cancelled ?? []) this.emitRun(run);
     interruptRunTurns(stopped?.waited ?? [], this.options);
@@ -1465,9 +1473,7 @@ export class RoutineManager {
       routine.resultsThreadId = destination.threadId;
       return () => this.options.discardResultsThread?.(routine.botId, destination.threadId);
     }
-    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) {
-      throw new PublicError("Choose a visible results thread belonging to this bot", 400);
-    }
+    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) throw new PublicError("Choose a visible results thread belonging to this bot", 400);
     routine.resultsThreadId = value.trim();
   }
 

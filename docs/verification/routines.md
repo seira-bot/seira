@@ -141,7 +141,9 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
     bot's main thread and never creates a "· Results" thread.
 11. Ask the bot in chat to send that routine's reports to another of its threads.
     Its line names the thread, the next run reports there, a failed one too, and
-    Undo puts the previous destination back.
+    Undo puts the previous destination back, or the main thread when that thread
+    was deleted since. Give the routine a thread of its own, rename that thread,
+    and ask for one again: the routine keeps the renamed thread.
 
 Every routine reports into its bot's main thread unless the user chooses another
 destination, whether it was made in a chat, the editor or the API, and whether a

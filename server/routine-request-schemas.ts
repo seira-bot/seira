@@ -223,6 +223,8 @@ export const storedSnapshotSchema = storedDefinitionSchema.extend({
   target: z.literal("room-goal").optional(),
   groupId: z.string().min(1).max(128).optional(),
   resultsThreadId: z.string().min(1).max(128).optional(),
+  /** `resultsThreadId` is the thread that was opened for its reports. */
+  ownThread: z.literal(true).optional(),
 }).strict();
 export const storedUndoSchema = z.object({
   name: z.string().max(200),

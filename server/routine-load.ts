@@ -114,6 +114,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     attachments: loadAttachments(routine.attachments),
     sourceThreadId: persistedSourceThreadId.parse(routine.sourceThreadId),
     resultsThreadId: persistedSourceThreadId.parse(routine.resultsThreadId),
+    ownReportsThreadId: persistedSourceThreadId.parse(routine.ownReportsThreadId),
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
     modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
@@ -131,7 +132,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  const checked = withCheckFields(withoutUndefined(loaded, ["timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "notBefore", "autoContinue", "heldFor", "workflowId", "workflowBotIds"]));
+  const checked = withCheckFields(withoutUndefined(loaded, ["ownReportsThreadId", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "notBefore", "autoContinue", "heldFor", "workflowId", "workflowBotIds"]));
   return checked;
 }
 
@@ -199,5 +200,6 @@ export function rememberRequest(receipts: RoutineRequestReceipt[], request: Rout
     if (existing.resultId !== resultId) throw new Error("Routine request receipt has another result");
     return;
   }
-  receipts.unshift({ ...request, resultId, appliedAt });
+  const { openedThreadId: _openedThreadId, ...receipt } = request;
+  receipts.unshift({ ...receipt, resultId, appliedAt });
 }
