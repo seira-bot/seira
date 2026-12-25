@@ -20,6 +20,7 @@ import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
 import { mcpRequestActionLabel } from "@/lib/mcp-request-label";
 import { TriggerCard } from "./TriggerCard";
+import { TriggerDestination } from "./TriggerDestination";
 import { CardHint } from "./CardHint";
 
 interface ToolLabels {
@@ -356,6 +357,7 @@ function AppliedChangeLine({
           {open ? t("approval.applied.hideDetails") : t("approval.applied.details")}
         </button>
       </div>
+      {!undone && <TriggerDestination request={card.routineRequest} />}
       {shared && !undone && skippedNames.length > 0 && (
         <div className="mt-1 text-[13px] text-ink-tertiary">{t("approval.applied.shareSkipped", { names: skippedNames.join(", ") })}</div>
       )}

@@ -403,6 +403,49 @@ it("says in the main chat, once per run of failures, that an automation could no
   expect(await s.lines()).toHaveLength(1);
 }, 120_000);
 
+it("reports where the person asked for in chat: another thread, a failed run too, a thread of its own, and Undo puts it back", async () => {
+  const s = await server();
+  const finance = (await s.api("POST", `/api/bots/${s.bot.id}/tasks`, { title: "Finance" })).task.threadId as string;
+  const routineId = await s.routine("Inbox watch");
+  const saved = async () => (await s.api("GET", "/api/routines")).routines.find((each: any) => each.id === routineId);
+  const move = (key: string, results_to: string): ScriptEntry => ({ key, match: [`PLEASE ${key}`], reply: "Moved.",
+    steps: [{ tool: "trigger", arguments: { action: "update", trigger_id: routineId, results_to } }] });
+  s.script([
+    move("FINANCE", finance), move("OWN", "own"),
+    { key: "ok", match: [s.header("Inbox watch")], reply: "Acme paid." },
+    { key: "failed", match: [s.header("Inbox watch")], reply: "", fail: true, repeat: true },
+  ]);
+  const ask = async (key: string) => {
+    await s.cli("send", "--bot", s.bot.id, "--task", s.main, "--text", `PLEASE ${key}`);
+    let card: any;
+    await expect.poll(async () => {
+      card = (await s.messages(s.main)).filter((message) => message.card?.routineRequest).at(-1)?.card;
+      return card?.routineRequest.operation.changes.resultsTo !== undefined && card?.answered;
+    }, { timeout: 30_000 }).toBeTruthy();
+    return card;
+  };
+  expect((await ask("FINANCE")).routineRequest.operation.changes.resultsTo).toEqual({ threadId: finance, title: "Finance" });
+  expect(await saved()).toMatchObject({ resultsThreadId: finance });
+  const ok = await s.runNow(routineId);
+  await s.settled(ok);
+  await s.reported(ok, "posted");
+  const failed = await s.runNow(routineId);
+  await s.settled(failed, "failed");
+  await expect.poll(async () => (await s.messages(finance)).some((message) => message.routineRun?.runId === failed || message.automation?.runId === failed), { timeout: 30_000 }).toBe(true);
+  expect(await s.lines(finance)).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Acme paid." })]));
+  expect((await s.messages(s.main)).filter((message) => message.routineRun || message.automation)).toEqual([]);
+
+  let own: any;
+  await s.cli("send", "--bot", s.bot.id, "--task", s.main, "--text", "PLEASE OWN");
+  await expect.poll(async () => (own = await saved()).resultsThreadId, { timeout: 30_000 }).not.toBe(finance);
+  const opened = (await s.savedBot()).tasks.find((task: any) => task.threadId === own.resultsThreadId);
+  expect(opened).toMatchObject({ title: "Reports: Inbox watch" });
+  const card = (await s.messages(s.main)).filter((message) => message.card?.routineRequest).at(-1)!.card;
+  await s.api("POST", `/api/threads/${s.main}/undo`, { requestId: card.requestId });
+  expect(await saved()).toMatchObject({ resultsThreadId: finance });
+  expect((await s.savedBot()).tasks.some((task: any) => task.threadId === opened.threadId)).toBe(false);
+}, 120_000);
+
 it("tells the main chat about a run missed while the computer was off, which has no conversation of its own", async () => {
   const restartable = await launchRestartableServer({ scripted: true });
   const api = async (method: string, path: string, body?: unknown) => (await fetch(`${restartable.url}${path}`, {

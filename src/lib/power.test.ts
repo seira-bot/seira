@@ -158,13 +158,24 @@ describe("the wake after a restart", () => {
 
 describe("pausing every bot", () => {
   it("pauses, and the toast offers Undo", async () => {
-    const set = vi.fn(async () => undefined);
+    const set = vi.fn(async () => ({ stopped: 0 }));
     expect(await pauseEveryBot(true, { set })).toBe(true);
     expect(set).toHaveBeenCalledWith(true);
     const toast = getPowerToast()!;
     expect(toast.actions.map((a) => a.label)).toEqual(["Undo"]);
     toast.actions[0]!.run();
     await vi.waitFor(() => expect(set).toHaveBeenLastCalledWith(false));
+  });
+
+  it("says when some work may still be running, and tries again until it stops", async () => {
+    const set = vi.fn(async () => ({ stopped: 1, mayStillRun: 0 })).mockResolvedValueOnce({ stopped: 1, mayStillRun: 1 });
+    expect(await pauseEveryBot(true, { set })).toBe(true);
+    const toast = getPowerToast()!;
+    expect(toast.text).toBe("Paused. Some work may still be running.");
+    expect(toast.actions.map((a) => a.label)).toEqual(["Try again", "Undo"]);
+    toast.actions[0]!.run();
+    await vi.waitFor(() => expect(getPowerToast()!.actions.map((a) => a.label)).toEqual(["Undo"]));
+    expect(set.mock.calls).toEqual([[true], [true]]);
   });
 
   it("reports a failure and shows no toast", async () => {

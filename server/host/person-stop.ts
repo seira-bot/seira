@@ -14,7 +14,7 @@ export interface PersonStopDeps {
   store: Pick<Store, "appendMessage" | "bot" | "botByThread" | "groupByThread" | "taskByThread" | "tasks">;
   routines(): Pick<RoutineManager, "activeBotRunForBot" | "cancelRun"> | null;
   handoffs(): Pick<Handoffs, "stoppedByPerson">;
-  interruptDirectThread(botId: string, threadId: string): Promise<void>;
+  interruptDirectThread(botId: string, threadId: string, cause?: string, notInterrupted?: (error: unknown) => void): Promise<void>;
   /** Read before the interrupt: what frees the thread once it is interrupted, when no turn's end will. */
   stopping(botId: string, threadId: string): () => void;
   clearUnattended(threadId: string): void;
@@ -62,16 +62,24 @@ export function createPersonStop(deps: PersonStopDeps) {
     if (!onlyGroups) await stopTurn(botId, threadId, by);
   }
 
-  async function stopTurn(botId: string, threadId: string, by?: ResolvedSender): Promise<void> {
+  /** Stops all work here for a pause, and rejects when a turn could not be interrupted, which a Stop leaves unsaid. */
+  async function stopThreadForPause(botId: string, threadId: string): Promise<void> {
+    deps.stopGroups(threadId, "server");
+    const failures: unknown[] = [];
+    await stopTurn(botId, threadId, undefined, (error) => failures.push(error));
+    if (failures.length) throw failures[0];
+  }
+
+  async function stopTurn(botId: string, threadId: string, by?: ResolvedSender, notInterrupted?: (error: unknown) => void): Promise<void> {
     const routines = deps.routines();
     const routine = routines?.activeBotRunForBot(botId);
     const free = deps.stopping(botId, threadId);
-    if (routine?.threadId === threadId) await routines!.cancelRun(routine.id);
+    if (routine?.threadId === threadId) await (notInterrupted ? routines!.cancelRun(routine.id, undefined, notInterrupted) : routines!.cancelRun(routine.id));
     else {
       deps.handoffs().stoppedByPerson(threadId);
       deps.markStopped(threadId, by);
       deps.stopGoal(threadId);
-      await deps.interruptDirectThread(botId, threadId);
+      await deps.interruptDirectThread(botId, threadId, undefined, notInterrupted);
     }
     free();
   }
@@ -110,5 +118,5 @@ export function createPersonStop(deps: PersonStopDeps) {
     await stopTurn(botId, threadId);
   }
 
-  return { stopThreadForPerson, stopOnTypedCommand, restartForPerson };
+  return { stopThreadForPerson, stopThreadForPause, stopOnTypedCommand, restartForPerson };
 }

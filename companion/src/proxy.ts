@@ -473,7 +473,8 @@ export function createProxyHandler(options: ProxyOptions) {
     }
     const browserRequest = isBrowserControlAccess(method, path);
     const guardedAction = (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:context|start-fresh)$/.test(path))
-      || (method === "PATCH" && path === "/api/sidebar-sections");
+      || (method === "PATCH" && path === "/api/sidebar-sections")
+      || (method === "POST" && path === "/api/sidebar-sections/paused");
     const accessRefusal = () => {
       if (!browserRequest && !guardedAction) return null;
       const current = options.authenticate(token);

@@ -3,6 +3,8 @@
 // links, fetched from raw.githubusercontent.com with no redirects, no token, a timeout and byte caps, and only the files
 // the manifest names (shared/share-folder.ts decides which paths those may be).
 import { namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, templateTooLarge, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
+import type { ErrorCode } from "../shared/error-codes.ts";
+import { githubTemplateFailure, templateFailureCode } from "../shared/import-error-codes.ts";
 import { PUBLIC_ERROR_MARK } from "./public-error.ts";
 
 type Fetcher = typeof fetch;
@@ -14,9 +16,11 @@ const REPOSITORY_FILES = ["bot.md", "team.md", "botmrr.md", "team.seirateam.json
 export class GithubTemplateError extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
   readonly status: number;
+  readonly errorCode: ErrorCode;
   constructor(message: string, status = 400) {
     super(message);
     this.status = status;
+    this.errorCode = templateFailureCode(githubTemplateFailure(status));
   }
 }
 

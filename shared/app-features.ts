@@ -156,7 +156,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
-    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there; a banner says when the server does not answer. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
+    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
     releaseNotes: ["savedCopyRetry", "typeOffline"],
   },
   {
@@ -185,16 +185,16 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Power button",
     place: "The power button at the bottom of the sidebar, in the desktop app and on a self-hosted server's page",
     does: "Hold Shut down or Restart to quit or restart the app. Restart to update installs a ready update. Pause every bot stops all bot work, with Undo. On a self-hosted server's page, admins get Restart and Update for the server.",
-    releaseNotes: ["powerButton"],
+    releaseNotes: ["pauseTriesAll", "powerButton"],
   },
   {
     id: "automations",
     name: "Automations",
     place: "Automations in the sidebar: the List and Calendar views of routines",
-    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows when each one runs by Day, Week or Month; drag a coming card to move it.",
+    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows runs by day, week or month; drag to move one. Pick where reports go in the editor or ask the bot.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["manyThreads", "waitingCardClear", "sleepWhenIdle"],
+    releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",

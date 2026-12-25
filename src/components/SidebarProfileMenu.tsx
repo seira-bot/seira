@@ -45,6 +45,7 @@ import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
 import { railShown, usePlaces } from "@/lib/places";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useInterfaceMode } from "@/lib/interface-mode-core";
+import { signOutHere } from "@/lib/sign-out-here";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { switchView } from "@/lib/view-switch";
 import { viewButtonLine, viewMenuItems } from "./ProfileViewSwitch";
@@ -766,7 +767,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       {signingOut && <SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"
-          ? api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())
+          ? signOutHere()
           : window.ogb?.cloudAccount?.signOut()} />}
       {accounts.sheet && <AccountsSheet adding={accounts.sheet.email} note={accounts.sheet.note} onClose={accounts.closeSheet} />}
     </>

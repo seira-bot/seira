@@ -1151,6 +1151,17 @@ after 5, 10 and 30 seconds, then every minute, and goes on by itself when the
 server is back. **Try again** tries at once. A message that you type meanwhile
 says **Waiting for** and the name of the server.
 
+**A server that you added yourself opens while it is down.** The app also keeps
+its own files (its page, scripts and styles) of that server on this device, so
+the window goes there at once and shows the saved copy. When the server is
+back, the page loads again, with the server's own version. Without a saved
+copy, the app asks first, as before: **Try again**, **Remove from list** or
+**Cancel**. My Cloud, a team's Cloud and this computer keep no such files.
+**Sign out** and **Remove from list** delete them with the copy, also while the
+server is down. The app keeps them once a server runs a version that has this
+feature, and for a server at an `http://` address from the next time you start
+the app.
+
 A message asks **Send now** or **Cancel** first when it waited more than 24
 hours, when it wakes more than five bots of a room, or when it can stop bots or
 let stopped ones answer again. When its chat is gone, it ends as **Not sent** and

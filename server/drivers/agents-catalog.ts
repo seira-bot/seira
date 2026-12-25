@@ -112,6 +112,7 @@ const TRIGGER_FIELDS_SCHEMA = {
   continuity: { type: "boolean", description: "Schedules: each run gets the last run's report." },
   overlap: { type: "string", enum: ["skip", "queue"], description: "Schedules: while a run works, skip (default) or queue one." },
   run_on_startup: { type: "boolean", description: "Repeating schedules: also run when Seira starts." },
+  results_to: { type: "string", maxLength: 128, description: "Schedules: where runs report: main (default), own (its own thread), here, or a thread_id from list_threads. To move reports, update this, not memory." },
 } as const;
 
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";

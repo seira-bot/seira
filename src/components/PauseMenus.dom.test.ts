@@ -8,11 +8,13 @@ import type { ConfigStatus } from "@/state/config-status";
 const fixture = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; body: unknown }>,
   admin: true as boolean | null,
+  mayStillRun: 0,
   config: { pausedByPerson: { bots: [] as string[], departments: [] as string[] }, heldBots: [] as string[] } as Pick<ConfigStatus, "pausedByPerson" | "heldBots">,
 }));
-vi.mock("@/state/api", () => ({ api: async (path: string, init: { body: string }) => { fixture.calls.push({ path, body: JSON.parse(init.body) }); return { stopped: 2 }; } }));
+vi.mock("@/state/api", () => ({ api: async (path: string, init: { body: string }) => { fixture.calls.push({ path, body: JSON.parse(init.body) }); return { stopped: 2, mayStillRun: fixture.mayStillRun }; } }));
 vi.mock("@/state/store", () => ({ api: vi.fn(), useStore: () => ({ state: { config: fixture.config, bots: [], groups: [] }, dispatch: vi.fn() }) }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
+import { getPowerToast, resetPowerForTest } from "@/lib/power";
 import { TeamMenuItems } from "./SidebarTeamMenu";
 import { RoutineList } from "./routines/RoutineList";
 
@@ -21,6 +23,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.calls = [];
   fixture.admin = true;
+  fixture.mayStillRun = 0;
+  resetPowerForTest();
   fixture.config = { pausedByPerson: { bots: [], departments: [] }, heldBots: [] };
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
@@ -53,6 +57,18 @@ it("lets an admin pause a department, and resume it once paused", async () => {
   fixture.config = configStatusFromFrame(resumedFrame);
   await act(async () => root.render(menu()));
   expect(container.querySelector('[data-team-pause="pause"]')?.textContent).toBe("Pause department");
+});
+
+it("says when a paused department may still be working, and tries again", async () => {
+  fixture.mayStillRun = 1;
+  await act(async () => root.render(menu()));
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-team-pause="pause"]')!.click());
+  const toast = getPowerToast()!;
+  expect(toast.text).toBe("Paused. Some work may still be running.");
+  fixture.mayStillRun = 0;
+  await act(async () => toast.actions[0]!.run());
+  expect(fixture.calls.map((call) => call.body)).toEqual(Array(2).fill({ kind: "department", id: "Sales", paused: true }));
+  expect(getPowerToast()).toBeNull();
 });
 
 it("offers nothing to someone who is not an owner or admin", async () => {

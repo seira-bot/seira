@@ -21,7 +21,7 @@ export interface AutomationDestinationDeps {
   } | null;
 }
 
-function legacyResultsThread(routineName: string, task: Pick<TaskRecord, "title">): boolean {
+export function legacyResultsThread(routineName: string, task: Pick<TaskRecord, "title">): boolean {
   return task.title.endsWith(" · Results") || task.title === threadTitleFrom(`${routineName} · Results`);
 }
 

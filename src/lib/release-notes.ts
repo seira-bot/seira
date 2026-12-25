@@ -20,7 +20,9 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "ownFormats", icon: Type, kind: "improved" },
     { id: "boardNarrow", icon: SquareKanban, kind: "improved" },
     { id: "openCodeLimits", icon: Gauge, kind: "improved" },
-    { id: "savedCopyRetry", icon: RefreshCw, kind: "fixed" },
+    { id: "savedCopyRetry", icon: RefreshCw, kind: "improved" },
+    { id: "routineResults", icon: Timer, kind: "new" },
+    { id: "pauseTriesAll", icon: Power, kind: "fixed" },
     { id: "importFailureReasons", icon: Bug, kind: "improved" },
   ] },
   { version: "0.1.238", items: [

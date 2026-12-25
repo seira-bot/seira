@@ -2,7 +2,8 @@ import { ArrowUpRight } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { CLOUD_PLAN_URL } from "@/lib/app-links";
 import { productName } from "@/lib/brand";
-import { api, useStore } from "@/state/store";
+import { signOutHere } from "@/lib/sign-out-here";
+import { useStore } from "@/state/store";
 import { useState } from "react";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { PlaceBadge, YouAvatar } from "../SettingsNav";
@@ -65,7 +66,7 @@ export function AccountPage() {
             </SettingRow>
           )}
         </SettingsRows>
-        {signingOut && <SignOutConfirm browser here={place.name} onConfirm={() => api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
+        {signingOut && <SignOutConfirm browser here={place.name} onConfirm={signOutHere} onClose={() => setSigningOut(false)} />}
       </SettingsGroup>
     )}
     {ctx.organization ? (

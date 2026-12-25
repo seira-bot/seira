@@ -339,6 +339,14 @@ describe("the messages of a chat", () => {
     expect(messages[0]).not.toHaveProperty("text");
   });
 
+  it("name a file as its download does", () => {
+    const { say, open } = setup();
+    for (const name of ["holiday\u202Egpj.exe", "../folder/photo.jpg", "\u202E"]) {
+      say(ANN, { kind: "document", text: undefined, media: { mime: "application/pdf", size: 3, name } });
+    }
+    expect(open().messages.map(({ file }) => file)).toEqual([{ name: "holidaygpj.exe" }, { name: "photo.jpg" }, {}]);
+  });
+
   it("are not there for a chat or a number that does not exist", () => {
     const { inbox, say } = setup();
     say(ANN);

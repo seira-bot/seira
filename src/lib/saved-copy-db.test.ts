@@ -99,6 +99,18 @@ describe("the messages that wait with a copy", () => {
 });
 
 describe("the saved copies of one address", () => {
+  it("names who signed in here last only when there is no doubt, and never this computer's own workspaces", async () => {
+    const { factory } = fakeIndexedDb(), hold = await holdSavedCopies(factory);
+    await hold.write(copyOf(local(1), "Local"));
+    expect(await hold.newest()).toBeNull();
+    await hold.write(copyOf(signedIn(2, "anna"), "Anna", 5));
+    expect(await hold.newest()).toMatchObject({ person: "session:anna" });
+    await hold.write(copyOf(signedIn(2, "ben"), "Ben", 9));
+    expect(await hold.newest()).toBeNull();
+    await wipeSavedCopies(factory);
+    expect(await hold.newest()).toBeNull();
+  });
+
   it("keeps each workspace's copy apart while they share one address", async () => {
     const { factory } = fakeIndexedDb(), hold = await holdSavedCopies(factory);
     await hold.write(copyOf(local(1), "Alpha"));

@@ -342,7 +342,8 @@ export interface ProviderAdapter {
     askTool?: ToolIdentity;
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
-  interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
+  /** `false` when the turn's process did not end and may still be working; each engine keeps trying on its own. */
+  interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void | false>;
   /** Never throws for a vanished ask: `unavailable` means nobody could take the answer, and the caller treats it as a deny. */
   respondToRequest(
     threadId: ThreadId,
@@ -767,6 +768,9 @@ export interface ProviderDriver<Config = unknown> {
 }
 
 export type AnyProviderDriver = ProviderDriver<any>;
+
+/** What is said of a turn whose interrupt answered `false`. */
+export const TURN_NOT_ENDED = "The turn's process did not end and may still be working";
 
 let eventCounter = 0;
 export const newEventId = () => `ev-${Date.now().toString(36)}-${(eventCounter++).toString(36)}`;

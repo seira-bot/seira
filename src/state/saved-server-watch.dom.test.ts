@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
 import { markCloudAsleep, markCloudAwake, resetCloudPowerForTests } from "@/lib/cloud-power";
-import { serverDown } from "@/lib/server-answer";
+import { onLiveData, serverDown } from "@/lib/server-answer";
 import { SavedServerWatch } from "./saved-server-watch";
 import { StoreProvider, useStore, type AppState } from "./store";
 
@@ -96,6 +96,7 @@ it("holds the stream while the server is down, then connects once and loads by i
 
 it("loads when the server is back although its stream never opens and the first read got no answer", async () => {
   session = roster = "silent";
+  const live = vi.fn(), end = onLiveData(live);
   open();
   await seconds(12);
   expect(serverDown()).toBe(true);
@@ -104,6 +105,8 @@ it("loads when the server is back although its stream never opens and the first 
   await seconds(4);
   expect(seen.hydrated).toBe(true);
   expect(reads).toBe(2);
+  expect(live).toHaveBeenCalledTimes(1);
+  end();
 });
 
 it("does not let a read from before put old bots over the new ones", async () => {

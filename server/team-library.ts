@@ -4,6 +4,8 @@ import { PACKAGE_V1_VERSION } from "../shared/package-format.ts";
 import { fetchGithubFolder } from "./share-github.ts";
 import { parseTeamManifest, type ParsedTeamManifest } from "./team-manifest.ts";
 import { PublicError } from "./public-error.ts";
+import type { ErrorCode } from "../shared/error-codes.ts";
+import { packageFailureCode, templateFailureCode } from "../shared/import-error-codes.ts";
 
 export const TEAM_LIBRARY_REPOSITORY = "https://github.com/seira-bot/seira-teams";
 export const TEAM_LIBRARY_RAW_ROOT = "https://raw.githubusercontent.com/seira-bot/seira-teams/main";
@@ -123,6 +125,20 @@ export function parseTeamCatalog(value: unknown): TeamCatalog {
   };
 }
 
+/** A team file or the catalog that GitHub did not hand over, or that is too large to read. */
+export class RemoteTeamError extends Error {
+  readonly errorCode: ErrorCode;
+  readonly status?: number;
+  constructor(message: string, errorCode: ErrorCode, status?: number) {
+    super(message);
+    this.errorCode = errorCode;
+    if (status !== undefined) this.status = status;
+  }
+}
+
+/** These are plain downloads, so any answer but 404 (a rate limit too) means that GitHub does not serve the file now. */
+const githubAnswerCode = (status: number): ErrorCode => templateFailureCode(status === 404 ? "not_found" : "github_unreachable");
+
 async function fetchJson(url: string, maxBytes: number, fetcher: Fetcher): Promise<JsonValue> {
   const response = await fetcher(url, {
     headers: { accept: "application/json, text/plain;q=0.9" },
@@ -130,13 +146,12 @@ async function fetchJson(url: string, maxBytes: number, fetcher: Fetcher): Promi
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    const error = Object.assign(new Error(`GitHub returned HTTP ${response.status}`), { status: response.status });
-    throw error;
+    throw new RemoteTeamError(`GitHub returned HTTP ${response.status}`, githubAnswerCode(response.status), response.status);
   }
   const announced = Number(response.headers.get("content-length") ?? 0);
-  if (announced > maxBytes) throw new Error("The remote team file is too large");
+  if (announced > maxBytes) throw new RemoteTeamError("The remote team file is too large", packageFailureCode("too_large"));
   const raw = await response.text();
-  if (Buffer.byteLength(raw) > maxBytes) throw new Error("The remote team file is too large");
+  if (Buffer.byteLength(raw) > maxBytes) throw new RemoteTeamError("The remote team file is too large", packageFailureCode("too_large"));
   try {
     return parseJson(raw);
   } catch {
@@ -150,11 +165,11 @@ async function fetchText(url: string, maxBytes: number, fetcher: Fetcher): Promi
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw Object.assign(new Error(`GitHub returned HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) throw new RemoteTeamError(`GitHub returned HTTP ${response.status}`, githubAnswerCode(response.status), response.status);
   const announced = Number(response.headers.get("content-length") ?? 0);
-  if (announced > maxBytes) throw new Error("The remote team file is too large");
+  if (announced > maxBytes) throw new RemoteTeamError("The remote team file is too large", packageFailureCode("too_large"));
   const raw = await response.text();
-  if (Buffer.byteLength(raw) > maxBytes) throw new Error("The remote team file is too large");
+  if (Buffer.byteLength(raw) > maxBytes) throw new RemoteTeamError("The remote team file is too large", packageFailureCode("too_large"));
   return raw;
 }
 
