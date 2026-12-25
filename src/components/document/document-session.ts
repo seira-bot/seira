@@ -280,9 +280,12 @@ export class DocumentSession {
       this.base = afterOps(this.base, ops, added, nodes);
       return null;
     }
+    // Where this document has another version of a block, the page shows that one. The write then no longer says what the page holds.
+    const was = new Map(this.base.map((block) => [block.id, block.content])), now = new Map(doc.blocks.map((block) => [block.id, block]));
+    const untouched = (id: string) => was.has(id) && now.has(this.toServer(id)) && sameContent(was.get(id)!, now.get(this.toServer(id))!);
+    const left = (some: readonly DocumentOp[]) => some.filter((op) => op.op === "insert" || op.op === "move" || untouched(op.id));
     // With so few changes since, the server can't have forgotten the key: the write is not in this document.
-    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return lost;
-    const was = new Map(this.base.map((block) => [block.id, block.content]));
+    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return { ...lost, ops: left(ops) };
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
     // A new block taken for someone else's is there twice. The other way round, a line of someone else could go.
     const strangers = doc.saves ? [] : doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
@@ -308,8 +311,7 @@ export class DocumentSession {
     const order = (ids: readonly string[]) => ids.filter((id) => there.has(id) && here.has(id)).join();
     if (order(moved.map((block) => block.id)) !== order([...there.keys()])) taken = taken.filter((op) => op.op !== "move");
     this.base = next(taken);
-    const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
-    const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
+    const rest = left(ops.filter((op) => !taken.includes(op)));
     return rest.length ? { key, seq, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 

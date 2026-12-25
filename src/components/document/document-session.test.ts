@@ -413,6 +413,28 @@ describe("saving", () => {
     }
   });
 
+  it.each<[string, () => void, string[]]>([
+    ["edit", () => { at(0, 3); type(" long text"); }, ["one long text", "two"]],
+    ["deletion", () => { at(0, 0); run(deleteBlock(session.state.selection.from - 1)); }, ["two"]],
+  ])("ends with its own %s whose answer got lost, when older news has the same person's other window in that block", async (_name, change, wanted) => {
+    for (const way of ["after it", "while it runs"]) {
+      slow = false;
+      open(text("one", "two"));
+      mishaps = ["lost"];
+      change();
+      serverTakes(doc.seq, [{ op: "update", id: "b1", set: { text: "foo" } }]);
+      const older = news();
+      slow = way === "while it runs";
+      await vi.advanceTimersByTimeAsync(700);
+      session.receive(older);
+      await settle();
+      expect([way, session.note, shown(), lines().map(([, line]) => line)]).toEqual([way, "conflict", ["foo", "two"], wanted]);
+      await settle(60_000);
+      expect([way, shown(), lines().map(([, line]) => line)]).toEqual([way, wanted, wanted]);
+      session.close();
+    }
+  });
+
   it.each([199, 200, 300])("keeps the words typed after a save whose answer got lost, %i changes of others later", async (count) => {
     open(text("one", "two"));
     mishaps = ["lost"];
