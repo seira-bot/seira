@@ -291,6 +291,44 @@ describe("saving", () => {
     expect(lines().map(([, line]) => line)).toEqual(["one", "two"]);
   });
 
+  it.each([
+    ["typed words", () => { at(0, 7); type("x"); }],
+    ["a new block", () => { at(0, 7); type("\nnew"); }],
+    ["a split block", () => { at(0, 4); type("\n"); }],
+    ["a move", () => { run(moveBlock(0, 1)); }],
+    ["a deleted block", () => { at(0, 0, 1, 5); session.dispatch(session.state.tr.deleteSelection()); }],
+  ])("takes back %s when the answer of its save got lost", async (_name, change) => {
+    for (const again of [false, true]) {
+      open(text("one two", "three", "four"));
+      mishaps = ["lost"];
+      change();
+      await settle(700);
+      const changed = shown();
+      while (session.canUndo) session.undo();
+      if (again) while (session.canRedo) session.redo();
+      const wanted = again ? changed : ["one two", "three", "four"];
+      expect(shown()).toEqual(wanted);
+      for (let wait = 0; wait < 3; wait += 1) await settle(31_000);
+      expect(shown().filter(Boolean)).toEqual(wanted.filter(Boolean));
+      expect(lines().map(([, line]) => line).filter(Boolean)).toEqual(wanted.filter(Boolean).map((line) => line.trimEnd()));
+      session.close();
+    }
+  });
+
+  it("still saves a change that never arrived when someone else deleted the same block meanwhile", async () => {
+    open(text("one", "two", "three"));
+    mishaps = ["offline"];
+    at(0, 3); type("!");
+    let pos = 0; for (let n = 0; n < 2; n += 1) pos += session.state.doc.child(n).nodeSize;
+    session.dispatch(session.state.tr.delete(pos, session.state.doc.content.size));
+    await settle(700);
+    expect(lines()).toHaveLength(3);
+    botWrites({ op: "delete", id: "b3" });
+    for (let wait = 0; wait < 3; wait += 1) await settle(31_000);
+    expect(shown()).toEqual(["one!", "two"]);
+    expect(lines().map(([, line]) => line)).toEqual(["one!", "two"]);
+  });
+
   describe("undo beside others", () => {
     const key = (name: string, extra = {}) => {
       const event = new KeyboardEvent("keydown", { key: name, ctrlKey: true, ...extra });
@@ -632,7 +670,11 @@ describe("saving", () => {
         else if (deed === 7) mishaps.push(random(2) ? "lost" : "offline");
         else if (random(2)) session.undo();
         else session.redo();
+        // The bot only adds and moves blocks here, so no save and no news may take or repeat a letter of the rest.
+        const letters = () => [...shown().join("|").replace(/bot\d+/g, "").replaceAll("|", "")].sort().join("");
+        const before = letters();
         if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(doc); }
+        expect({ seed, step, letters: letters() }).toEqual({ seed, step, letters: before });
       }
       mishaps = [];
       for (let wait = 0; wait < 4; wait += 1) await settle(31_000);

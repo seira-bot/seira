@@ -23,6 +23,8 @@ export interface SessionServer {
   saved(doc: DocumentState): void;
 }
 
+interface LostWrite { ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
+
 const TYPING_MS = 600;
 const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
 const REMOTE = "document-remote";
@@ -137,7 +139,7 @@ export class DocumentSession {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failures = 0;
   /** A write whose answer never came: the server may have its new blocks already. */
-  private unsure: { nodes: Map<string, Node>; added: string[] } | null = null;
+  private unsure: LostWrite | null = null;
   /** The document the server refused as a whole. It goes again only once the person changes it. */
   private refusedDoc: Node | null = null;
   private closed = false;
@@ -301,19 +303,32 @@ export class DocumentSession {
     if (this.pending().ops.length) this.schedule(TYPING_MS);
   }
 
-  /** Finds the new blocks of a write whose answer got lost, so they are not made a second time. */
-  private recognise(doc: DocumentState, lost: { nodes: Map<string, Node>; added: string[] }): void {
+  /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
+   * since then still counts, and new blocks are not made a second time. */
+  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): void {
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
-    const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
-    let from = 0;
-    for (const id of lost.added) {
-      const content = blockContent(lost.nodes.get(id)!);
-      const at = strangers.findIndex((block, index) => index >= from && sameContent(content, block));
+    const strangers = doc.blocks.filter((block) => !known.has(block.id));
+    const found = new Set<string>();
+    for (const id of added) {
+      const content = blockContent(nodes.get(id)!);
+      const at = strangers.findIndex((block) => sameContent(content, block));
       if (at < 0) continue;
-      this.name(id, strangers[at]!.id);
-      this.base = [...this.base, { id, content, node: lost.nodes.get(id)!, seq: 0, by: null }];
-      from = at + 1;
+      this.name(id, strangers.splice(at, 1)[0]!.id);
+      found.add(id);
     }
+    const there = new Map(doc.blocks.map((block) => [this.toLocal(block.id), block]));
+    let made = 0;
+    // Each change counts for itself: another person can have deleted the same block while this write never arrived.
+    const taken = ops.filter((op) => {
+      if (op.op === "insert") return found.has(added[made++]!);
+      const block = there.get(op.id);
+      if (op.op === "delete") return !block;
+      return op.op === "move" || (block !== undefined && sameContent(blockContent(nodes.get(op.id)!), block));
+    });
+    const next = (list: readonly DocumentOp[]) => afterOps(this.base, list, added.filter((id) => found.has(id)), nodes);
+    const moved = next(taken), here = new Set(moved.map((block) => block.id));
+    const order = (ids: readonly string[]) => ids.filter((id) => there.has(id) && here.has(id)).join();
+    this.base = order(moved.map((block) => block.id)) === order([...there.keys()]) ? moved : next(taken.filter((op) => op.op !== "move"));
   }
 
   private schedule(ms: number): void {
@@ -363,7 +378,7 @@ export class DocumentSession {
         const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
-        lost = { nodes, added };
+        lost = { ops, added, nodes };
         const answer = await this.server.write(this.seq, ops.map(this.forServer));
         lost = null;
         if (answer.refused === null) {
