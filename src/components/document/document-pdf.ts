@@ -7,11 +7,15 @@ export function pdfWay(): "file" | "print" | null {
   return typeof window.print === "function" ? "print" : null;
 }
 
+/** Takes the page that was printed last out of this window. */
+let clear = (): void => {};
+
 /** Prints a page from a hidden frame. Security: the frame runs no script, and this window only asks it to print. */
 async function printPage(html: string, title: string): Promise<void> {
-  // The last one stays until now: some browsers still read it after they were asked to print.
-  document.querySelector("iframe[data-print-page]")?.remove();
-  const frame = document.createElement("iframe");
+  // The last page is still here when the browser never said that it was printed.
+  clear();
+  const frame = document.createElement("iframe"), gone = new AbortController();
+  clear = () => { gone.abort(); frame.remove(); };
   frame.dataset.printPage = "";
   frame.title = title;
   frame.tabIndex = -1;
@@ -24,6 +28,11 @@ async function printPage(html: string, title: string): Promise<void> {
   const loaded = new Promise((done) => frame.addEventListener("load", () => setTimeout(done), { once: true }));
   document.body.append(frame);
   await loaded;
+  // Some phones read the page again when another paper is picked, until their print window closes. Nothing reaches this
+  // window before that, so the page goes at the first sign that the person is back.
+  const printed = () => { for (const sign of ["pointermove", "pointerdown", "keydown"]) window.addEventListener(sign, clear, { signal: gone.signal }); };
+  // Safari runs no listener on a frame without scripts, and tells this window too.
+  for (const told of [window, frame.contentWindow!]) told.addEventListener("afterprint", printed, { signal: gone.signal });
   // Some browsers name the file after this window, others after the frame.
   const own = document.title;
   document.title = title;

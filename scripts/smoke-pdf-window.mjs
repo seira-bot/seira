@@ -1,5 +1,4 @@
 // Run with: node scripts/smoke-pdf-window.mjs [page.html out.pdf]
-// Linux CI needs xvfb-run.
 //
 // The desktop's PDF window draws pages that try every way out: to a listener on this machine, to a host by its name, to a
 // local file and to a script. The listener and Chromium's own network log must stay empty, and the PDFs must hold only the
@@ -67,7 +66,9 @@ async function check(page, out) {
 
     const log = join(data, "network.json");
     const code = await new Promise((resolve, reject) => {
-      const child = spawn(electron, [`--log-net-log=${log}`, fileURLToPath(import.meta.url), data, String(pages.length), String(no.length)], { stdio: "inherit", timeout: 90_000 });
+      // No window of it ever shows, so on Linux it needs no display.
+      const flags = [...(process.platform === "linux" ? ["--ozone-platform=headless"] : []), `--log-net-log=${log}`];
+      const child = spawn(electron, [...flags, fileURLToPath(import.meta.url), data, String(pages.length), String(no.length)], { stdio: "inherit", timeout: 90_000 });
       child.on("error", reject);
       child.on("exit", (status) => resolve(status));
     });

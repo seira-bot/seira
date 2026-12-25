@@ -199,9 +199,17 @@ export class DocumentSession {
   hasPicture = (attachment: string): boolean => this.pictures.has(attachment) || this.base.some((block) => block.content.attachment === attachment);
   /** Pictures on their way to the server. */
   uploading = 0;
+  /** Settles once those pictures are in the document. */
+  private adding: Promise<void> = Promise.resolve();
 
   /** Stores the files and puts them in at this block, wherever it is by then. */
-  async addPictures(files: readonly File[], blockId: string): Promise<void> {
+  addPictures(files: readonly File[], blockId: string): Promise<void> {
+    const added = this.storePictures(files, blockId);
+    this.adding = Promise.allSettled([this.adding, added]).then(() => {});
+    return added;
+  }
+
+  private async storePictures(files: readonly File[], blockId: string): Promise<void> {
     this.uploading += files.length;
     this.tell();
     const stored: DocumentBlockContent[] = [];
@@ -278,6 +286,12 @@ export class DocumentSession {
 
   /** Sends what is not saved yet, one write at a time, until nothing is left. */
   save(): Promise<boolean> { return this.send(); }
+
+  /** Saves all that the person put in, the pictures that are still on their way too. */
+  async flush(): Promise<boolean> {
+    while (this.uploading) await this.adding;
+    return this.save();
+  }
 
   /** `base`: the document's change when the person began to type the title, so a newer title is not written over. */
   rename(title: string, base: number): Promise<boolean> { return this.send(title, base); }

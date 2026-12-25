@@ -119,6 +119,13 @@ jobs:
       - name: Electron unit tests
         timeout-minutes: 5
         run: pnpm test:electron
+      - name: Make PDFs in a real Electron
+        # No page may reach the network, a local file or a script.
+        timeout-minutes: 3
+        run: |
+          # Ubuntu 24.04 runners block the user namespaces that Electron's sandbox needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node scripts/smoke-pdf-window.mjs
       - name: Build the web app
         run: pnpm exec vite build
 

@@ -25,10 +25,10 @@ afterEach(() => {
 
 /** The hidden frame once it is there, with `print` in place of the browser's own. happy-dom loads it by itself. As in
  * Chrome, printing asked for while the load event runs starts only after it. */
-async function printing(print: () => void): Promise<HTMLIFrameElement> {
+async function printing(print: () => void, page = new EventTarget()): Promise<HTMLIFrameElement> {
   let loading = false;
   document.addEventListener("load", () => { loading = true; setTimeout(() => { loading = false; }); }, { capture: true });
-  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue({ print: () => { if (loading) setTimeout(print); else print(); } } as unknown as Window);
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(Object.assign(page, { print: () => { if (loading) setTimeout(print); else print(); } }) as unknown as Window);
   return vi.waitFor(() => { const found = document.querySelector<HTMLIFrameElement>("iframe[data-print-page]"); expect(found).not.toBeNull(); return found!; });
 }
 
@@ -58,6 +58,18 @@ it("prints from a frame that runs no script in a browser, under the document's n
   await exportPdf(DOC, "Brief");
   expect(frame.isConnected).toBe(false);
   expect(document.querySelectorAll("iframe")).toHaveLength(1);
+});
+
+it.each([["the frame", true], ["this window, as in Safari,", false]])("takes the printed page away once %s says it is printed and the person is back", async (_who, own) => {
+  const page = new EventTarget(), done = exportPdf(DOC, "Brief"), frame = await printing(() => {}, page);
+  await done;
+  window.dispatchEvent(new Event("pointermove"));
+  expect(frame.isConnected).toBe(true);
+  (own ? page : window).dispatchEvent(new Event("afterprint"));
+  // A phone reads the page again until its print window closes, and nothing reaches this window before that.
+  expect(frame.isConnected).toBe(true);
+  window.dispatchEvent(new Event("pointerdown"));
+  expect(document.querySelector("iframe")).toBeNull();
 });
 
 it("offers nothing where neither works, and saves nothing when the page or the PDF can't be made", async () => {

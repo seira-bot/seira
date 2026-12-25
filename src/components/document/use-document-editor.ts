@@ -44,7 +44,7 @@ export function useDocumentEditor(doc: DocumentState | null, replace: (doc: Docu
     canRedo: session?.canRedo ?? false,
     /** `base`: the document's seq when the person began to type the title, so a newer title is not written over. */
     rename: async (title: string, base: number): Promise<boolean> => session?.rename(title, base) ?? false,
-    flush: async (): Promise<boolean> => session?.save() ?? false,
+    flush: async (): Promise<boolean> => session?.flush() ?? false,
   };
 }
 
