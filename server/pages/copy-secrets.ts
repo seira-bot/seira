@@ -90,10 +90,11 @@ function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownT
   /** The columns filled in the row above, and how many rows of more than one cell stand above this one. */
   let above: ReadonlySet<number> = new Set(), lines = 0;
   for (const row of filled) {
-    let beside = nothing, along = nothing, across = false;
+    let beside = nothing, along = nothing, across = false, words = lines === 1;
     const headings = row.length > 1 && row.every(({ text }) => COLON.test(text.trim()));
     for (const [at, cell] of row.entries()) {
-      const col = column(cell), text = cell.text.trim(), name = nameOf(cell);
+      const col = column(cell), text = cell.text.trim(), name = nameOf(cell), afterWords = words;
+      words &&= !likeValue(text);
       if (columns.get(col)?.(text) || (!name && (beside(text) || along(text) || (across && above.has(col))))) yield cell;
       beside = nothing;
       if (!name) continue;
@@ -104,7 +105,7 @@ function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownT
         // With nothing beside it, it can also be a label whose value was emptied: then the row above has one.
         : !above.has(col + 1) && (!colon || under.alone)));
       // On top, or below one line of facts with only words before it, it can be a heading as well. In a numbered list it isn't.
-      const unsure = at > 0 && !code && (top || (lines === 1 && !row.slice(0, at).some((one) => likeValue(one.text))));
+      const unsure = at > 0 && !code && (top || afterWords);
       const down = name === "password" ? (heading || unsure ? anything : likePassword) : heading ? likeKey : nothing;
       if (down !== nothing && columns.get(col) !== anything) columns.set(col, down);
       // First in its row, a heading can be a label after all.

@@ -452,6 +452,17 @@ describe("a sheet as a page", () => {
     expect(html).not.toMatch(/hunter2a|Unrelated/);
   });
 
+  it("reads the cells before many names in a row only once", () => {
+    const cells: Record<string, string> = {}, long = "word ".repeat(990);
+    for (let row = 0; row < 400; row += 3) for (let col = 0; col < 190; col += 1) {
+      cells[cellAddress({ row, col })] = "a";
+      cells[cellAddress({ row: row + 1, col })] = col < 10 ? long : "PIN";
+    }
+    const start = performance.now();
+    expect(() => copyPage(sheet(tab("Names", cells)), "en")).toThrow(CopyTooBig);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("refuses one that is bigger than a page may be", () => {
     const cells = Object.fromEntries(Array.from({ length: 1_200 }, (_, row) => [`A${row + 1}`, "x".repeat(5_000)]));
     expect(() => copyPage(sheet(tab("Long", cells)), "en")).toThrow(CopyTooBig);
