@@ -4959,7 +4959,7 @@ const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "tur
 
 function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean; asked?: { threadId: string; requestId: string } }) {
   if (notification && QUIET_TURN_NEWS.has(notification.kind) && quietTurnThreads.has(notification.threadId)) return;
-  const routed = notification && teamMessages.route(notification, how); if (routed) { broadcast({ kind: "notify", notification: logNotification(routed, {}, how?.asked) }); briefing.rhythm.notified(); } teamAway.notified(notification, routed, how);
+  const routed = notification && teamMessages.route(notification, how); if (routed) { broadcast({ kind: "notify", notification: logNotification(routed, {}, how?.asked ?? (notification.requestId ? { threadId: notification.threadId, requestId: notification.requestId } : undefined)) }); briefing.rhythm.notified(); } teamAway.notified(notification, routed, how);
 }
 
 const roomTurnLevels = createRoomTurnLevels();

@@ -6,7 +6,7 @@ import type { Notification } from "../../shared/notification.ts";
 import type { OptionCardData, SecretRequestCardData } from "../../shared/wire.ts";
 import { DATA_DIR } from "../config.ts";
 import { logNotification, markNotificationLogRead, recentNotificationLog, unreadAskEntries } from "../message-db.ts";
-import { Store } from "../store.ts";
+import { Store, type Message } from "../store.ts";
 import { createSettledAsks } from "./settled-asks.ts";
 
 const APPROVAL: OptionCardData = { title: "Approval needed", subtitle: "echo hi", options: ["Allow", "Deny"], requestType: "permission", tool: "Bash" };
@@ -98,6 +98,71 @@ describe("an ask that waits on nobody any more", () => {
     store.patchMessage(thread, card.id, { card: { ...APPROVAL, requestId: "r1", answered: "deny" } });
     expect(broadcast).toHaveBeenCalledExactlyOnceWith({ kind: "notifications.read", threadId: thread, ids: [id] }, { person: "p_ada" });
     expect(recentNotificationLog(undefined, "p_ada")[0]).toMatchObject({ id, read: true });
+  });
+
+  it("keeps waiting while a computer is turning on, which can fail and ask again", () => {
+    const { ask, unread } = fixture();
+    const computerAsk = { need: "screen", reason: "paused", device: "PC" } as const;
+    const { id, settle } = ask("r1");
+    settle({ answered: "allow", computerAsk: { ...computerAsk, state: "turning-on" } });
+    settle({ computerAsk: { ...computerAsk, state: "failed" } });
+    expect(unread()).toEqual([id]);
+    settle({ answered: "allow", computerAsk: { ...computerAsk, state: "turning-on" } });
+    expect(unread()).toEqual([id]);
+    settle({ answered: "allow", computerAsk: { ...computerAsk, state: "on" } });
+    expect(unread()).toEqual([]);
+  });
+
+  it("follows a sign-in and an app to connect", () => {
+    const { store, thread, notified, unread } = fixture();
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser", reason: "Behind a login.", status: "waiting" } as unknown as NonNullable<Message["signIn"]>;
+    const connector = { label: "Mail", description: "", status: "disconnected", resumeKey: "k" } as unknown as NonNullable<Message["connector"]>;
+    const site = store.appendMessage(thread, { role: "bot", kind: "signin", signIn });
+    const app = store.appendMessage(thread, { role: "bot", kind: "connector", connector });
+    const first = notified("sign-in", thread, site.id);
+    const second = notified("sign-in", thread, app.id);
+    store.patchMessage(thread, site.id, { signIn: { ...signIn } });
+    store.patchMessage(thread, app.id, { connector: { ...connector } });
+    expect(unread()).toEqual([first, second].sort());
+    store.patchMessage(thread, site.id, { signIn: { ...signIn, resumed: true } });
+    expect(unread()).toEqual([second]);
+    store.patchMessage(thread, app.id, { connector: { ...connector, status: "connected" } });
+    expect(unread()).toEqual([]);
+  });
+
+  it("keeps an inbox's copy of a card that is still open, and tells each person of their own entries", () => {
+    const { store, thread, notified, unread, broadcast } = fixture();
+    const inbox = { kind: "ask", from: { name: "Postie" } } as Message["inbox"];
+    const card = { ...APPROVAL, requestId: "r1" };
+    const copy = store.appendMessage(thread, { role: "bot", kind: "options", card, inbox });
+    const ada = notified("approval", thread, "r1", { forPerson: "p_ada" });
+    const bob = notified("approval", thread, "r1", { forPerson: "p_bob" });
+    store.patchMessage(thread, copy.id, { card: { ...card, subtitle: "echo hello" } });
+    expect(unread()).toEqual([ada, bob].sort());
+    store.patchMessage(thread, copy.id, { card: { ...card, answered: "allow" } });
+    expect(broadcast.mock.calls).toEqual(expect.arrayContaining([
+      [{ kind: "notifications.read", threadId: thread, ids: [ada] }, { person: "p_ada" }],
+      [{ kind: "notifications.read", threadId: thread, ids: [bob] }, { person: "p_bob" }],
+    ]));
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it("is read when the conversation that asked is deleted for good", () => {
+    const { store, bot, thread, newThread, notified, unread } = fixture();
+    const run = newThread("Run");
+    store.appendMessage(run, { role: "bot", kind: "options", card: { ...APPROVAL, requestId: "r1" } });
+    notified("approval", thread, undefined, {}, { threadId: run, requestId: "r1" });
+    store.deleteTasks(bot.id, [run]);
+    expect(unread()).toEqual([]);
+  });
+
+  it("does not stop a start when the feed cannot be read", () => {
+    const { store } = fixture({ follow: false });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const asks = createSettledAsks({ store, unread: () => { throw new Error("disk"); }, markRead: () => {}, broadcast: () => {} });
+    expect(() => asks.boot()).not.toThrow();
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 
   it("is read when its conversation goes to the Trash", () => {

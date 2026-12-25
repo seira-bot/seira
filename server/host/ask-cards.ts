@@ -13,6 +13,7 @@ import type { HandoffView } from "../coordinator.ts";
 import { markRoomThreadUnread } from "../group-task-state.ts";
 import { sendMarks } from "../send-marks.ts";
 import { buildNotification, type Notification } from "../notify.ts";
+import { asksPerson } from "./settled-asks.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { isStopCommand } from "../../shared/room-holds.ts";
 import { needsInputQuestion } from "../runtime-coordinator.ts";
@@ -31,7 +32,8 @@ export interface AskCardsDeps {
   node(id: string): HandoffView | undefined;
   /** The conversation that handed this one its work, while that work is live. */
   delegatorOf(threadId: string): { threadId: string; botId?: string } | undefined;
-  notify(notification: Notification | null): void;
+  /** `asked`: the card it is about, when the notification itself does not name it. */
+  notify(notification: Notification | null, how?: { asked: { threadId: string; requestId: string } }): void;
   /** On a Team Cloud: what `botId` asks in `threadId` reaches the inbox conversation `inboxThreadId` as a copy. */
   copiedInto(inboxThreadId: string, botId: string, threadId: string): boolean;
   /** The bot's turn in `threadId` waits on this card's live request. */
@@ -195,9 +197,11 @@ export function createAskCards(deps: AskCardsDeps) {
     const body = node.cards?.length ? serverLine(language, "server.teammates.stillWaitingCard", { days })
       : serverLine(language, "server.teammates.stillWaiting", { days, question: withDefault(node.question ?? "").question.slice(0, 180) });
     const open = askersLines(node).findLast((message) => message.card?.requestId?.startsWith(`${OPEN_QUESTION}${node.id}-`) && !message.card.answered);
+    // With more than one card open, answering one does not end the wait.
+    const waiting = node.cards?.length ? store.messagesFor(node.threadId).filter((message) => node.cards!.includes(message.id) && asksPerson(message)) : [];
     notify(buildNotification("question", bot, node.threadId, body, {
       avatarUrl: bot.avatarUrl, ...(open?.card?.requestId ? { requestId: open.card.requestId } : {}), ...(room ? { group: { id: room.id, name: room.name } } : {}),
-    }));
+    }), waiting.length === 1 ? { asked: { threadId: node.threadId, requestId: waiting[0]!.id } } : undefined);
     if (room) markRoomThreadUnread(store, room.id, node.threadId);
     else store.patchTask(bot.id, node.threadId, { unread: true });
   }

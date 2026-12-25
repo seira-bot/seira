@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -305,7 +306,13 @@ posixOnly("who may answer a card on a shared workspace", () => {
   it("lets a session-less local service decline but never approve under service trust", async () => {
     const bot = await makeBot("Serviced");
     await waitForExit(child, { signal: "SIGTERM" });
+    // As a server without the rule left them: every ask answered above, still unread.
+    const feed = new DatabaseSync(join(home, ".seira", "messages.db"));
+    const stale = feed.prepare("UPDATE notification_log SET read = 0 WHERE kind = 'approval'").run().changes;
+    feed.close();
+    expect(Number(stale)).toBeGreaterThan(3);
     await start({ SEIRA_LOOPBACK_TRUST: "service" });
+    await expect.poll(async () => (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => entry.kind === "approval" && !entry.read), { timeout: 10_000 }).toEqual([]);
     expect(log).toContain("local requests: service trust (SEIRA_LOOPBACK_TRUST)");
     const requestId = await cardFrom(bot, bot.threadId, ADA);
 
