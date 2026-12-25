@@ -146,6 +146,9 @@ function seqOf({ wa }: { wa: string }, id: string): number {
 }
 
 const settled = () => new Promise((done) => setTimeout(done, 80));
+/** Waits until the bot answered everything in the chat: how long the program takes to send is not up to the test. */
+const allAnswered = ({ look }: Pick<ReturnType<typeof setup>, "look">) =>
+  eventually(() => look(({ delivery }) => ({ due: delivery.dueChats().length, waiting: delivery.chat("n1", ANN).waiting }))).toEqual({ due: 0, waiting: false });
 
 it("gives the person the chats that come in, and none after a stop or when the server may not have them", async () => {
   let available = true;
@@ -191,9 +194,9 @@ describe("older messages of a chat (AC-45)", () => {
   });
 
   it("start no turn for a bot that has the chat", async () => {
-    const { ask, turns } = await opened([[older("O1", NOW - 30_000)]], { number: {} });
+    const { ask, turns, look } = await opened([[older("O1", NOW - 30_000)]], { number: {} });
     await eventually(() => turns.length).toBeGreaterThan(0);
-    await settled();
+    await allAnswered({ look });
     const had = turns.length;
     expect(await ask()).toBe("loaded");
     await settled();
@@ -353,6 +356,7 @@ describe("one turn for a new message", () => {
     expect([...app.tasks.values()]).toEqual([{ threadId: "t1", approvalMode: "ask", whatsapp: true, outside: true }]);
     expect(app.lines.get("t1")![0]).toMatchObject({ role: "user", text: "New message in WhatsApp", via: "api" });
     expect(JSON.stringify([...app.lines.values()])).not.toContain("words of");
+    await allAnswered({ look });
     await settled();
     expect(turns).toHaveLength(1);
     expect(look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b1", activeAt: NOW }, waiting: false });
@@ -841,7 +845,7 @@ describe("what a bot does with its tools", () => {
     s.host.start();
     await s.answered("A1").toEqual(["stored"]);
     await eventually(() => s.received().filter((row) => row.event === "echo-1").map((row) => row.outcome)).toEqual(["duplicate"]);
-    await settled();
+    await allAnswered(s);
     expect(s.look((chats) => chats.messages("n1", ANN)).filter((message) => message.fromMe)).toMatchObject([{ text: "An answer", by: "b1" }]);
     expect(quiet(s)).toBeUndefined();
     expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
