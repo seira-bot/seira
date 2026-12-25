@@ -16,6 +16,7 @@ import { WHATSAPP_CHAT_FILTERS, WHATSAPP_PAGE, WHATSAPP_PAGE_MAX, type WhatsAppC
 import type { AdminActionRow } from "../admin-activity.ts";
 import { extensionForFileMime, extensionForMime } from "../attachments.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { cleanWhatsAppFileName } from "../whatsapp/file-name.ts";
 import type { WhatsAppHost } from "../whatsapp/host.ts";
 import type { MediaCacheError } from "../whatsapp/media-cache.ts";
 import type { UnsendResult } from "../whatsapp/person-actions.ts";
@@ -47,16 +48,9 @@ export function safeWhatsAppFileType(mime: string): string {
   return type;
 }
 
-/**
- * The file name as an attachment, without a path, bidi controls or anything that can break the header. WhatsApp names
- * only documents, so any other file gets its name from its safe `type`.
- */
+/** The clean file name as an attachment. WhatsApp names only documents, so any other file gets its name from its safe `type`. */
 export function whatsAppFileDisposition(name: string | null, type = ""): string {
-  const base = (name ?? "")
-    .toWellFormed()
-    .split(/[\\/]/u).pop()!
-    .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "")
-    .trim() || `file${extensionOf(type) ?? ""}`;
+  const base = cleanWhatsAppFileName(name) ?? `file${extensionOf(type) ?? ""}`;
   const fallback = base.replace(/[^\x20-\x7e]|["\\]/gu, "_") || "file";
   const encoded = encodeURIComponent(base).replace(/['()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;

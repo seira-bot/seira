@@ -27,7 +27,7 @@ Below the rules, **Connection** shows as what the number is linked, when it was 
 connected, and how much storage the chats and files of all your numbers take. A detail
 that Seira does not know is left out. In Advanced, **Downloaded files** shows how much
 space the files that Seira saved from chats of all your numbers take, and **Clear** deletes them. Seira
-downloads a file only when you open it, and a later open downloads it again.
+downloads a file only when you open it, and a later open downloads it again if your phone still has it.
 
 To keep a chat private, open it in the **Chats** tab and choose **Keep private**.
 Seira deletes the messages and files that it saved from the chat, including files
