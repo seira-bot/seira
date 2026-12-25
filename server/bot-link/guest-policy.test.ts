@@ -274,6 +274,59 @@ describe("a guest link", () => {
     expect(JSON.stringify([...joiner.events, ...inviter.events])).not.toMatch(/Draft|launch|did:/u);
   });
 
+  describe("records the start of a hand-off once", () => {
+    const hello = { t: "hello", place: { id: "cloud-environment", name: "Far Cloud" }, bots: [{ id: "far-bot", name: "Far" }] };
+    const kinds = (one: Server) => one.events.map((event) => event.kind);
+    const startedOf = (one: Server) => (JSON.parse(readFileSync(join(one.dir, "bot-link.json"), "utf8")) as { started?: object }).started;
+    const connected = (one: Server, peer: string) => { one.link.setOnline(peer, true); one.link.sessionStarted(peer); };
+    const goesOut = (one: Server, peer: string) => until(() => one.frames(peer).some((frame) => frame.t === "handoff"), "the hand-off is sent");
+    const again = (one: Server) => { one.stop(); return server("near", [scout], { key: KEY_1, exposed: [] }, one.dir); };
+    async function asking() {
+      const near = server("near", [scout], { key: KEY_1, exposed: [] }), peer = near.dial();
+      near.link.receive(peer, [hello]);
+      const { receipts } = await near.handOff("scout", call([linkedId(peer, "far-bot")], "Look it up"));
+      return { near, peer, id: receipts[0]!.requestId! };
+    }
+
+    it("when this server restarts while the work runs, also with the peer out of reach at first", async () => {
+      const { near, peer, id } = await asking();
+      connected(near, peer);
+      await goesOut(near, peer);
+      expect(kinds(near)).toEqual(["sent"]);
+      const next = again(near);
+      next.link.tidy();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(next.frames(peer).filter((frame) => frame.t === "handoff")).toEqual([]);
+      connected(next, peer);
+      await goesOut(next, peer);
+      next.link.receive(peer, [{ t: "result", id, ok: true, text: "Found it" }]);
+      await until(() => next.results.length === 1, "the result");
+      expect(kinds(next)).toEqual(["result-received"]);
+      next.link.tidy();
+      expect(startedOf(next), "the note goes when the hand-off is over").toEqual({});
+    });
+
+    it("when it was still waiting for the peer at the restart", async () => {
+      const { near, peer } = await asking();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(kinds(near)).toEqual([]);
+      const next = again(near);
+      connected(next, peer);
+      await goesOut(next, peer);
+      expect(kinds(next)).toEqual(["sent"]);
+    });
+
+    it("and sends it when the note cannot be written, then writes the note with the next change", async () => {
+      const { near, peer } = await asking();
+      disk.full = true;
+      try { connected(near, peer); await goesOut(near, peer); } finally { disk.full = false; }
+      expect(kinds(near)).toEqual(["sent"]);
+      expect(near.results).toEqual([]);
+      near.link.receive(peer, [{ ...hello, bots: [{ id: "far-bot", name: "Far Away" }] }]);
+      expect(Object.keys(startedOf(near)!)).toHaveLength(1);
+    });
+  });
+
   it("sends no cancel for a hand-off whose result came back", async () => {
     const inviter = server("inviter", [writer], { key: KEY_1, exposed: ["writer"] });
     const joiner = server("joiner", [scout], { key: KEY_2, exposed: [] });

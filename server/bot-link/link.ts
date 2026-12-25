@@ -217,7 +217,7 @@ export function createBotLink(deps: BotLinkDeps) {
   const workFor = (peer: string, frame: HandoffFrame, person = false): Work => ({ peer, root: linkRoot(frame.id), from: frame.from.name,
     ...(person && frame.person && !policy ? { person: frame.person } : {}), at: now(), ...(policy ? { to: frame.to, by: frame.from.botId } : {}) });
   const crossing = (peer: string, frame: HandoffFrame) => ({ peer, bot: frame.to, far: frame.from.botId, farName: frame.from.name, id: frame.id });
-  const unsent = createUnsent({ limitMs: policy?.unsentMs, now, state: () => state, save, open: (id) => pending.has(id), ended: (id) => ENDED.has(deps.coordinator().node(id)?.status ?? "completed") });
+  const unsent = createUnsent({ limitMs: policy?.unsentMs, records: Boolean(policy?.record), now, state: () => state, save, open: (id) => pending.has(id), ended: (id) => ENDED.has(deps.coordinator().node(id)?.status ?? "completed") });
   const directory = (): LinkedBot[] => deps.bots().filter((bot) => !bot.hidden && !bot.movedTo && /^[\w-]{1,128}$/u.test(bot.id) && offered(bot)).map((bot) => ({
     id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title.slice(0, 200) } : {}), ...(bot.description ? { description: bot.description.slice(0, 400) } : {}),
     ...(deps.model?.(bot) ? { model: deps.model(bot)!.slice(0, 200) } : {}), level: deps.level(bot),
@@ -376,7 +376,7 @@ export function createBotLink(deps: BotLinkDeps) {
     if (policy) { frame.origin = { kind: "outside" }; delete frame.person; frame.from.threadId = opaque(frame.from.threadId); frame.thread = opaque(frame.thread); }
     const files = deps.files?.carried(node.id, "sent") ?? [];
     if (files.length) frame.files = metaOf(files);
-    audit({ kind: "sent", peer: address.peer, bot: frame.from.botId, far: address.botId, farName: remoteOf(node.botId)?.bot.name, id: node.id });
+    if (unsent.starts(node.id)) audit({ kind: "sent", peer: address.peer, bot: frame.from.botId, far: address.botId, farName: remoteOf(node.botId)?.bot.name, id: node.id });
     return new Promise<HostTurnResult>((settle) => {
       const entry: Pending = { peer: address.peer, frame, files, settle, threadId: node.threadId, createdAt: node.createdAt, cancelled: false, tries: 0 };
       const abort = () => {

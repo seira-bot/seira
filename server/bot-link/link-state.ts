@@ -39,6 +39,8 @@ export const stateSchema = z.object({
   taken: z.record(z.string(), z.number()).optional(),
   /** When `taken` began, on a link from before it: the peer may have taken an earlier hand-off without a note here. */
   takenSince: z.number().optional(),
+  /** On a guest link: the open hand-offs to the peer whose start is in the activity record, and when. */
+  started: z.record(z.string(), z.number()).optional(),
 });
 export type LinkState = z.infer<typeof stateSchema>;
 export type Work = z.infer<typeof workSchema>;
