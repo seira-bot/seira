@@ -434,7 +434,7 @@ export class BrowserService {
   async remembered(target: BrowserTarget): Promise<SignedInSites | null> {
     const profile = this.profile(target);
     while (profile.stopping) await profile.stopping.catch(() => undefined);
-    return profile.run || profile.starting ? null : profile.signedIn;
+    return profile.run || profile.starting || this.#profiles.get(profile.key) !== profile ? null : profile.signedIn;
   }
 
   /** Runs `act` on the profile's Chrome. A closed one starts on a blank tab for it, shows no page, and closes after. */

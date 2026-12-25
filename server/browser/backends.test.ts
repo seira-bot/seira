@@ -15,7 +15,7 @@ const folders: string[] = [];
 afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
 
 /** A LocalBackend on a fake Chrome per start, each cancelling its first navigation as Chrome for Testing on Windows can. */
-function backend(platform: NodeJS.Platform) {
+function backend(platform: NodeJS.Platform, signal: NodeJS.Signals | null = null) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-backends-test-"));
   folders.push(dataDir);
   const chromes: FakeChrome[] = [];
@@ -33,7 +33,7 @@ function backend(platform: NodeJS.Platform) {
       starts.push({ url: options.startUrl ?? null, files: files() });
       const chrome = new FakeChrome({ navigationErrors: ["net::ERR_ABORTED"] });
       chromes.push(chrome);
-      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => chrome.onClose(() => resolve({ code: 0, signal: null })));
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => chrome.onClose(() => resolve(signal ? { code: null, signal } : { code: 0, signal: null })));
       const launched: ChromeProcess = {
         pid: 1, argv: [], transport: chrome, version: { product: "Chrome/153.0.8010.12", userAgent: "", protocolVersion: "1.3", revision: "" },
         exited, output: () => "", close: async () => { chrome.exit(); return exited; }, kill: async () => { chrome.exit(); return exited; },
@@ -75,6 +75,15 @@ describe("a closed browser opened for its sign-ins", () => {
     own.chromes.at(-1)!.exit();
     await (await own.open()).close();
     expect(own.starts.at(-1)?.files).toEqual([...SITES, ...TABS].sort());
+  });
+
+  it("does not count as closed when Chrome had to be killed, and still has its tabs", async () => {
+    const own = backend("linux", "SIGKILL");
+    await (await own.open()).close();
+    own.keep(...TABS, ...SITES);
+    const opened = await own.open(true);
+    await expect(opened.close()).rejects.toThrow("SIGKILL");
+    expect(own.files()).toEqual([...SITES, ...TABS].sort());
   });
 
   it("loses its tabs with a sign-out, and with one of every site what sites stored", async () => {

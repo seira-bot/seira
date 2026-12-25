@@ -712,6 +712,27 @@ describe("a visit for the signed-in sites", () => {
     expect(await service.remembered(a)).toBeNull();
   });
 
+  it("waits for a start under way and uses that browser", async () => {
+    const { service, backend } = setup();
+    const call = service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    expect(await service.visit(a, async ({ running }) => running)).toBe(true);
+    await call;
+    expect(backend.chromes).toHaveLength(1);
+  });
+
+  it("remembers nothing of a visit that failed, or of a profile erased meanwhile", async () => {
+    const { service } = setup();
+    const found = { running: false, sites: [{ site: "shop.example", cookies: 1, storage: 0 }] };
+    const look = () => service.visit(a, async ({ remember }) => remember(found));
+    await look();
+    await expect(service.visit(a, () => Promise.reject(new Error("halfway")))).rejects.toThrow("halfway");
+    expect(await service.remembered(a)).toBeNull();
+    await look();
+    const erased = service.erase("bot:a");
+    expect(await service.remembered(a)).toBeNull();
+    await erased;
+  });
+
   it("counts toward the browsers that run at once", async () => {
     const { service, backend } = setup({ maxRunning: 1, capacityWaitMs: 20 });
     let finish: () => void = () => {};

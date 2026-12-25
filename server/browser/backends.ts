@@ -193,9 +193,12 @@ export class LocalBackend implements Backend {
         exited: chrome.exited.then(() => undefined),
         async close() {
           await browser.close();
-          await chrome.close(5_000);
+          const { signal } = await chrome.close(5_000);
           for (const erase of erasures) erase(dir);
-          if (request.aside) unparkTabs(dir);
+          if (!request.aside) return;
+          unparkTabs(dir);
+          // Chrome writes what changed in it when it quits.
+          if (signal) throw new Error(`Chrome had to be stopped (${signal})`);
         },
         visited: () => visitedUrls(dir),
         forget(everySite) {

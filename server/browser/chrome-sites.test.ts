@@ -7,7 +7,7 @@ import type { CdpBrowser } from "./cdp/browser.ts";
 const SECRET = "made-up-sign-in-value";
 type Sent = { method: string; params: Record<string, unknown> };
 
-function chrome(fails: string | null = null, used = true, remembered: SignedInSites | null = null) {
+function chrome(fails: string | null = null, used = true, remembered: SignedInSites | null = null, history = ["https://old.shop.example/x", "https://news.example/"]) {
   let jar = [
     { name: "a", value: SECRET, domain: ".shop.example", path: "/" },
     { name: "b", value: SECRET, domain: "app.shop.example", path: "/" },
@@ -34,7 +34,7 @@ function chrome(fails: string | null = null, used = true, remembered: SignedInSi
   const forget = vi.fn();
   const remember = vi.fn();
   const visit = vi.fn((act: Parameters<ChromeSitesTarget["visit"]>[0]) =>
-    act({ browser, running: false, visited: () => ["https://old.shop.example/x", "https://news.example/"], forget, remember }));
+    act({ browser, running: false, visited: () => history, forget, remember }));
   const target = { session: "bot-a", used: () => used, remembered: async () => remembered, visit } as unknown as ChromeSitesTarget;
   const origins = () => page.filter((sent) => sent.method === "Storage.clearDataForOrigin").map((sent) => String(sent.params.origin));
   return { target, root, page, cleared, forget, remember, visit, origins };
@@ -67,6 +67,16 @@ describe("the signed-in sites of the new browser", () => {
     expect(names(await signOutOfChromeSites(target, "news.example"))).toHaveLength(2);
     expect(page.filter((sent) => sent.method === "Network.deleteCookies")).toEqual([]);
     expect(origins()).toEqual(["https://news.example", "http://news.example"]);
+  });
+
+  it("takes a name without a dot only as a host that was seen, so no whole top-level domain goes", async () => {
+    const { target, page, origins } = chrome();
+    expect(names(await signOutOfChromeSites(target, "example"))).toEqual(["myshop.example", "shop.example"]);
+    expect(page.filter((sent) => sent.method === "Network.deleteCookies")).toEqual([]);
+    expect(origins()).toEqual([]);
+    const local = chrome(null, true, null, ["http://localhost:8080/", "http://app.localhost/"]);
+    await signOutOfChromeSites(local.target, "localhost");
+    expect(local.origins()).toEqual(expect.arrayContaining(["http://localhost:8080", "http://app.localhost"]));
   });
 
   it("answers what a closed browser held at its last visit without starting it", async () => {

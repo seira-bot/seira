@@ -79,12 +79,16 @@ async function clearOpenPages(page: CdpPage, matches: (host: string | null) => b
 async function clear({ browser, visited }: BrowserVisit, site: string | null): Promise<void> {
   const page = browser.pages()[0];
   if (!page) throw new Error("No page is open.");
-  const matches = (host: string | null) => host !== null && (site === null || inSite(host, site));
-  const cookies = (await cookiesOf(browser)).filter(isCookie).filter((cookie) => matches(hostOfCookie(cookie)));
+  const all = (await cookiesOf(browser)).filter(isCookie);
   const shown = await Promise.all(browser.pages().map((open) => shownIn(open).catch(() => [])));
+  const seen = [...visited(), ...shown.flat()].flatMap((url) => originOf(url) ?? []);
+  // Security: "com" is no site, and would take every .com site with it. A name without a dot has to be a host seen here.
+  if (site !== null && !site.includes(".") && ![...all.map(hostOfCookie), ...seen.map(hostOfOrigin)].includes(site)) return;
+  const matches = (host: string | null) => host !== null && (site === null || inSite(host, site));
+  const cookies = all.filter((cookie) => matches(hostOfCookie(cookie)));
   const origins = new Set([
     ...[...(site === null ? [] : [site]), ...cookies.map(hostOfCookie)].flatMap((host) => [`https://${host}`, `http://${host}`]),
-    ...[...visited(), ...shown.flat()].flatMap((url) => originOf(url) ?? []).filter((origin) => matches(hostOfOrigin(origin))),
+    ...seen.filter((origin) => matches(hostOfOrigin(origin))),
   ]);
   if (site === null) await browser.connection.root.send("Storage.clearCookies");
   else for (const { name, domain, path, partitionKey } of cookies) {
