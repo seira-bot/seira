@@ -544,6 +544,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/shared-computers/connect
 /api/show
 /api/sidebar-sections
+/api/sidebar-sections/paused
 /api/skills-library
 /api/skills-library/:id
 /api/slack/team

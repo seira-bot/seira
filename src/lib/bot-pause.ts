@@ -26,10 +26,16 @@ export const isEveryBotPaused = (config: Pick<ConfigStatus, "pausedByPerson"> | 
 /** Taking no new work, by itself, with its department or with every bot. */
 export const isBotHeld = (config: Pick<ConfigStatus, "heldBots"> | null | undefined, botId: string): boolean => config?.heldBots?.includes(botId) === true;
 
-export async function setPaused(kind: PauseKind, id: string, paused: boolean): Promise<{ stopped: number }> {
-  return api<{ stopped: number }>("/api/paused", { method: "POST", body: JSON.stringify({ kind, id, paused }), timeoutMs: 60_000 });
+export interface PauseResult {
+  stopped: number;
+  /** How many bots may still be working; an older server leaves it out. */
+  mayStillRun?: number;
 }
 
-export async function setEveryBotPaused(paused: boolean): Promise<{ stopped: number }> {
-  return api<{ stopped: number }>("/api/paused", { method: "POST", body: JSON.stringify({ kind: "all", paused }), timeoutMs: 60_000 });
+export async function setPaused(kind: PauseKind, id: string, paused: boolean): Promise<PauseResult> {
+  return api<PauseResult>("/api/paused", { method: "POST", body: JSON.stringify({ kind, id, paused }), timeoutMs: 60_000 });
+}
+
+export async function setEveryBotPaused(paused: boolean): Promise<PauseResult> {
+  return api<PauseResult>("/api/paused", { method: "POST", body: JSON.stringify({ kind: "all", paused }), timeoutMs: 60_000 });
 }

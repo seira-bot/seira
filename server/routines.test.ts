@@ -8,6 +8,7 @@ import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import { isRoutineProblemRun, ROUTINE_CHECKS } from "../shared/routines.ts";
 import { ROUTINE_SUPERSEDED } from "./routine-execution.ts";
 import { createReadAndDraft } from "./read-and-draft.ts";
+import { TURN_NOT_ENDED } from "./contracts.ts";
 import { loadRoutine } from "./routine-load.ts";
 import { noStartSpacing } from "./routine-no-start.ts";
 import { RUN_PROGRESS_WINDOW_MS } from "./routine-progress-save.ts";
@@ -489,6 +490,20 @@ describe("a run left waiting for the person", () => {
     expect(asked).toMatchObject({ status: "cancelled", error: ROUTINE_SUPERSEDED, threadId: "thread-1" });
     expect(next).toMatchObject({ status: "running", scheduledFor: first + minutes(120), threadId: "thread-2" });
     expect(h.interruptedTurns).toEqual([{ botId: "seira-1", threadId: "thread-1" }]);
+  });
+
+  it.each([
+    ["the interrupt fails", async () => { throw new Error("no answer"); }, "no answer"],
+    ["the engine answers that its process did not end", async () => false as const, TURN_NOT_ENDED],
+  ])("tells who cancels a run that its turn may still be going when %s, and cancels it all the same", async (_when, interruptTurn, said) => {
+    const h = harness(monday);
+    const routine = h.manager.create(daily);
+    h.options.interruptTurn = interruptTurn;
+    const run = h.manager.runNow(routine.id)!;
+    await vi.waitFor(() => expect(h.started).toHaveLength(1));
+    const notInterrupted = vi.fn();
+    expect(await h.manager.cancelRun(run.id, undefined, notInterrupted)).toMatchObject({ status: "cancelled" });
+    expect(notInterrupted.mock.calls).toEqual([[new Error(said)]]);
   });
 
   it.each(["deleted", "paused", "rescheduled"] as const)("starts nothing from a routine %s while its unanswered run is being replaced", async (change) => {

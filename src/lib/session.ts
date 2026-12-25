@@ -19,7 +19,8 @@ export type SessionState =
   | { kind: "loopback"; trust?: "service"; environmentId?: string }
   | { kind: "session"; environmentId?: string; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string; sharedDesktopMember?: true }
   | { kind: "unauthenticated"; error: string }
-  | { kind: "unreachable"; error: string };
+  /** `answered`: something did, such as a proxy in front of a server that is gone. */
+  | { kind: "unreachable"; error: string; answered?: true };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string; look?: PersonLook };
 
@@ -56,7 +57,7 @@ export async function readSessionState(fetchImpl: typeof fetch = fetch): Promise
   if (res.status === 401 || res.status === 403) {
     return { kind: "unauthenticated", error: typeof record.error === "string" ? record.error : `${res.status}` };
   }
-  if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
+  if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}`, answered: true };
   const environment = typeof record.environmentId === "string" ? { environmentId: record.environmentId } : {};
   if (record.kind === "session" && typeof record.id === "string") {
     return {

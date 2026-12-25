@@ -160,13 +160,18 @@ export function markStop(run: RoutineRun, state: StopState): boolean {
   return true;
 }
 
-async function within(work: Promise<void>, slow: SlowStops, threadId: string): Promise<void> {
+async function within(work: Promise<void | false>, slow: SlowStops, threadId: string): Promise<void | false> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), SCHEDULER_STOP_WAIT_MS); timer.unref?.(); });
   try {
-    if (await Promise.race([work, late]) !== "late") return slow.confirmed(threadId);
+    const ended = await Promise.race([work, late]);
+    if (ended !== "late") {
+      slow.confirmed(threadId);
+      return ended;
+    }
     slow.timedOut(threadId);
     work.then(() => slow.confirmed(threadId), () => {});
+    return false;
   } finally {
     clearTimeout(timer);
   }

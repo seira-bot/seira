@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { leaveSignIn } from "../lib/leave-sign-in";
 import { newAttemptId, signInWithBrowserGrant } from "../lib/session";
 import { t } from "../lib/i18n";
 
@@ -14,7 +15,7 @@ export function BrowserSignInPage({ credential, owner, team, selfHosted }: { cre
     setError(null);
     const result = await signInWithBrowserGrant(credential, attemptId);
     if (result.ok) {
-      location.replace("/");
+      leaveSignIn("/");
       return;
     }
     setBusy(false);

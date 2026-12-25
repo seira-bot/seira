@@ -402,6 +402,17 @@ Allowed in the first release:
   list, a change, a delete, a start, a restore and the bot picker of todos stay
   closed to a phone that connects through the computer. A phone that is paired
   with a server directly reaches them by its scope. An older computer answers 404.
+- Pause or resume one department (`POST /api/sidebar-sections/paused` with
+  `{"name":"…","paused":true}`), and read what is paused
+  (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
+  `all`. Pausing stops the work that runs, and resuming does not bring it back,
+  so ask the person before a pause. `mayStillRun` above 0 means that some work
+  could not be stopped; the same request tries again. A bot can stay in
+  `heldBots` after its department is resumed, because it was paused by itself or
+  every bot is. A department with a bot or group that the person cannot see is
+  left out and answers 404, and an archived bot counts as one. After an error or a timeout, read the state again.
+  An older computer answers 404 to both. `/api/paused`, which also pauses one
+  bot or every bot, stays closed to a phone that connects through the computer.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it

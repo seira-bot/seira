@@ -96,8 +96,8 @@ test("an account's places are its Clouds and its teams'; a server saved by hand 
 test("a team's Cloud, which another account here may share, loses all it kept; a Cloud of one's own only its session", async () => {
   const cleared = [];
   await clearPlaceStorage({ clearStorageData: async (options) => { cleared.push(options); } }, places.environments.slice(0, 3));
-  assert.deepEqual(cleared.find((entry) => entry.origin === "https://home-a.test").storages, ["cookies", "indexdb"]);
-  assert.deepEqual(cleared.find((entry) => entry.origin === "https://second-a.test").storages, ["cookies", "indexdb"]);
+  assert.deepEqual(cleared.find((entry) => entry.origin === "https://home-a.test").storages, ["cookies", "indexdb", "cachestorage", "serviceworkers"]);
+  assert.deepEqual(cleared.find((entry) => entry.origin === "https://second-a.test").storages, ["cookies", "indexdb", "cachestorage", "serviceworkers"]);
   assert.deepEqual(cleared.find((entry) => entry.origin === "https://shared-team.test").storages, ["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"]);
 });
 

@@ -184,7 +184,12 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(local.status).toBe(403);
   });
 
-  it.each(["fixed", "chunked"])("withholds the %s department rename when a phone loses access during the upload", async (framing) => {
+  it.each([
+    ["fixed", "PATCH", "/api/sidebar-sections?section=Sales", { name: "Revenue" }],
+    ["chunked", "PATCH", "/api/sidebar-sections?section=Sales", { name: "Revenue" }],
+    ["fixed", "POST", "/api/sidebar-sections/paused", { name: "Sales", paused: true }],
+    ["chunked", "POST", "/api/sidebar-sections/paused", { name: "Sales", paused: true }],
+  ])("withholds the %s department change (%s %s) when a phone loses access during the upload", async (framing, method, path, change) => {
     let paired = true;
     let writes = 0;
     const upstream = createServer((_req, res) => {
@@ -203,10 +208,10 @@ describe("the sidecar in front of an unmodified harness", () => {
     try {
       relay.listen(0, "127.0.0.1");
       await once(relay, "listening");
-      const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}/api/sidebar-sections?section=Sales`;
-      const body = JSON.stringify({ name: "Revenue" });
+      const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}${path}`;
+      const body = JSON.stringify(change);
       const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
-      const client = request(url, { method: "PATCH", headers, signal: AbortSignal.timeout(5000) });
+      const client = request(url, { method, headers, signal: AbortSignal.timeout(5000) });
       const response = once(client, "response") as Promise<[IncomingMessage]>;
       if (framing === "fixed") client.setHeader("content-length", Buffer.byteLength(body));
       relay.once("request", (req) => req.once("data", () => {
@@ -220,7 +225,8 @@ describe("the sidecar in front of an unmodified harness", () => {
       expect(denied.statusCode).toBe(401);
       expect(writes).toBe(0);
       paired = true;
-      const accepted = await fetch(url, { method: "PATCH", headers, body, signal: AbortSignal.timeout(5000) });
+      const whole = { method, headers, body, signal: AbortSignal.timeout(5000) };
+      const accepted = await fetch(url, whole);
       expect(accepted.status).toBe(200);
       expect(await accepted.json()).toEqual({});
       expect(writes).toBe(1);

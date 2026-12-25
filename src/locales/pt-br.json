@@ -400,6 +400,7 @@
   "pause.resumeAll": "Retomar todos os bots",
   "pause.byAll": "Pausado junto com todos os bots: retome todos os bots",
   "pause.badge": "Pausado",
+  "pause.mayStillRun": "Pausado. Parte do trabalho ainda pode estar em andamento.",
   "routines.botHeld": "O bot está pausado, então esta rotina não roda até ele ser retomado.",
   "server.teammates.queued.thread": "{bot} ainda não começou esta tarefa: uma sessão anterior nessa conversa ainda está em andamento.",
   "server.teammates.queued.slots": "{bot} ainda não começou esta tarefa. Conversas simultâneas em andamento: {busy} de {limit}.",
