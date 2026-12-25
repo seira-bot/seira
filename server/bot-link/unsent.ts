@@ -25,6 +25,12 @@ export function createUnsent({ limitMs, records, now, state, save, open, ended }
     if (!kept.taken) { kept.taken = {}; kept.takenSince = now(); begun = true; }
     return kept.taken;
   };
+  /** Forgets the hand-offs that ended. */
+  const drop = (kept: Record<string, number>): boolean => {
+    const over = Object.keys(kept).filter(ended);
+    for (const id of over) delete kept[id];
+    return over.length > 0;
+  };
   return {
     /** True once for a hand-off, also when a restart sends it again. */
     starts(id: string): boolean {
@@ -32,6 +38,7 @@ export function createUnsent({ limitMs, records, now, state, save, open, ended }
       if (!records || !kept) return records;
       kept.started ??= {};
       if (kept.started[id] !== undefined) return false;
+      drop(kept.started);
       kept.started[id] = now();
       // The hand-off goes out although the note is not on disk: at worst, a restart records its start again.
       try { save(); } catch { /* written with the next change */ }
@@ -49,7 +56,6 @@ export function createUnsent({ limitMs, records, now, state, save, open, ended }
     untaken: (id: string): boolean => limitMs !== undefined && notes()[id] === undefined,
     /** Forgets the hand-offs that ended. True when the record is to be saved. */
     prune(): boolean {
-      const drop = (kept: Record<string, number>) => { const over = Object.keys(kept).filter(ended); for (const id of over) delete kept[id]; return over.length > 0; };
       const dropped = drop(state()?.started ?? {});
       if (limitMs === undefined) return dropped;
       const over = drop(notes()), first = begun;

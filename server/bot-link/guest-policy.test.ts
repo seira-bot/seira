@@ -306,6 +306,38 @@ describe("a guest link", () => {
       expect(startedOf(next), "the note goes when the hand-off is over").toEqual({});
     });
 
+    it("when the link's name or token changed while the work ran", async () => {
+      const { near, peer } = await asking();
+      connected(near, peer);
+      await goesOut(near, peer);
+      near.dial({ id: "cloud-environment", name: "Renamed Cloud" });
+      const next = again(near);
+      connected(next, peer);
+      await goesOut(next, peer);
+      expect([kinds(near), kinds(next)]).toEqual([["sent"], []]);
+    });
+
+    it("and keeps notes only of the hand-offs that are open, also on a link that is never tidied", async () => {
+      const { near, peer, id } = await asking();
+      connected(near, peer);
+      await goesOut(near, peer);
+      near.link.receive(peer, [{ t: "result", id, ok: true, text: "Found it" }]);
+      await until(() => near.results.length === 1, "the result");
+      const next = await near.handOff("scout", call([linkedId(peer, "far-bot")], "Look again"));
+      await until(() => near.events.filter((event) => event.kind === "sent").length === 2, "the second start");
+      expect(Object.keys(startedOf(near)!)).toEqual([next.receipts[0]!.requestId]);
+    });
+
+    it("notes nothing on a link that keeps no record", async () => {
+      const own = server("own", [scout], null), peer = own.dial();
+      own.link.receive(peer, [hello]);
+      await own.handOff("scout", call([linkedId(peer, "far-bot")], "Look it up"));
+      connected(own, peer);
+      await goesOut(own, peer);
+      own.link.tidy();
+      expect(startedOf(own)).toBeUndefined();
+    });
+
     it("when it was still waiting for the peer at the restart", async () => {
       const { near, peer } = await asking();
       await new Promise((resolve) => setTimeout(resolve, 60));

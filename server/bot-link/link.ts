@@ -886,7 +886,7 @@ export function createBotLink(deps: BotLinkDeps) {
       const kept = state?.role === "dialer" && state.origin === input.origin && state.peers[key] ? state : null;
       if (state && !kept) off(false);
       state = { v: 2, role: "dialer", self: input.self, origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(kept?.sleeps ? { sleeps: true } : {}),
-        peers: { [key]: { place: input.peer, bots: kept?.peers[key]?.bots ?? [], seenAt: now() } }, threads: kept?.threads ?? {}, work: kept?.work ?? {} };
+        peers: { [key]: { place: input.peer, bots: kept?.peers[key]?.bots ?? [], seenAt: now() } }, threads: kept?.threads ?? {}, work: kept?.work ?? {}, ...(kept?.started ? { started: kept.started } : {}) };
       save();
       deps.kick();
       deps.directoryChanged?.();
