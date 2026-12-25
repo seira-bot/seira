@@ -41,6 +41,12 @@ it("says that the sign-ins may be there only when no clear answer came back", ()
   expect(words(stopped("unconfirmed", { status: 503 }))).toContain("They may be on Office. Open Signed-in sites for Pepper there to check.");
 });
 
+it("says why nothing was copied when the server took no sign-in", () => {
+  expect(words(stopped("expired"))).toBe("Nothing was copied\nThe copy took more than five minutes, so Office did not take the sign-ins. Start again.");
+  expect(words(stopped("changed"))).toContain("What you agreed to changed on Office");
+  expect(words(stopped("notReceived"))).toContain("before the sign-ins reached Office");
+});
+
 it.each([[401, "This app isn't signed in to Office. Open Office in this app, then try again."], [403, "Only the one owner of a server can copy sign-ins to it."], [413, "Choose fewer sites."], [404, "Its answer was code 404."], [429, "Its answer was code 429."]])("gives a refusal with %i its reason", (status, reason) => {
   expect(words(stopped("refused", { status }))).toContain(reason);
 });

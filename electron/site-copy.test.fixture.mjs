@@ -42,7 +42,13 @@ export async function remoteServer(cleanup, { answer, facts = serverFacts(), tra
   assert.ok(tls, "openssl makes the test certificate");
   const written = [], asked = [];
   const target = () => ({ binaryPath: "/engine", session: "bot-pepper", env: {}, encryptionKey: "a1".repeat(32) });
-  const routes = [createSiteCopyRoutes({ target, owner: () => true, transfers, write: async (_to, cookies) => { written.push(...cookies); return { running: false, sites: [] }; } })];
+  /** As readCopyServer groups them. */
+  const users = ({ bot }) => {
+    const { bots } = facts.bots, browser = bots.find(({ id }) => id === bot)?.browserProfile;
+    return { session: "bot-pepper", bots: bots.filter((other) => other.id === bot || (browser && other.browserProfile === browser)).map(({ id }) => id) };
+  };
+  const routes = [createSiteCopyRoutes({ target, owner: () => true, live: () => true, transfers, users, boxed: () => facts.config.botsBoxed === true,
+    write: async (_to, cookies, beforeWrite) => { beforeWrite(); written.push(...cookies); return { running: false, sites: [] }; } })];
   const auth = { kind: "session", session: { id: "s-owner", label: "Computer", scopes: ["admin"] }, via: "cookie", scopes: ["admin"] };
   const says = { "/api/auth/session": () => facts.session, "/api/config": () => facts.config, "/api/bots": () => facts.bots };
   const server = createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {

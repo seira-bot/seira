@@ -166,7 +166,10 @@ The server also needs:
   certificate. It does not copy over plain HTTP, also not on a private network;
 - one owner, and you signed in as that owner. A server that other people sign in
   to refuses the copy;
-- a proxy that passes on `X-Forwarded-Proto`, when a proxy ends TLS in front of it.
+- a proxy that passes on `X-Forwarded-Proto`, when a proxy ends TLS in front of it;
+- a version of Seira that checks the list of bots right before it writes. The app
+  stops at an older server and asks you to update it. A server refuses an older app
+  that does not send the list.
 
 The steps:
 
@@ -176,7 +179,9 @@ The steps:
 3. The app shows what goes where: the server, the sites, and each bot that uses
    the same browser as the bot you chose. When you agree, the app reads all of
    this again. If something changed, it sends nothing and asks you again. It
-   never adds a site.
+   never adds a site. The server checks once more right before it writes. If
+   another bot uses that browser by then, or bots can run outside a box, it
+   writes nothing and the app asks you again.
 4. The app says how many sites it copied. Copied is not the same as signed in: a
    site can still ask the bot to sign in again.
 
@@ -191,8 +196,9 @@ What to know before you agree:
 - **Sign out** in the bot's Signed-in sites deletes only the copy. To end a sign-in
   everywhere, sign out on the site itself.
 - A copied cookie ends after 30 days at the latest, unless the site renews it.
-- When the connection stops after the app sent the sign-ins, the app says that they
-  may be on the server. Look at the bot's Signed-in sites there. Look there too when
+- When the connection stops after the app sent the sign-ins, the app asks the
+  server how the copy ended. If it gets no answer, it says that they may be on the
+  server. Look at the bot's Signed-in sites there. Look there too when
   you quit the app while it copies, because then it cannot tell you.
 
 You make each choice in a window of the app, not on the server's page

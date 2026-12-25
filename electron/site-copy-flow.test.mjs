@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { SITE_COPY_LIMITS } from "../server/browser/site-copy-rules.ts";
 import { CONSENT_AFTER_MS, createSiteCopyFlow, MAX_SITES } from "./site-copy-flow.mjs";
@@ -9,7 +9,7 @@ const site = (name, refused = null) => ({ site: name, cookies: 1, refused, sugge
 function world() {
   const here = { name: "Office", origin: "https://office.example.com" };
   const w = {
-    server: here, serverId: "s-1", boxed: true, clock: 0, listed: 0, sends: [], closes: 0,
+    server: here, serverId: "s-1", boxed: true, clock: 0, listed: 0, sends: [], opens: 0, closes: 0,
     bots: [{ id: "pepper", name: "Pepper", browser: "work", shared: [{ id: "pepper", name: "Pepper" }, { id: "scout", name: "Scout" }] }, { id: "iris", name: "Iris", browser: null, shared: [{ id: "iris", name: "Iris" }] }],
     profiles: [{ id: "chrome:Default", name: "Personal", browserName: "Chrome", lastUsed: true }],
     sites: [site("shop.example.com"), site("news-site.org"), site("google.com", "email")],
@@ -19,12 +19,12 @@ function world() {
   w.flow = createSiteCopyFlow({
     server: () => w.server, now: () => w.clock, show: (state) => states.push(state),
     read: async () => (typeof w.facts === "string" ? { ok: false, problem: w.facts } : { ok: true, id: w.serverId, boxed: w.boxed, bots: structuredClone(w.bots), leftOut: false }),
-    open: () => w.opened ?? {
+    open: () => { w.opens += 1; return w.opened ?? {
       ok: true, origin: here.origin, close: () => { w.closes += 1; },
       profiles: async () => ({ ok: true, value: structuredClone(w.profiles) }),
       sites: async () => w.unreadable ?? { ok: true, value: { listing: `list-${w.listed += 1}`, sites: structuredClone(w.sites) } },
-      send: async (input) => { w.sends.push(input); return w.result; },
-    },
+      send: async (input) => { w.sends.push(input); w.onSend?.(); return w.result; },
+    }; },
   });
   w.state = () => states.at(-1);
   w.consent = async (sites = ["shop.example.com", "news-site.org"]) => {
@@ -45,7 +45,7 @@ it("reads everything again just before the send, so a list that ran out while th
   const w = world();
   await w.consent();
   await w.flow.act({ do: "copy" });
-  expect(w.sends).toEqual([{ target: { bot: "pepper" }, listing: "list-2", sites: ["shop.example.com", "news-site.org"] }]);
+  expect(w.sends).toEqual([{ target: { bot: "pepper" }, listing: "list-2", sites: ["shop.example.com", "news-site.org"], seen: { bots: ["pepper", "scout"], boxed: true } }]);
   expect(w.state()).toMatchObject({ step: "done", result: w.result });
 });
 
@@ -77,6 +77,56 @@ it.each([
   await w.flow.act({ do: "copy" });
   expect(w.sends).toEqual([expect.objectContaining({ sites: terms.sites })]);
   expect(w.state().step).toBe("done");
+});
+
+describe("when the server says after Copy that something changed", () => {
+  const refuse = async (w, changed, change = () => {}) => {
+    await w.consent();
+    w.result = { ok: false, problem: "changed", status: 409, changed };
+    w.onSend = () => change(w);
+    await w.flow.act({ do: "copy" });
+  };
+
+  it("shows the consent screen again with what is so now, and sends only after a new yes", async () => {
+    const w = world();
+    await refuse(w, ["bots"], () => { w.bots[0].shared.push({ id: "iris", name: "Iris" }); });
+    expect(w.state()).toMatchObject({ step: "consent", changed: ["bots"] });
+    expect(w.state().terms.bot.shared.map(({ id }) => id)).toEqual(["pepper", "scout", "iris"]);
+    expect(w.opens, "a copy sends once").toBe(2);
+    w.result = { ok: true, sites: 2, cookies: 2, skipped: 0 };
+    await w.flow.act({ do: "copy" });
+    expect(w.sends, "a second click agrees to nothing").toHaveLength(1);
+    w.clock += CONSENT_AFTER_MS;
+    await w.flow.act({ do: "copy" });
+    expect(w.sends[1].seen).toEqual({ bots: ["pepper", "scout", "iris"], boxed: true });
+    expect(w.state().step).toBe("done");
+  });
+
+  it("asks again also when everything reads as before by then", async () => {
+    const w = world();
+    await refuse(w, ["box"]);
+    expect(w.state()).toMatchObject({ step: "consent", changed: ["box"] });
+    expect(w.sends).toHaveLength(1);
+  });
+
+  it("names the reason when the server takes no copy any more", async () => {
+    const w = world();
+    await refuse(w, ["bot"], () => { w.facts = "newBrowser"; });
+    expect(w.state()).toMatchObject({ step: "stopped", problem: "newBrowser" });
+  });
+
+  it("says that nothing was copied when the page crashed meanwhile, and opens no new copy", async () => {
+    const w = world(), answer = Promise.withResolvers();
+    await w.consent();
+    w.result = answer.promise;
+    const sending = w.flow.act({ do: "copy" });
+    await vi.waitFor(() => expect(w.sends).toHaveLength(1));
+    expect(w.flow.crashed()).toBe(true);
+    answer.resolve({ ok: false, problem: "changed", changed: ["bots"] });
+    await sending;
+    expect(w.state()).toMatchObject({ step: "stopped", problem: "changed" });
+    expect(w.opens).toBe(1);
+  });
 });
 
 it("does not ask again for a change the person did not agree to anyway, and never adds a site", async () => {
@@ -164,7 +214,7 @@ it("draws nothing for a person who left while it was reading", async () => {
 });
 
 it("says how a copy ended that was on its way when the person left, but only when sign-ins went or may have gone", async () => {
-  for (const [result, shown] of [[{ ok: true, sites: 1, cookies: 1, skipped: 0 }, "done"], [{ ok: false, problem: "unconfirmed" }, "stopped"], [{ ok: false, problem: "closed" }, null], [{ ok: false, problem: "refused", status: 403 }, null]]) {
+  for (const [result, shown] of [[{ ok: true, sites: 1, cookies: 1, skipped: 0 }, "done"], [{ ok: false, problem: "unconfirmed" }, "stopped"], [{ ok: false, problem: "closed" }, null], [{ ok: false, problem: "refused", status: 403 }, null], [{ ok: false, problem: "changed", changed: ["bots"] }, null]]) {
     const w = world(), answer = Promise.withResolvers();
     await w.consent();
     w.result = answer.promise;

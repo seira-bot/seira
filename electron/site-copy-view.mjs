@@ -38,6 +38,9 @@ export const PROBLEMS = Object.freeze({
   nothing: "native.siteCopy.problem.nothing",
   badKey: ANSWER,
   badAnswer: ANSWER,
+  changed: "native.siteCopy.problem.changed",
+  expired: "native.siteCopy.problem.expired",
+  notReceived: "native.siteCopy.problem.notReceived",
   refused: "native.siteCopy.problem.refused",
   unconfirmed: "native.siteCopy.problem.unconfirmed",
 });

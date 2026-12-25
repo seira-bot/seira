@@ -34,6 +34,8 @@ if (!process.versions.electron) {
   const first = changing.bots, later = { bots: [...first.bots.slice(0, 2), { ...first.bots[2], browserProfile: "work" }] };
   let reads = 0, tickets = 0;
   Object.defineProperty(changing, "bots", { get: () => ((reads += 1) % 2 ? first : later) });
+  // Another bot joins the browser when the sign-ins arrive, after the ticket.
+  const joining = say();
   const made = {
     Office: await remoteServer(cleanup),
     Studio: await remoteServer(cleanup, { facts: say((facts) => { delete facts.config.botsBoxed; }) }),
@@ -44,6 +46,7 @@ if (!process.versions.electron) {
     Harbor: await remoteServer(cleanup, { answer: (at, req) => at === COPY && (setTimeout(() => req.socket.destroy(), 1_000), true) }),
     Attic: await remoteServer(cleanup, { facts: say((facts) => { facts.config.browserEngine.engine = "chrome"; }) }),
     Cellar: await remoteServer(cleanup),
+    Loft: await remoteServer(cleanup, { facts: joining, answer: (at) => { if (at === COPY) joining.bots.bots[2].browserProfile = "work"; return false; } }),
   };
   const servers = Object.entries(made).map(([name, { origin, ca }]) => ({ id: name, name, host: `${name.toLowerCase()}.example.com`, port: new URL(origin).port, ca: name === "Cellar" ? null : ca }));
   writeFileSync(join(scratch, "config.json"), JSON.stringify({ out, entry, servers, profile: join(scratch, "electron") }));
@@ -61,7 +64,7 @@ if (!process.versions.electron) {
   if (code !== 0) console.error(log);
   assert.equal(code, 0, "Electron fixture failed");
   assert.equal(made.Office.written.length, 2 * SITES.length - 2, "two of the three sites, in both themes");
-  assert.equal(["Workshop", "Garage", "Attic", "Cellar"].reduce((count, name) => count + made[name].written.length, 0), 0);
+  assert.equal(["Workshop", "Garage", "Attic", "Cellar", "Loft"].reduce((count, name) => count + made[name].written.length, 0), 0);
   for (const word of [...SECRETS, ...SITES]) assert.ok(!log.includes(word), "the app's output names no sign-in and no site");
   console.log(`${readFileSync(join(out, "receipt.json"), "utf8")}\n${out}`);
 } else {
@@ -143,6 +146,12 @@ if (!process.versions.electron) {
       }
       checks.push("choice, consent and result with the real reader process and receiving routes", "a refusal", "a connection that stops after the send", "a change while the person reads", "bots outside a box", "a server with the new browser");
 
+      await consent("Loft");
+      await press("Copy 2 sites");
+      await until("the consent that the server asked for", async () => /This changed since you read it: the bots that use its browser/.test(await text()));
+      assert.match(await text(), /Pepper, Scout and Iris/);
+      checks.push("a bot that joins the browser between the ticket and the import: the server writes nothing and the app asks again");
+
       await open("Cellar");
       await at("Nothing was copied");
       assert.match(await text(), /certificate of Cellar can't be trusted/);
@@ -169,7 +178,7 @@ if (!process.versions.electron) {
 
       await consent("Harbor");
       // Killed: forcefullyCrashRenderer makes the computer write a core file first, for up to a minute.
-      sending = () => process.kill(own().webContents.getOSProcessId(), "SIGKILL");
+      sending = () => { sending = () => {}; process.kill(own().webContents.getOSProcessId(), "SIGKILL"); };
       await press("Copy 2 sites");
       for (let i = 0; i < 1_500 && !told.length; i++) await delay(20);
       assert.deepEqual(told.map(({ message, buttons }) => [message, buttons]), [["The copy may have arrived", ["Close"]]]);
