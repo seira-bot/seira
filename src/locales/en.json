@@ -15181,6 +15181,7 @@
   "document.import.macros": "This Word file has macros. Save it as .docx without macros and try again.",
   "document.import.damaged": "This Word file is damaged and can't be read.",
   "document.import.tooBig": "This Word file is too large for one document. Split it and open each part.",
+  "document.import.busy": "Other Word files are being read. Try again in a moment.",
   "document.import.failed": "The Word file didn't open. Check the connection and try again.",
   "document.todo.done": "Done",
   "document.table.addRow": "Add a row",

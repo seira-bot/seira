@@ -22,6 +22,7 @@ const REFUSALS = {
   docx_not_word: [400, "This file is not a Word document (.docx)."],
   docx_old_format: [400, "This is an older Word file. Open it in Word, save it as .docx and try again."],
   docx_password: [400, "This Word file has a password. Remove the password in Word and try again."],
+  docx_busy: [503, "Other Word files are being read. Try again in a moment."],
   docx_macros: [400, "This Word file has macros. Save it in Word as .docx without macros and try again."],
   docx_damaged: [400, "This Word file is damaged and can't be read."],
   docx_too_big: [413, "This Word file is too large or too complex to open as a document."],

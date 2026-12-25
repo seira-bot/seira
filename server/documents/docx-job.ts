@@ -5,6 +5,8 @@ import { DocxRefused, readDocx, type DocxContent, type DocxRefusalCode } from ".
 
 const READ_MS = 10_000;
 const MEMORY_MB = 768;
+/** Files read or waiting at once. Each one holds its bytes in memory. */
+export const DOCX_WAITING = 4;
 export type DocxReply = { content: DocxContent } | { code: DocxRefusalCode | null };
 
 function workerSource(): URL {
@@ -35,11 +37,14 @@ async function readBeside(archive: string, ms: number): Promise<DocxContent> {
 }
 
 let reading: Promise<unknown> = Promise.resolve();
+let waiting = 0;
 
 /** Reads a Word file beside the server, which keeps answering meanwhile, one file at a time. Security: a file that takes
- * more time or memory than a full document needs is refused, whatever makes it slow. */
-export function readDocxFile(bytes: Uint8Array, limits: { ms?: number } = {}): Promise<DocxContent> {
-  const work = reading.then(() => readDocx(bytes, (archive) => readBeside(archive, limits.ms ?? READ_MS)));
+ * more time or memory than a full document needs is refused, whatever makes it slow, and so is one past the few that may wait. */
+export async function readDocxFile(bytes: Uint8Array, limits: { ms?: number } = {}): Promise<DocxContent> {
+  if (waiting >= DOCX_WAITING) throw new DocxRefused("docx_busy");
+  waiting++;
+  const work = reading.then(() => readDocx(bytes, (archive) => readBeside(archive, limits.ms ?? READ_MS))).finally(() => { waiting--; });
   reading = work.catch(() => undefined);
   return work;
 }

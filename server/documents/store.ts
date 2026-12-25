@@ -307,10 +307,12 @@ export function openDocumentStore(dataDir: string, options: {
         return { ok: true, state, restored, skipped: back.skipped, changed: true } as const;
       });
     },
-    remove(id: string): boolean {
+    /** With `untouched`, only a document that nobody wrote in, renamed or gave a picture. */
+    remove(id: string, options: { untouched?: boolean } = {}): boolean {
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
-        return row ? erase(id, row.thread_id as string) : false;
+        if (!row || (options.untouched && (row.seq !== 0 || picturesOf(id).length > 0))) return false;
+        return erase(id, row.thread_id as string);
       });
     },
     dropThread(threadId: string): void {

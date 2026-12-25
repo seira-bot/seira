@@ -15107,6 +15107,7 @@
   "document.import.macros": "Este arquivo do Word tem macros. Salve como .docx sem macros e tente de novo.",
   "document.import.damaged": "Este arquivo do Word está danificado e não pode ser lido.",
   "document.import.tooBig": "Este arquivo do Word é grande demais para um documento. Divida-o e abra cada parte.",
+  "document.import.busy": "Outros arquivos do Word estão sendo lidos. Tente de novo em instantes.",
   "document.import.failed": "O arquivo do Word não abriu. Verifique a conexão e tente de novo.",
   "document.todo.done": "Concluída",
   "document.table.addRow": "Adicionar uma linha",

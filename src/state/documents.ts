@@ -77,6 +77,11 @@ export function deleteDocument(documentId: string): Promise<unknown> {
   return api(`/api/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
 }
 
+/** Deletes the document only while nobody wrote in it. The server decides, so a change on its way is never lost. */
+export function deleteUntouchedDocument(documentId: string): Promise<unknown> {
+  return api(`/api/documents/${encodeURIComponent(documentId)}?untouched=1`, { method: "DELETE" });
+}
+
 const concerns = (frame: ServerFrame, documentId: string) => (frame.kind === "document.changed" || frame.kind === "document.deleted") && frame.documentId === documentId;
 
 /** One document, loaded again whenever another window or a bot changes it. `replace` puts in the answer of a save. */

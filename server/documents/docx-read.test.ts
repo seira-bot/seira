@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DOCUMENT_LIMITS as L, type DocumentBlockContent } from "../../shared/document.ts";
 import { buildZip, unzipText, type ZipFixtureMember } from "../testing/zip-fixture.ts";
 import { zipFiles } from "../zip-write.ts";
-import { readDocxFile } from "./docx-job.ts";
+import { DOCX_WAITING, readDocxFile } from "./docx-job.ts";
 import { DOCX_BYTES, DocxRefused, readDocx } from "./docx-read.ts";
 import { documentDocx } from "./docx.ts";
 
@@ -275,6 +275,14 @@ describe("a hostile or unreadable Word file", () => {
       vi.unstubAllEnvs();
       rmSync(folder, { recursive: true, force: true });
     }
+  });
+
+  it("refuses a file while too many others wait, and takes files again after", async () => {
+    const file = docx(p(r("x")));
+    const taken = Array.from({ length: DOCX_WAITING }, () => readDocxFile(file));
+    await expect(readDocxFile(file)).rejects.toMatchObject({ code: "docx_busy", status: 503 });
+    expect(await Promise.all(taken)).toHaveLength(DOCX_WAITING);
+    expect((await readDocxFile(file)).blocks).toHaveLength(1);
   });
 
   it("reads beside the server, stops a file that takes too long, leaves nothing behind and reads the next one", async () => {

@@ -8,7 +8,7 @@ import type { DocumentImportDropped, DocumentState } from "../../../shared/docum
 const asked: string[] = [], toasts: string[] = [], deleted: string[] = [];
 let answer: () => Promise<{ dropped: DocumentImportDropped }>;
 const { ApiError } = await vi.importActual<typeof import("@/state/api")>("@/state/api");
-vi.mock("@/state/documents", () => ({ importDocument: () => answer(), deleteDocument: async (id: string) => { deleted.push(id); } }));
+vi.mock("@/state/documents", () => ({ importDocument: () => answer(), deleteUntouchedDocument: async (id: string) => { deleted.push(id); } }));
 vi.mock("@/lib/power", () => ({ showToast: (text: string) => { toasts.push(text); } }));
 vi.mock("../page/use-page-ask", () => ({ usePageAsk: () => (text: string) => { asked.push(text); } }));
 const { DocumentStart, leftOut } = await import("./DocumentStart");
@@ -35,16 +35,24 @@ describe("the start of an empty document", () => {
     expect(host.textContent).toContain("The bot has your message.");
   });
 
-  it("opens a Word file, names what was left out, and removes only an untouched empty document", async () => {
+  it("opens a Word file, names what was left out, and gives up the empty document", async () => {
     answer = async () => ({ dropped: { ...none, pictures: 2, comments: 1 } });
-    await show(1);
+    await show();
     await pick();
     expect(toasts).toEqual(["The Word file is open. Left out: pictures, footnotes and comments."]);
-    expect(deleted).toEqual([]);
-    await show(0);
-    await pick();
     expect(deleted).toEqual(["doc_0000000000000001"]);
     expect(leftOut(none)).toBeNull();
+  });
+
+  it.each(["Report", "Start with a blank page"])("keeps the document when %s was chosen while the file was read", async (choice) => {
+    let finish = (_made: { dropped: DocumentImportDropped }) => {};
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    await show();
+    await pick();
+    await act(async () => button(choice).click());
+    await act(async () => root.render(null));
+    await act(async () => finish({ dropped: none }));
+    expect(deleted).toEqual([]);
   });
 
   it("says why a file did not open, and lets the person try again", async () => {

@@ -130,6 +130,21 @@ describe("the document routes", () => {
     expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
   });
 
+  it("deletes an untouched document only while nobody wrote in it", async () => {
+    const make = async (title = "Plan") => (await call("POST", "/api/documents", { threadId: "t-1", title })).body.id as string;
+    const [empty, written, pictured] = [await make(), await make(), await make()];
+    await call("POST", `/api/documents/${written}/write`, { seq: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "draft" } }] });
+    store.addPicture(pictured, "a.png");
+    changes.length = 0;
+    for (const [id, removed] of [[empty, true], [written, false], [pictured, false], [written, false]] as const) {
+      expect(await call("DELETE", `/api/documents/${id}?untouched=1`)).toMatchObject({ status: 200, body: { ok: true, removed } });
+    }
+    expect(store.list("t-1").map((one) => one.id).sort()).toEqual([written, pictured].sort());
+    expect(changes).toHaveLength(1);
+    expect((await call("DELETE", `/api/documents/${written}`)).body).toEqual({ ok: true });
+    expect(store.get(written)).toBeNull();
+  });
+
   describe("import", () => {
     const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     const file = (blocks: DocumentBlockContent[], title = "") => documentDocx({ title, blocks: blocks.map((block, i) => ({ ...block, id: `b${i}`, seq: 1, by: { kind: "person", id: "p" } })) });

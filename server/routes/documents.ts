@@ -158,8 +158,10 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       if (method === "GET") return json(res, 200, store.get(documentId));
       if (method !== "DELETE") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
-      if (store.remove(documentId)) deps.changed({ removed: summary });
-      return json(res, 200, { ok: true });
+      const untouched = url.searchParams.get("untouched") === "1";
+      const removed = store.remove(documentId, { untouched });
+      if (removed) deps.changed({ removed: summary });
+      return json(res, 200, { ok: true, ...(untouched ? { removed } : {}) });
     }
 
     if (action === "markdown") {
