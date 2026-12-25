@@ -139,6 +139,9 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
     Run a new routine twice: both reports use the chosen thread, while Run logs
     links to two different executions. The default reports every run into the
     bot's main thread and never creates a "· Results" thread.
+11. Ask the bot in chat to send that routine's reports to another of its threads.
+    Its line names the thread, the next run reports there, a failed one too, and
+    Undo puts the previous destination back.
 
 Every routine reports into its bot's main thread unless the user chooses another
 destination, whether it was made in a chat, the editor or the API, and whether a

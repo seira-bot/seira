@@ -693,7 +693,7 @@ function cardCopy(
       ...(definition.schedule.type === "cron" && nextRunAt !== null && operation.action !== "run_now"
         ? [`Next 3 runs (${plainTimeZone(scheduleTimeZone)}): ${nextCronRuns(definition.schedule, now, 3).map((at) => formatInstant(at, scheduleTimeZone)).join(" · ")}`]
         : []),
-      `Runs on: ${destination}`, ...(resultsToText(operation) ? [`Reports go to: ${resultsToText(operation)}`] : []),
+      `Runs on: ${destination}`, ...[resultsToText(operation, language)].filter((line) => line !== null),
       `Run limit: ${definition.timeoutMinutes === undefined ? "No limit" : `${definition.timeoutMinutes} minutes`}`,
       `Continuity: ${definition.sameConversation ? serverLine(language, "server.routines.card.conversationKept") : definition.continuity ? "Carries the previous run's report into the next run" : "Each run starts fresh"}`,
       `While busy: ${definition.overlap === "queue" ? "Queue one scheduled run; skip further occurrences until it starts" : "Skip overlapping scheduled occurrences"}`,

@@ -68,10 +68,10 @@ describe("where a routine set up in chat reports", () => {
     const f = setup();
     const main = await f.create("main"), chosen = await f.create("reports"), here = await f.create("here"), own = await f.create("own");
     expect([f.at(main.id), f.at(chosen.id), f.at(here.id), f.at(own.id)]).toEqual([undefined, "reports", "ask", "own-1"]);
-    expect(main.detail).toContain("Reports go to: The bot's main thread");
-    expect(chosen.detail).toContain("Reports go to: The thread #Daily reports");
-    expect(here.detail).toContain("Reports go to: The thread #Planning");
-    expect(own.detail).toContain("Reports go to: A thread of its own, the same one for every run");
+    expect(main.detail).toContain("Reports go to the bot's main thread");
+    expect(chosen.detail).toContain("Reports go to #Daily reports");
+    expect(here.detail).toContain("Reports go to #Planning");
+    expect(own.detail).toContain("Reports go to a thread of its own, the same one for every run");
     expect((await f.create()).detail).not.toContain("Reports go to");
     // Every run asks for its thread again: the routine's own one is kept, not sent back to the main thread.
     expect(f.routines.runNow(own.id)).toMatchObject({ resultsThreadId: "own-1" });

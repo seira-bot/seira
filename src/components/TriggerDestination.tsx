@@ -5,9 +5,8 @@ import type { RoutineRequestCardData } from "../../shared/routine-request";
 /** Where an automation's reports go now, under the card of a change that a bot was asked to make to it. */
 export function TriggerDestination({ request }: { request: RoutineRequestCardData | undefined }) {
   const operation = request?.operation;
-  if (operation?.action === "create" ? operation.routine.resultsTo : operation?.action === "update" && operation.changes.resultsTo) {
-    return <Destination routineId={operation.action === "update" ? operation.routineId : request?.resultId} />;
-  }
+  if (operation?.action === "create" && operation.routine.resultsTo) return <Destination routineId={request?.resultId} />;
+  if (operation?.action === "update" && operation.changes.resultsTo) return <Destination routineId={operation.routineId} />;
   return null;
 }
 

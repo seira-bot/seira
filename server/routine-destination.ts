@@ -8,6 +8,7 @@ import { redactSecretsInText } from "./redact.ts";
 import type { RoutinePlace } from "./routine-home.ts";
 import type { ParsedRoutineProposal } from "./routine-request-schemas.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
+import { serverLine } from "./server-lines.ts";
 import { threadTitleFrom, type Store } from "./store.ts";
 
 export class RoutineDestinationError extends Error {
@@ -46,12 +47,12 @@ export function ownThreadTitle(routineName: string): string {
   return threadTitleFrom(`Reports: ${routineName.replace(/(?:\s*·\s*Results)+$/, "")}`);
 }
 
-/** What the card and the bot's answer say: null when the change says nothing about it. */
-export function resultsToText(operation: RoutineRequestOperation): string | null {
+/** What the card says: null when the change says nothing about it. */
+export function resultsToText(operation: RoutineRequestOperation, language: string | undefined): string | null {
   const to = requestedBy(operation);
   if (!to) return null;
-  if (to === "main") return "The bot's main thread";
-  return to === "own" ? "A thread of its own, the same one for every run" : `The thread #${redactSecretsInText(to.title)}`;
+  if (to === "main") return serverLine(language, "server.routines.card.reports.main");
+  return to === "own" ? serverLine(language, "server.routines.card.reports.own") : serverLine(language, "server.routines.card.reports.thread", { title: redactSecretsInText(to.title) });
 }
 
 export type RoutineDestinations = ReturnType<typeof createRoutineDestinations>;

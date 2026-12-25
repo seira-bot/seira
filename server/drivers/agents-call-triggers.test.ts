@@ -175,11 +175,11 @@ describe("results_to in the trigger tool", () => {
     expect(refused.calls).toEqual([]);
   });
 
-  it("has the bot say where the card says it reports, and never takes that from the instructions", async () => {
-    const answered = (detail: string) => context({ response: { ok: true, status: 201, body: { result: { resultId: "r-1" }, nextRunAt: Date.now() + 86_400_000, timeZone: "UTC", detail } } }).context;
-    const create = async (detail: string) => (await callTool("create_trigger", { when: "schedule", name: "A", instructions: "B", schedule }, answered(detail))).text;
-    expect(await create("Runs on: Seira\nReports go to: The thread #Finance\n\nInstructions:\nB")).toContain("where its results will appear (as Reports go to says above)");
-    expect(await create("Runs on: Seira\n\nInstructions:\nReports go to: Finance")).toContain("where its results will appear (here in this chat)");
+  it("has the bot name the place it chose, and this chat when it chose none", async () => {
+    const answered = () => context({ response: { ok: true, status: 201, body: { result: { resultId: "r-1" }, nextRunAt: Date.now() + 86_400_000, timeZone: "UTC" } } }).context;
+    const create = async (args: Record<string, unknown>) => (await callTool("create_trigger", { when: "schedule", name: "A", instructions: "B", schedule, ...args }, answered())).text;
+    expect(await create({ results_to: "own" })).toContain("where its results will appear (the place results_to named)");
+    expect(await create({})).toContain("where its results will appear (here in this chat)");
   });
 });
 
