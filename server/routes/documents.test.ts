@@ -95,6 +95,12 @@ describe("the document routes", () => {
       "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "content-disposition": 'attachment; filename="Notes.docx"',
     });
     expect(unzipText(docx.text as unknown as Buffer)["word/document.xml"]).toContain('<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">Plan</w:t></w:r>');
+    const print = await call("GET", `/api/documents/${id}/print`);
+    expect(print.headers).toMatchObject({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    // Opened by its address the page is nobody's: no origin, no script, and nothing loaded but the pictures inside it.
+    expect(print.headers!["content-security-policy"]!.split("; ")).toEqual(expect.arrayContaining(["sandbox", "default-src 'none'", "img-src data:", "frame-ancestors 'none'"]));
+    expect(print.text).toContain('<h3 dir="auto">Plan</h3>');
+    expect((await call("POST", `/api/documents/${id}/print`)).status).toBe(405);
     expect(changes).toHaveLength(2);
     expect((await call("DELETE", `/api/documents/${id}`)).status).toBe(200);
     expect((await call("GET", `/api/documents/${id}`)).status).toBe(404);
@@ -103,7 +109,7 @@ describe("the document routes", () => {
   it("answers a hidden conversation's document as missing, everywhere, and lists none of it", async () => {
     const id = (await call("POST", "/api/documents", { threadId: "t-2" })).body.id as string;
     hidden = ["t-2"];
-    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["GET", `/api/documents/${id}/docx`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
+    for (const [method, path] of [["GET", `/api/documents/${id}`], ["GET", `/api/documents/${id}/markdown`], ["GET", `/api/documents/${id}/docx`], ["GET", `/api/documents/${id}/print`], ["POST", `/api/documents/${id}/write`], ["DELETE", `/api/documents/${id}`], ["GET", "/api/documents?threadId=t-2"]]) {
       expect((await call(method!, path!, { seq: 0, ops: [] })).status, `${method} ${path}`).toBe(404);
     }
     expect((await call("GET", "/api/documents?recent=1")).body.documents).toEqual([]);

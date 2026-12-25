@@ -49,7 +49,7 @@ import { missingPermissions } from "./lent-screen-failures.mjs";
 import { createScreenControl } from "./screen-control.mjs"; import { createAskPrompt } from "./ask-prompt.mjs";
 let startupScreen = null;
 let desktopTray = null;
-import { collisionFreeDownloadPath, defaultSaveName, openFolder, openHtmlCopy, openLogsFolder, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
+import { installPdfMaker } from "./pdf-window.mjs"; import { collisionFreeDownloadPath, defaultSaveName, openFolder, openHtmlCopy, openLogsFolder, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
 import { desktopViewerPermissionAllowed } from "./desktop-viewer-permissions.mjs";
 import { appPermissionHandlers, externalLinkUrl, openCleanSignIn, signInPageOpener } from "./app-permissions.mjs";
 import { appFrameNavigationAllowed } from "./app-frame-guard.mjs";
@@ -2273,7 +2273,7 @@ ipcMain.handle("desktop:open-external", localOnly("desktop:open-external", async
 }));
 ipcMain.handle("desktop:open-sign-in-page", signInPageOpener({ open: (url, options) => options.clean ? openCleanSignIn({ BrowserWindow, session }, url) : shell.openExternal(url),
   allowed: event => senderIsLocal(event) || homeWindow.homePage(event) || workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin()) }));
-
+installPdfMaker({ ipcMain, BrowserWindow, session, allowed: event => senderIsLocal(event) || homeWindow.homePage(event) || workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin()) });
 // The remote desktop viewer opens as a top-level page, not inside the app window.
 ipcMain.handle("desktop-viewer:open", localOnly("desktop-viewer:open", (event, rawUrl, title, contextId) => {
   const owner = BrowserWindow.fromWebContents(event.sender);

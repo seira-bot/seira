@@ -1,5 +1,5 @@
-// The page a document or a sheet is shared as. It only shows what the original shows: no script, nothing loaded from
-// anywhere, no formulas, and no names or ids of who wrote it.
+// The page a document or a sheet is shared as, and the page a document is printed from. It only shows what the original
+// shows: no script, nothing loaded from anywhere, no formulas, and no names or ids of who wrote it.
 import { APP_THEME_STYLE } from "../../shared/app-frame/helper.ts";
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
 import { parseInline, type InlineMark } from "../../shared/document-inline.ts";
@@ -7,6 +7,8 @@ import { PAGE_MAX_BYTES } from "../../shared/published-page.ts";
 import { alignsRight, shownCell } from "../../shared/sheet-format.ts";
 import { createEvaluator } from "../../shared/sheet-formula.ts";
 import { cellAddress, columnName, parseCellAddress, type SheetState, type SheetTab } from "../../shared/sheet.ts";
+import { DOCX_PICTURE_BYTES, type PictureReader } from "../documents/docx.ts";
+import { pictureInfo } from "../documents/pictures.ts";
 import { intlLocale } from "../language.ts";
 import { xml } from "../office-xml.ts";
 import { serverLine } from "../server-lines.ts";
@@ -16,6 +18,8 @@ import { hideSecrets, type Piece, type ShownText } from "./copy-secrets.ts";
 export class CopyTooBig extends Error {}
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/** The printed page shows pictures too, all of them inside it. */
+export const PRINT_CSP = `${CSP}; img-src data:`;
 /** Reading formatted text holds up everyone on this server, so past this many milliseconds the rest shows as it was typed. */
 const PARSE_MS = 1_000;
 const COLUMN_WIDTH = 104;
@@ -49,6 +53,10 @@ th,td{padding:.4rem .65rem;border-bottom:1px solid var(--color-border-primary);t
 .grid .yellow{background:#fbe38e}.grid .orange{background:#fbd0a6}.grid .pink{background:#f9c9d6}.grid .green{background:#bfe8c8}.grid .blue{background:#bcdcfb}.grid .purple{background:#dccdf8}
 @media print{:root{color-scheme:light;print-color-adjust:exact}main{padding:0}.tabs,.tabs>section,.tabs h2{display:block}.tabs>label{display:none}.scroll,.grid{max-height:none;overflow:visible;border:0}h1,h2,h3,h4{break-after:avoid}tr{break-inside:avoid}}`;
 
+const PRINT_STYLE = `@page{margin:18mm}main{max-width:none}.text{--sides:1.3rem;max-width:100%}.text :is(th,td){min-width:0;overflow-wrap:anywhere}
+.text.small{--sides:.6rem;font-size:.7rem}.text.small :is(th,td){padding:.25rem .3rem}
+figure{margin:1rem 0;break-inside:avoid}figure img{display:block;max-width:100%;max-height:22cm;object-fit:contain;object-position:left top}figcaption{margin-top:.35rem;font-size:.875rem;color:var(--color-text-secondary)}`;
+
 /** Security: a link goes to a web or mail address or nowhere. `inside` is markup already. */
 function link(address: string, inside: string): string {
   const url = URL.canParse(address) ? new URL(address) : null;
@@ -79,8 +87,28 @@ function readDocument(blocks: readonly DocumentBlockContent[]): DocumentTexts {
     : FORMATTED.has(block.type) ? read(block.text ?? "", 0) : asTyped(block.text ?? "")));
 }
 
-/** `missing` is the line in place of what a copy can't show. */
-function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTexts, missing: string, add: (part: string) => void): void {
+/** How a table fits on a printed page, which can't scroll: the least width of each column, in characters of its longest
+ * word. A word breaks only when there is no room for it, and before many do, the whole table gets smaller letters. */
+function printedTable(rows: ReadonlyArray<readonly ShownText[]>): { small: boolean; columns: number[] } {
+  const longest = (rows[0] ?? []).map((_, col) => Math.max(...rows.map((row) => Math.max(...row[col]!.text.split(/\s+/).map((word) => word.length)))));
+  /** `line`: what fits beside each other on a page, `sides`: what the padding of one cell takes of it. */
+  const fit = (line: number, sides: number) => {
+    let most = line;
+    while (most > 1 && longest.reduce((sum, length) => sum + Math.min(length, most) + sides, 0) > line) most--;
+    return longest.map((length) => Math.min(length, most));
+  };
+  const columns = fit(74, 4), small = columns.some((width, col) => width < Math.min(longest[col]!, 14));
+  return { small, columns: small ? fit(100, 3) : columns };
+}
+
+interface DocumentLook {
+  /** The line in place of what the page can't show. */
+  missing: string;
+  /** For a page to print: where a stored picture is shown from, or null for its caption alone. Without it no picture shows. */
+  picture?(attachment: string): string | null;
+}
+
+function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTexts, { missing, picture: shown }: DocumentLook, add: (part: string) => void): void {
   const notShown = (what: string) => `<span class="missing">[${xml(missing)}${what ? `: ${xml(what)}` : ""}]</span>`;
   const piece = ({ text, marks, picture }: Piece): string => (picture ? notShown(text)
     : marks.reduceRight((inside, mark) => `<${TAG[mark]}>${inside}</${TAG[mark]}>`, xml(text).replaceAll("\n", "<br>")));
@@ -123,15 +151,20 @@ function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTe
       case "code": add(`<pre>${xml(one.text)}</pre>`); break;
       case "divider": add("<hr>"); break;
       case "table": {
-        const row = (cells: readonly ShownText[], open: string, tag: string) => `<tr>${cells.map((cell) => `<${open} dir="auto">${words(cell)}</${tag}>`).join("")}</tr>`;
-        const [head = [], ...rows] = "text" in own ? [] : own;
-        add(`<div class="scroll" tabindex="0"><table class="text"><thead>${row(head, 'th scope="col"', "th")}</thead><tbody>`);
-        for (const cells of rows) add(row(cells, "td", "td"));
+        const row = (cells: readonly ShownText[], tag: "th" | "td", more: (col: number) => string = () => "") => `<tr>${cells.map((cell, col) => `<${tag}${more(col)} dir="auto">${words(cell)}</${tag}>`).join("")}</tr>`;
+        const table = "text" in own ? [] : own, [head = [], ...rows] = table, printed = shown && printedTable(table);
+        add(`<div class="scroll" tabindex="0"><table class="text${printed?.small ? " small" : ""}"><thead>`);
+        add(`${row(head, "th", (col) => ` scope="col"${printed ? ` style="min-width:calc(${printed.columns[col]! + 1}ch + var(--sides))"` : ""}`)}</thead><tbody>`);
+        for (const cells of rows) add(row(cells, "td"));
         add("</tbody></table></div>");
         break;
       }
       case "paragraph": add(`<p dir="auto">${words(one) || "<br>"}</p>`); break;
-      default: add(`<p dir="auto">${notShown(one.text)}</p>`);
+      default: {
+        const source = block.type === "image" && block.attachment ? shown?.(block.attachment) : null, caption = xml(one.text);
+        add(source ? `<figure><img src="${source}" alt="${caption}"${block.width ? ` style="width:${block.width}%"` : ""}>${caption && `<figcaption dir="auto">${caption}</figcaption>`}</figure>`
+          : `<p dir="auto">${notShown(one.text)}</p>`);
+      }
     }
   });
   close(0);
@@ -222,6 +255,12 @@ function drawSheet(sheet: SheetState, texts: readonly TabTexts[], add: (part: st
   return css;
 }
 
+function htmlPage({ title, locale, csp, style, sheet, date = "", parts }: { title: string; locale: string; csp: string; style: string; sheet?: boolean; date?: string; parts: readonly string[] }): string {
+  return `<!DOCTYPE html><html lang="${xml(locale)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${xml(title)}</title><style>${STYLE}${style}</style></head><body><main${sheet ? ' class="sheet"' : ""}>`
+    + `<h1 dir="auto">${xml(title)}</h1>${date}${parts.join("")}</main></body></html>`;
+}
+
 /** A document or a sheet as one read-only page, dated today, in the language given. Text that looks like a password or a
  * key is hidden, and `masked`, `cut` and `check` say so (`hideSecrets`). Throws CopyTooBig past what a page may hold. */
 export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[] } & ReturnType<typeof hideSecrets> {
@@ -242,13 +281,26 @@ export function copyPage(original: DocumentState | SheetState, language: string 
   } else {
     const texts = readDocument(original.blocks);
     hidden = hideSecrets([name, ...texts]);
-    drawDocument(original.blocks, texts, serverLine(language, "server.document.notInCopy"), add);
+    drawDocument(original.blocks, texts, { missing: serverLine(language, "server.document.notInCopy") }, add);
   }
   const title = name.text;
-  const page = `<!DOCTYPE html><html lang="${xml(locale)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${xml(title)}</title><style>${STYLE}${css}</style></head><body><main${"tabs" in original ? ' class="sheet"' : ""}>`
-    + `<h1 dir="auto">${xml(title)}</h1><time datetime="${now.toISOString()}">${xml(now.toLocaleDateString(locale, { dateStyle: "long" }))}</time>${parts.join("")}</main></body></html>`;
-  const data = Buffer.from(page);
+  const data = Buffer.from(htmlPage({ title, locale, csp: CSP, style: css, sheet: "tabs" in original, parts,
+    date: `<time datetime="${now.toISOString()}">${xml(now.toLocaleDateString(locale, { dateStyle: "long" }))}</time>` }));
   if (data.byteLength > PAGE_MAX_BYTES) throw new CopyTooBig();
   return { title, files: [{ path: "index.html", data }], ...hidden };
+}
+
+/** A document as one page to print or to make a PDF of: its whole text, nothing hidden, and its pictures inside the
+ * page. A picture that is gone, or past what one download may hold, shows as its caption. */
+export function printPage(doc: Pick<DocumentState, "title" | "blocks">, language: string | undefined, read: PictureReader): string {
+  const parts: string[] = [];
+  let left = DOCX_PICTURE_BYTES;
+  const picture = (name: string): string | null => {
+    const bytes = read(name, left), info = bytes && pictureInfo(bytes);
+    if (!info) return null;
+    left -= bytes.length;
+    return `data:${info.mime};base64,${bytes.toString("base64")}`;
+  };
+  drawDocument(doc.blocks, readDocument(doc.blocks), { missing: serverLine(language, "server.document.notInCopy"), picture }, (part) => parts.push(part));
+  return htmlPage({ title: doc.title, locale: intlLocale(language), csp: PRINT_CSP, style: PRINT_STYLE, parts });
 }

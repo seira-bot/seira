@@ -194,6 +194,23 @@ describe("moving blocks and tables", () => {
     expect(lines()).toEqual([["paragraph", "one!?"], ["image", "**Sales** # 1."], ["paragraph", "after"], ["paragraph", "last"]]);
   });
 
+  it("has every picture on its way saved too before it says that all is saved", async () => {
+    open(text("one", "", "", "last"));
+    slow = true;
+    void session.addPictures([new File(["abc"], "chart.png")], "b2");
+    const saved = vi.fn();
+    void session.flush().then(saved);
+    // One more while the first is on its way, and one that is too big.
+    void session.addPictures([new File(["abc"], "stall.png"), new File(["abcdef"], "big.png")], "b3");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    await settle();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(true);
+    expect(lines().map(([type]) => type)).toEqual(["paragraph", "image", "image", "paragraph"]);
+    expect(session.note).toBe("pictureSize");
+  });
+
   it("cuts a saved picture and pastes it elsewhere, also after the cut is saved", async () => {
     stored.add(PICTURE);
     open([block("b1", 1, { type: "image", attachment: PICTURE, text: "Sales" }), ...text("a", "b").map((one, index) => ({ ...one, id: `b${index + 2}` }))]);
