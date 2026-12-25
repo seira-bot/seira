@@ -57,6 +57,17 @@ describe("buildApplicationMenu", () => {
     expect(build(platform).flatMap((menu) => menu.submenu ?? []).some((entry) => entry.id === "open-at-login")).toBe(false);
   });
 
+  it.each([null, { origin: "https://cloud.example.test", onBack: () => {} }])("offers Copy signed-in sites… for the server on screen where main offers it (My Cloud home: %j)", (home) => {
+    const places = [{ id: "cloud", name: "My Cloud", origin: "https://cloud.example.test" }, { id: "office", name: "Office", origin: "https://office.example.test" }];
+    const copySites = { offers: (place) => place.id === "office", open: vi.fn(), label: (place) => `Copy to ${new URL(place.origin).host}` };
+    const item = (activeId, more = {}) => build("darwin", { environments: places, activeId, home, copySites, ...more }).find((entry) => entry.label === "Server").submenu.find((entry) => entry.id === "copy-signed-in-sites");
+    expect(item("office").label, "main's words, never the server's own name as it is").toBe("Copy to office.example.test");
+    item("office").click();
+    expect(copySites.open).toHaveBeenCalledExactlyOnceWith("office");
+    for (const activeId of ["cloud", "local"]) expect(item(activeId)).toBeUndefined();
+    expect(item("office", { copySites: undefined })).toBeUndefined();
+  });
+
   it("macOS app menu wires an explicit Settings item to the settings callback", () => {
     const onOpenSettings = vi.fn();
     const template = build("darwin", { onOpenSettings });

@@ -622,6 +622,31 @@ it("a server of the person's own that main offers as home: its menu's one tap st
   expect(host.querySelector("[data-rail-menu]"), "started: the menu closes, and the account says how it goes").toBeNull();
 });
 
+it("a server that main offers a copy of signed-in sites for: its menu's row names only the server to main, and closes once the app's window is open", async () => {
+  const copySites = vi.fn(async (_id: string): Promise<true> => { throw new Error("Error invoking remote method 'workspaces:copy-sites': Error: That place isn't here any more."); });
+  rail = { places: [
+    place("home", "This computer", { kind: "computer", active: true, paint: { swatch: null } }),
+    place("garage", "Garage server", { kind: "server", copySites: true, paint: { swatch: null } }),
+    place("office", "Office", { kind: "server", paint: { swatch: null } }),
+  ], add: { cloud: false, link: true, address: false } };
+  Object.assign(window, { ogb: { workspaces: { ...workspaces, copySites }, cloudAdd, rail: { expand: vi.fn(async () => {}), onSkin: () => () => {} } } });
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const menuOf = async (id: string) => {
+    await act(async () => { host.querySelector(`[data-rail-place="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    return host.querySelector(`[data-rail-menu="${id}"]`);
+  };
+  const start = async () => { await click(host.querySelector("[data-rail-copy-sites-start]")); await act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); }); };
+  expect((await menuOf("office"))?.querySelector("[data-rail-copy-sites]"), "not offered: no such choice").toBeNull();
+  await act(async () => { host.querySelector("[data-rail-menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect((await menuOf("garage"))!.querySelector("[data-rail-copy-sites-start]")?.textContent).toBe("Copy signed-in sites…From a browser on this computer to a bot on Garage server.");
+  await start();
+  expect(copySites.mock.calls).toEqual([["garage"]]);
+  expect(host.querySelector("[data-rail-menu] [role='alert']")?.textContent, "main's own words").toBe("That place isn't here any more.");
+  copySites.mockResolvedValueOnce(true);
+  await start();
+  expect(host.querySelector("[data-rail-menu]")).toBeNull();
+});
+
 const ALICE = "alice@example.test", BOB = "bob@example.test";
 const accounts = { list: vi.fn(async () => ({ active: { id: "a", email: ALICE } })), onChanged: vi.fn(() => () => {}), signOut: vi.fn(), addStart: vi.fn(), addVerify: vi.fn(), addBrowser: vi.fn(), addReopen: vi.fn(), addCancel: vi.fn(async () => {}) };
 const TWO_ACCOUNTS: RailPlace[] = [

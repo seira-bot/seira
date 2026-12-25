@@ -356,6 +356,21 @@ test("Make … my home: only on a server connected by hand that main offers it f
   assert.deepEqual(await rail().call("workspaces:home-offers"), []);
 });
 
+test("Copy signed-in sites…: only the rail's own page opens the app's window for it, and only for a server connected by hand that main offers it for", async () => {
+  const offered = new Set(["vps", "home", "a", "acme"]), opened = [];
+  const r = rail({ places: () => railPlaces({ saved: saved("home", [{ id: "box", kind: "remote", name: "Box", origin: "https://box.example.test" }]), home: HOME, mine: HOME, state: session(),
+    copies: entry => offered.has(entry.id) }), copySites: id => { opened.push(id); return offered.has(id); } });
+  const places = (await r.call("workspaces:places")).places;
+  assert.deepEqual(places.filter(place => place.copySites).map(place => place.id), ["vps"], "never My Cloud, another Cloud or a team's, whatever main says");
+  assert.equal(await r.call("workspaces:copy-sites", "vps", { bot: "pepper", sites: ["shop.example.com"] }), true);
+  assert.deepEqual(opened, ["vps"], "main's own word for which server, and nothing else the page says");
+  for (const id of ["box", "home", "a", "acme", VPS, undefined, { toString: () => "vps" }]) assert.throws(() => r.call("workspaces:copy-sites", id), /isn't here/, String(id));
+  r.w.lists = false;
+  assert.throws(() => r.call("workspaces:copy-sites", "vps"), /only available/, "a server's page, a Cloud's, and this computer's own page: refused");
+  assert.deepEqual(opened, ["vps"]);
+  assert.throws(() => rail({ places: () => places }).call("workspaces:copy-sites", "vps"), /isn't here/, "a main without the window");
+});
+
 const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
 function preload(origin, { activation = false } = {}) {
   let bridge; const invoked = [];
@@ -391,6 +406,10 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await assert.rejects(page.bridge.workspaces.local.create("Work", "rose"), /Choose a name/, "a workspace of this computer's own only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.edit("profile:work", { name: "Office" }), /Choose a change/);
   await assert.rejects(page.bridge.workspaces.local.remove("profile:work"), /Choose Remove/);
+  assert.equal("copySites" in page.bridge.workspaces, false, "copying sign-ins to a server never starts on a page that a server shows, click or no click");
+  const own = preload(LOCAL);
+  await own.bridge.workspaces.copySites("vps");
+  assert.deepEqual(own.invoked.at(-1), ["workspaces:copy-sites", "vps"]);
   await page.bridge.workspaces.look();
   assert.deepEqual(page.invoked.at(-1), ["workspaces:look"]);
   const clicked = preload(HOME, { activation: true });

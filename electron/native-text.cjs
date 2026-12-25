@@ -7,7 +7,9 @@ const SOURCE_HASHES = "source-hashes.json";
 const ENGLISH = "en";
 const LOCALE_ALIASES = Object.freeze({ pt: "pt-br", "zh-hant": "zh-tw", "zh-hk": "zh-tw", "zh-mo": "zh-tw" });
 const SHARED_KEYS = new Set(["place.local", "rail.thisComputer", "rail.thisMac", "rail.thisPc", "rail.remove", "cloudHome.tryAgain", "computer.windows.start", "mcp.turnOn", "cloudSetup.myCloud", "computer.badge.local", "room.aBot",
-  "botDock.aria", "botDock.hide", "chat.activity.working", "sidebar.preview.waiting", "task.unread"]);
+  "botDock.aria", "botDock.hide", "chat.activity.working", "sidebar.preview.waiting", "task.unread",
+  "settings.sites.import.back", "settings.sites.import.continue", "settings.sites.import.working", "settings.sites.import.search", "settings.sites.import.noMatch", "settings.sites.import.empty",
+  "settings.sites.import.lastUsed", "settings.sites.import.kind.identity", "settings.sites.import.kind.email", "settings.sites.import.kind.financial"]);
 const kept = (key) => key.startsWith("native.") || key.startsWith("teamMove.") || SHARED_KEYS.has(key);
 
 /** Security: a language is only ever a pack file listed here; a code from a page never reaches a path unchecked. */
