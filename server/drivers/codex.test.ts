@@ -2916,6 +2916,37 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(await instance.adapter.endSession!("t-stop-never")).toBe(true);
   });
 
+  it("tries again to end every process a bot's completed turns left behind, and only that bot's", async () => {
+    await create();
+    vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "5");
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    for (const [threadId, botId] of [["t-left", "ada"], ["t-left", "ada"], ["t-left-2", "ada"], ["t-left-bo", "bo"]]) {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId, botId, text: "hi" });
+      await recorder.until((e) => e.type === "turn.completed", 10_000);
+      expect(instance.adapter.hasSession(threadId)).toBe(false);
+    }
+    const left = new Set(stopping.mock.calls.map(([child]) => child));
+    expect(left.size).toBe(4);
+
+    stopping.mockClear();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    const tried = new Set(stopping.mock.calls.map(([child]) => child));
+    expect(tried.size).toBe(3);
+    expect(tried.has([...left][3]!)).toBe(false);
+
+    stopping.mockRestore();
+    await vi.waitFor(async () => expect(await instance.adapter.stopLeftovers!("ada")).toBe(true), { timeout: 10_000 });
+    for (const child of tried) expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    const again = vi.spyOn(procs, "killCliTree");
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    expect(again).not.toHaveBeenCalled();
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    expect(again).toHaveBeenCalledTimes(1);
+    again.mockRestore();
+  });
+
   it("relaunches after a transient startup failure even when the old process's stop is unconfirmed", async () => {
     process.env.FAKE_CODEX_TRANSIENTS = "1";
     process.env.FAKE_CODEX_STATE = join(scratch, "relaunch-unconfirmed");
