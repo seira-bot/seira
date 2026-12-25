@@ -496,6 +496,76 @@ describe("saving", () => {
       expect(lines().map(([, one]) => one)).toEqual(shown());
     });
 
+    it("brings back a deleted line when a bot changes an older change, or the words beside it", async () => {
+      open(text("one", "two", "three"));
+      at(0, 3); type("!");
+      await settle(700);
+      run(deleteBlock(6));
+      await settle(700);
+      botWrites({ op: "update", id: "b1", set: { text: "one! by Mira" } }, { op: "update", id: "b3", set: { text: "three by Mira" } });
+      session.receive(doc);
+      session.undo();
+      expect([shown(), session.canUndo]).toEqual([["one! by Mira", "two", "three by Mira"], false]);
+      session.redo();
+      expect([shown(), session.canRedo]).toEqual([["one! by Mira", "three by Mira"], false]);
+      await settle(700);
+      expect(lines().map(([, one]) => one)).toEqual(shown());
+    });
+
+    it.each([
+      ["Redo", "Undo", "b1", ["by Mira", "two!"]], ["Undo", "Redo", "b2", ["one", "by Mira"]],
+    ] as const)("keeps %s when a bot changes only what %s would change", async (kept, _gone, id, after) => {
+      open(text("one", "two"));
+      at(0, 3); type("!");
+      await settle(700);
+      at(1, 3); type("!");
+      await settle(700);
+      session.undo();
+      await settle(700);
+      botWrites({ op: "update", id, set: { text: "by Mira" } });
+      session.receive(doc);
+      expect([session.canUndo, session.canRedo]).toEqual([kept === "Undo", kept === "Redo"]);
+      if (kept === "Undo") session.undo(); else session.redo();
+      expect(shown()).toEqual(after);
+    });
+
+    it("takes back typing in one go when a bot writes elsewhere meanwhile", () => {
+      open(text("one", "two"));
+      at(0, 3); type("!");
+      botWrites({ op: "update", id: "b2", set: { text: "TWO" } });
+      session.receive(doc);
+      type("?");
+      session.undo();
+      expect([shown(), session.canUndo]).toEqual([["one", "TWO"], false]);
+    });
+
+    it("can take back what is typed on after a bot changed the line above", () => {
+      open(text("one"));
+      at(0, 3); type("\na");
+      botWrites({ op: "update", id: "b1", set: { text: "by Mira" } });
+      session.receive(doc);
+      expect(session.canUndo).toBe(false);
+      type("b");
+      session.undo();
+      expect([shown(), session.canUndo, session.canRedo]).toEqual([["by Mira", "a"], false, true]);
+    });
+
+    it("keeps the newest changes also in a long session", async () => {
+      open(text("a", "b", "c", "d"));
+      const pages: string[][] = [];
+      for (let n = 0; n < 300; n += 1) {
+        at(n === 250 ? 3 : n % 3, 1); type(String(n % 10));
+        pages.push(shown().slice(0, 3));
+        await settle(700);
+      }
+      botWrites({ op: "update", id: "b4", set: { text: "by Mira" } });
+      session.receive(doc);
+      for (let n = 298; n >= 250; n -= 1) { session.undo(); expect(shown()).toEqual([...pages[n]!, "by Mira"]); }
+      expect(session.canUndo).toBe(false);
+      for (let n = 251; n < 300; n += 1) { session.redo(); expect(shown()).toEqual([...pages[n]!, "by Mira"]); }
+      expect(session.canRedo).toBe(false);
+    });
+
     it("does not delete a block again that a bot changed after it came back", async () => {
       open(text("one", "two", "three"));
       at(0, 0, 1, 3);

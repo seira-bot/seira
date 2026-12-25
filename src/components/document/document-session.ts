@@ -97,7 +97,7 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
           const step = new ReplaceStep(at + 1 + start, at + 1 + stop.a + overlap, next.slice(start, stop.b + overlap));
           if (tr.maybeStep(step).failed) tr.replaceWith(at + 1, at + 1 + here.content.size, next.content);
         }
-        tr.setNodeMarkup(at, undefined, next.attrs);
+        if (!here.hasMarkup(next.type, next.attrs)) tr.setNodeMarkup(at, undefined, next.attrs);
       } else tr.replaceWith(at, at + here.nodeSize, next);
     }
     at += next.nodeSize;
@@ -257,11 +257,11 @@ export class DocumentSession {
     const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
     const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
     const { blocks, conflict } = rebase(this.base, now, newer);
+    const tr = showBlocks(this.state, blocks), news = tr && keepHistory(this.state, tr).setMeta("addToHistory", false).setMeta(REMOTE, true);
     this.base = newer;
     this.seq = doc.seq;
     if (conflict) this.note = "conflict";
-    const tr = showBlocks(this.state, blocks);
-    if (tr) this.dispatch(keepHistory(this.state, tr).setMeta("addToHistory", false).setMeta(REMOTE, true));
+    if (news) this.dispatch(news);
     else this.tell();
     if (this.pending().ops.length) this.schedule(TYPING_MS);
   }
