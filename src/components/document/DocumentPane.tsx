@@ -51,9 +51,9 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   const savePdf = async () => {
     setPdf("making");
     try {
-      // The server makes the page, so what was typed last has to be there first, and so has a picture on its way.
+      // The server makes the page, so what was typed last has to be there first, a new title and a picture on its way too.
       if (!await editor.flush()) throw new Error("not saved");
-      await exportPdf(documentId, title);
+      await exportPdf(documentId);
       setPdf(null);
     } catch {
       setPdf("failed");

@@ -44,10 +44,12 @@ async function printPage(html: string, title: string): Promise<void> {
 }
 
 /** Saves a document as a PDF, or opens the print window with it. */
-export async function exportPdf(documentId: string, title: string): Promise<void> {
+export async function exportPdf(documentId: string): Promise<void> {
   const answer = await fetch(`/api/documents/${encodeURIComponent(documentId)}/print`);
   if (!answer.ok) throw new Error("print page");
   const html = await answer.text();
+  // The title as the page has it. It can be newer than the one on screen, since a rename is saved just before this.
+  const { title } = new DOMParser().parseFromString(html.slice(0, html.indexOf("</title>") + 8), "text/html");
   if (!window.ogb?.htmlToPdf) return printPage(html, title);
   saveBlob(new Blob([await window.ogb.htmlToPdf(html)], { type: "application/pdf" }), exportName(title, "pdf", "document"));
 }

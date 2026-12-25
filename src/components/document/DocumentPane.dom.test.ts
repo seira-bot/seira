@@ -50,7 +50,7 @@ it("makes the PDF once the last words are saved, and says so until it is there",
   expect(note()).toBe("Getting the document ready…");
   expect(pdf.exportPdf).not.toHaveBeenCalled();
   await act(async () => saved.resolve(true));
-  expect(pdf.exportPdf).toHaveBeenCalledExactlyOnceWith(shown.id, "Brief");
+  expect(pdf.exportPdf).toHaveBeenCalledExactlyOnceWith(shown.id);
   await act(async () => made.resolve());
   expect(note()).toBeUndefined();
 });
