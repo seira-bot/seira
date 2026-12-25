@@ -27,6 +27,12 @@ export const appFilesAllowed = async (): Promise<boolean | undefined> => {
   return app ? app.allowed().then((allowed) => allowed === true, () => undefined) : false;
 };
 
+/** Tells the app what the server answered about this page's session: it named a person, or not. */
+export const tellSessionAnswer = (person: boolean) => bridge()?.answered?.(person).catch(() => {});
+
+/** Whether the app brought the window back to this server a moment after it left (electron/just-left.mjs). Its first question only. */
+export const cameRightBack = async (): Promise<boolean> => (await bridge()?.cameBack?.().catch(() => false)) === true;
+
 /** The build this page runs. */
 const runningBuild = () => document.querySelector<HTMLMetaElement>('meta[name="seira-app-files"]')?.content || null;
 

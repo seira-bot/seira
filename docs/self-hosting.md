@@ -1162,6 +1162,13 @@ server is down. The app keeps them once a server runs a version that has this
 feature, and for a server at an `http://` address from the next time you start
 the app.
 
+**Going back to it within five minutes does not wait for the server.** The
+window opens from those files and shows the saved copy at once, and the app
+asks the server meanwhile. This counts for the last server you left, until you
+quit the app, and only while the server's last answer was that you are signed
+in. If the server ended your session since then, the saved copy shows until its
+answer arrives, and then it is deleted.
+
 A message asks **Send now** or **Cancel** first when it waited more than 24
 hours, when it wakes more than five bots of a room, or when it can stop bots or
 let stopped ones answer again. When its chat is gone, it ends as **Not sent** and

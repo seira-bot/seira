@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BACK_HEADER } from "../../electron/just-left.mjs";
 import { appFilesList } from "../../scripts/app-files-list.ts";
 import { serveStatic } from "../../server/static-files.ts";
 import { findChrome, launchPipeChrome, type ChromePage, type PipeChrome } from "../../server/testing/chrome-pipe.ts";
@@ -31,7 +32,7 @@ import { readSessionOrCopy } from "${lib}open-without-server.ts";
 import { SAVED_COPY_FORMAT, savedCopyKey, savedOwnerOf } from "${lib}saved-copy.ts";
 import { endSavedCopies, openSavedCopies, savedCopyKept, showSavedCopy, writeSavedCopy } from "${lib}saved-copy-page.ts";
 import { noteLiveData, watchServer } from "${lib}server-answer.ts";
-const say = (opened) => { window.opened = opened; };
+const say = (opened) => { window.opened = opened; window.openedAfter = performance.now(); };
 const signedIn = () => { void keepAppFiles(savedCopyKept); };
 window.signOut = endSavedCopies;
 const { version } = await import("./App.tsx");
@@ -49,9 +50,9 @@ else {
   say("server");
 }
 `;
-/** The desktop app's side: what the page told it, and one count for each page that loaded. */
+/** The desktop app's side: what the page told it, whether the window comes back, and one count for each page that loaded. */
 const desktop = `
-  window.ogb = { appFiles: { allowed: async () => localStorage.getItem("refuses") === null, ready: async (ready) => { localStorage.setItem("ready", String(ready)); } } };
+  window.ogb = { appFiles: { allowed: async () => localStorage.getItem("refuses") === null, ready: async (ready) => { localStorage.setItem("ready", String(ready)); }, cameBack: async () => localStorage.getItem("comes-back") !== null } };
   sessionStorage.setItem("loads", String(Number(sessionStorage.getItem("loads") ?? 0) + 1));
 `;
 
@@ -85,6 +86,16 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
   const shows = (what: string, version: string) => expect.poll(() => page.evaluate("window.opened + ' ' + window.version").catch(() => ""), { timeout: hostTimeout(15_000) }).toBe(`${what} ${version}`);
   const ready = (value: string | null) => expect.poll(() => page.evaluate("localStorage.getItem('ready')"), { timeout: hostTimeout(15_000) }).toBe(value);
   const loads = () => page.evaluate<string>("sessionStorage.getItem('loads')").then(Number);
+  /** The window comes back to this server, which it left a moment ago. The app says so for one load; here every load hears it until `doneComingBack`. */
+  const comeBack = async (ago = 0) => {
+    await page.evaluate("localStorage.setItem('comes-back', '1')");
+    await page.headers({ [BACK_HEADER]: String(Date.now() - ago) });
+    await page.navigate(base);
+  };
+  const doneComingBack = async () => {
+    await page.evaluate("localStorage.removeItem('comes-back')");
+    await page.headers({});
+  };
   const kept = () => page.evaluate<string[]>("(async () => { const all = []; for (const name of await caches.keys()) for (const request of await (await caches.open(name)).keys()) all.push(new URL(request.url).pathname); return all; })()");
   const workers = () => page.evaluate<number>("navigator.serviceWorker.getRegistrations().then((all) => all.length)");
 
@@ -196,6 +207,65 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     answersSession = "";
     await page.navigate(base);
     await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it("opens at once for a window that comes back, whatever its server takes to answer, and goes on in place", async () => {
+    await ready("true");
+    [pageAfterMs, sessionAfterMs] = [2_500, 2_500];
+    const openedAfter = async (ago: number) => {
+      await comeBack(ago);
+      await shows("copy of session:anna", "three");
+      return page.evaluate<number>("window.openedAfter");
+    };
+    expect(await openedAfter(60_000), "a reload a minute later: the page waits for its server").toBeGreaterThan(1_000);
+    // That wait takes a second every time, so one load below it is enough.
+    await expect.poll(() => openedAfter(0), { timeout: hostTimeout(20_000) }).toBeLessThan(1_000);
+    const before = await loads();
+    await new Promise((done) => { setTimeout(done, 4_000); });
+    await shows("copy of session:anna", "three");
+    expect(await loads()).toBe(before);
+    [pageAfterMs, sessionAfterMs] = [0, 0];
+  }, hostTimeout(60_000));
+
+  it("settles for a window that comes back every time, with one more load", async () => {
+    sessionAfterMs = 1_000;
+    scopes = ["admin"];
+    const before = await loads();
+    await comeBack();
+    await shows("server", "three");
+    await new Promise((done) => { setTimeout(done, 4_000); });
+    await shows("server", "three");
+    expect(await loads()).toBe(before + 2);
+    [scopes, sessionAfterMs] = [[], 0];
+    await doneComingBack();
+    await page.navigate(base);
+    await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it("lands an update for a window that comes back, on the server's first answer", async () => {
+    for (const version of ["one", "three"]) {
+      await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+      serves = version;
+      const before = await loads();
+      await comeBack();
+      await shows("copy of session:anna", version);
+      expect(await loads()).toBe(before + 2);
+    }
+  }, hostTimeout(60_000));
+
+  it("takes the copy and the files away when the server ended the session of a window that comes back", async () => {
+    await ready("true");
+    refuses = true;
+    const before = await loads();
+    await comeBack();
+    await ready("false");
+    await expect.poll(async () => [await kept(), await workers()], { timeout: hostTimeout(15_000) }).toEqual([[], 0]);
+    expect(await loads()).toBe(before + 1);
+    refuses = false;
+    await doneComingBack();
+    await page.navigate(base);
+    await shows("server", "three");
+    await ready("true");
   }, hostTimeout(60_000));
 
   it("opens nothing kept once the app does not allow it at this address", async () => {
