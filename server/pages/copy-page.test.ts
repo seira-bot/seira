@@ -2,6 +2,7 @@ import { Window } from "happy-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 import { cellAddress, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 import { copyPage, CopyTooBig } from "./copy-page.ts";
 
@@ -10,6 +11,8 @@ const KEY = `sk-${"a1B2".repeat(8)}`;
 const KEY_LINES = Array.from({ length: 5 }, (_, at) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw${at}`);
 const KEY_FILE = ["-----BEGIN PRIVATE KEY-----", ...KEY_LINES, "-----END PRIVATE KEY-----"];
 const shownLines = (html: string) => KEY_LINES.filter((line) => html.includes(line));
+const PASSWORD = "hunter2hunter2";
+const HIDDEN = expect.stringMatching(/^«redacted \d+ chars»$/);
 /** The key read down the first column and on down the second, as a long list wraps. */
 const WRAPPED = [[0, 4], [1, 5], [2, 6], [3, 7]].map((row) => row.map((at) => KEY_FILE[at] ?? "mine"));
 const windows: Window[] = [];
@@ -30,7 +33,9 @@ function open(original: DocumentState | SheetState, language = "en") {
   windows.push(window);
   const page = new window.DOMParser().parseFromString(html, "text/html");
   const texts = (selector: string) => [...page.querySelectorAll(selector)].map((one) => one.textContent);
-  return { ...built, html, page, texts };
+  /** All that the page says, as a reader and as a program sees it: its text, every attribute, and each address decoded. */
+  const says = () => [html, page.documentElement.textContent, ...[...page.querySelectorAll("*")].flatMap((one) => [...one.attributes].flatMap(({ value }) => [value, decodeURI(value)]))].join("\n");
+  return { ...built, html, page, texts, says };
 }
 
 describe("a document as a page", () => {
@@ -113,6 +118,59 @@ describe("a document as a page", () => {
     expect(open(document([{ type: "paragraph", text: "Nothing here" }])).masked).toBe(false);
   });
 
+  /** A secret, and a text in which its look gives it away. */
+  const KNOWN: Array<[secret: string, text: string]> = [
+    ...["postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "redis", "ftp", "smtp", "https"].map((scheme): [string, string] => [PASSWORD, `${scheme}://ada:${PASSWORD}@db.example.com:5432/shop`]),
+    [PASSWORD, `redis://:${PASSWORD}@cache.example.com:6379/0`], ["toor", "mysql://root:toor@db.example.com/shop"], ["pa.ss-w0rd!x", "ftp://ada:pa.ss-w0rd!x@files.example.com"],
+    [PASSWORD, `password=${PASSWORD}@host.example.com`], [PASSWORD, `password: ${PASSWORD}`], [PASSWORD, `--password ${PASSWORD}`], [KEY, `key**${KEY}**`], [KEY, `**${KEY}**key`],
+    [KEY, `See [the key](https://example.com/?k=${KEY})`], ["AKIAIOSFODNN7EXAMPLE", "[AKIAIOSFODNN7EXAMPLE](mailto:AKIAIOSFODNN7EXAMPLE@example.com)"], [PASSWORD, `[db](https://ada:${PASSWORD}@example.com/x)`],
+    [PASSWORD, `[db](https://example.com/?next=postgres%3A%2F%2Fada%3A${PASSWORD}%40db)`],
+  ];
+  const KINDS: Array<(text: string) => DocumentBlockContent> = [
+    (text) => ({ type: "paragraph", text }), (text) => ({ type: "heading", level: 2, text }), (text) => ({ type: "bullet", text }), (text) => ({ type: "numbered", text, indent: 1 }), (text) => ({ type: "todo", text, checked: true }),
+    (text) => ({ type: "quote", text }), (text) => ({ type: "table", rows: [["Name", text], [text, "x"]] }),
+  ];
+
+  it.each(KNOWN)("says %s nowhere, in no kind of block and in no attribute: %s", (secret, text) => {
+    for (const kind of KINDS) {
+      const { says, masked, texts } = open(document([kind(`Before ${text} after`), { type: "paragraph", text: "Unchanged" }]));
+      expect(says(), JSON.stringify(kind(""))).not.toContain(secret);
+      expect(masked).toBe(true);
+      expect(texts("p").at(-1)).toBe("Unchanged");
+    }
+  });
+
+  it("hides a secret that its look gives away in one place everywhere else too: the title, an address, a cell, code and a caption", () => {
+    const { says, texts, page } = open(document([
+      { type: "paragraph", text: `Sign in with postgres://ada:${PASSWORD}@db.example.com.` }, { type: "paragraph", text: `Ada types ${PASSWORD}, see [the board](https://example.com/b/${PASSWORD}) or [the plan](https://example.com/plan).` },
+      { type: "table", rows: [["Note"], [`it was ${PASSWORD}`]] }, { type: "code", text: `login ada ${PASSWORD}` }, { type: "image", attachment: "a.png", text: `The ${PASSWORD} screen` },
+    ], `Ada, ${PASSWORD}`));
+    expect(says()).not.toContain(PASSWORD);
+    expect(texts("p")[1]).toMatch(/^Ada types «redacted 14 chars», see the board or the plan\.$/);
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["https://example.com/plan"]);
+  });
+
+  it("hides a password that Seira keeps for the person, in the text and in an address, and leaves the other texts whole", () => {
+    const remove = addHeldSecretScrubber((text) => text.split("kittens").join(HELD_SECRET_MASK));
+    try {
+      const { says, texts } = open(document([{ type: "paragraph", text: "Ask for **kittens** at [the door](https://example.com/kittens)" }, { type: "paragraph", text: "Nothing to hide" }, { type: "table", rows: [["Word"], ["kittens"], ["dogs"]] }]));
+      expect(says()).not.toContain("kittens");
+      expect(texts("p")).toEqual([expect.stringMatching(/^Ask for «redacted 7 chars» at the door$/), "Nothing to hide"]);
+      expect(texts("td")).toEqual([HIDDEN, "dogs"]);
+    } finally {
+      remove();
+    }
+  });
+
+  it("hides a key only where it stands: signs such as * and ~ in the rest of the text stay, and so does formatting", () => {
+    const commands = ["rm -rf ~/build/*", `call --with sk-${"a1B2".repeat(2)}*${"a1B2".repeat(4)}*`, "ls ~/`date`/*"].join("\n");
+    const { texts, says } = open(document([{ type: "code", text: commands }, { type: "paragraph", text: `**Run** \\*this\\* with sk-${"a1B2".repeat(3)}\\*${"a1B2".repeat(3)} in *~/build*` }]));
+    expect(says()).not.toContain("a1B2");
+    expect(texts("pre")).toEqual([expect.stringMatching(/^rm -rf ~\/build\/\*\ncall --with «redacted \d+ chars»\*?\nls ~\/`date`\/\*$/)]);
+    expect(texts("p")).toEqual([expect.stringMatching(/^Run \*this\* with «redacted \d+ chars» in ~\/build$/)]);
+    expect([texts("p strong"), texts("p em")]).toEqual([["Run"], ["~/build"]]);
+  });
+
   it.each<[string, DocumentBlockContent[]]>([
     ["a paragraph for each line", KEY_FILE.map((text) => ({ type: "paragraph", text }))],
     ["list items and code", KEY_FILE.map((text, at) => ({ type: at < 3 ? "bullet" : "code", text }))],
@@ -126,11 +184,13 @@ describe("a document as a page", () => {
     expect([texts("p")[0], texts("p").at(-1)]).toEqual(["Before it", "After it"]);
   });
 
-  it("hides all that follows a private key without a last line", () => {
-    const { html, masked, texts } = open(document([{ type: "paragraph", text: "Before it" }, ...KEY_FILE.slice(0, -1).map((text): DocumentBlockContent => ({ type: "paragraph", text })), { type: "table", rows: [[KEY_LINES[0]!, "x"]] }]));
+  it("hides all that follows a private key without a last line, and says so", () => {
+    const { html, masked, cut, texts } = open(document([{ type: "paragraph", text: "Before it" }, ...KEY_FILE.slice(0, -1).map((text): DocumentBlockContent => ({ type: "paragraph", text })), { type: "table", rows: [[KEY_LINES[0]!, "x"]] }]));
     expect(shownLines(html)).toEqual([]);
     expect(masked).toBe(true);
+    expect(cut).toBe(true);
     expect(texts("p")[0]).toBe("Before it");
+    expect(open(document(KEY_FILE.map((text) => ({ type: "paragraph", text })))).cut).toBe(false);
   });
 
   it("hides a key that formatting splits, also in text shown as it was typed, and one in a link's address", () => {
@@ -144,20 +204,61 @@ describe("a document as a page", () => {
     expect(open(document([{ type: "paragraph", text: "Use **this** plan" }])).masked).toBe(false);
   });
 
-  it("hides a password or a key in the cell beside or below its name, and no other cell", () => {
-    const rows = (...cells: string[][]) => open(document([{ type: "table", rows: cells }]));
-    const people = rows(["User", "Password", "Room"], ["ada", "hunter2hunter2", "North2B-east"], ["bob", "", "x"], ["eve", "blue-Kettle7", "y"]);
-    expect(people.texts("td")).toEqual(["ada", expect.stringContaining("redacted"), "North2B-east", "bob", "", "x", "eve", expect.stringContaining("redacted"), "y"]);
-    expect(rows(["Wi-Fi password:", "blue-Kettle7"], ["Description", "Office2026"]).texts("th, td")).toEqual(["Wi-Fi password:", expect.stringContaining("redacted"), "Description", "Office2026"]);
-    expect(rows(["API key"], ["a1b2c3d4e5f6"]).texts("td")).toEqual([expect.stringContaining("redacted")]);
-    for (const plain of [[["Model", "Tokens", "Cost"], ["big", "12500000", "3.20"]], [["Key", "Summary"], ["PROJ-1234", "Bread"]], [["User", "Password", "Description"], ["ada", "see the vault", "Room2B-north"]],
-      [["Secret", "Santa party"], ["Token", "https://example.com/tokens2"]]]) {
-      expect(rows(...plain).masked, JSON.stringify(plain)).toBe(false);
-    }
+  describe("in a table", () => {
+    const rows = (...cells: string[][]) => open(document([{ type: "table", rows: cells }])).texts("th, td");
+
+    it("hides every value under a heading that names a password, and no other cell", () => {
+      expect(rows(["User", "Password", "Room"], ["ada", "correcthorsebattery", "North2B-east"], ["bob", "", "x"], ["eve", "hunter2", "y"], ["kim", "see the vault", "2026"]))
+        .toEqual(["User", "Password", "Room", "ada", HIDDEN, "North2B-east", "bob", "", "x", "eve", HIDDEN, "y", "kim", HIDDEN, "2026"]);
+      for (const name of ["**Passwords**", "Wi-Fi password", "User/password", "Password / PIN", "Passcode", "PWD", "Password (new)", "Password*"]) expect(rows(["Site", name], ["a", "kittens"], ["b", "dogs"]).filter((text) => !/redacted/.test(text!)), name).toHaveLength(4);
+      expect(rows(["Password", "Token"], ["hunter2", "none"])).toEqual(["Password", "Token", HIDDEN, "none"]);
+    });
+
+    it("hides the cell beside a label that names a password, and keeps the other labels", () => {
+      expect(rows(["Wi-Fi password:", "kittens"], ["Room", "Office2026"])).toEqual(["Wi-Fi password:", HIDDEN, "Room", "Office2026"]);
+      expect(rows(["User", "ada"], ["Password", "kittens", "new in May"], ["Room", "Office2026"])).toEqual(["User", "ada", "Password", HIDDEN, "new in May", "Room", "Office2026"]);
+      expect(rows(["Password", "hunter2"], ["Room", "Kitchen"], ["Check-in", "15:00"])).toEqual(["Password", HIDDEN, "Room", "Kitchen", "Check-in", "15:00"]);
+      // Emptied before it was shared, as a person does.
+      expect(rows(["User", "ada"], ["Password", ""], ["Room", "Kitchen"], ["Password:", ""], ["Check-in", "15:00"]).filter(Boolean)).toEqual(["User", "ada", "Password", "Room", "Kitchen", "Password:", "Check-in", "15:00"]);
+    });
+
+    it("keeps what a table says about settings and columns, and hides the values in it", () => {
+      const settings = [["Setting", "What it is"], ["SMTP_PASSWORD", "The password of the mailbox"], ["SEIRA_TOKEN", "Made at the first start"], ["S3_BUCKET_NAME", "Where files go"], ["COMPANION_E2E", "Runs one more test"], ["password_hash", "text"]];
+      expect(rows(...settings)).toEqual(settings.flat());
+      expect(rows(["Setting", "Value"], ["SMTP_PASSWORD", PASSWORD], ["db.password", "blue-Kettle7"], ["SEIRA_TOKEN", "a1b2c3d4e5f6"], ["S3_BUCKET_NAME", "files-2026"]))
+        .toEqual(["Setting", "Value", "SMTP_PASSWORD", HIDDEN, "db.password", HIDDEN, "SEIRA_TOKEN", HIDDEN, "S3_BUCKET_NAME", "files-2026"]);
+      expect(rows(["user_name", "user_password", "room"], ["ada", "kittens", "4"])).toEqual(["user_name", "user_password", "room", "ada", HIDDEN, "4"]);
+    });
+
+    it("hides the value below a label in a list of one column", () => {
+      expect(rows(["Wi-Fi name:"], ["Casa"], ["Wi-Fi password:"], ["kittens"])).toEqual(["Wi-Fi name:", "Casa", "Wi-Fi password:", HIDDEN]);
+      expect(rows(["Team", "Kitchen"], ["User", "Password"], ["ada", "hunter2"])).toEqual(["Team", "Kitchen", "User", "Password", "ada", HIDDEN]);
+      expect(rows(["Team", "Kitchen", "May"], ["User", "Password", "Room"], ["ada", PASSWORD, "4"], ["eve", "kittens", "5"])).toEqual(["Team", "Kitchen", "May", "User", "Password", "Room", "ada", HIDDEN, "4", "eve", HIDDEN, "5"]);
+    });
+
+    it("hides under a name such as Token or API key only what looks like a key", () => {
+      expect(rows(["Token", "Use"], ["color-red-500", "text"], ["a1b2c3d4e5f6", "bot"], ["spacing-4xl", "gap"], ["abcdefghijklmnop12", "job"])).toEqual(["Token", "Use", "color-red-500", "text", HIDDEN, "bot", "spacing-4xl", "gap", HIDDEN, "job"]);
+      expect(rows(["API key", "9f8a7b6c5d"], ["Secret", "Santa party"])).toEqual(["API key", HIDDEN, "Secret", "Santa party"]);
+      for (const plain of [[["Model", "Tokens", "Cost"], ["big", "12500000", "3.20"]], [["Key", "Summary"], ["PROJ-1234", "Bread"]], [["Secret", "Santa party"], ["Token", "https://example.com/tokens2"]], [["Password rules", "Length"], ["Strict", "12 letters"]]]) {
+        expect(rows(...plain)).toEqual(plain.flat());
+      }
+    });
   });
 
   it("refuses one that is bigger than a page may be", () => {
     expect(() => copyPage(document(Array.from({ length: 400 }, () => ({ type: "code", text: "&".repeat(4_000) }))), "en")).toThrow(CopyTooBig);
+  });
+
+  // Each takes minutes when a pattern reads the same run again from every place in it. A healthy run takes milliseconds.
+  it.each<[string, DocumentBlockContent[]]>([
+    ["words under Token with no digit beside a letter", [{ type: "table", rows: [["Token"], ...Array.from({ length: 199 }, () => [`${"a".repeat(1_990)}-1`])] }]],
+    ["values that are a run of signs", Array.from({ length: 45 }, () => ({ type: "code", text: `password=${"-".repeat(19_900)}a` }))],
+    ["a name of a password in every cell", [{ type: "table", rows: Array.from({ length: 200 }, () => Array.from({ length: 20 }, () => "Password")) }]],
+    ["a link in every word, each hiding one", Array.from({ length: 40 }, () => ({ type: "paragraph", text: "[ab](https://example.com/a)*c*password=hunter2hunter2 ".repeat(150) }))],
+  ])("takes a moment for %s", (_what, blocks) => {
+    const start = performance.now();
+    copyPage(document(blocks), "en");
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 });
 
@@ -220,9 +321,9 @@ describe("a sheet as a page", () => {
   });
 
   it("hides a password beside or below its name, and keeps numbers under a name such as Tokens", () => {
-    const { texts, masked } = open(sheet(tab("Logins", { A1: "User", B1: "Password", A2: "ada", B2: "hunter2hunter2", D5: "API key", E5: "a1b2c3d4e5f6" })));
+    const { texts, masked } = open(sheet(tab("Logins", { A1: "Everyone's logins", A2: "User", B2: "Password", C2: "Room", A3: "ada", B3: "hunter2", C3: "4", B5: "correct horse", D5: "API key", E5: "a1b2c3d4e5f6" })));
     expect(masked).toBe(true);
-    expect(texts("td").join(" ")).not.toMatch(/hunter2|a1b2c3/);
+    expect(texts("td").filter(Boolean)).toEqual(["Everyone's logins", "User", "Password", "Room", "ada", HIDDEN, "4", HIDDEN, "API key", HIDDEN]);
     expect(open(sheet(tab("Use", { A1: "Model", B1: "Tokens", A2: "big", B2: "12500000" }))).masked).toBe(false);
   });
 

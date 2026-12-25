@@ -29,4 +29,6 @@ export interface ShareState {
   elsewhere?: string;
   /** Text that looked like a password or key was hidden in the copy just made. */
   masked?: true;
+  /** A private key in it has no last line, so all text after that key was hidden too. */
+  cut?: true;
 }

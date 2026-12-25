@@ -149,7 +149,7 @@ function ShareCopyDialog({ origin, title, seq, filtered, onChange, onClose }: Sh
               <p role="status" className={stale || copy.uncertain ? "text-ink" : "text-ink-secondary"}>{t(copy.uncertain ? "chat.page.uncertain" : stale ? "page.share.stale" : "page.share.current")}</p>
             </div>
           )}
-          {share?.masked && <p role="status" className="text-ink">{t("page.share.masked")}</p>}
+          {share?.masked && <p role="status" className="text-ink">{t(share.cut ? "page.share.cut" : "page.share.masked")}</p>}
           {share && !copy && !failed && choices[0] && (
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <span id={whoId}>{t("page.share.who")}</span>

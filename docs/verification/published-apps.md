@@ -70,9 +70,15 @@ pnpm exec vitest run server/published-pages.e2e.test.ts -t "shares a document"
 - Share is an admin route, and only for a conversation the person can see and write in. It refuses when the original or
   its link changed since the person looked. A document has one link, whichever bot of a room shares it.
 - `publish_page` takes the id of a document or sheet of the turn's own conversation, never for a guest and never live.
-- Secrets are looked for in the whole original at once, in the words as they show: a private key is hidden from its first
-  line to its last over any number of blocks, rows and cells, and without a last line to the end. In a table or a tab, so
-  is a word with letters and digits beside or below a cell that names a password or a key.
+- Secrets are looked for in the whole original at once: in the words as they show, in each formatted part alone, and
+  without signs such as `*`. A private key is hidden from its first line to its last over any number of blocks, rows and
+  cells. Without a last line it is hidden to the end, and Share and the bot's answer say so.
+- Only the secret itself is hidden, and the rest keeps its formatting. A link that loses any of its words loses its
+  address, since `ada:password@example.com` also reads as a mail address. A secret that its look gives away in one place
+  is hidden in every other place, the title and addresses included.
+- In a table or a tab, a heading such as "Password" hides all below it, and a label such as "Password" the cell beside it.
+  For "Token", "Secret" and "API key" only what looks like a key is hidden, and `color-red-500` stays. A name from code,
+  such as `SMTP_PASSWORD`, leaves the words beside it alone.
 - A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link, also when
   the first try for a new link fails. The choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
 - An update that waited while the page was taken down publishes nothing, for a copy and for a folder.

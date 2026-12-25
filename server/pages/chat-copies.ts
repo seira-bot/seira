@@ -26,7 +26,7 @@ export interface ChatOriginals {
 }
 
 /** `changed`: the original, or its link, is no longer the one the person looked at. */
-export type CopyOutcome = PageOutcome & { masked?: true; code?: "copy_changed" | "copy_too_big" };
+export type CopyOutcome = PageOutcome & Pick<ShareState, "masked" | "cut"> & { code?: "copy_changed" | "copy_too_big" };
 
 export function copyOrigin(id: string): CopyOrigin | null {
   if (DOCUMENT_ID_PATTERN.test(id)) return { kind: "document", id };
@@ -96,7 +96,7 @@ export function createChatCopies(originals: ChatOriginals, pages: {
         botId: input.botId ?? (createdBy.kind === "bot" && bots.includes(createdBy.id) ? createdBy.id : bots[0]!),
         source: sourceOf(origin), copyOf: { ...origin, threadId, seq: original.seq },
         ...(seen?.access === "invited" || seen?.access === "team" ? { access: seen.access } : {}) });
-      return { ...outcome, ...(built.masked ? { masked: true } : {}), ...(outcome.changed ? { code: "copy_changed" } : {}) };
+      return { ...outcome, ...(built.masked ? { masked: true } : {}), ...(built.cut ? { cut: true } : {}), ...(outcome.changed ? { code: "copy_changed" } : {}) };
     },
 
     async unpublish(origin: CopyOrigin, input: { threadId: string; call?: PublishInput["call"] }): Promise<PageOutcome> {

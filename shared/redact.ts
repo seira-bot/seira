@@ -78,7 +78,7 @@ const KEY_VALUE =
  * separator before `key` is what keeps `hotkey=` and `keyboard=` out.
  * Cost: the name is read backwards, and only where an `=` follows. A `=` ends the run it reads back over, so each
  * character is read at most one time. */
-const KEY_SUFFIX_ASSIGNMENT = /(?=s?=)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)s?(=)(["']?)([A-Za-z0-9._~+/=-]+)\2/gi;
+const KEY_SUFFIX_ASSIGNMENT = /(?=s?=)(?<=\b[A-Za-z][A-Za-z0-9_-]*[_-]key)(s?=)(["']?)([A-Za-z0-9._~+/=-]+)\2/gi;
 /** `"x_key": "value"`, `x_key: value`: the JSON and YAML forms. A colon also follows a name in code
  * (`{ sort_key: name }`), so only a value that looks like a key counts: 16 or more characters with a letter and a digit.
  * Cost: as `KEY_SUFFIX_ASSIGNMENT`, read backwards only where a `:` follows. */
@@ -114,6 +114,32 @@ export function scrubHeldSecrets(text: string): string {
   return out;
 }
 
+/** A place in a text: its first character, and the one after its last. */
+export type Span = [from: number, to: number];
+
+/** Places in order, with those that touch or overlap as one. */
+export function joinSpans(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+/** Where the held secrets of a text stand, as one place from the first of them to the last: a scrubber doesn't say
+ * how long the value was. */
+export function heldSecretSpans(text: string): Span[] {
+  const safe = scrubHeldSecrets(text);
+  if (safe === text) return [];
+  const most = Math.min(text.length, safe.length);
+  let head = 0, tail = 0;
+  while (head < most && text[head] === safe[head]) head++;
+  while (tail < most - head && text.at(-1 - tail) === safe.at(-1 - tail)) tail++;
+  return [[head, text.length - tail]];
+}
+
 /** Private key blocks, found by scanning forward once. An END that no BEGIN has used is searched from where the last
  * search stopped, so a text with many BEGIN lines and no END costs linear time, not one scan to the end per BEGIN.
  * A BEGIN with no END is a block that text cut short: it runs to the end of the text and is masked as a whole. */
@@ -141,16 +167,16 @@ function maskPemBlocks(text: string): string {
   return pos === 0 ? text : out + text.slice(pos);
 }
 
-/** Where the private keys of a text stand, each from its BEGIN line to its END line. One without an END goes on to the end
- * of the text. Linear, as `maskPemBlocks`. */
-export function privateKeySpans(text: string): Array<[from: number, to: number]> {
-  const spans: Array<[number, number]> = [], ends = [...text.matchAll(PEM_CLOSE)];
+/** Where the private keys of a text stand, each from its BEGIN line to its END line. One without an END never ends: its
+ * place goes on to `Infinity`. Linear, as `maskPemBlocks`. */
+export function privateKeySpans(text: string): Span[] {
+  const spans: Span[] = [], ends = [...text.matchAll(PEM_CLOSE)];
   let next = 0, until = 0;
   for (const { index } of text.matchAll(PEM_OPEN)) {
     if (index < until) continue;
     while (next < ends.length && ends[next]!.index < index) next++;
     const end = ends[next];
-    until = end ? end.index + end[0].length : text.length;
+    until = end ? end.index + end[0].length : Infinity;
     spans.push([index, until]);
   }
   return spans;
@@ -159,9 +185,12 @@ export function privateKeySpans(text: string): Array<[from: number, to: number]>
 const isWordCode = (code: number) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 95 || (code >= 97 && code <= 122);
 const isTokenCode = (code: number) => isWordCode(code) || code === 45;
 
+/** What stands in the place of a secret value. */
+type Hide = (value: string) => string;
+
 /** Jwt tokens: `JWT_TAIL` finds the two last segments, then the start of the header is the first `eyJ` in the
  * unbroken run before the dot that sits on a word boundary and leaves at least 8 header characters. */
-function maskJwts(text: string): string {
+function hideJwts(text: string, hide: Hide): string {
   if (!text.includes("eyJ")) return text;
   const tail = new RegExp(JWT_TAIL.source, "g");
   let out = "";
@@ -176,7 +205,7 @@ function maskJwts(text: string): string {
     }
     if (head < 0) continue;
     const end = dot + m[0].length;
-    out += text.slice(last, head) + mask(text.slice(head, end));
+    out += text.slice(last, head) + hide(text.slice(head, end));
     last = end;
   }
   return last === 0 ? text : out + text.slice(last);
@@ -216,18 +245,35 @@ function maskOversize(text: string): string {
   return fillTo(`[redacted ${units} chars]`, units, bytes) ?? fillTo("", units, bytes) ?? "";
 }
 
-function redactWithinLimit(text: string): string {
-  let out = maskPemBlocks(text);
-  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));
-  out = maskJwts(out);
-  out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${mask(tok)}`);
-  out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${mask(creds)}`);
-  out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);
-  out = out.replace(KEY_SUFFIX_ASSIGNMENT, (_m, sep: string, quote: string, value: string) => `${sep}${quote}${mask(value)}${quote}`);
-  out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${mask(value)}${quote}` : m));
-  out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${mask(value)}${quote}`);
-  out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${mask(secret)}${at}`);
+/** Every shape but a private key block. Only the values change, so `hide` alone decides where the rest of the text stands. */
+function hideShapes(text: string, hide: Hide): string {
+  let out = text;
+  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => hide(m));
+  out = hideJwts(out, hide);
+  out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${hide(tok)}`);
+  out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${hide(creds)}`);
+  out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${hide(value)}${quote}`);
+  out = out.replace(KEY_SUFFIX_ASSIGNMENT, (_m, sep: string, quote: string, value: string) => `${sep}${quote}${hide(value)}${quote}`);
+  out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${hide(value)}${quote}` : m));
+  out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${hide(value)}${quote}`);
+  out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${hide(secret)}${at}`);
   return out;
+}
+
+/** Stands in for one character of a value. It is for private use, so no shape has it. */
+const HOLE = "\uE000";
+
+/** Where the secrets that `redactSecretsInText` finds by their shape stand in a text, in order and apart. Private keys can
+ * run over several texts (`privateKeySpans`), and held secrets have no shape (`heldSecretSpans`). */
+export function secretSpans(text: string): Span[] {
+  const safe = hideShapes(text, (value) => HOLE.repeat(value.length)), spans: Span[] = [];
+  if (safe === text) return spans;
+  for (let at = 0; at < text.length; at++) {
+    const from = at;
+    while (at < text.length && safe.charCodeAt(at) !== text.charCodeAt(at)) at++;
+    if (at > from) spans.push([from, at]);
+  }
+  return spans;
 }
 
 export function redactSecretsInText(text: string): string {
@@ -236,7 +282,7 @@ export function redactSecretsInText(text: string): string {
   // Held values first: a short one-time code is still a secret.
   const held = scrubHeldSecrets(text);
   if (held.length < 8) return held;
-  return redactWithinLimit(held);
+  return hideShapes(maskPemBlocks(held), mask);
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */

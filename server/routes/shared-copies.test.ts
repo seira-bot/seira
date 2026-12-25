@@ -159,8 +159,15 @@ describe("sharing a copy", () => {
 
   it("says that a key in the text was hidden", async () => {
     const f = setup(), key = `sk-${"a1B2".repeat(8)}`, id = brief("chat", `Use ${key}`);
-    expect((await f.share(id, { seq: 1 })).body).toMatchObject({ masked: true });
+    const { body } = await f.share(id, { seq: 1 });
+    expect(body).toMatchObject({ masked: true });
+    expect(body).not.toHaveProperty("cut");
     expect(f.online()[0]).not.toContain(key);
+  });
+
+  it("says when all text after a private key was hidden, since that key has no last line", async () => {
+    const f = setup(), id = brief("chat", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC");
+    expect((await f.share(id, { seq: 1 })).body).toMatchObject({ masked: true, cut: true });
   });
 
   it("keeps a page whose upload got no answer, so it can be published again or taken down", async () => {

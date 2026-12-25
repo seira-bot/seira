@@ -4,7 +4,6 @@ import { APP_THEME_STYLE } from "../../shared/app-frame/helper.ts";
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
 import { parseInline, type InlineMark } from "../../shared/document-inline.ts";
 import { PAGE_MAX_BYTES } from "../../shared/published-page.ts";
-import { redactSecretsInText } from "../../shared/redact.ts";
 import { alignsRight, shownCell } from "../../shared/sheet-format.ts";
 import { createEvaluator } from "../../shared/sheet-formula.ts";
 import { cellAddress, columnName, parseCellAddress, type SheetState, type SheetTab } from "../../shared/sheet.ts";
@@ -12,7 +11,7 @@ import { intlLocale } from "../language.ts";
 import { xml } from "../office-xml.ts";
 import { serverLine } from "../server-lines.ts";
 import type { PageFile } from "./bundle.ts";
-import { hideSecrets, type ShownText } from "./copy-secrets.ts";
+import { hideSecrets, type Piece, type ShownText } from "./copy-secrets.ts";
 
 export class CopyTooBig extends Error {}
 
@@ -58,25 +57,15 @@ function link(address: string, inside: string): string {
 
 const TAG: Record<InlineMark, string> = { bold: "strong", italic: "em", strike: "s", code: "code" };
 
-interface Piece {
-  text: string;
-  marks: readonly InlineMark[];
-  href?: string;
-  /** The text is the caption of a picture that stands here. */
-  picture?: true;
-}
-
-/** A text of a document, and the pieces it was read into. `whole` is what it says before anything in it is hidden. */
-interface Words extends ShownText { whole: string; pieces: Piece[] }
 /** The texts of each block: a table's are rows of cells. */
-type DocumentTexts = ReadonlyArray<Words | Words[][]>;
+type DocumentTexts = ReadonlyArray<ShownText | ShownText[][]>;
 
-const asTyped = (text: string, col = 0): Words => ({ text, whole: text, pieces: [{ text, marks: [] }], col });
+const asTyped = (text: string, col = 0): ShownText => ({ text, pieces: [{ text, marks: [] }], col });
 const FORMATTED: ReadonlySet<string> = new Set(["heading", "paragraph", "bullet", "numbered", "todo", "quote"]);
 
 function readDocument(blocks: readonly DocumentBlockContent[]): DocumentTexts {
   const until = performance.now() + PARSE_MS;
-  const read = (source: string, col: number): Words => {
+  const read = (source: string, col: number): ShownText => {
     if (performance.now() > until) return asTyped(source, col);
     const pieces = parseInline(source).map((one): Piece => {
       if ("text" in one) return one;
@@ -84,37 +73,10 @@ function readDocument(blocks: readonly DocumentBlockContent[]): DocumentTexts {
       // A formula and an HTML tag show as they were typed.
       return picture ? { text: picture[1]!, marks: [], picture: true } : { text: one.raw, marks: [] };
     });
-    const text = pieces.map((one) => one.text).join("");
-    return { text, whole: text, pieces, col };
+    return { text: pieces.map((one) => one.text).join(""), pieces, col };
   };
   return blocks.map((block) => (block.type === "table" ? (block.rows ?? []).map((row) => row.map(read))
     : FORMATTED.has(block.type) ? read(block.text ?? "", 0) : asTyped(block.text ?? "")));
-}
-
-/** Hides what looks like a password or a key in a document's texts and in the addresses of its links. */
-function hideInDocument(title: ShownText, texts: DocumentTexts): boolean {
-  let hidden = false;
-  for (const one of texts.flat(2)) {
-    // Signs that show as they were typed can stand in the middle of a key.
-    const bare = one.text.replace(/[*~`]+/g, "");
-    if (bare !== one.text && redactSecretsInText(one.text) === one.text && redactSecretsInText(bare) !== bare) Object.assign(one, asTyped(bare, one.col));
-    for (const piece of one.pieces) {
-      if (piece.href === undefined || redactSecretsInText(piece.href) === piece.href) continue;
-      delete piece.href;
-      hidden = true;
-    }
-  }
-  return hideSecrets([title, ...texts]) || hidden;
-}
-
-/** The pieces from one place in their text to another. */
-function cut(pieces: readonly Piece[], from: number, to: number): Piece[] {
-  let at = 0;
-  return pieces.flatMap((piece) => {
-    const text = piece.text.slice(Math.max(from - at, 0), Math.max(to - at, 0));
-    at += piece.text.length;
-    return text ? [{ ...piece, text }] : [];
-  });
 }
 
 /** `missing` is the line in place of what a copy can't show. */
@@ -122,7 +84,7 @@ function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTe
   const notShown = (what: string) => `<span class="missing">[${xml(missing)}${what ? `: ${xml(what)}` : ""}]</span>`;
   const piece = ({ text, marks, picture }: Piece): string => (picture ? notShown(text)
     : marks.reduceRight((inside, mark) => `<${TAG[mark]}>${inside}</${TAG[mark]}>`, xml(text).replaceAll("\n", "<br>")));
-  const formatted = (pieces: readonly Piece[]): string => {
+  const words = ({ pieces = [] }: ShownText): string => {
     let out = "";
     for (let from = 0, to; from < pieces.length; from = to) {
       const { href } = pieces[from]!;
@@ -131,15 +93,6 @@ function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTe
       out += href === undefined ? inside : link(href, inside);
     }
     return out;
-  };
-  const words = ({ text, whole, pieces }: Words): string => {
-    if (text === whole) return formatted(pieces);
-    // Around what is hidden, the words keep their formatting.
-    const most = Math.min(text.length, whole.length);
-    let head = 0, tail = 0;
-    while (head < most && text[head] === whole[head]) head++;
-    while (tail < most - head && text.at(-1 - tail) === whole.at(-1 - tail)) tail++;
-    return formatted([...cut(pieces, 0, head), { text: text.slice(head, text.length - tail), marks: [] }, ...cut(pieces, whole.length - tail, whole.length)]);
   };
   // The lists open now, one a depth, each with its last item still open for a deeper list.
   const lists: string[] = [], counts: number[] = [];
@@ -170,7 +123,7 @@ function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTe
       case "code": add(`<pre>${xml(one.text)}</pre>`); break;
       case "divider": add("<hr>"); break;
       case "table": {
-        const row = (cells: readonly Words[], open: string, tag: string) => `<tr>${cells.map((cell) => `<${open} dir="auto">${words(cell)}</${tag}>`).join("")}</tr>`;
+        const row = (cells: readonly ShownText[], open: string, tag: string) => `<tr>${cells.map((cell) => `<${open} dir="auto">${words(cell)}</${tag}>`).join("")}</tr>`;
         const [head = [], ...rows] = "text" in own ? [] : own;
         add(`<div class="scroll" tabindex="0"><table class="text"><thead>${row(head, 'th scope="col"', "th")}</thead><tbody>`);
         for (const cells of rows) add(row(cells, "td", "td"));
@@ -270,10 +223,10 @@ function drawSheet(sheet: SheetState, texts: readonly TabTexts[], add: (part: st
 }
 
 /** A document or a sheet as one read-only page, dated today, in the language given. Text that looks like a password or a
- * key is hidden, and `masked` says so. Throws CopyTooBig past what a page may hold. */
-export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[]; masked: boolean } {
+ * key is hidden, and `masked` and `cut` say so (`hideSecrets`). Throws CopyTooBig past what a page may hold. */
+export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[]; masked: boolean; cut: boolean } {
   const locale = intlLocale(language), now = new Date();
-  let masked: boolean, size = 0, css = "";
+  let hidden: ReturnType<typeof hideSecrets>, size = 0, css = "";
   const parts: string[] = [];
   const add = (part: string) => {
     size += part.length;
@@ -284,11 +237,11 @@ export function copyPage(original: DocumentState | SheetState, language: string 
   // Security: everything is read before anything is drawn, since a key can run over many blocks or cells.
   if ("tabs" in original) {
     const tabs = readSheet(original, locale);
-    masked = hideSecrets([name, ...tabs.flatMap((tab) => [tab.name, tab.lines])]);
+    hidden = hideSecrets([name, ...tabs.flatMap((tab) => [tab.name, tab.lines])]);
     css = drawSheet(original, tabs, add);
   } else {
     const texts = readDocument(original.blocks);
-    masked = hideInDocument(name, texts);
+    hidden = hideSecrets([name, ...texts]);
     drawDocument(original.blocks, texts, serverLine(language, "server.document.notInCopy"), add);
   }
   const title = name.text;
@@ -297,5 +250,5 @@ export function copyPage(original: DocumentState | SheetState, language: string 
     + `<h1 dir="auto">${xml(title)}</h1><time datetime="${now.toISOString()}">${xml(now.toLocaleDateString(locale, { dateStyle: "long" }))}</time>${parts.join("")}</main></body></html>`;
   const data = Buffer.from(page);
   if (data.byteLength > PAGE_MAX_BYTES) throw new CopyTooBig();
-  return { title, files: [{ path: "index.html", data }], masked };
+  return { title, files: [{ path: "index.html", data }], ...hidden };
 }

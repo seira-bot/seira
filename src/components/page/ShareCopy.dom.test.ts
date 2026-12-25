@@ -115,6 +115,17 @@ describe("Share on a document or a sheet", () => {
     expect(dialog()!.textContent).toContain("The rows that your filter hides are in the copy too.");
   });
 
+  it("says that a password or key was hidden, and when all text after a private key was", async () => {
+    await open();
+    publish = () => ({ ...state, copy: copy({}), masked: true });
+    await click("Create link");
+    expect(dialog()!.textContent).toContain("Text that looked like a password or key is hidden in the copy.");
+    expect(dialog()!.textContent).not.toContain("all text after that key");
+    publish = () => ({ ...state, copy: copy({}), masked: true, cut: true });
+    await click("Update link");
+    expect(dialog()!.textContent).toContain("all text after that key is hidden too.");
+  });
+
   it("says why it made no link, in words of its own, with the way to sign in", async () => {
     window.ogb = { cloudAccount: {} } as unknown as typeof window.ogb;
     await open();
