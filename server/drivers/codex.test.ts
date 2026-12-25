@@ -2947,6 +2947,51 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     again.mockRestore();
   });
 
+  it("counts a process that is still being ended, and leaves turns that nobody stopped alone", async () => {
+    await create();
+    vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "60000");
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    await instance.adapter.sendTurn({ threadId: "t-ending", botId: "ada", text: "hi" });
+    await recorder.until((e) => e.type === "runtime.error" && e.message.includes("did not shut down"), 10_000);
+    expect(instance.adapter.hasSession("t-ending")).toBe(true);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    stopping.mockRestore();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    await vi.waitFor(() => expect(instance.adapter.hasSession("t-ending")).toBe(false));
+
+    await create({ mode: "approval" });
+    await instance.adapter.sendTurn({ threadId: "t-working", botId: "ada", text: "hi" });
+    await recorder.until((e) => e.type === "request.opened", 10_000);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    expect(instance.adapter.hasSession("t-working")).toBe(true);
+    await instance.adapter.interruptTurn("t-working");
+  });
+
+  it("remembers the process that a failed relaunch leaves, for its own bot and thread", async () => {
+    process.env.FAKE_CODEX_TRANSIENTS = "1";
+    process.env.FAKE_CODEX_STATE = join(scratch, "relaunch-throws");
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    await create();
+    const spawn = procs.spawnCli;
+    let launches = 0;
+    const spawning = vi.spyOn(procs, "spawnCli").mockImplementation((...args: Parameters<typeof spawn>) => {
+      if (args[1].includes("app-server") && ++launches > 1) throw new Error("no more processes");
+      return spawn(...args);
+    });
+    const stopping = vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => { child.kill("SIGKILL"); return false; });
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-throws", botId: "ada", text: "hi" });
+    await expect(recorder.until((e) => e.type === "turn.completed", 15_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+    expect(instance.adapter.hasSession("t-relaunch-throws")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    expect(await instance.adapter.endSession!("t-other")).toBe(true);
+    expect(await instance.adapter.endSession!("t-relaunch-throws")).toBe(false);
+    stopping.mockRestore();
+    spawning.mockRestore();
+    expect(await instance.adapter.endSession!("t-relaunch-throws")).toBe(true);
+  }, 20_000);
+
   it("relaunches after a transient startup failure even when the old process's stop is unconfirmed", async () => {
     process.env.FAKE_CODEX_TRANSIENTS = "1";
     process.env.FAKE_CODEX_STATE = join(scratch, "relaunch-unconfirmed");

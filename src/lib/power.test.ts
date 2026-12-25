@@ -216,6 +216,19 @@ describe("a pause that was resumed", () => {
     expect(getPowerToast()).toBeNull();
   });
 
+  it("hears a bot resumed elsewhere, each time", async () => {
+    for (let round = 0; round < 2; round++) {
+      notePaused({ bots: ["ada"], departments: [] });
+      const late = answer(), waiting = savePause(ada, true, { send: late.send, tryAgain });
+      await savePause(ada, true, { send: stuck, tryAgain });
+      notePaused({ bots: [], departments: [] });
+      expect(getPowerToast()).toBeNull();
+      late.give();
+      await waiting;
+      expect(getPowerToast()).toBeNull();
+    }
+  });
+
   it("says nothing when it answers only after the resume, here or elsewhere", async () => {
     const here = answer(), waiting = savePause(ada, true, { send: here.send, tryAgain });
     await savePause(ada, false, { send: async () => ({ stopped: 0 }), tryAgain });

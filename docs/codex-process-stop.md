@@ -34,7 +34,8 @@ Only the first row is on a turn's path.
 
 When `keepStopping` gives up, or a failed launch leaves its earlier process running, the turn completes and the driver
 remembers the process in `unstopped`. `stopLeftovers(botId)`, which pausing the bot calls, and `endSession(threadId)` try
-again to end it, and forget it once it stopped.
+again to end it, and forget it once it stopped. `stopLeftovers` also tries a turn of that bot that was stopped or is
+over while `keepStopping` still works on its process.
 
 Everything that stops a bot's work reaches `stop` through the adapter's
 `interruptTurn`: the Stop button, group and room cancel, the stall watchdog, the
@@ -85,6 +86,8 @@ The steer contract itself is in [Messages into a running turn](mid-turn-steering
 - `Stop interrupts through the protocol and reports no signal error`
 - `escalates to a kill when the server ignores turn/interrupt, still without the signal error`
 - `tries again to end every process a bot's completed turns left behind, and only that bot's`
+- `counts a process that is still being ended, and leaves turns that nobody stopped alone`
+- `remembers the process that a failed relaunch leaves, for its own bot and thread`
 - `keeps ownership after an uncertain stop even when root close arrives`
 - `does not announce a retry when Stop races a transient handshake failure`
 - `an interrupt during the retry backoff settles the turn at once, not after the wait`

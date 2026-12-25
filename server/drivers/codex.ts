@@ -333,6 +333,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       turnId: string;
       asks: Map<string, CodexAsk>;
       pid?: number;
+      botId?: string;
+      /** It was asked to stop, or is over and waits for its process to end. */
+      ending?: () => boolean;
     }
     const active = new Map<string, Turn>();
     /** Processes of completed turns that were never seen to stop. A thread can have several: its next turn may leave one too. */
@@ -1225,7 +1228,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         void settle(false, "exit_before_result");
       });
 
-      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid });
+      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid, botId: turn.botId, ending: () => stopRequested || state.settled });
       if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
 
       try {
@@ -1645,7 +1648,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if ((await active.get(threadId)?.stop()) === false) return false;
         return await stopLeft((left) => left.threadId === threadId) && !active.has(threadId);
       },
-      stopLeftovers: (botId) => stopLeft((left) => left.botId === botId),
+      stopLeftovers: async (botId) => {
+        const ending = [...active.values()].filter((turn) => turn.botId === botId && turn.ending?.());
+        return (await Promise.all([stopLeft((left) => left.botId === botId), ...ending.map(({ stop }) => stop())])).every(Boolean);
+      },
       steer: async (threadId, text) => {
         const turn = active.get(threadId);
         return turn?.steer ? await turn.steer(text) : "refused";

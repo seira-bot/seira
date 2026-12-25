@@ -55,7 +55,7 @@ describe("stopping what paused bots do", () => {
 
 it("asks every engine for what a bot's turns left running, and fails while one may still run", async () => {
   const codex = vi.fn(async (_botId: string) => false), other = vi.fn(async (_botId: string) => true);
-  const end = leftoversOf(() => [{ adapter: { stopLeftovers: codex } }, { adapter: {} }, { adapter: { stopLeftovers: other } }]);
+  const end = leftoversOf(() => [{ adapter: { stopLeftovers: other } }, { adapter: {} }, { adapter: { stopLeftovers: codex } }]);
   await expect(end("ada")).rejects.toThrow("may still be working");
   expect([codex.mock.calls, other.mock.calls]).toEqual([[["ada"]], [["ada"]]]);
   codex.mockResolvedValue(true);
