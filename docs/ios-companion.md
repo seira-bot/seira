@@ -410,8 +410,9 @@ Allowed in the first release:
   text is one string, or one per language with `en` among them. `updatedAt` says
   when the cards last changed. `disabled: true` comes in its place, with no
   cards, when the owner turned announcements off, and `branded: true`, with no
-  cards, on a branded build. An answer without `branded` comes from an older
-  server, which cannot say whether its build is branded. Leave out a card whose
+  cards, on a branded build. An answer with neither `disabled` nor
+  `branded` comes from an older server, which cannot say whether its build is
+  branded. Leave out a card whose
   `kind` or button action the app does not know, or whose `starts` is still
   ahead, and a card with an `audience` that the phone does not match or cannot
   read. The desktop also shows no `sponsor` card to a Team Cloud's members or
