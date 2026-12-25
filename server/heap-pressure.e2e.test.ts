@@ -77,8 +77,8 @@ it.skipIf(process.platform === "win32")("dies clearly when the heap is exhausted
     await start(["--import", pathToFileURL(ballastPath).href]);
     const bots: { id: string; threadId: string }[] = [];
     for (let index = 0; index < WRITERS; index++) {
-      const { bot } = await runControlSeira(["new-bot", "--name", `Writer ${index}`, "--url", url]) as { bot: { id: string; threadId: string } };
-      bots.push(bot);
+      const { bot } = await runControlSeira(["new-bot", "--name", `Writer ${index}`, "--url", url]) as { bot: { id: string; activeTaskId: string } };
+      bots.push({ id: bot.id, threadId: bot.activeTaskId });
     }
 
     // What the server answered with success: each of these must still be there after the crash.
@@ -115,7 +115,7 @@ it.skipIf(process.platform === "win32")("dies clearly when the heap is exhausted
     await expect.poll(() => confirmed.routines.length + confirmed.webhooks.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2 * WRITERS);
     const beforePressure = confirmed.routines.length + confirmed.webhooks.length;
 
-    const exited = once(child!, "exit");
+    const exited = once(child!, "exit", { signal: AbortSignal.timeout(60_000) });
     writeFileSync(flagPath, "");
     const [code, signal] = await exited;
     await writing;
