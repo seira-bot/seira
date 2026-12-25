@@ -428,6 +428,33 @@ test("takenBy: a cancel names itself as the taker of the switch it cancelled, an
   assert.equal(w.profiles.takenBy(railed), null, "the rail took it first; a later phone cancel does not take the credit");
 });
 
+test("a cancel that names a switch ends only that switch, and only while it waits", async (t) => {
+  const w = computer(t);
+  w.profiles.create({ name: "Work" });
+  w.profiles.create({ name: "Personal" });
+  await w.profiles.open(DEFAULT_PROFILE);
+  const first = {}, cancel = {}, answers = [];
+  w.busy = [{ name: "Scout", what: "bot" }];
+  let rail;
+  w.onWait = () => {
+    if (w.waits === 1) { answers.push(w.profiles.cancel({}, {})); w.profiles.cancel(); rail = w.profiles.open("work"); }
+    if (w.waits === 2) { answers.push(w.profiles.cancel(cancel, first), w.profiles.settling()?.id); w.busy = []; }
+  };
+  assert.equal(await w.profiles.open("work", first), null);
+  assert.equal(await rail, true, "the rail's switch to the same workspace still opened");
+  assert.deepEqual(answers, [false, false, "work"]);
+  assert.equal(w.profiles.cancel(cancel, first), false, "nothing waits any more");
+
+  const own = {};
+  w.waits = 0;
+  w.busy = [{ name: "Scout", what: "bot" }];
+  w.onWait = () => { answers.push(w.profiles.cancel(cancel, own)); };
+  assert.equal(await w.profiles.open("personal", own), null);
+  assert.equal(answers.at(-1), true);
+  assert.equal(w.profiles.takenBy(own), cancel);
+  assert.equal(w.profiles.settling(), null);
+});
+
 /** A switch waits on a busy bot, and a newer one has started but holds its own busy check. */
 async function heldNewer(t) {
   const w = computer(t);

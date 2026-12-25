@@ -19,7 +19,7 @@ function setup({ facts = [{ id: "local", current: true, state: "ready" }, { id: 
     // wait is still the waiting one.
     open: async (id, cause, hurryTurn) => { if (w.refuses(id, hurryTurn)) return false; w.bump(cause); w.order.push("open"); w.calls.push(["open", id]); },
     computer: async (cause, hurryTurn) => { if (w.refuses(null, hurryTurn)) return false; w.bump(cause); w.calls.push(["computer"]); },
-    cancel: (cause) => { w.bump(cause); w.calls.push(["cancel"]); },
+    cancel: (cause, of) => { if (of !== undefined && !(w.settling && holder === of)) return false; w.bump(cause); w.settling = null; w.calls.push(["cancel"]); return true; },
     takenBy: (cause) => (objectOrNull(cause) && taken.has(cause) ? taken.get(cause) : undefined),
   };
   w.module = createCompanionWorkspaces({ profiles: w.profiles, post: (message) => { w.sent.push(message); return w.running; }, settled: async () => { w.order.push("settled"); await w.hold; }, log: (line) => (w.logs ??= []).push(line) });
@@ -387,4 +387,37 @@ test("the turn a hurry carries is the one it saw before the wait, not one read a
   plain.profiles.open = async (id, cause, hurryTurn) => { turns.push(hurryTurn); return plainOpen(id, cause, hurryTurn); };
   await askWith(plain, "open", "work", OP_A);
   assert.deepEqual(turns, [undefined], "an open names no wait to hurry");
+});
+
+test("a phone cancels its own waiting switch by its id, and that switch ends as cancelled", async () => {
+  const w = held();
+  await w.start("open", "work", OP_A);
+  w.settling = { id: "work", name: "Scout" };
+  await w.start("withdraw", "work", OP_A);
+  assert.deepEqual(w.calls, [["cancel"]]);
+  assert.deepEqual(reported(w), [[OP_A, "cancelled"]], "the phone hears it at once");
+  w.gates[0].resolve(null);
+  await tick();
+  assert.deepEqual(reported(w), [[OP_A, "cancelled"]], "and only once");
+  w.settling = { id: "home", name: "Scout" };
+  await w.start("withdraw", "work", OP_A);
+  assert.deepEqual(w.calls, [["cancel"]], "a switch that ended cancels nothing");
+});
+
+test("a phone cancel never ends the waiting switch of the rail or of another request, also for the same workspace", async () => {
+  const w = held();
+  await w.start("open", "work", OP_A);
+  w.rail();
+  w.settling = { id: "work", name: "Scout" };
+  await w.start("withdraw", "work", OP_A);
+  await w.start("withdraw", "work", OP_C);
+  await w.start("withdraw", "work", undefined);
+  assert.deepEqual(w.calls, []);
+  await w.start("open", "home", OP_B);
+  w.settling = { id: "home", name: "Scout" };
+  await w.start("withdraw", "work", OP_A);
+  assert.deepEqual(w.calls, []);
+  for (const g of w.gates) g.resolve(null);
+  await tick();
+  assert.equal(reported(w).find(([id]) => id === OP_A)[1], "superseded");
 });

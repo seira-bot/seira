@@ -12,7 +12,7 @@ const OPERATION_ID = /^[0-9a-f]{32}$/;
 /**
  * @param {{
  *   profiles: { phoneFacts(): Array<{ id: string, state: string }> | null, settling(): { id: string | null, turn?: number } | null,
- *     open(id: string, cause?: object, hurryTurn?: number): Promise<unknown>, computer(cause?: object, hurryTurn?: number): Promise<unknown>, cancel(cause?: object): void,
+ *     open(id: string, cause?: object, hurryTurn?: number): Promise<unknown>, computer(cause?: object, hurryTurn?: number): Promise<unknown>, cancel(cause?: object, of?: object): unknown,
  *     takenBy?(cause: object): object | null | undefined },
  *   post(message: unknown): boolean,
  *   settled?(): Promise<unknown>,
@@ -22,6 +22,8 @@ const OPERATION_ID = /^[0-9a-f]{32}$/;
  */
 export function createCompanionWorkspaces({ profiles, post, settled = async () => {}, log = () => {} }) {
   let last = null;
+  /** The phone switches that have not ended, by operation id. */
+  const running = new Map();
   const message = () => ({ type: WORKSPACES_MESSAGE, workspaces: profiles.phoneFacts() });
   const profileOf = (id) => (id === PHONE_LOCAL_ID ? null : id);
   const goTo = (id, cause, hurryTurn) => (id === PHONE_LOCAL_ID ? profiles.computer(cause, hurryTurn) : profiles.open(id, cause, hurryTurn));
@@ -60,6 +62,7 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
   function end(record, outcome) {
     if (record.ended) return;
     record.ended = outcome;
+    if (record.operation) running.delete(record.operation);
     report(record.operation, outcome);
     const carried = record.carries;
     record.carries = [];
@@ -91,8 +94,15 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
       if (received?.type !== WORKSPACE_SWITCH_MESSAGE) return false;
       const { action, id } = received;
       const operation = typeof received.operation === "string" && OPERATION_ID.test(received.operation) ? received.operation : null;
+      if (action === "withdraw") {
+        // The phone cancels its own switch, by its id, and only while that switch is the one that waits.
+        const record = operation ? running.get(operation) : undefined;
+        if (record && profiles.cancel({ operation: null, action: "cancel", id, ended: null, carries: [] }, record) === true) end(record, "cancelled");
+        return true;
+      }
       if (["open", "hurry", "cancel"].includes(action) && typeof id === "string") {
         const record = { operation, action, id, ended: null, carries: [] };
+        if (operation) running.set(operation, record);
         run(action, id, record)
           .catch((error) => { log(`companion workspaces: ${action} failed (${error?.message ?? error})`); return "failed"; })
           .then((outcome) => { changed(); ending(record, outcome); });
