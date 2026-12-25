@@ -1,6 +1,8 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LIMITS as L, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentBlock, type DocumentBlockContent } from "../../shared/document.ts";
+import type { MarkdownNode } from "../../shared/document-inline.ts";
 import { applyGuestOps } from "./guest-ops.ts";
 
 const ADA = { kind: "person", id: "ada" } as const;
@@ -75,6 +77,34 @@ describe("a guest's ops", () => {
     expect([says(`${"\\* ".repeat(400)}[a](https://x.test)`), says(`${"\\* ".repeat(501)}[a](https://x.test)`)]).toEqual(["ok", "guest_marks"]);
   });
 
+  it("hold no marks so deep that reading them takes seconds", () => {
+    const deep = ["- ", "1. ", "> ", "* 1) ", ">", "[^1]: "];
+    for (const mark of deep) expect(says(`a\n${mark.repeat(3_000)}[a`), mark).toBe("guest_marks");
+    expect([says(`${"- ".repeat(10)}[a`), says(`${"- ".repeat(11)}[a`), says(`${"-".repeat(40)}\n[a]`)]).toEqual(["ok", "guest_marks", "ok"]);
+    const steps = Array.from({ length: 170 }, (_, depth) => `${"  ".repeat(depth)}- [a`).join("\n");
+    const start = performance.now();
+    codes([insert({ type: "paragraph", text: steps }), insert({ type: "paragraph", text: steps })]);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
+  it("start no code or formula that runs on into the next block", () => {
+    for (const text of ["```", "a\n~~~", "```js", "- ```", "> 1. ```", "[^1]: ```", "$$", "a\r  $$x", "```\ncode\n```"]) expect(says(text), text).toBe("guest_code");
+    for (const text of ["```a```", "a ```", "$$x$$", "~~a~~", "costs $$"]) expect(says(text), text).toBe("ok");
+    // Another person's text can start one, and then a code block is no shelter.
+    const TAG = insert({ type: "code", text: "<img src=x>" });
+    for (const text of ["```", "$$", "<!-- a", "- <pre>"]) expect(codes([TAG], doc({ type: "paragraph", text })), text).toBe("guest_html");
+    expect(codes([TAG], doc({ type: "code", text: "```" }))).toBe("ok");
+  });
+
+  it("make nothing of two list items that neither is alone", () => {
+    for (const type of ["bullet", "numbered", "todo"] as const) for (const [text, between, last] of [["`", "`", "` [a](file:///x) `"], ["a\n\n`", "a\n\n`", "` [a](file:///x) `"], ["[a", "", "](file:///x)"]]) {
+      const outcome = apply([insert({ type, text }), insert({ type, indent: 1, text: between }), insert({ type, indent: 4, text: last }), insert({ type, indent: 1, text: last })]);
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome.refused));
+      const links = (node: MarkdownNode): string[] => [...(node.type === "link" ? [node.url!] : []), ...(node.children ?? []).flatMap(links)];
+      expect(links(fromMarkdown(documentMarkdown({ title: "T", blocks: outcome.blocks })) as MarkdownNode), `${type} ${text}`).toEqual([]);
+    }
+  });
+
   it("can show such text as code, but not turn it into text", () => {
     expect(says("`<img>` and `[a](file:///x)` and \\![x] and a < b")).toBe("ok");
     expect(codes([insert({ type: "code", text: "<img src=x> ![x](y)", language: "html" })])).toBe("ok");
@@ -87,7 +117,7 @@ describe("a guest's ops", () => {
     for (const address of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java&#x73;cript:alert(1)", "data:text/html,x", "file:///etc/passwd", "seira://open", "tel:123", "vbscript:x", "/api/config", "//x.test", "#a", "a.md", ""]) {
       expect(says(`[a](${address})`), address).toBe("guest_link");
     }
-    expect([says("<seira:open>"), says("a\n\n[x]: javascript:alert(1)"), says("- a\n- [x]: https://x.test")]).toEqual(["guest_link", "guest_link", "guest_link"]);
+    expect([says("<seira:open>"), says("a\n\n[x]: javascript:alert(1)"), says("- a\n- [x]: https://x.test"), says("[^1]: file:///x")]).toEqual(["guest_link", "guest_link", "guest_link", "guest_link"]);
     expect(codes([insert({ type: "table", rows: [["a", "[a](file:///x)"]] })])).toBe("guest_link");
     expect(codes([insert({ type: "table", rows: [["a"], ["[a\n\nb](file:///x)"]] })])).toBe("guest_link");
     // A link in the Markdown file alone: in a nested item, and on a heading's second line.
