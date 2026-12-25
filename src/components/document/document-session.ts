@@ -385,7 +385,9 @@ export class DocumentSession {
         this.reached();
         if (answer.refused !== null) { this.note = "conflict"; return false; }
       }
-      return !this.refused;
+      if (this.refused) return false;
+      if (this.note === "refused") this.note = null;
+      return true;
     } catch (error) {
       this.note = "failed";
       this.unsure = lost;

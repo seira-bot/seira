@@ -15064,7 +15064,7 @@
   "document.dismiss": "Dispensar",
   "document.empty": "Este documento está vazio.",
   "document.note.conflict": "Outra pessoa alterou um bloco que você estava editando. Agora você vê a versão dela.",
-  "document.note.refused": "Essa alteração não pôde ser salva. O documento foi carregado de novo.",
+  "document.note.refused": "Não foi possível salvar sua última alteração. Ela está só nesta página. Mude ou desfaça a alteração, e vamos tentar salvar de novo.",
   "document.note.failed": "Sua última alteração ainda não foi salva. Verifique a conexão; vamos tentar de novo.",
   "document.block.menu": "Opções do bloco",
   "document.block.moveUp": "Mover para cima",

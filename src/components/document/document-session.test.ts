@@ -582,6 +582,17 @@ describe("saving", () => {
     expect(lines().map(([, line]) => line)).toEqual(["one!?"]);
   });
 
+  it.each([["changes it", () => type("?"), "one!?"], ["takes it back", () => session.undo(), "one"]] as const)("says that a refused change is not saved until the person %s", async (_what, act, line) => {
+    open(text("one"));
+    mishaps = ["too big"];
+    at(0, 3); type("!");
+    await settle(700);
+    expect([session.note, shown(), lines()]).toEqual(["refused", ["one!"], [["paragraph", "one"]]]);
+    act();
+    await settle(700);
+    expect([session.note, shown(), lines()]).toEqual([null, [line], [["paragraph", line]]]);
+  });
+
   it("renames from the change the person began typing at, not the newest", async () => {
     open(text("one"));
     await session.rename("New title", 1);
