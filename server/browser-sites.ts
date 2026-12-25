@@ -58,6 +58,8 @@ export interface BrowserSitesDeps {
   /** Starts the stopped browser of a session with a kept profile, so a sign-out reaches the profile too. */
   start?: (target: BrowserSitesTarget) => Promise<boolean>;
   stop?: (target: BrowserSitesTarget) => Promise<boolean>;
+  /** Security: runs in the same tick as an import's write, after every wait. A throw means that nothing is written. */
+  beforeWrite?: () => void;
 }
 
 export interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
@@ -467,13 +469,20 @@ export function importIntoSites(target: BrowserSitesTarget, cookies: readonly Im
   return serially(target.session, async () => {
     const live = await runningState(target, deps);
     const url = live ? await liveCdpUrl(target, deps) : null;
-    if (!live || !url) return cookies.length === 0 ? visit(target, deps, null, false) : importIntoSavedState(target, cookies);
+    if (!live || !url) {
+      if (cookies.length === 0) return visit(target, deps, null, false);
+      deps.beforeWrite?.();
+      return importIntoSavedState(target, cookies);
+    }
     if (cookies.length === 0) return { running: true, sites: signedInSites(live.cookies, live.origins) };
     const cdp = await (deps.connect ?? connectCdp)(url);
     try {
       const first = (await pages(cdp))[0];
       if (!first) throw new ChromeImportError(503, "The running browser has no page open. Close it and try again.");
-      await onPage(cdp, first, (sessionId) => cdp.send("Network.setCookies", { cookies: cookies.map(cdpCookie) }, sessionId));
+      await onPage(cdp, first, (sessionId) => {
+        deps.beforeWrite?.();
+        return cdp.send("Network.setCookies", { cookies: cookies.map(cdpCookie) }, sessionId);
+      });
     } finally { cdp.close(); }
     const after = await runningState(target, deps) ?? EMPTY_STATE;
     return { running: true, sites: signedInSites(after.cookies, after.origins) };

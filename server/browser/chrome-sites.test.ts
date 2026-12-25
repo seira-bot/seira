@@ -113,4 +113,16 @@ describe("the signed-in sites of the new browser", () => {
     expect(await signOutOfChromeSites(target, null)).toEqual({ running: false, sites: [] });
     expect(visit).not.toHaveBeenCalled();
   });
+
+  it("asks last before it writes sign-ins, in the same tick, and a no writes nothing and keeps its own words", async () => {
+    const fresh = [{ name: "x", value: SECRET, domain: "a.example", path: "/", expires: 0, httpOnly: true, secure: true, sameSite: "Lax" as const }];
+    const { target, root, visit } = chrome();
+    const sent = () => root.some(({ method }) => method === "Storage.setCookies");
+    await expect(importIntoChromeSites(target, fresh, () => { expect(visit).toHaveBeenCalled(); throw new Error("changed"); })).rejects.toThrow("changed");
+    expect(sent()).toBe(false);
+    let sentByThen: boolean | null = null;
+    // A microtask runs as soon as the import waits for anything, so it sees no write if a wait comes before it.
+    await importIntoChromeSites(target, fresh, () => { queueMicrotask(() => { sentByThen = sent(); }); });
+    expect(sentByThen).toBe(true);
+  });
 });

@@ -182,7 +182,8 @@ describe.runIf(process.platform === "linux")("copying signed-in sites in the app
     const remote = await remoteServer(cleanup, { transfers }), pc = desktop(remote);
     await pc.consent();
     pc.press("Copy 1 site");
-    await pc.at("The copy may have arrived");
+    await pc.at("Nothing was copied");
+    expect(pc.text()).toContain("The copy took more than five minutes, so Office did not take the sign-ins. Start again.");
     expect(remote.written).toEqual([]);
 
     late = false;
@@ -240,6 +241,24 @@ describe.runIf(process.platform === "linux")("copying signed-in sites in the app
     await pc.at("Copied 1 site to Office");
   });
 
+  it("copies nothing and asks again when another bot joins the browser between the ticket and the import", async () => {
+    let joined = false;
+    const facts = serverFacts();
+    const remote = await remoteServer(cleanup, { facts, answer: (at) => { if (at === COPY && !joined) { joined = true; facts.bots.bots[2].browserProfile = "work"; } return false; } }), pc = desktop(remote);
+    await pc.consent();
+    pc.press("Copy 1 site");
+    await vi.waitFor(() => expect(pc.text()).toContain("Nothing was copied. This changed since you read it: the bots that use its browser. Check it again."), { timeout: 15_000 });
+    expect(pc.text()).toContain("Pepper, Scout and Iris");
+    expect(remote.asked.filter(({ path }) => path === COPY)).toHaveLength(1);
+    expect(remote.written).toEqual([]);
+
+    pc.read();
+    pc.press("Copy 1 site");
+    await pc.at("Copied 1 site to Office");
+    expect(remote.written).toHaveLength(1);
+    expect(remote.asked.filter(({ body }) => body.seen).map(({ body }) => body.seen.bots)).toEqual([["pepper", "scout"], ["pepper", "scout", "iris"]]);
+  });
+
   it("asks again without a site that is gone, and never adds one that is new", async () => {
     const remote = await remoteServer(cleanup), pc = desktop(remote);
     await pc.consent(["shop.example.com", "news-site.org"], "Copy 2 sites to Office?");
@@ -287,7 +306,12 @@ describe.runIf(process.platform === "linux")("copying signed-in sites in the app
     ["the connection stops", (req) => req.socket.destroy(), "The copy may have arrived", "Open Signed-in sites for Pepper there to check."],
   ])("says how it ended when its page crashed after the sign-ins went and %s", async (_name, end, message, detail) => {
     let finish;
-    const remote = await remoteServer(cleanup, { answer: (at, req, res) => at === COPY && (void readBody(req, 4_000_000).then(() => { finish = () => end(req, res); }), true) }), pc = desktop(remote);
+    const remote = await remoteServer(cleanup, { answer: (at, req, res) => {
+      if (at !== COPY) return false;
+      // The app asks once more when the first answer got lost.
+      if (finish) end(req, res); else void readBody(req, 4_000_000).then(() => { finish = () => end(req, res); });
+      return true;
+    } }), pc = desktop(remote);
     await pc.consent();
     pc.press("Copy 1 site");
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"), { timeout: 15_000 });

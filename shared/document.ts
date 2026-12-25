@@ -98,6 +98,19 @@ export interface DocumentState extends DocumentSummary {
 /** A save the server took whole. `key` is the page's own random name for it, `added` its new blocks in the order of its ops. */
 export interface DocumentSave { key: string; added: string[] }
 
+/** The key of a page's save. A page sends one save at a time, so its keys tell the server which save is the newer one. */
+export const documentSaveKey = (page: string, count: number): string => `${page}_${count}`;
+
+/** Whether both keys come from one page and `key` is of a later save than `than`. */
+export function laterSave(key: string, than: string): boolean {
+  const [page, count] = splitKey(key), [otherPage, otherCount] = splitKey(than);
+  return page !== "" && page === otherPage && count > otherCount;
+}
+function splitKey(key: string): [page: string, count: number] {
+  const at = key.lastIndexOf("_"), count = key.slice(at + 1);
+  return at > 0 && /^\d{1,15}$/.test(count) ? [key.slice(0, at), Number(count)] : ["", 0];
+}
+
 /** What a Word file held that its new document does not, as counts. */
 export interface DocumentImportDropped {
   pictures: number;

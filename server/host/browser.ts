@@ -658,8 +658,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       },
     };
   }
-  /** The saved sign-ins of a bot's or a shared profile's browser, for one audience. */
-  async function signedInSitesTarget(which: BrowserSitesRef, audience: Audience = "team"): Promise<SitesTarget | { status: number; error: string }> {
+  /** The session of a bot's or a shared profile's browser that saves sign-ins, as the settings are now. */
+  function savedSitesSession(which: BrowserSitesRef, audience: Audience): { session: string; profile: string | undefined; botId: string } | { status: number; error: string } {
     let session: string;
     let profile: string | undefined;
     let botId = "";
@@ -676,11 +676,24 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       profile = bot.browserProfile;
       botId = bot.id;
     }
-    if (onChrome(profile) && !browserBox) return chromeSitesTarget(botId, profile, audience);
+    const refusal = signedInSitesRefusal(profile);
+    return refusal ? { status: 409, error: refusal } : { session, profile, botId };
+  }
+  /** Every bot that uses that browser now, or null when it saves no sign-ins any more. A removed profile leaves its bots in
+   * browsers of their own, and a temporary browser is nobody else's. */
+  function signedInSitesUsers(which: BrowserSitesRef): { session: string; bots: string[] } | null {
+    const saved = savedSitesSession(which, "team");
+    if ("error" in saved) return null;
+    return { session: saved.session, bots: store.bots.filter((bot) => bot.browserProfile !== "guest" && currentBrowserSession(bot.id, bot.browserProfile) === saved.session).map((bot) => bot.id) };
+  }
+  /** The saved sign-ins of a bot's or a shared profile's browser, for one audience. */
+  async function signedInSitesTarget(which: BrowserSitesRef, audience: Audience = "team"): Promise<SitesTarget | { status: number; error: string }> {
+    const saved = savedSitesSession(which, audience);
+    if ("error" in saved) return saved;
+    const { session, profile, botId } = saved;
+    if (onChrome(profile)) return chromeSitesTarget(botId, profile, audience);
     const engine = browserEngineStatus();
     if (engine.kind !== "ready") return { status: 409, error: engine.reason };
-    const refusal = signedInSitesRefusal(profile);
-    if (refusal) return { status: 409, error: refusal };
     return { binaryPath: engine.binaryPath, session, env: browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session)).env, encryptionKey: browserEngineEncryptionKey() };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
@@ -703,7 +716,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     browserRuntime, browserLive, browserRoom, usedBrowserSessions, browserSweep, temporaryBrowserSessions, browserIdleMs: idleMs,
     currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration,
     browserReady, currentBrowserSpec, loginInput, browserSystemPrompt, signedInSitesRefusal, closeBrowser, browserEngineSwitched, browserEngine, agentBrowserProfileFor,
-    eraseDeletedBrowser, engineSummary, engineBrowsers, browserAudience, browserSessionsOf, signedInSitesTarget, uploadPaths,
+    eraseDeletedBrowser, engineSummary, engineBrowsers, browserAudience, browserSessionsOf, signedInSitesTarget, signedInSitesUsers, uploadPaths,
     eraseAudienceBrowsers, browserOwners, closeCapBrowsers,
   };
 }

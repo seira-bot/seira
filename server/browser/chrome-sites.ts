@@ -114,11 +114,15 @@ export function signOutOfChromeSites(target: ChromeSitesTarget, site: string | n
   }));
 }
 
-/** Same name, domain and path replace. */
-export function importIntoChromeSites(target: ChromeSitesTarget, cookies: readonly ImportCookie[]): Promise<SignedInSites> {
+/** Same name, domain and path replace. Security: `beforeWrite` runs in the same tick as the write, after every wait. A
+ * throw of it passes through, and nothing is written. */
+export function importIntoChromeSites(target: ChromeSitesTarget, cookies: readonly ImportCookie[], beforeWrite?: () => void): Promise<SignedInSites> {
   if (cookies.length === 0) return listChromeSites(target);
-  return target.visit((visit) => inOwnWords(UNWRITTEN, async () => {
-    await visit.browser.connection.root.send("Storage.setCookies", { cookies: cookies.map(cdpCookie) });
-    return read(visit);
-  }));
+  return target.visit(async (visit) => {
+    beforeWrite?.();
+    return inOwnWords(UNWRITTEN, async () => {
+      await visit.browser.connection.root.send("Storage.setCookies", { cookies: cookies.map(cdpCookie) });
+      return read(visit);
+    });
+  });
 }

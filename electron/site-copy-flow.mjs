@@ -1,6 +1,6 @@
 // One copy of signed-in sites, from the first question to the result. Every list and every choice stays here, in the main
 // process: the window draws `state` and asks for one step at a time. What is sent is what the consent screen said, read
-// again just before, and a second read never adds anything to it.
+// again just before, and a second read never adds anything to it. The server compares it once more right before it writes.
 
 /** SITE_COPY_LIMITS.sites in server/browser/site-copy-rules.ts; site-copy-flow.test.mjs keeps the two equal. */
 export const MAX_SITES = 50;
@@ -16,7 +16,8 @@ const AGREED = {
   box: ({ boxed }) => boxed,
   sites: ({ sites }) => sites,
 };
-const changesIn = (agreed, now) => Object.keys(AGREED).filter((what) => JSON.stringify(AGREED[what](agreed)) !== JSON.stringify(AGREED[what](now)));
+/** `told`: what the server says changed, also when it reads as before by now. */
+const changesIn = (agreed, now, told) => Object.keys(AGREED).filter((what) => told.includes(what) || JSON.stringify(AGREED[what](agreed)) !== JSON.stringify(AGREED[what](now)));
 
 const has = (list, id) => list.some((entry) => entry.id === id);
 
@@ -32,7 +33,7 @@ const has = (list, id) => list.some((entry) => entry.id === id);
  * person left has ended with nothing sent. `now()`: a clock that never goes back.
  */
 export function createSiteCopyFlow({ server, open, read, show, now = () => performance.now() }) {
-  let copy = null, state = null, place = server(), turn = 0, askedAt = 0, sending = false, left = false;
+  let copy = null, state = null, place = server(), turn = 0, askedAt = 0, sending = false, left = false, dead = false;
   // Offered again after Back and Start again. Each new consent screen still asks.
   let picked = { profile: null, bot: null, sites: [] };
 
@@ -99,25 +100,39 @@ export function createSiteCopyFlow({ server, open, read, show, now = () => perfo
     return listed.ok ? { ...found, sites: listed.value.sites, listing: listed.value.listing } : listed;
   }
 
+  /** Reads everything again. Null when it is not as `agreed`, and then the screen says what is so now. */
+  async function confirm(agreed, told = []) {
+    const mine = turn, found = await readAgain();
+    if (mine !== turn) return null;
+    if (!found.ok) { stop(found); return null; }
+    if (found.gone) { choose(found, { problem: "gone" }); return null; }
+    picked.sites = agreed.sites.filter((site) => found.sites.some((entry) => entry.site === site && !entry.refused));
+    if (!picked.sites.length) { pick(found, { problem: "badSite" }); return null; }
+    const terms = termsOf(found), changed = changesIn(agreed, terms, told);
+    if (!changed.length) return { terms, listing: found.listing };
+    consent(found, changed);
+    return null;
+  }
+
   async function send() {
     if (now() - askedAt < CONSENT_AFTER_MS) return;
-    const mine = turn, agreed = state.terms;
+    const agreed = state.terms;
     set({ ...state, step: "copying" });
-    const found = await readAgain();
-    if (mine !== turn) return;
-    if (!found.ok) return stop(found);
-    if (found.gone) return choose(found, { problem: "gone" });
-    picked.sites = agreed.sites.filter((site) => found.sites.some((entry) => entry.site === site && !entry.refused));
-    if (!picked.sites.length) return pick(found, { problem: "badSite" });
-    const terms = termsOf(found), changed = changesIn(agreed, terms);
-    if (changed.length) return consent(found, changed);
-
+    const confirmed = await confirm(agreed);
+    if (!confirmed) return;
+    const { terms, listing } = confirmed;
     sending = true;
-    const sent = await copy.send({ target: { bot: terms.bot.id }, listing: found.listing, sites: terms.sites });
+    const sent = await copy.send({ target: { bot: terms.bot.id }, listing, sites: terms.sites, seen: { bots: terms.bot.shared.map(({ id }) => id), boxed: terms.boxed } });
     sending = false;
     if (left && !sent.ok && sent.problem !== "unconfirmed") return show(null);
     left = false;
-    if (sent.ok) set({ step: "done", terms, result: sent }); else stop(sent);
+    if (sent.ok) return set({ step: "done", terms, result: sent });
+    if (sent.problem !== "changed" || dead) return stop(sent);
+    // One copy sends once, so the screen that asks again needs a new one.
+    const opened = open();
+    if (!opened.ok) return stop(opened);
+    copy = opened;
+    await confirm(terms, sent.changed);
   }
 
   const steps = {
@@ -167,6 +182,7 @@ export function createSiteCopyFlow({ server, open, read, show, now = () => perfo
     crashed() {
       if (state?.step !== "copying") return false;
       copy.close();
+      dead = true;
       if (!sending) { turn += 1; stop({ problem: "closed" }); }
       return true;
     },

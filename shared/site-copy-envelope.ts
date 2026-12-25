@@ -19,6 +19,15 @@ export interface SiteCopyBinding {
   sites: readonly string[];
 }
 
+/** What the consent screen named: every bot that uses the browser, and whether all bots run in the bot box. */
+export interface SiteCopySeen { bots: readonly string[]; boxed: boolean }
+
+/** What is not as the person saw it any more. */
+export type SiteCopyChange = "server" | "bot" | "bots" | "box";
+
+/** The `code` of an answer that means: nothing was written, and this ticket never will be. */
+export type SiteCopyCode = "copy_changed" | "copy_expired" | "copy_not_received";
+
 export const siteCopyTargetName = (target: SiteCopyTarget): string => ("bot" in target ? `bot:${target.bot}` : `profile:${target.profile}`);
 
 /** The order and repeats of the sites do not matter. */

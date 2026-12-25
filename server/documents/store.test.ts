@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LIMITS, documentMarkdown, documentOutline, type DocumentAuthor } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, documentOutline, documentSaveKey, type DocumentAuthor } from "../../shared/document.ts";
 import { openDocumentStore } from "./store.ts";
 
 const BOT: DocumentAuthor = { kind: "bot", id: "mira" };
@@ -106,6 +106,24 @@ describe("a document", () => {
     expect(store.get(doc.id, person)!.saves).toEqual([]);
     expect(save(person)).toMatchObject({ ok: true, added: ["b2"] });
     expect([store.get(doc.id, BOT)!.saves, store.get(doc.id, person)!.saves]).toEqual([[{ key, added: ["b1"] }], [{ key, added: ["b2"] }]]);
+  });
+
+  it("refuses a save that arrives after a later one of the same page, and takes one of another page, person or older app", () => {
+    const { store, doc } = fresh();
+    const pages = ["0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002"] as const;
+    const text = () => store.get(doc.id)!.blocks[0]!.text;
+    const save = (key: string, words: string, author: DocumentAuthor = ADA, base = store.get(doc.id)!.seq) =>
+      store.write(doc.id, { author, base, key, ops: [{ op: "update", id: "b1", set: { text: words } }] });
+    store.write(doc.id, { author: ADA, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    expect(save(documentSaveKey(pages[0], 10), "newer").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 9), "older", ADA, 1)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "late_save" })] });
+    expect([text(), store.get(doc.id)!.seq]).toEqual(["newer", 2]);
+    expect(save(documentSaveKey(pages[0], 10), "again")).toMatchObject({ ok: true, state: { seq: 2 } });
+    expect(save(documentSaveKey(pages[1], 1), "other tab", ADA, 1).ok).toBe(true);
+    expect(save(pages[0], "older app").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 1), "someone else", { kind: "person", id: "grace" }).ok).toBe(true);
+    expect(text()).toBe("someone else");
+    expect(DOCUMENT_SAVE_KEY_PATTERN.test(documentSaveKey(pages[0], 999_999))).toBe(true);
   });
 
   it("remembers no key of a save with more new blocks than a page sends at once", () => {
