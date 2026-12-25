@@ -787,7 +787,7 @@ export function createBotLink(deps: BotLinkDeps) {
       validate: (node, parent) => {
         if (!awayNode(node)) return inner.validate(node, parent && awayNode(parent) ? undefined : parent);
         if (!node.parentId) return undefined;
-        if (!state) return `The link to ${words.otherSide} was turned off, so this was not delivered.`;
+        if (!state) return node.executions > 0 ? `The link to ${words.otherSide} was turned off before the work came back; it may be done or partly done.` : `The link to ${words.otherSide} was turned off, so this was not delivered.`;
         const left = deps.rooms?.problem(node);
         if (left) return left;
         if (unsent.overdue(node.id, node.createdAt)) return UNREACHED;

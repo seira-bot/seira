@@ -451,6 +451,8 @@ describe("the link between a computer and its Cloud", () => {
     await until(() => computer.results.length === 1, "the waiting work ends");
     expect(computer.results[0]).toMatchObject({ status: "failed" });
     expect(computer.results[0]!.result).toContain("turned off");
+    expect(computer.results[0]!.result).toMatch(/may be done or partly done/);
+    expect(computer.results[0]!.result).not.toContain("not delivered");
     expect(computer.link.agents()).toEqual([]);
     const before = cloud.requests.length;
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1262,5 +1264,20 @@ describe("the link between a computer and its Cloud", () => {
     }
     expect(linkSessionRefusal({}, "GET", "/api/bots")).toBeNull();
     expect(linkSessionRefusal({ userId: "portal:abc" }, "GET", "/api/bots")).toBeNull();
+  });
+
+  it("when the link is off, validate only says not delivered for work that never started", async () => {
+    const computer = place("computer", [{ id: "local-writer", name: "Writer" }]).boot();
+    places.push(computer);
+    const inner: CoordinatorHost = { validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }), report: () => {}, changed: () => {}, names: () => ({ requester: "a", assignee: "b" }), park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false };
+    const wrapped = computer.link.host(inner);
+    const remoteBotId = linkedId(CLOUD, "shared");
+    const unsent = { botId: remoteBotId, threadId: "t", id: "n1", parentId: "p", executions: 0 } as HandoffView;
+    const started = { botId: remoteBotId, threadId: "t", id: "n2", parentId: "p", executions: 1 } as HandoffView;
+    expect(wrapped.validate(unsent)).toContain("not delivered");
+    const startedMessage = wrapped.validate(started);
+    expect(startedMessage).toContain("before the work came back");
+    expect(startedMessage).toContain("may be done or partly done");
+    expect(startedMessage).not.toContain("not delivered");
   });
 });
