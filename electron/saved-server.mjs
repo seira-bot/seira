@@ -3,6 +3,7 @@
 
 import localOrigin from "./local-origin.cjs";
 import nativeText from "./native-text.cjs";
+import { handSaved } from "./own-home-main.mjs";
 import { sentWireName } from "./phone-wire-names.mjs";
 
 /** How long a server has to answer before it counts as not answering. */
@@ -58,11 +59,11 @@ export async function reopenSavedServer({ origin }, { saved, fetch: fetchImpl, s
 
 /**
  * What the page of a server connected by hand may ask about its own kept files (src/lib/app-files.ts). Its address comes from
- * the sender and never from what the page says; `workspaceOnly` lets only the main window's own page through.
+ * the sender and never from what the page says, and a Cloud is not one of them; `workspaceOnly` lets only the main window's own page through.
  * @param {{ ipcMain: Electron.IpcMain, workspaceOnly: (handler: Function) => Function, saved: () => object[], copies: () => { opensAlone(origin: string, ready: boolean): void } }} deps
  */
 export function installAppFiles({ ipcMain, workspaceOnly, saved, copies }) {
-  const own = (event) => { const origin = localOrigin.senderOrigin(event); return saved().some((entry) => entry.origin === origin) ? origin : null; };
+  const own = (event) => { const origin = localOrigin.senderOrigin(event); return saved().some((entry) => handSaved(entry) && entry.origin === origin) ? origin : null; };
   ipcMain.handle("app-files:allowed", workspaceOnly((event) => own(event) !== null));
   ipcMain.handle("app-files:ready", workspaceOnly((event, ready) => { const origin = own(event); if (origin) copies().opensAlone(origin, ready === true); }));
 }
@@ -73,7 +74,7 @@ export function installAppFiles({ ipcMain, workspaceOnly, saved, copies }) {
  * @param {{ id: string, name: string, origin: string }} entry
  */
 export function keptPageFailed(entry, { copies, ask, load, leave, active }) {
-  if (!copies.opens(entry.origin)) return false;
+  if (!handSaved(entry) || !copies.opens(entry.origin)) return false;
   copies.opensAlone(entry.origin, false);
   void ask(entry).then((opens) => { if (active() === entry.id) return opens ? load() : leave(); });
   return true;

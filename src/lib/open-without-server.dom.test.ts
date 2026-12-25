@@ -34,6 +34,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  sessionStorage.clear();
   Reflect.deleteProperty(window, "ogb");
   Reflect.deleteProperty(navigator, "serviceWorker");
   vi.unstubAllGlobals();
@@ -89,13 +90,58 @@ it("goes on in place when the same person is named late", async () => {
   expect(db.rows("seira-saved-copy", "copies")).toMatchObject([{ savedAt: 99 }]);
 });
 
-it.each([["another person", session("ben")], ["other rights", session("anna", ["admin"])]])("loads again for %s", async (_what, found) => {
+it.each([["another person", session("ben"), 0], ["other rights", session("anna", ["admin"]), 1]])("loads again for %s, and that load waits for the server", async (_what, found, copies) => {
   const opening = open();
   await late();
   await opening;
   says(found);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(4_000);
   expect([signedIn, reloads]).toEqual([[], 1]);
+  expect(db.rows("seira-saved-copy", "copies")).toHaveLength(copies);
+  const again = open();
+  await vi.advanceTimersByTimeAsync(10_000);
+  says(found);
+  expect(await again).toMatchObject({ session: { kind: "session" } });
+  expect(reloads).toBe(1);
+});
+
+it("shows the copy after all when the server is gone again on that load", async () => {
+  sessionStorage.setItem("seira.server-was-there", "1");
+  const opening = open();
+  answer(null);
+  expect(await opening).toEqual({ withoutServer: anna });
+});
+
+it("does not take something without sessions for the server that is back", async () => {
+  const opening = open();
+  says("<html>Sign in to this network</html>");
+  await opening;
+  const stop = server.watchServer();
+  server.askServerNow();
+  says("<html>Sign in to this network</html>");
+  await vi.advanceTimersByTimeAsync(0);
+  expect([server.serverDown(), reloads]).toEqual([true, 0]);
+  stop();
+});
+
+it.each([["does not answer", null], ["never answers", undefined]])("keeps no files that open to nothing: without a copy, when the server %s", async (_what, reply) => {
+  await page.endSavedCopies();
+  const dropped: string[] = [], told: boolean[] = [];
+  vi.stubGlobal("caches", { keys: async () => ["seira-app-files:a"], delete: async (name: string) => dropped.push(name) });
+  Object.assign(window, { ogb: { appFiles: { allowed: async () => true, ready: async (ready: boolean) => { told.push(ready); } } } });
+  const opening = open();
+  if (reply === null) answer(null); else await vi.advanceTimersByTimeAsync(lib.SESSION_WITHIN_MS + lib.SESSION_AT_LAST_MS);
+  expect(await opening).toMatchObject({ session: { kind: "unreachable" } });
+  expect([dropped, told, reloads]).toEqual([["seira-app-files:a"], [], 1]);
+});
+
+it("without a copy, waits for a slow server", async () => {
+  await page.endSavedCopies();
+  const opening = open();
+  await vi.advanceTimersByTimeAsync(10_000);
+  says(session("ben"));
+  expect(await opening).toMatchObject({ session: { id: "ben" } });
+  expect(reloads).toBe(0);
 });
 
 it("deletes the copy when the server refuses late", async () => {
@@ -106,4 +152,14 @@ it("deletes the copy when the server refuses late", async () => {
   await vi.advanceTimersByTimeAsync(4_000);
   expect(db.rows("seira-saved-copy", "copies")).toEqual([]);
   expect((await import("./session-ended")).sessionEnded()).toBe(true);
+});
+
+it("does not open for a session that was signed out while the server was down", async () => {
+  localStorage.setItem("seira.sign-out-pending", anna.person);
+  const opening = open();
+  says(session("anna"));
+  await vi.advanceTimersByTimeAsync(0);
+  answer(new Response("{}"));
+  expect(await opening).toMatchObject({ session: { kind: "unauthenticated" } });
+  expect(localStorage.getItem("seira.sign-out-pending")).toBeNull();
 });

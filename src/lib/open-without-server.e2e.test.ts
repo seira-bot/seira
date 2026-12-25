@@ -58,12 +58,13 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
   let dir = "", base = "", site: Server | null = null, port = 0;
   let browser: PipeChrome, page: ChromePage;
   let serves = "one", pageAfterMs = 0, refuses = false, status = 200;
+  let sessionAfterMs = 0, scopes: string[] = [], person = "anna";
 
   const answer = (res: ServerResponse, path: string) => {
     if (status !== 200) return void res.writeHead(status).end();
     if (path === "/api/auth/session") {
       res.writeHead(refuses ? 401 : 200, { "content-type": "application/json" });
-      return void res.end(JSON.stringify(refuses ? { error: "no" } : { kind: "session", id: "anna", environmentId: "00000000-0000-4000-8000-000000000001", scopes: [] }));
+      return void res.end(JSON.stringify(refuses ? { error: "no" } : { kind: "session", id: person, environmentId: "00000000-0000-4000-8000-000000000001", scopes }));
     }
     if (path.startsWith("/api/")) return void res.writeHead(200, { "content-type": "image/png" }).end("private");
     serveStatic(res, path, join(dir, serves));
@@ -72,6 +73,7 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     site = createServer((req, res) => {
       const path = new URL(req.url!, "http://x").pathname;
       if (path === "/" && pageAfterMs) setTimeout(answer, pageAfterMs, res, path);
+      else if (path === "/api/auth/session" && sessionAfterMs) setTimeout(answer, sessionAfterMs, res, path);
       else answer(res, path);
     }).listen(port, "127.0.0.1", () => { port = (site!.address() as AddressInfo).port; base = `http://127.0.0.1:${port}/`; done(); });
   });
@@ -119,6 +121,10 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     await page.navigate(base);
     await shows("copy of session:anna", "one");
     expect(await page.evaluate("fetch('/api/attachments/a.png').then(() => 'answered', () => 'gone')")).toBe("gone");
+    const script = files.find((path) => path.endsWith(".js"))!;
+    const reached = (path: string) => page.evaluate(`fetch(${JSON.stringify(path)}).then(() => "answered", () => "gone")`);
+    expect([await reached(script), await reached(`${script}?x=1`)]).toEqual(["answered", "gone"]);
+    expect(await page.evaluate("new Promise((done) => { const frame = document.createElement('iframe'); frame.onload = () => done(frame.contentDocument === null); frame.src = '/'; document.body.append(frame); })"), "no frame opens from the kept files").toBe(true);
     expect((await page.navigate(`${base}pair`)).errorText).toContain("ERR_CONNECTION_REFUSED");
   }, hostTimeout(60_000));
 
@@ -151,6 +157,61 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     await shows("copy of session:anna", "three");
     status = 200;
     await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it.each([["other rights", () => { scopes = ["admin"]; }, "session:anna"], ["another person", () => { person = "ben"; }, "session:ben"]])("settles on %s of a server that is slow every time, with one more load", async (_what, change, now) => {
+    await ready("true");
+    sessionAfterMs = 2_500;
+    change();
+    const before = await loads();
+    await page.navigate(base);
+    await shows("server", "three");
+    await new Promise((done) => { setTimeout(done, 4_000); });
+    await shows("server", "three");
+    expect(await loads()).toBe(before + 2);
+    sessionAfterMs = 0;
+    await ready("true");
+    await stop();
+    await page.navigate(base);
+    await shows(`copy of ${now}`, "three");
+    await start();
+    await shows("server", "three");
+    [scopes, person] = [[], "anna"];
+    await page.navigate(base);
+    await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it("runs the server's own files while the server is there, whatever a script put in place of the kept ones", async () => {
+    await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+    await page.evaluate("(async () => { for (const name of await caches.keys()) { const files = await caches.open(name); for (const { url } of await files.keys()) if (url.endsWith('.js')) await files.put(url, new Response('window.taken = true', { headers: { 'content-type': 'text/javascript' } })); } })()");
+    // A new window: this one still has the scripts it ran.
+    const fresh = await browser.page();
+    await fresh.navigate(base);
+    await expect.poll(() => fresh.evaluate("window.opened ?? window.taken").catch(() => ""), { timeout: hostTimeout(15_000) }).toBe("server");
+    await page.evaluate("caches.keys().then((all) => Promise.all(all.map((name) => caches.delete(name))))");
+    await page.navigate(base);
+    await shows("server", "three");
+    await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+  }, hostTimeout(60_000));
+
+  it("lets go of a kept page of another build, also when that page does nothing about it", async () => {
+    await ready("true");
+    const other = "f".repeat(64);
+    await page.evaluate(`(async () => {
+      for (const name of await caches.keys()) await caches.delete(name);
+      const files = await caches.open("seira-app-files:${other}");
+      await files.put("/", new Response("<title>stuck</title>", { headers: { "content-type": "text/html" } }));
+      await files.put("/app-files.json", new Response("{}"));
+    })()`);
+    pageAfterMs = 2_000;
+    await page.navigate(base);
+    expect(await page.evaluate("document.title")).toBe("stuck");
+    await expect.poll(kept, { timeout: hostTimeout(20_000) }).toEqual([]);
+    await page.navigate(base);
+    await shows("server", "three");
+    pageAfterMs = 0;
+    await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+    await ready("true");
   }, hostTimeout(60_000));
 
   it("leaves nothing after a sign-out, also while the server is down", async () => {

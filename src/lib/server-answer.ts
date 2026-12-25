@@ -15,6 +15,8 @@ export interface ServerAnswer { down: boolean; trying: boolean }
 
 const FINE: ServerAnswer = { down: false, trying: false };
 let answer = FINE;
+/** This page shows a signed-in person's copy without the server, so an answer that knows no session is not that server's. */
+let withoutServer = false;
 let watching = false, streamOpen = false, whenShown = false, tries = 0;
 let timer: ReturnType<typeof setTimeout> | null = null, cancel: (() => void) | null = null;
 const listeners = new Set<() => void>(), backListeners = new Set<() => void>(), liveListeners = new Set<() => void>();
@@ -73,7 +75,7 @@ async function ask(): Promise<void> {
   const session = await readSession();
   if (!session) return;
   cancel = null;
-  if (session.kind === "unreachable") {
+  if (session.kind === "unreachable" || (withoutServer && session.kind === "loopback")) {
     set({ down: true, trying: false });
     wait(at(RETRY_AFTER_MS));
     tries += 1;
@@ -93,6 +95,7 @@ async function ask(): Promise<void> {
 
 /** This page opened while its server did not answer. */
 export function noteServerDown(): void {
+  withoutServer = true;
   if (!streamOpen) set({ down: true });
 }
 

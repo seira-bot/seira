@@ -2011,7 +2011,7 @@ function createWindow({ deferNavigation = false } = {}) {
       origin = new URL(validatedURL).origin;
     } catch {}
     if (origin !== remote.origin) return;
-    if (homeWindow.failed(validatedURL, errorCode) || (handSaved(remote) && keptPageFailed(remote, { copies: savedCopies(), ask: handSavedOpens, active: () => activeRemote(environmentsState)?.id, load: () => navigateMainWindow(remote.origin), leave: () => workspaceMenuAction(() => switchEnvironment(LOCAL_ID)) }))) return;
+    if (homeWindow.failed(validatedURL, errorCode) || keptPageFailed(remote, { copies: savedCopies(), ask: handSavedOpens, active: () => activeRemote(environmentsState)?.id, load: () => navigateMainWindow(remote.origin), leave: () => workspaceMenuAction(() => switchEnvironment(LOCAL_ID)) })) return;
     const reason = cloudUnreachableText(cloudAccount?.state(), remote.origin, nativeT) ?? `${errorDescription}.`;
     if (remoteOnly.unreachable(remote, reason)) return;
     slog(`remote server unreachable (${errorDescription}); back to Local`);
@@ -2669,7 +2669,7 @@ ipcMain.handle("environments:add-from-link", localWorkspaceOnly("environments:ad
 }));
 ipcMain.handle("environments:forget", localWorkspaceOnly("environments:forget", (_event, id, purge) => forgetEnvironment(typeof id === "string" ? id : "", purge === true)));
 const savedServerStatus = createServerStatus({ entries: () => environmentsState.environments.filter((e) => e.kind === "remote" && !e.home && !e.team && !e.cloud), check: (origin) => checkServer(origin, (...args) => session.defaultSession.fetch(...args)),
-  appVersion: app.getVersion(), onChange: () => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:status-changed"); } }); installAppFiles({ ipcMain, workspaceOnly, saved: () => environmentsState.environments.filter(handSaved), copies: savedCopies });
+  appVersion: app.getVersion(), onChange: () => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:status-changed"); } }); installAppFiles({ ipcMain, workspaceOnly, saved: () => environmentsState.environments, copies: savedCopies });
 installServerStatus({ ipcMain, guard: localWorkspaceOnly, status: savedServerStatus, app, powerMonitor, online: () => net.isOnline() });
 
 // A cloud page may open the native chooser, never choose a destination or edit the saved list.

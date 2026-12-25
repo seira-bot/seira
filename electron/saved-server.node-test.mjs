@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { installAppFiles, keptPageFailed, reopenSavedServer, serverAnswers, serverOpens } from "./saved-server.mjs";
 
-const office = { id: "vps", name: "pro cloud", origin: "https://seira-u-gone.fly.dev" };
+const office = { kind: "remote", id: "vps", name: "pro cloud", origin: "https://seira-u-gone.fly.dev" };
 const answering = (status) => async () => new Response("{}", { status });
 const gone = async () => { throw new TypeError("fetch failed"); };
 const asked = (responses) => {
@@ -73,7 +73,7 @@ test("a server whose page opens from this device opens at once: no look, no dial
 
 test("only the page of a server connected by hand may keep its files, under its own address", async () => {
   const handlers = {}, said = [];
-  installAppFiles({ ipcMain: { handle: (channel, handler) => { handlers[channel] = handler; } }, saved: () => [office],
+  installAppFiles({ ipcMain: { handle: (channel, handler) => { handlers[channel] = handler; } }, saved: () => [office, { ...office, id: "cloud", origin: "https://my-cloud.example.test", cloud: { id: "c" } }],
     workspaceOnly: (handler) => (event, ...args) => { if (event.other) throw new Error("not the main window"); return handler(event, ...args); },
     copies: () => ({ opensAlone: (...args) => said.push(args) }) });
   const from = (origin, more = {}) => ({ senderFrame: { url: `${origin}/` }, ...more });
@@ -94,6 +94,7 @@ test("a page that said it opens and did not: the person is asked, and it is not 
   const went = [], copies = { opens: () => believed, opensAlone: (_origin, ready) => { believed = ready; } };
   const failed = (ask, active = office.id) => keptPageFailed(office, { copies, ask, active: () => active, load: () => went.push("load"), leave: () => went.push("leave") });
   const settled = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(keptPageFailed({ ...office, cloud: { id: "c" } }, { copies }), false, "a Cloud has its own words for this");
   assert.equal(failed(async () => true), true);
   assert.equal(believed, false);
   await settled();

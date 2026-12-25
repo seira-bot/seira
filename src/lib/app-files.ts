@@ -71,9 +71,16 @@ async function copyFiles(list: FileList): Promise<void> {
   for (const other of await keptNames()) if (other !== name) await caches.delete(other);
 }
 
-async function removeFiles(): Promise<void> {
+/** These files open nothing here (there is no saved copy). The app is not told, so when the page does not load without them
+ * it asks the person what to do. */
+export async function letGoOfAppFiles(): Promise<void> {
+  ended = true;
+  await removeFiles(false).catch(() => {});
+}
+
+async function removeFiles(tell = true): Promise<void> {
   if (!here()) return;
-  void say(false);
+  if (tell) void say(false);
   await Promise.all((await keptNames()).map((name) => caches.delete(name)));
   const worker = await navigator.serviceWorker.getRegistration(PAGE);
   await worker?.unregister();

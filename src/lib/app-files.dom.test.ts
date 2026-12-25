@@ -9,6 +9,7 @@ const FILES = ["/assets/index-1.js", "/assets/styles-1.css"];
 
 let lib: typeof import("./app-files");
 let store: Map<string, Map<string, string>>, answers: Record<string, () => Response>, said: boolean[], asked: string[];
+let asks: Array<RequestInit | undefined>;
 let allowed: boolean, registered: number, unregistered: number, reloads: number, full: boolean;
 const typed = (body: string, type: string, status = 200) => () => new Response(body, { status, headers: { "content-type": type } });
 const runs = (build: string) => { document.head.innerHTML = `<meta name="seira-app-files" content="${build}">`; };
@@ -18,13 +19,13 @@ const keep = (copyKept = Promise.resolve()) => lib.keepAppFiles(copyKept, () => 
 const keptBefore = () => store.set(`seira-app-files:${OLD}`, new Map([["/", "old"], ["/assets/index-0.js", "old"], ["/app-files.json", "{}"]]));
 
 beforeEach(async () => {
-  store = new Map(); said = []; asked = []; allowed = true; registered = 0; unregistered = 0; reloads = 0; full = false;
+  store = new Map(); said = []; asked = []; asks = []; allowed = true; registered = 0; unregistered = 0; reloads = 0; full = false;
   answers = {
     "/": typed(PAGE, "text/html"),
     "/app-files.json": typed(JSON.stringify({ build: NEW, page: digest(PAGE), files: FILES }), "application/json"),
     "/assets/index-1.js": typed("js", "text/javascript"), "/assets/styles-1.css": typed("css", "text/css"),
   };
-  vi.stubGlobal("fetch", async (path: string) => { asked.push(path); if (!answers[path]) throw new TypeError("Failed to fetch"); return answers[path](); });
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => { asked.push(path); asks.push(init); if (!answers[path]) throw new TypeError("Failed to fetch"); return answers[path](); });
   vi.stubGlobal("caches", {
     keys: async () => [...store.keys()],
     delete: async (name: string) => store.delete(name),
@@ -58,6 +59,17 @@ it("keeps the page and the files of the list, and says so once there is a saved 
   await done;
   expect(paths()).toEqual(["/", "/app-files.json", ...FILES]);
   expect([said, reloads]).toEqual([[true], 0]);
+  expect(asks.slice(1).map((init) => init?.redirect), "no file from where a redirect leads").toEqual(["error", "error", "error"]);
+});
+
+it("a sign-out before there is a saved copy leaves none", async () => {
+  let copied = () => {};
+  const done = keep(new Promise((resolve) => { copied = resolve; }));
+  await vi.waitFor(() => expect(registered).toBe(1));
+  lib.stopAppFiles();
+  copied();
+  await done;
+  expect([paths(), unregistered, said]).toEqual([[], 1, [false]]);
 });
 
 it("keeps nothing where the desktop app does not allow it, and nothing in a browser", async () => {
