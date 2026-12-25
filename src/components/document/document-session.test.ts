@@ -297,6 +297,12 @@ describe("saving", () => {
       const view = { state: session.state, dispatch: session.dispatch };
       return session.state.plugins.some((plugin) => (plugin.props.handleKeyDown as ((...args: unknown[]) => boolean) | undefined)?.call(plugin, view, event));
     };
+    /** The browser's own Undo and Redo: the app menu, the right-click menu and touch keyboards. */
+    const native = (inputType: string) => {
+      const event = new InputEvent("beforeinput", { inputType, cancelable: true });
+      const view = { state: session.state, dispatch: session.dispatch, editable: true };
+      return session.state.plugins.some((plugin) => (plugin.props.handleDOMEvents?.beforeinput as ((...args: unknown[]) => boolean) | undefined)?.call(plugin, view, event));
+    };
     /** One change of the person's: four blocks after the first. */
     async function draft() {
       open(text("start"));
@@ -306,7 +312,9 @@ describe("saving", () => {
     }
     const idAt = (index: number) => doc.blocks[index]!.id;
 
-    it.each([["the button", () => session.undo(), () => session.redo()], ["the keys", () => key("z"), () => key("y")]])("leaves a bot's changes in a pasted draft with %s", async (_name, undo, redo) => {
+    it.each([
+      ["the button", () => session.undo(), () => session.redo()], ["the keys", () => key("z"), () => key("y")], ["the browser's own Undo", () => native("historyUndo"), () => native("historyRedo")],
+    ])("leaves a bot's changes in a pasted draft with %s", async (_name, undo, redo) => {
       await draft();
       const p2 = idAt(2);
       botWrites({ op: "update", id: p2, set: { text: "p2 by Mira" } }, { op: "insert", after: idAt(3), block: { type: "table", rows: [["a", "b"], ["c", "d"]] } });

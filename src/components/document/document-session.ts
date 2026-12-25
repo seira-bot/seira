@@ -69,6 +69,22 @@ function withinLimits(over: () => void): Plugin {
   });
 }
 
+/** The browser's own Undo and Redo, from a menu or a touch keyboard. The history plugin would answer them without `step`. */
+function browserHistory(step: (from: "done" | "undone") => boolean): Plugin {
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        beforeinput(view, event) {
+          const from = event.inputType === "historyUndo" ? "done" : event.inputType === "historyRedo" ? "undone" : null;
+          if (!from || !view.editable) return false;
+          event.preventDefault();
+          return step(from);
+        },
+      },
+    },
+  });
+}
+
 /** Turns the document in the editor into `target`, block by block, so the caret and an unfinished word stay. */
 function showBlocks(state: EditorState, target: readonly Node[]): Transaction | null {
   const now = blocksOf(state.doc), wanted = target.length ? target : [N.paragraph!.create({ id: null })];
@@ -153,6 +169,7 @@ export class DocumentSession {
         keymap(blockCommands),
         keymap({ "Mod-z": () => this.step("done"), "Mod-y": () => this.step("undone"), "Shift-Mod-z": () => this.step("undone") }),
         keymap(baseKeymap),
+        browserHistory((from) => this.step(from)),
         history(),
         slashMenu,
         ownIds(fresh),
