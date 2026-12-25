@@ -5,6 +5,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
+import { departmentInView } from "./department-in-view.ts";
 import { companionAccessCurrent, fromPairedDevice } from "./paired-device.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -63,16 +64,10 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         if (!parsed.success) return json(res, 400, userError("serverError.department.nameLength"));
         nextName = parsed.data.name;
         if (fromPairedDevice(req, auth)) {
-          const visible = deps.visibleFor(auth);
-          const sections = store.sections;
-          const unseenBot = store.bots.some((bot) =>
-            (sectionKey(bot.section) === section || bot.managedSections?.some((name) => sectionKey(name) === section))
-            && (bot.hidden || bot.movedTo || !visible.bot(bot.id)));
-          const unseenGroup = store.groups.some((group) => sectionKey(group.section) === section && !visible.group(group.id));
-          if (unseenBot || unseenGroup || !visible.sections(sections).includes(section)) {
+          if (!departmentInView(store, deps.visibleFor(auth), section)) {
             return json(res, 404, userError("serverError.department.notFound"));
           }
-          if (!sections.includes(nextName) && deps.renameChangesFolders(section, nextName)) {
+          if (!store.sections.includes(nextName) && deps.renameChangesFolders(section, nextName)) {
             return json(res, 403, userError("serverError.department.moveChangesFolders"));
           }
         }

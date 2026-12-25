@@ -55,6 +55,8 @@ describe("what the app may do", () => {
     ["PUT", "/api/bots/order"],
     ["POST", "/api/sidebar-sections"],
     ["PATCH", "/api/sidebar-sections"],
+    ["GET", "/api/sidebar-sections/paused"],
+    ["POST", "/api/sidebar-sections/paused"],
     ["POST", "/api/bots/bot_123/messages"],
     ["PATCH", "/api/bots/bot_123/cards/msg_2"],
     ["POST", "/api/bots/bot_123/respond"],
@@ -515,6 +517,13 @@ describe("what it may not", () => {
     expect(allowed("DELETE", "/api/sidebar-sections")).toBe(false);
     expect(allowed("PATCH", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("POST", "/api/sidebar-sections/extra")).toBe(false);
+    for (const method of ["GET", "POST"]) {
+      expect(ask(method, "/api/sidebar-sections/paused", false)?.status).toBe(401);
+      expect(allowed(method, "/api/sidebar-sections/paused/extra")).toBe(false);
+      expect(allowed(method, "/api/sidebar-sections/paused/")).toBe(false);
+      expect(allowed(method, "/api/paused")).toBe(false);
+    }
+    for (const method of ["PUT", "PATCH", "DELETE"]) expect(allowed(method, "/api/sidebar-sections/paused")).toBe(false);
     expect(allowed("PUT", "/api/config")).toBe(false);
     expect(allowed("GET", "/api/attachments/../config.json")).toBe(false);
     expect(allowed("GET", "/api/files")).toBe(false);

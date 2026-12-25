@@ -10,6 +10,7 @@ import { type Departments, isPrivate, roleIn } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
 import { isSetApart } from "./chat-address.ts";
 import type { ChatStore, MessageKey } from "./chat-store.ts";
+import { cleanWhatsAppFileName } from "./file-name.ts";
 import type { InboxMessage, InboxRow } from "./inbox-rows.ts";
 import type { WaNumber } from "./numbers-config.ts";
 import { WA_OWNER_ACTIVE_MS } from "./router.ts";
@@ -94,10 +95,11 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       const person = who([address]);
       return { digits, ...(person === undefined ? {} : { phoneEnd: person }) };
     });
+    const fileName = cleanWhatsAppFileName(message.file?.name ?? null);
     return {
       ...base,
       ...(message.text === null ? {} : { text: message.text }),
-      ...(message.file === null ? {} : { file: message.file.name === null ? {} : { name: message.file.name } }),
+      ...(message.file === null ? {} : { file: fileName === null ? {} : { name: fileName } }),
       ...(mentions.length === 0 ? {} : { mentions }),
     };
   }

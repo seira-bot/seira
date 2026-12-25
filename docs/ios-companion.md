@@ -418,6 +418,17 @@ Allowed in the first release:
   cannot tell. Counting a card (`POST /api/announcements/events`) stays closed
   to a phone that connects through the computer. An older computer answers 404:
   show no Announcements page then.
+- Pause or resume one department (`POST /api/sidebar-sections/paused` with
+  `{"name":"…","paused":true}`), and read what is paused
+  (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
+  `all`. Pausing stops the work that runs, and resuming does not bring it back,
+  so ask the person before a pause. `mayStillRun` above 0 means that some work
+  could not be stopped; the same request tries again. A bot can stay in
+  `heldBots` after its department is resumed, because it was paused by itself or
+  every bot is. A department with a bot or group that the person cannot see is
+  left out and answers 404, and an archived bot counts as one. After an error or a timeout, read the state again.
+  An older computer answers 404 to both. `/api/paused`, which also pauses one
+  bot or every bot, stays closed to a phone that connects through the computer.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it

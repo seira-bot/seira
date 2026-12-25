@@ -267,6 +267,19 @@ describe.skipIf(!chrome)("the PDF frame in a real browser", () => {
       expect(await page.evaluate("document.activeElement.getAttribute('aria-label')")).toBe("Preview: report.pdf");
     });
 
+    it("takes a zoom key as soon as the page number shows", async () => {
+      await chip(TWO);
+      await until("!!document.querySelector('[aria-label=\"Preview: report.pdf\"]')");
+      await page.evaluate(`void new MutationObserver((_, watcher) => {
+        if (!document.querySelector("dialog")?.innerText.includes("Page 1 of 2")) return;
+        watcher.disconnect();
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+      }).observe(document.body, { childList: true, subtree: true, characterData: true })`);
+      await press("Preview: report.pdf");
+      await text("Page 1 of 2");
+      await text("75%");
+    });
+
     it("draws the page larger, and the same place stays in the middle", async () => {
       await chip(TWO);
       await until("!!document.querySelector('[aria-label=\"Preview: report.pdf\"]')");
