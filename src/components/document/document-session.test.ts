@@ -1212,6 +1212,142 @@ describe("saving", () => {
     store.close();
   });
 
+  describe("saves that arrive late", () => {
+    /** Pages of one person on the real store, over a network that decides what becomes of each save. */
+    function network() {
+      const store = openDocumentStore(":memory:");
+      const { id } = store.create({ threadId: "t", title: "Brief", creator: by })!;
+      store.write(id, { author: by, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+      const late: (() => void)[] = [], fates: ("answered" | "late" | "gone" | "unanswered")[] = [];
+      /** Run as the next write reaches the server. */
+      const before: (() => void)[] = [];
+      const read = async () => store.get(id, by)!;
+      const page = () => new DocumentSession(store.get(id, by)!, {
+        write: async (seq, ops, title, key) => {
+          const deliver = () => {
+            before.shift()?.();
+            const answer = store.write(id, { author: by, base: seq, ops, ...(key ? { key } : {}), ...(title ? { title } : {}) });
+            return { doc: store.get(id)!, added: answer.ok ? answer.added : [], refused: answer.ok ? null : answer.code === "refused" ? answer.refused : [] };
+          };
+          const fate = fates.shift() ?? "answered";
+          if (fate === "answered") return deliver();
+          if (fate === "late") late.push(deliver);
+          if (fate === "unanswered") deliver();
+          throw new Error("offline");
+        },
+        read,
+        saved: () => {},
+        upload: () => Promise.reject(new Error("no pictures here")),
+      });
+      return { store, id, late, fates, before, page, read, words: () => store.get(id)!.blocks.map((one) => one.text) };
+    }
+
+    it.each([
+      ["the first arrives", ["late", "gone"], [0]],
+      ["the first of three arrives", ["late", "gone", "gone"], [0]],
+      ["the second of three arrives", ["gone", "late", "gone"], [0]],
+      ["both arrive in order", ["late", "late"], [0, 1]],
+      ["both arrive the other way round", ["late", "late"], [1, 0]],
+    ] as const)("make no new block twice when saves in a row are cut and %s", async (_name, cut, arrivals) => {
+      const { store, late, fates, page, words } = network();
+      session = page();
+      fates.push(...cut);
+      at(0, 3); type("\nnew line");
+      await settle(700);
+      for (let wait = 1; wait < cut.length; wait += 1) { type("!"); await settle(wait === 1 ? 3_000 : 6_000); }
+      expect(words()).toEqual(["one"]);
+      for (const index of arrivals) late[index]!();
+      type("?");
+      await settle(60_000);
+      const wanted = ["one", `new line${"!".repeat(cut.length - 1)}?`];
+      expect([words(), shown(), session.saving]).toEqual([wanted, wanted, false]);
+      session.close();
+      store.close();
+    });
+
+    it("take back a new block that Undo removed before its save arrived", async () => {
+      const { store, late, fates, page, words, read } = network();
+      session = page();
+      fates.push("late");
+      at(0, 3); type("\nnew line");
+      await settle(700);
+      while (session.canUndo) session.undo();
+      await settle(4_000);
+      late[0]!();
+      expect(words()).toEqual(["one", "new line"]);
+      session.receive(await read());
+      await settle(700);
+      expect([words(), shown()]).toEqual([["one"], ["one"]]);
+      session.close();
+      store.close();
+    });
+
+    it.each(["save", "title"] as const)("are known apart from the same line of someone else when they arrive just before the next %s", async (next) => {
+      const { store, id, late, fates, before, page, words } = network();
+      session = page();
+      fates.push("late");
+      at(0, 3); type("\nsame");
+      await settle(700);
+      before.push(() => {
+        store.write(id, { author: eve, base: 1, ops: [{ op: "insert", after: null, block: { type: "paragraph", text: "same" } }] });
+        late[0]!();
+      });
+      if (next === "save") type("!");
+      else { while (session.canUndo) session.undo(); await session.rename("Plan", 1); }
+      await settle(60_000);
+      const lines = store.get(id)!.blocks.map((one) => [one.text, one.by.id]);
+      expect(lines.toSorted()).toEqual(next === "save" ? [["one", "p"], ["same!", "p"], ["same", "eve"]] : [["one", "p"], ["same", "eve"]]);
+      expect(shown()).toEqual(words());
+      session.close();
+      store.close();
+    });
+
+    it.each([["names saves", []], ["does not name them", null]] as const)("are not seen in a bot's text once a read of a server that %s was without them", async (_name, named) => {
+      saves = named && [...named];
+      open(text("one", "two"));
+      mishaps = ["offline"];
+      at(0, 3); type("!");
+      await settle(700);
+      session.undo();
+      botWrites({ op: "update", id: "b2", set: { text: "two by Mira" } });
+      await settle(4_000);
+      for (let n = 0; n < 150; n += 1) botWrites({ op: "update", id: "b2", set: { text: `two ${n}` } });
+      session.receive(news());
+      for (let n = 0; n < 100; n += 1) botWrites({ op: "update", id: "b2", set: { text: `two ${n}` } });
+      botWrites({ op: "update", id: "b1", set: { text: "one!" } });
+      session.receive(news());
+      await settle(60_000);
+      expect([shown(), lines().map(([, line]) => line)]).toEqual([["one!", "two 99"], ["one!", "two 99"]]);
+    });
+
+    it("leave each line once, on two pages of one person beside a bot, whatever arrives when", async () => {
+      for (let seed = 1; seed <= 60; seed += 1) {
+        let state = seed * 7919;
+        const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+        const { store, id, late, fates, page, read, words } = network();
+        const pages = [page(), page()];
+        const typed: string[] = [];
+        for (let step = 0; step < 30; step += 1) {
+          session = pages[random(2)]!;
+          const deed = random(7);
+          if (deed <= 2) { const index = random(session.state.doc.childCount); at(index, session.state.doc.child(index).content.size); typed.push(`w${step}e`); type(`\nw${step}e`); }
+          else if (deed === 3) store.write(id, { author: bot, base: store.get(id)!.seq, ops: [{ op: "insert", block: { type: "bullet", text: `bot${step}` } }] });
+          else if (deed === 4) fates.push((["late", "gone", "unanswered"] as const)[random(3)]!);
+          else if (deed === 5) { if (late.length) late.splice(random(late.length), 1)[0]!(); }
+          else session.undo();
+          await settle(random(4_000));
+          if (random(3) === 0) session.receive(await read());
+        }
+        fates.length = 0;
+        for (const deliver of late.splice(0)) { deliver(); await settle(random(700)); }
+        for (let wait = 0; wait < 3; wait += 1) { for (const one of pages) one.receive(await read()); await settle(31_000); }
+        for (const word of typed) expect(words().filter((line) => line === word).length, `${seed} ${word}`).toBeLessThanOrEqual(1);
+        for (session of pages) { expect({ seed, lines: shown() }).toEqual({ seed, lines: words() }); session.close(); }
+        store.close();
+      }
+    });
+  });
+
   it("renames from the change the person began typing at, not the newest", async () => {
     open(text("one"));
     await session.rename("New title", 1);

@@ -26,7 +26,7 @@ export interface SessionServer {
   saved(doc: DocumentState): void;
 }
 
-/** `seq`: the document's change that the write was made on. */
+/** `seq`: the newest change of the document that is known to be without this write. */
 interface LostWrite { key: string; seq: number; ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
 
 const TYPING_MS = 600;
@@ -134,8 +134,9 @@ export class DocumentSession {
   /** Names this page in the keys of its saves. */
   private readonly page = randomUuid();
   private saves = 0;
-  /** A write whose answer never came: the server may have its new blocks already. */
-  private unsure: LostWrite | null = null;
+  /** The writes since the last answered one whose answer never came, oldest first. The server takes one of them at most, and
+   * that can be any of them, also long after the page sent the next one. */
+  private unsure: LostWrite[] = [];
   /** The document the server refused as a whole. It goes again only once the person changes it. */
   private refusedDoc: Node | null = null;
   /** The title that the person typed and the server has not answered for. */
@@ -303,7 +304,7 @@ export class DocumentSession {
   }
 
   private take(doc: DocumentState): void {
-    if (this.unsure) this.unsure = this.recognise(doc, this.unsure);
+    this.recognise(doc);
     const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
     const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
     const { blocks, conflict, lost } = rebase(this.base, now, newer);
@@ -320,17 +321,24 @@ export class DocumentSession {
     if (this.pending().ops.length) this.schedule(TYPING_MS);
   }
 
-  /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
-   * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
-   * than that write. */
-  private recognise(doc: DocumentState, lost: LostWrite): LostWrite | null {
-    const { key, seq, ops, added, nodes } = lost;
-    const save = doc.saves?.find((one) => one.key === key);
-    if (save) {
-      added.forEach((id, index) => this.name(id, save.added[index]!));
-      this.base = afterOps(this.base, ops, added, nodes);
-      return null;
+  /** Finds what the server took of the writes whose answer got lost. That is the person's own work and not news, so an Undo
+   * since then still counts, and new blocks are not made a second time. */
+  private recognise(doc: DocumentState): void {
+    const saves = new Map(doc.saves?.map((save) => [save.key, save.added]));
+    const landed = this.unsure.findLast(({ key }) => saves.has(key));
+    if (!landed) {
+      this.unsure = this.unsure.flatMap((lost) => this.compare(doc, lost) ?? []);
+      return;
     }
+    const { key, ops, added, nodes } = landed, names = saves.get(key)!;
+    added.forEach((id, index) => this.name(id, names[index]!));
+    this.base = afterOps(this.base, ops, added, nodes);
+    this.unsure = [];
+  }
+
+  /** For a write that the document does not name. Gives back what of it may still come: news can be older than that write. */
+  private compare(doc: DocumentState, lost: LostWrite): LostWrite | null {
+    const { seq, ops, added, nodes } = lost;
     // Where this document has another version of a block, the page shows that one. The write then no longer says what the page holds.
     const was = new Map(this.base.map((block) => [block.id, block.content])), now = new Map(doc.blocks.map((block) => [block.id, block]));
     const untouched = (id: string) => was.has(id) && now.has(this.toServer(id)) && sameContent(was.get(id)!, now.get(this.toServer(id))!);
@@ -338,7 +346,7 @@ export class DocumentSession {
     const back = (op: DocumentOp) => op.op === "delete" && blocksOf(this.state.doc).some((node) => node.attrs.id === op.id);
     const left = (some: readonly DocumentOp[]) => some.filter((op) => op.op === "insert" || op.op === "move" || untouched(op.id) || back(op));
     // With so few changes since, the server can't have forgotten the key: the write is not in this document.
-    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return { ...lost, ops: left(ops) };
+    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return { ...lost, seq: doc.seq, ops: left(ops) };
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
     // A new block taken for someone else's is there twice. The other way round, a line of someone else could go.
     const strangers = doc.saves ? [] : doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
@@ -365,7 +373,7 @@ export class DocumentSession {
     if (order(moved.map((block) => block.id)) !== order([...there.keys()])) taken = taken.filter((op) => op.op !== "move");
     this.base = next(taken);
     const rest = left(ops.filter((op) => !taken.includes(op)));
-    return rest.length ? { key, seq, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
+    return rest.length ? { ...lost, seq: doc.seq, ops: rest, added: added.filter((id) => !found.has(id)) } : null;
   }
 
   private schedule(ms: number): void {
@@ -408,12 +416,13 @@ export class DocumentSession {
 
   private async exchange(): Promise<boolean> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    let lost: DocumentSession["unsure"] = null;
+    let lost: LostWrite | null = null;
     try {
       if (this.failures) {
         const doc = await this.server.read();
         if (doc.seq > this.seq) { this.take(doc); this.server.saved(doc); }
-        this.unsure = null;
+        // A server that names no saves leaves only the guess that was just made.
+        if (!doc.saves) this.unsure = [];
         if (this.title?.title === doc.title) this.title = null;
       }
       while (!this.refused) {
@@ -426,15 +435,18 @@ export class DocumentSession {
         lost = { key, seq: this.seq, ops, added, nodes };
         const answer = await this.server.write(this.seq, ops.map(this.forServer), undefined, key);
         lost = null;
+        // The document of an answer names no saves, and an older write of this page can be the reason for a refusal.
+        const news = answer.refused !== null && this.unsure.length ? await this.server.read() : answer.doc;
         if (answer.refused === null) {
+          this.unsure = [];
           added.forEach((id, index) => { if (answer.added[index]) this.name(id, answer.added[index]!); });
           this.base = afterOps(this.base, ops, added, nodes);
-        } else if (answer.doc.seq <= this.seq) {
+        } else if (news.seq <= this.seq) {
           this.refusedDoc = doc;
           this.note = "refused";
         }
-        if (answer.doc.seq > this.seq) this.take(answer.doc);
-        this.server.saved(answer.doc);
+        if (news.seq > this.seq) this.take(news);
+        this.server.saved(news);
         this.reached();
         if (answer.refused === null && ops.length === all.length) break;
       }
@@ -442,8 +454,9 @@ export class DocumentSession {
       if (wanted) {
         const answer = await this.server.write(Math.min(this.seq, wanted.base), [], wanted.title);
         if (this.title === wanted) this.title = null;
-        if (answer.doc.seq > this.seq) this.take(answer.doc);
-        this.server.saved(answer.doc);
+        const news = this.unsure.length ? await this.server.read() : answer.doc;
+        if (news.seq > this.seq) this.take(news);
+        this.server.saved(news);
         this.reached();
         if (answer.refused !== null) { this.note = "conflict"; return false; }
       }
@@ -453,7 +466,7 @@ export class DocumentSession {
       return true;
     } catch (error) {
       this.note = "failed";
-      if (lost) this.unsure = lost;
+      if (lost) this.unsure = [...this.unsure, lost].slice(-DOCUMENT_LIMITS.keptWriters);
       const wait = RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]!;
       this.failures += 1;
       const status = (error as { status?: unknown }).status;
