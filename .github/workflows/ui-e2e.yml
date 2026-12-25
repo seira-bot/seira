@@ -29,6 +29,12 @@ jobs:
           # v0.1.238
           ref: 68f852db7ca61e834eceabeea08af9ef7546fb18
           persist-credentials: false
+      # Test harness of this throwaway checkout only: Linux caps a socket path at 108 bytes, and Chrome's
+      # profile socket in a test home under the long temp folder name passes it. No product code changes.
+      - name: Shorten the test temp folder name
+        run: |
+          sed -i 's/^export const TEST_TMP_PREFIX = "seira-test-tmp-";$/export const TEST_TMP_PREFIX = "t-";/' server/testing/test-tmp.ts
+          grep -Fx 'export const TEST_TMP_PREFIX = "t-";' server/testing/test-tmp.ts
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
