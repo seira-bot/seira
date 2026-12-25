@@ -102,6 +102,23 @@ A cell you changed after the bot last read it is never overwritten: the bot's ch
 
 **Download** at the top of the sheet gives an **Excel workbook (.xlsx)** with every tab and its formulas, or one tab as **CSV** with the values that its formulas show.
 
+## Share a read-only copy
+
+**Share** at the top of the sheet puts a copy of it at a link, for people who are not in the chat. They can read it, never change it.
+
+1. Click **Share**. It says who can open the copy, such as anyone with the link.
+2. Click **Create link**, then **Copy link**.
+
+The copy shows every tab as it was at that moment, each cell in its format and color. It holds what the formulas show, not the formulas. Later changes stay in the chat: Share says **Changed since you shared it**, and **Update link** brings the copy up to date at the same link. **Unpublish** takes it down, and the sheet stays.
+
+- You can ask the bot too: "share this sheet at a link" or "take the link down".
+- The copy is on the [Estates](/docs/features/estates) page, with who can open it.
+- Every tab is in the copy, so keep what others may not see in another sheet.
+- Text that looks like a password or a key is hidden in the copy, and Share says so. This does not catch every secret.
+- Deleting the sheet takes no link down. Unpublish the copy first, or delete it on the Estates page.
+
+**Share** is there for the owner or an admin of a Seira that can put pages online. In the desktop app that takes a Seira account. On a server you run yourself, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
+
 ## Who can see it
 
 A sheet is part of its chat. Anyone who can read the chat can read the sheet, and anyone who can send messages in it can edit it. The phone app can't change a sheet. Sheets are in your workspace backups; on a Team Cloud, sheets of private chats stay out of the team's export.

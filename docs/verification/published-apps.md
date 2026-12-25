@@ -57,6 +57,25 @@ so neither runs. They hold, on a domain and on the tailnet:
 In a browser, open a page whose script tries `fetch('/api/bots')`, `document.cookie`, `localStorage`, a service worker,
 a form post to `/api/bots`, and another Estate's address, while the same browser is signed in to Seira.
 
+## Read-only copies of documents and sheets
+
+```sh
+pnpm exec vitest run server/pages/copy-page.test.ts server/routes/shared-copies.test.ts src/components/page/ShareCopy.dom.test.ts
+pnpm exec vitest run server/published-pages.e2e.test.ts -t "shares a document"
+```
+
+- A copy is one HTML file with no script and a policy that loads nothing. It has no formulas and no ids or names of who
+  wrote it. Markup in the text shows as text, a link goes to a web or mail address or nowhere, and a block of a kind it
+  doesn't know becomes one plain line.
+- Share is an admin route, and only for a conversation the person can see and write in. It refuses when the original or
+  its link changed since the person looked. A document has one link, whichever bot of a room shares it.
+- `publish_page` takes the id of a document or sheet of the turn's own conversation, never for a guest and never live.
+- A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link. The
+  choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
+- A Team Cloud's export has no record of a page from a member's private conversation.
+
+Not proven here: the real Seira pages service, with its badge on a free page.
+
 ## The page, the cards and the preview
 
 ```sh

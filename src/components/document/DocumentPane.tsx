@@ -9,6 +9,7 @@ import { useDocument } from "@/state/documents";
 import { DocumentBody } from "./DocumentBody";
 import { PageBar } from "../page/PageBar";
 import { PageChangeBar } from "../page/PageChangeBar";
+import { ShareCopy } from "../page/ShareCopy";
 import { usePageChanges } from "../page/use-page-changes";
 import { InlineMenu } from "./InlineMenu";
 import { useDocumentEditor } from "./use-document-editor";
@@ -51,6 +52,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="document" id={documentId} title={title} maxTitle={DOCUMENT_LIMITS.title} onClose={onClose}
         {...(doc ? { saving: editor.saving, failed: editor.note !== null, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename, history: editor } : {})}>
+        {doc && canWrite && <ShareCopy origin={{ kind: "document", id: documentId }} title={title} seq={doc.seq} />}
         {doc && (
           <InlineMenu label={t("document.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("document.download")}</span></span>}

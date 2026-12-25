@@ -1,0 +1,167 @@
+import { Window } from "happy-dom";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
+import type { SheetState, SheetTab } from "../../shared/sheet.ts";
+import { copyPage, CopyTooBig } from "./copy-page.ts";
+
+const by = { kind: "person", id: "p_adaadaadaadaadaadaada1" } as const;
+const KEY = `sk-${"a1B2".repeat(8)}`;
+const windows: Window[] = [];
+afterEach(async () => { for (const window of windows.splice(0)) await window.happyDOM.close(); });
+
+const document = (blocks: DocumentBlockContent[], title = "Launch brief"): DocumentState => ({
+  id: "doc_0123456789abcdef", threadId: "thread-secret-1", title, seq: 41, blockCount: blocks.length, createdBy: by, createdAt: 1, updatedAt: 2,
+  blocks: blocks.map((block, index) => ({ ...block, id: `b${index}x`, seq: 41, by })),
+});
+const tab = (name: string, cells: Record<string, string>, more: Partial<SheetTab> = {}): SheetTab => ({
+  id: `t${name.length}`, name, rows: 5_000, columns: 200, seq: 7, by, cells: Object.fromEntries(Object.entries(cells).map(([at, v]) => [at, { v, seq: 7, by }])), ...more,
+});
+const sheet = (...tabs: SheetTab[]): SheetState => ({ id: "sht_0123456789abcdef", threadId: "thread-secret-1", title: "Costs", seq: 7, tabCount: tabs.length, createdBy: by, createdAt: 1, updatedAt: 2, tabs });
+
+function open(original: DocumentState | SheetState, language = "en") {
+  const built = copyPage(original, language), html = built.files[0]!.data.toString();
+  const window = new Window();
+  windows.push(window);
+  const page = new window.DOMParser().parseFromString(html, "text/html");
+  const texts = (selector: string) => [...page.querySelectorAll(selector)].map((one) => one.textContent);
+  return { ...built, html, page, texts };
+}
+
+describe("a document as a page", () => {
+  it("shows every kind of block, with its inline marks and links", () => {
+    const { page, texts, files } = open(document([
+      { type: "heading", level: 2, text: "Plan" }, { type: "paragraph", text: "Ship **Friday** with *care* and `npm test`.\nSee https://example.com/a_(b)." },
+      { type: "quote", text: "Done is better" }, { type: "code", text: "if (a < b) {\n  go();\n}" }, { type: "divider" },
+      { type: "todo", text: "Write", checked: true }, { type: "todo", text: "Send" }, { type: "table", rows: [["Item", "Cost"], ["Bread", "[4](https://example.com/4)"]] },
+    ]));
+    expect(files.map((file) => file.path)).toEqual(["index.html"]);
+    expect(texts("h1, title")).toEqual(["Launch brief", "Launch brief"]);
+    expect(texts("h3")).toEqual(["Plan"]);
+    expect([texts("strong"), texts("em"), texts("p code"), texts("blockquote")]).toEqual([["Friday"], ["care"], ["npm test"], ["Done is better"]]);
+    expect(texts("pre")).toEqual(["if (a < b) {\n  go();\n}"]);
+    expect(page.querySelectorAll("p br, hr")).toHaveLength(2);
+    expect([...page.querySelectorAll("li input")].map((box) => box.hasAttribute("checked"))).toEqual([true, false]);
+    expect(texts("li s")).toEqual(["Write"]);
+    expect([texts("th"), texts("td")]).toEqual([["Item", "Cost"], ["Bread", "4"]]);
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["https://example.com/a_(b)", "https://example.com/4"]);
+  });
+
+  it("shows formatted text as the editor does: struck, marks in marks, bare addresses, cells, and a formula as it was typed", () => {
+    const { page, texts } = open(document([
+      { type: "paragraph", text: "~~old **price**~~ is ~one~ $5 to $6, see www.example.com or ada@example.com." },
+      { type: "paragraph", text: "[the **whole** plan](https://example.com/plan) and $x^*_1 + \\{y^*_2\\}$" },
+      { type: "table", rows: [["**Item**", "~~Was~~"], ["*Bread* and `jam`", "a &#124; b"]] },
+    ]));
+    expect(texts("p")).toEqual(["old price is ~one~ $5 to $6, see www.example.com or ada@example.com.", "the whole plan and $x^*_1 + \\{y^*_2\\}$"]);
+    expect([texts("p s").join(""), texts("p strong")]).toEqual(["old price", ["price", "whole"]]);
+    expect([...page.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["www.example.com", "http://www.example.com/"], ["ada@example.com", "mailto:ada@example.com"], ["the whole plan", "https://example.com/plan"],
+    ]);
+    expect([texts("th strong"), texts("th s"), texts("td em"), texts("td code"), texts("td")]).toEqual([["Item"], ["Was"], ["Bread"], ["jam"], ["Bread and jam", "a | b"]]);
+  });
+
+  it("nests lists by depth, and numbers them as the editor does", () => {
+    const { page } = open(document([
+      { type: "numbered", text: "one" }, { type: "bullet", text: "a", indent: 1 }, { type: "numbered", text: "two" }, { type: "bullet", text: "b" }, { type: "numbered", text: "three" },
+      { type: "numbered", text: "in", indent: 1 }, { type: "bullet", text: "c" }, { type: "numbered", text: "in again", indent: 1 },
+      { type: "paragraph", text: "break" }, { type: "numbered", text: "again" }, { type: "numbered", text: "deep", indent: 2 },
+    ]));
+    const items = [...page.querySelectorAll("li:not(.plain)")].map((item) => [item.firstChild?.textContent, item.getAttribute("value"), item.parentElement!.tagName]);
+    expect(items).toEqual([["one", "1", "OL"], ["a", null, "UL"], ["two", "2", "OL"], ["b", null, "UL"], ["three", "3", "OL"], ["in", "1", "OL"], ["c", null, "UL"], ["in again", "1", "OL"],
+      ["again", "1", "OL"], ["deep", "1", "OL"]]);
+    expect(page.querySelector("li li")!.closest("ol")!.firstElementChild!.firstChild!.textContent).toBe("one");
+  });
+
+  it("runs nothing and loads nothing, whatever its text says", () => {
+    const { html, page, texts } = open(document([
+      { type: "paragraph", text: `<img src=x onerror=alert(1)><script>alert(2)</script> ![pic](https://track.example/p.png) [a](javascript:alert(3)) [b](data:text/html,x) [c](file:///etc/passwd) [d](/api/bots) [e](mailto:ada@example.com)` },
+      { type: "code", text: "</pre><script>alert(4)</script>" }, { type: "table", rows: [["</th><script>alert(5)</script>"]] },
+    ], "</title><script>alert(6)</script>"));
+    expect(page.querySelectorAll("script, img, iframe, object, embed, link, form, [src], [onerror]")).toHaveLength(0);
+    expect([...page.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["mailto:ada@example.com"]);
+    expect(texts("p")[0]).toContain("<img src=x onerror=alert(1)>");
+    expect(texts("title")).toEqual(["</title><script>alert(6)</script>"]);
+    expect(html).toContain(`content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"`);
+  });
+
+  it("puts a plain line in the place of a picture and of a block it doesn't know, never what they hold", () => {
+    const { html, page, texts } = open(document([
+      { type: "paragraph", text: "before ![Our **shop**](/api/attachments/b7c8d9.png)" }, { type: "image", attachment: "a1b2c3.png", text: "Our <b onclick=x>shop</b>", width: 50 }, { type: "image", attachment: "d4e5f6.png" },
+      { type: "chart" as "image", text: "Sales", html: "<i>raw</i>" } as DocumentBlockContent, { type: "paragraph", text: "after" },
+    ]));
+    expect(texts("p")).toEqual(["before [Not shown in this copy: Our **shop**]", "[Not shown in this copy: Our <b onclick=x>shop</b>]", "[Not shown in this copy]", "[Not shown in this copy: Sales]", "after"]);
+    expect(page.querySelectorAll("b, i, img, strong")).toHaveLength(0);
+    expect(html).not.toMatch(/a1b2c3|b7c8d9|d4e5f6|raw/);
+  });
+
+  it("names nobody and nothing of the chat it comes from", () => {
+    const { html } = open(document([{ type: "paragraph", text: "Hello" }]));
+    for (const inside of ["doc_0123456789abcdef", "thread-secret-1", "b0x", by.id]) expect(html).not.toContain(inside);
+  });
+
+  it("hides what looks like a key, also when marks split it from a plain look, and says so", () => {
+    const hidden = open(document([{ type: "paragraph", text: `Use ${KEY} today` }, { type: "code", text: `KEY=${KEY}` }, { type: "table", rows: [["Key"], [KEY.replace("-", "\\-")]] }], `Keys ${KEY}`));
+    expect(hidden.masked).toBe(true);
+    expect(hidden.title).not.toContain(KEY);
+    expect(hidden.page.documentElement.textContent).not.toContain(KEY);
+    expect(open(document([{ type: "paragraph", text: "Nothing here" }])).masked).toBe(false);
+  });
+
+  it("refuses one that is bigger than a page may be", () => {
+    expect(() => copyPage(document(Array.from({ length: 400 }, () => ({ type: "code", text: "&".repeat(4_000) }))), "en")).toThrow(CopyTooBig);
+  });
+});
+
+describe("a sheet as a page", () => {
+  it("shows what each cell shows, never its formula, in the column's format and the conversation's language", () => {
+    const costs = tab("Costs", { A1: "Item", B1: "Price", A2: "Bread", B2: "1234.5", A3: "Total", B3: "=B2*2", C3: "=NOPE()", A4: "=B2>1", D2: "2026-12-25" }, {
+      formats: { B: { kind: "currency", currency: "EUR", decimals: 2 } }, styles: { A1: { bold: true, fill: "yellow" }, A3: { align: "center" }, E9: { fill: "blue" } }, frozen: { rows: 1 },
+    });
+    const { page, texts, html } = open(sheet(costs), "de");
+    expect(texts("thead th").slice(0, 2)).toEqual(["Item", "Price"]);
+    const row = (index: number) => [...page.querySelectorAll("tbody tr")[index]!.children].map((cell) => cell.textContent);
+    expect(row(0).slice(0, 2)).toEqual(["Bread", "1.234,50\u00a0€"]);
+    expect(row(0)).toContain("2026-12-25");
+    expect(row(1).slice(0, 3)).toEqual(["Total", "2.469,00\u00a0€", "#NAME?"]);
+    expect(row(2)[0]).toBe("TRUE");
+    expect(html).not.toMatch(/B2\*2|NOPE|thread-secret|sht_/);
+    expect(page.querySelector("thead th")!.className).toBe("bold yellow");
+    expect([...page.querySelectorAll("tbody .right")].map((cell) => cell.textContent)).toContain("1.234,50\u00a0€");
+    expect(page.querySelectorAll("td.blue")).toHaveLength(1);
+  });
+
+  it("has every tab, one at a time by its name, and leaves cleared cells out", () => {
+    const { page, texts } = open(sheet(tab("Costs", { A1: "x", A2: "" }), tab("March <b>", { B2: "y" }), tab("Empty tab", {})));
+    expect(texts("label")).toEqual(["Costs", "March <b>", "Empty tab"]);
+    expect([...page.querySelectorAll("label")].map((label) => page.getElementById(label.getAttribute("for")!)?.getAttribute("type"))).toEqual(["radio", "radio", "radio"]);
+    expect(page.querySelectorAll("input[checked]")).toHaveLength(1);
+    expect([...page.querySelectorAll("section")].map((section) => section.querySelectorAll("tr").length)).toEqual([1, 2, 0]);
+  });
+
+  it("stays small when one value is far from the rest, and keeps frozen columns apart", () => {
+    const { page, files } = open(sheet(tab("Far", { A1: "near", GR5000: "far" }, { frozen: { columns: 2 } })));
+    expect(files[0]!.data.byteLength).toBeLessThan(400_000);
+    const last = page.querySelector("tr:last-child")!;
+    expect([...last.children].map((cell) => [cell.textContent, cell.getAttribute("colspan")])).toEqual([["", null], ["", null], ["", "197"], ["far", null]]);
+  });
+
+  it("gives a column the room its longest number needs, and keeps the width of a column of text", () => {
+    const widths = (cells: Record<string, string>) => [...open(sheet(tab("Sums", cells, { widths: { B: 60 } }))).page.querySelectorAll("col")].map((col) => Number.parseInt(col.getAttribute("style")!.replace("width:", ""), 10));
+    const [text, number] = widths({ A1: "a long text that wraps in its column", B1: "12345678901234" });
+    expect(text).toBe(104);
+    expect(number).toBeGreaterThan(14 * 8);
+    expect(widths({ B1: "7" })[1]).toBe(60);
+  });
+
+  it("hides what looks like a key in a cell, and only that cell", () => {
+    const { page, masked } = open(sheet(tab("Keys", { A1: "Name", B1: KEY, C1: "42" })));
+    expect(masked).toBe(true);
+    expect([...page.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual(["Name", expect.stringContaining("redacted"), "42"]);
+  });
+
+  it("refuses one that is bigger than a page may be", () => {
+    const cells = Object.fromEntries(Array.from({ length: 1_200 }, (_, row) => [`A${row + 1}`, "x".repeat(5_000)]));
+    expect(() => copyPage(sheet(tab("Long", cells)), "en")).toThrow(CopyTooBig);
+  });
+});

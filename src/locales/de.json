@@ -4503,6 +4503,7 @@
   "skills.learning.archiveUnknown": "Seira hat keine Nutzungsdaten für {name}. Trotzdem archivieren?",
   "server.document.started": "Ich habe das Dokument „{title}“ angefangen.",
   "server.document.updated": "Ich habe das Dokument „{title}“ geändert: {added} hinzugefügt, {changed} geändert, {removed} entfernt.",
+  "server.document.notInCopy": "In dieser Kopie nicht zu sehen",
   "server.sheet.started": "Ich habe die Tabelle „{title}“ angefangen.",
   "server.sheet.updated": "Ich habe die Tabelle „{title}“ geändert: {cells} Zellen geändert.",
   "server.sheet.updatedOne": "Ich habe die Tabelle „{title}“ geändert: 1 Zelle geändert."

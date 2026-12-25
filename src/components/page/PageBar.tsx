@@ -1,6 +1,7 @@
 import { Check, ChevronDown, FileText, Maximize2, MessageSquare, PencilLine, Presentation, Redo2, Table2, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import type { ShareState } from "../../../shared/shared-copy";
 import { closeDocument, openDocument } from "@/lib/document-open";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
@@ -71,6 +72,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
+  const [shared, setShared] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const saved = useSaved(saving, failed);
   const { Icon } = KINDS[kind];
@@ -81,6 +83,13 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
     const next = draft?.text.trim();
     setDraft(null);
     if (draft && next && next !== draft.from) onRename?.(next, draft.base);
+  };
+  const askDelete = () => {
+    setDeleteFailed(false);
+    setShared(false);
+    setAsking(true);
+    // Deleting the original takes no link down, so the person is told when a copy of it is online.
+    if (kind !== "whiteboard") api<ShareState>(`/api/${KINDS[kind].path}/${encodeURIComponent(id)}/share`).then((state) => setShared(Boolean(state.copy)), () => undefined);
   };
   const remove = () => {
     setDeleting(true);
@@ -100,7 +109,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
       };
     }),
     ...(onRename ? [{ key: "rename", label: t("page.rename"), icon: <PencilLine size={16} />, separatorBefore: true, onSelect: () => setDraft({ text: title, from: title, base: seq }) }] : []),
-    ...(onRename ? [{ key: "delete", label: t("page.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => { setDeleteFailed(false); setAsking(true); } }] : []),
+    ...(onRename ? [{ key: "delete", label: t("page.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: askDelete }] : []),
   ];
 
   return (
@@ -115,7 +124,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
               }}
               className="min-w-0 flex-1 rounded-lg bg-inset px-2 py-1 text-[15px] font-semibold text-ink outline-none" />
           : (
-            <div data-ui="page.menu" className="flex min-w-0 items-center gap-2">
+            <div data-ui="page.menu" className="flex min-w-0 items-center gap-2 *:min-w-0">
               <SidebarPopoverMenu items={items} ariaLabel={t("page.menu")} triggerLabel={t("page.menuFor", { title })} triggerTitle={title} triggerClassName="min-w-0 max-w-full rounded-lg"
                 onOpenChange={(open) => { if (open) void pagesOf(threadId).then(setPages); }}
                 renderTrigger={({ open }) => (
@@ -143,7 +152,7 @@ export function PageBar({ threadId, kind, id, title, maxTitle, seq = 0, onRename
         )}
         <button type="button" aria-label={t("page.close")} title={t("page.close")} onClick={onClose} className="ui-icon-button"><X size={16} aria-hidden /></button>
       </div>
-      <ConfirmDialog open={asking} title={t("page.deleteTitle", { title })} body={deleteFailed ? t("page.deleteFailed") : t("page.deleteBody")} confirmLabel={t("common.delete")} pending={deleting}
+      <ConfirmDialog open={asking} title={t("page.deleteTitle", { title })} body={deleteFailed ? t("page.deleteFailed") : <>{t("page.deleteBody")}{shared && <p className="mt-1.5">{t("page.deleteShared")}</p>}</>} confirmLabel={t("common.delete")} pending={deleting}
         onCancel={() => setAsking(false)} onConfirm={remove} />
     </div>
   );

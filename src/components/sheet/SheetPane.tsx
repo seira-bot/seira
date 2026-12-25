@@ -8,6 +8,7 @@ import { useSheet } from "@/state/sheets";
 import { InlineMenu } from "../document/InlineMenu";
 import { PageBar } from "../page/PageBar";
 import { PageChangeBar } from "../page/PageChangeBar";
+import { ShareCopy } from "../page/ShareCopy";
 import { usePageChanges } from "../page/use-page-changes";
 import { SheetBody, type SheetHandle } from "./SheetBody";
 import { useSheetEditor } from "./use-sheet-editor";
@@ -59,6 +60,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
         {...(sheet ? { saving: editor.saving, failed: editor.note !== null, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
+        {sheet && canWrite && <ShareCopy origin={{ kind: "sheet", id: sheetId }} title={title} seq={sheet.seq} />}
         {sheet && (
           <InlineMenu label={t("sheet.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("sheet.download")}</span></span>}

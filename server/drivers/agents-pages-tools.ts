@@ -17,12 +17,12 @@ export const PAGE_TOOL_DEFINITIONS = [
   {
     name: "publish_page",
     description:
-      "Publish a page you made to a public link, only when the person asks to share or publish it: an .html file, or a folder with an index.html (static files and data too, up to 5 MB). Publishing the same path again, or passing page_id, updates the same link. Never publish secrets or personal details the person didn't ask to share. For a data dashboard, follow the data-dashboards skill.",
+      "Publish to a public link, only when the person asks: a page you made (an .html file or a folder with index.html, static files and data, up to 5 MB), or a read-only copy of this chat's document or sheet. The same path or page_id updates that link. Never publish secrets or personal details the person didn't ask to share. Data dashboard: follow the data-dashboards skill.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        path: { type: "string", description: "The file or folder, in your working folder." },
+        path: { type: "string", description: "File or folder in your working folder, or a document_id or sheet_id." },
         title: { type: "string", maxLength: 200, description: "A short name for the page." },
         page_id: PAGE_ID,
         live: { type: "boolean", description: "True republishes it when its folder changes; open copies reload." },
@@ -32,7 +32,7 @@ export const PAGE_TOOL_DEFINITIONS = [
   },
   {
     name: "unpublish_page",
-    description: "Take a published page down when the person asks; its link stops working. Pass page_id, or the path it was published from.",
+    description: "Take a published page down when the person asks; its link stops working. Pass page_id, or the path you published.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

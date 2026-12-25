@@ -1,3 +1,5 @@
+import type { CopyOrigin } from "./shared-copy.ts";
+
 /** One thing a bot put online, as the Published apps page shows it (GET /api/published-apps). */
 export interface PublishedApp {
   id: string;
@@ -13,6 +15,8 @@ export interface PublishedApp {
   /** A conversation the viewer can read where the bot published it, when one is known. */
   threadId?: string;
   publishedAt: number;
+  /** The document or sheet the page is a read-only copy of, while that is still in its conversation. */
+  copyOf?: CopyOrigin;
   /** `link`: anyone who has the link. `public`: the site answered without a login. `netlify-team`: it asked for a
    * Netlify login when last checked. `tailnet`: a page this server serves itself, to devices on its tailnet.
    * `invited`, `team`: a Seira link only the people invited to it, or the owner's team, can open, as it was when last

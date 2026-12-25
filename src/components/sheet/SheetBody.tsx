@@ -4,7 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayou
 import { flushSync } from "react-dom";
 
 import { createEvaluator, FormulaError, formulaParses, isFormula, type CellValue } from "../../../shared/sheet-formula";
-import { alignsRight, formatCellValue } from "../../../shared/sheet-format";
+import { alignsRight, formatCellValue, shownCell } from "../../../shared/sheet-format";
 import { cellAddress, columnName, parseCellAddress, SHEET_LIMITS, type CellPosition, type SheetFormat, type SheetOp, type SheetState, type SheetStyle, type SheetStylePatch, type SheetTab } from "../../../shared/sheet";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -125,11 +125,7 @@ function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: 
   const shown = (at: CellPosition): { text: string; value: CellValue } => {
     const typed = raw(at);
     const value = typed === "" ? null : evaluator.value(tab.id, cellAddress(at));
-    const format = formatOf(at.col);
-    if (!isFormula(typed) && format?.kind === "text") return { text: typed, value: typed };
-    // A typed date counts as a number; with no format chosen it still shows as the date.
-    if (!format && typeof value === "number" && /^\d{4}-\d{2}-\d{2}$/.test(typed)) return { text: typed, value };
-    return { text: formatCellValue(value, format, locale), value };
+    return shownCell(typed, value, formatOf(at.col), locale);
   };
   const filter = useSheetFilter(tab, (at) => shown(at).text, evaluator);
   const [hiddenError, setHiddenError] = useState<string | null>(null);

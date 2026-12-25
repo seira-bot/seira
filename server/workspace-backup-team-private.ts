@@ -82,6 +82,18 @@ export function withoutTeamPrivate(bots: unknown, privacy: TeamPrivacy): unknown
     : bot));
 }
 
+/** published-pages.json without the pages of members' own bots and private chats: a record holds a page's title and its
+ * link. A page shown in a shared chat too stays, without its private cards. */
+export function pagesWithoutTeamPrivate(value: unknown, privacy: TeamPrivacy): unknown {
+  const isPrivate = (id: unknown) => typeof id === "string" && (privacy.threads.has(id) || privacy.bots.has(id));
+  const pages = rows(record(value) ? value.pages : null).flatMap((page) => {
+    const cards = rows(page.cards), shared = cards.filter((card) => !isPrivate(card.threadId));
+    const own = isPrivate(page.botId) || (record(page.copyOf) && isPrivate(page.copyOf.threadId)) || String(page.source).split(/[\\/:]/).some(isPrivate);
+    return own || (cards.length > 0 && shared.length === 0) ? [] : [{ ...page, cards: shared }];
+  });
+  return { version: 1, pages };
+}
+
 /** routines.json without the routines that live in a member's private chat (routine-home.ts) and without any run that
  * names a private conversation: a run carries its prompt and what it wrote. `bots` is bots.json, as stored. */
 export function routinesWithoutTeamPrivate(value: unknown, bots: unknown, privacy: TeamPrivacy, workflowRuns: ReadonlySet<string> = new Set()): unknown {
