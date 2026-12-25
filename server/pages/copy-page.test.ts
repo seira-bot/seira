@@ -34,7 +34,7 @@ function open(original: DocumentState | SheetState, language = "en") {
   const page = new window.DOMParser().parseFromString(html, "text/html");
   const texts = (selector: string) => [...page.querySelectorAll(selector)].map((one) => one.textContent);
   /** All that the page says, as a reader and as a program sees it: its text, every attribute, and each address decoded. */
-  const says = () => [html, page.documentElement.textContent, ...[...page.querySelectorAll("*")].flatMap((one) => [...one.attributes].flatMap(({ value }) => [value, decodeURI(value)]))].join("\n");
+  const says = () => [html, page.documentElement.textContent, ...[...page.querySelectorAll("*")].flatMap((one) => [...one.attributes].flatMap(({ value }) => [value, decodeURI(value ?? "")]))].join("\n");
   return { ...built, html, page, texts, says };
 }
 
