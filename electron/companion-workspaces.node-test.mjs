@@ -421,3 +421,39 @@ test("a phone cancel never ends the waiting switch of the rail or of another req
   await tick();
   assert.equal(reported(w).find(([id]) => id === OP_A)[1], "superseded");
 });
+
+test("two phones that wait for the same workspace: a cancel of one is never a cancel of the other", async () => {
+  const shared = async () => {
+    const w = held();
+    await w.start("open", "work", OP_A);
+    await w.start("open", "work", OP_B);
+    w.settling = { id: "work", name: "Scout" };
+    w.gates[0].resolve(null);
+    await tick();
+    assert.deepEqual(reported(w), [], "the second request carries the first on");
+    return w;
+  };
+  const first = await shared();
+  await first.start("withdraw", "work", OP_A);
+  assert.deepEqual(first.calls, [], "the wait of the second phone goes on");
+  assert.deepEqual(reported(first), [[OP_A, "cancelled"]]);
+  first.gates[1].resolve(true);
+  await tick();
+  assert.deepEqual(reported(first), [[OP_A, "cancelled"], [OP_B, "done"]]);
+
+  const second = await shared();
+  await second.start("withdraw", "work", OP_B);
+  assert.deepEqual(reported(second), [[OP_B, "cancelled"], [OP_A, "superseded"]]);
+});
+
+test("an open never hurries a wait for the same workspace that began after it was asked", async () => {
+  const w = setup();
+  let release;
+  w.hold = new Promise((resolve) => { release = resolve; });
+  await askWith(w, "open", "work", OP_A);
+  w.settling = { id: "work", name: "Scout", turn: 1 };
+  release();
+  await tick();
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(reported(w), [[OP_A, "failed"]]);
+});

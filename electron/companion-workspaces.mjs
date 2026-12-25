@@ -48,6 +48,8 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
     if (action === "hurry" && waiting?.id !== profileOf(id)) return "failed";
     if (action === "open" && listed.state !== "ready") return "failed";
     await settled();
+    // A wait for this workspace that began during the wait above is another switch. Opening now would hurry it, and only `hurry` may.
+    if (action === "open" && profiles.settling()?.id === profileOf(id)) return "failed";
     const opened = await goTo(id, record, waiting ? waiting.turn : undefined);
     return opened === null ? "superseded" : opened === false ? "failed" : "done";
   }
@@ -58,15 +60,15 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
   // (profiles.takenBy): a phone request passes its own record as the cause, the rail passes none, and a switch ends as
   // taken over by exactly the one that took it. So a request that comes later never takes the credit.
 
-  /** Tells the end of `record`, and of each switch that a hurry request carried on, with the same outcome. */
-  function end(record, outcome) {
+  /** Tells the end of `record`, and of each switch that it carried on, with the same outcome unless `carriedOutcome` says otherwise. */
+  function end(record, outcome, carriedOutcome = outcome) {
     if (record.ended) return;
     record.ended = outcome;
     if (record.operation) running.delete(record.operation);
     report(record.operation, outcome);
     const carried = record.carries;
     record.carries = [];
-    for (const other of carried) end(other, outcome);
+    for (const other of carried) end(other, carriedOutcome);
   }
 
   /** A switch that a newer one took over ends as `cancelled` when a cancel request took it, and as `superseded` when another
@@ -97,7 +99,10 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
       if (action === "withdraw") {
         // The phone cancels its own switch, by its id, and only while that switch is the one that waits.
         const record = operation ? running.get(operation) : undefined;
-        if (record && profiles.cancel({ operation: null, action: "cancel", id, ended: null, carries: [] }, record) === true) end(record, "cancelled");
+        if (!record) return true;
+        if (profiles.cancel({ operation: null, action: "cancel", id, ended: null, carries: [] }, record) === true) end(record, "cancelled", "superseded");
+        // Another request for the same workspace has the wait now. It goes on, and only this phone's part in it ends.
+        else if (profiles.takenBy?.(record)?.id === record.id) end(record, "cancelled");
         return true;
       }
       if (["open", "hurry", "cancel"].includes(action) && typeof id === "string") {

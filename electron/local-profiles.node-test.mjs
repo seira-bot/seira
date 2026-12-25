@@ -455,6 +455,19 @@ test("a cancel that names a switch ends only that switch, and only while it wait
   assert.equal(w.profiles.settling(), null);
 });
 
+test("a cancel that comes while the workspace opens is refused, because the wait is over", async (t) => {
+  const w = computer(t);
+  w.profiles.create({ name: "Work" });
+  await w.profiles.open(DEFAULT_PROFILE);
+  const own = {}, late = {};
+  const open = w.clean.open;
+  let answer;
+  w.clean.open = (id) => { answer = w.profiles.cancel(late, own); return open(id); };
+  assert.equal(await w.profiles.open("work", own), true);
+  assert.equal(answer, false);
+  assert.equal(w.profiles.takenBy(own), undefined);
+});
+
 /** A switch waits on a busy bot, and a newer one has started but holds its own busy check. */
 async function heldNewer(t) {
   const w = computer(t);
