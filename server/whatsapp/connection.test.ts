@@ -41,7 +41,7 @@ it("leaves out when a number was last seen until it was connected once", () => {
   say("linking");
   say("reconnecting");
   say("signed_out");
-  expect(connections.details("n1")).toEqual({ storageBytes: expect.any(Number) });
+  expect(connections.details("n1")).toEqual({ storageBytes: expect.any(Number), downloadedBytes: 0 });
 });
 
 it("remembers the end of the last connection, also after a restart", () => {
@@ -80,12 +80,13 @@ it("keeps nothing of a removed number", () => {
 it("counts the chats and the cached files, and leaves out a size that it cannot read", () => {
   const { dir, chats, connections } = setup();
   const before = connections.details("n1").storageBytes!;
+  expect(connections.details("n1").downloadedBytes).toBe(0);
   const sizes = ["", "-wal", "-shm"].map((end) => statSync(`${chats.file}${end}`).size);
   expect(Math.min(...sizes)).toBeGreaterThan(0);
   expect(before).toBe(sizes.reduce((sum, size) => sum + size, 0));
   writeFileSync(join(dir, "media", "a".repeat(64)), "12345");
   appendFileSync(join(dir, "numbers.json"), "not counted");
-  expect(connections.details("n1").storageBytes).toBe(before + 5);
+  expect(connections.details("n1")).toMatchObject({ storageBytes: before + 5, downloadedBytes: 5 });
   rmSync(join(dir, "media"), { recursive: true });
   expect(connections.details("n1")).toEqual({});
 });

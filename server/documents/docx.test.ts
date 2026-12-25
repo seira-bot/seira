@@ -34,6 +34,12 @@ describe("documentDocx", () => {
     expect(out).toMatch(/<w:hyperlink r:id="rIdL1"/);
   });
 
+  it("leaves single tildes and pipes as text", () => {
+    const xml = body([{ type: "paragraph", text: "~~old~~ 77~82~" }, { type: "paragraph", text: "a | b\n--- | ---" }]);
+    expect(xml).toContain('<w:r><w:rPr><w:strike/></w:rPr><w:t xml:space="preserve">old</w:t></w:r><w:r><w:t xml:space="preserve"> 77~82~</w:t></w:r>');
+    expect(xml).toContain('<w:t xml:space="preserve">a | b</w:t><w:br/><w:t xml:space="preserve">--- | ---</w:t>');
+  });
+
   it("numbers each list from 1, nests list items, and keeps to-dos, quotes, code, dividers and tables", () => {
     const files = parts([
       { type: "numbered", text: "one" }, { type: "numbered", text: "two", indent: 1 }, { type: "paragraph", text: "break" }, { type: "numbered", text: "again" },
@@ -45,7 +51,7 @@ describe("documentDocx", () => {
     expect(files["word/numbering.xml"]).toContain('<w:num w:numId="3"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/>');
     expect(xml).toContain('<w:t xml:space="preserve">☒ </w:t>');
     expect(xml).toContain('<w:pStyle w:val="Quote"/>');
-    expect(xml).toContain('<w:pStyle w:val="Code"/></w:pPr><w:r><w:t xml:space="preserve">a &lt; b</w:t><w:br/><w:t xml:space="preserve">  c</w:t></w:r>');
+    expect(xml).toContain('<w:pStyle w:val="Code"/><w:keepLines/></w:pPr><w:r><w:t xml:space="preserve">a &lt; b</w:t><w:br/><w:t xml:space="preserve">  c</w:t></w:r>');
     expect(xml).toContain('<w:bottom w:val="single"');
     expect(xml).toContain('<w:tr><w:trPr><w:tblHeader/></w:trPr>');
     expect(xml.match(/<w:tc>/g)).toHaveLength(4);

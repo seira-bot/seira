@@ -28,9 +28,10 @@ export function onParsedBody(req: IncomingMessage, check: (body: unknown) => { s
   bodyChecks.set(req, previous ? (body) => previous(body) ?? check(body) : check);
 }
 
-/** For a route that reads the bytes of a body itself: call it after the last byte and before the bytes change anything. */
-export function rawBodyRefusal(req: IncomingMessage): { status: number; error: string } | null {
-  return bodyChecks.get(req)?.({}) ?? null;
+/** For a route that reads the bytes of a body itself: call it after the last byte and before the bytes change anything.
+ * `named` is what a JSON body would have named, such as the conversation. */
+export function rawBodyRefusal(req: IncomingMessage, named: { threadId?: string } = {}): { status: number; error: string } | null {
+  return bodyChecks.get(req)?.(named) ?? null;
 }
 
 export function json(res: ServerResponse, status: number, body: unknown) {

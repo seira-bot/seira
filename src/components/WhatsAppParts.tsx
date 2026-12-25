@@ -11,6 +11,9 @@ export const iconButton = "inline-flex size-8 shrink-0 items-center justify-cent
 export const labelClass = "text-[13px] font-medium leading-5 text-ink";
 export const hintClass = "text-[12px] leading-4 text-ink-tertiary";
 
+/** The `ref` of an error that appears below what the person used, where the list or the tab around it can cut it off. */
+export const bringInView = (node: HTMLElement | null): void => node?.scrollIntoView({ block: "nearest" });
+
 /**
  * The chats of the number with a box each. A chosen chat that is not in the list yet stays chosen. After the server
  * refused a chat that is not there, the list is read again, and only its chats and the `saved` ones stay chosen.

@@ -8,6 +8,7 @@ import type { DocumentState } from "../../../shared/document";
 import { t } from "@/lib/i18n";
 import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 import { ChatMarkdown } from "../ChatMarkdown";
+import { useAskAboutPage } from "../page/use-page-ask";
 import { clipboardSerializer, copiedText, pastedHtml, pastedBlocks, pastedText } from "./document-clipboard";
 import { blockAt, insertBlock, instead, linkAt, selectedBlocks, setLink, slashKey } from "./document-commands";
 import { Floating, type Spot } from "./document-floating";
@@ -19,6 +20,7 @@ import { documentDecorations, nodeViews, type RawPiece } from "./document-view";
 import { DocumentHandles } from "./DocumentHandles";
 import { DocumentInsertMenu, insertRowId } from "./DocumentInsertMenu";
 import { DocumentLink, linkAddress } from "./DocumentLink";
+import { DocumentStart } from "./DocumentStart";
 import { DocumentTableTools } from "./DocumentTableTools";
 import { DocumentFormatBar, DocumentTools } from "./DocumentTools";
 import type { DocumentEditor } from "./use-document-editor";
@@ -34,8 +36,11 @@ interface DocumentBodyProps {
   onSelection?(blockIds: string[]): void;
 }
 
-/** The page of a document: one text to read, or to write in with its tools around it. */
+/** The page of a document: one text to read, or to write in with its tools around it. An empty one first asks what it should say. */
 export function DocumentBody({ editor, ...props }: DocumentBodyProps) {
+  const [begun, setBegun] = useState<string | null>(null);
+  const { doc, canWrite } = props;
+  if (canWrite && doc.blocks.length === 0 && begun !== doc.id && editor.session && isBlank(editor.session.state.doc)) return <DocumentStart doc={doc} onBlank={() => setBegun(doc.id)} />;
   return editor.session ? <Page key={editor.session.documentId} session={editor.session} {...props} /> : null;
 }
 
@@ -55,6 +60,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   const [focused, setFocused] = useState(false);
   const [pressing, setPressing] = useState(false);
   const { state } = session;
+  const ask = useAskAboutPage();
 
   const slash = canWrite && focused ? slashKey.getState(state) ?? null : null;
   const query = insert ? "" : slash?.query ?? "";
@@ -236,7 +242,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
         {current && canWrite && items.length > 0 && (
           <Floating spot={insert?.spot ?? spotOf(slash!.from)} side="below"><DocumentInsertMenu items={items} active={row} onActive={setActive} onPick={pick} /></Floating>
         )}
-        {current && canWrite && picked && <Floating spot={spotOf(selection.from, selection.to)} side="above" center><DocumentFormatBar state={state} run={run} onLink={openLink} /></Floating>}
+        {current && canWrite && picked && <Floating spot={spotOf(selection.from, selection.to)} side="above" center><DocumentFormatBar state={state} run={run} onLink={openLink} onAsk={ask} /></Floating>}
         {current && canWrite && (link ?? inLink) && (
           <Floating spot={spotOf((link ?? inLink)!.from, (link ?? inLink)!.to)} side="below">
             <DocumentLink key={`${(link ?? inLink)!.from}-${link !== null}`} href={(link ?? inLink)!.href} editing={link !== null} onEdit={openLink}

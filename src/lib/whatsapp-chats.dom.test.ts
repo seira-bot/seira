@@ -25,6 +25,7 @@ let messages: Record<string, WhatsAppMessageRecord[]>;
 let phone: (() => Promise<unknown>) | undefined;
 let refusePosts: { status: number; body: unknown } | null;
 let refuse: { status: number; body: unknown } | null;
+let answerFile: (() => Promise<Response>) | null;
 
 const chat = (id: string, more: Partial<WhatsAppChatRecord> = {}): WhatsAppChatRecord => ({ id, kind: "direct", phoneEnd: "0001", at: NOW, unread: 0, waiting: false, private: false, ...more });
 const said = (id: string, more: Partial<WhatsAppMessageRecord> = {}): WhatsAppMessageRecord => ({ id, side: "in", phoneEnd: "0001", kind: "text", text: `words ${id}`, at: NOW, ...more });
@@ -50,6 +51,7 @@ beforeEach(() => {
   phone = undefined;
   setInterfaceMode("advanced");
   refusePosts = null;
+  answerFile = null;
   chats = [chat("c_1", { unread: 2, last: said("9"), bot: "b1" }), chat("c_2", { kind: "group", title: "Buyers", waiting: true, last: said("8", { phoneEnd: "0002" }) })];
   messages = { c_1: [said("1"), said("9")], c_2: [said("8", { phoneEnd: "0002" })] };
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
@@ -59,6 +61,10 @@ beforeEach(() => {
     if (refuse) return answer(refuse.status, refuse.body);
     if (refusePosts && method === "POST" && !path.endsWith("/seen")) return answer(refusePosts.status, refusePosts.body);
     const url = new URL(path, "http://localhost"), limit = Number(url.searchParams.get("limit")), filter = url.searchParams.get("filter");
+    if (url.pathname.endsWith("/file")) {
+      if (answerFile) return answerFile();
+      return new Response("the file bytes", { status: 200, headers: { "content-disposition": `attachment; filename="photo.jpg"` } });
+    }
     const id = /chats\/([^/]+)\/(?:messages|seen|private|older|answer-now|hand-to|messages\/\d+\/unsend)$/.exec(url.pathname)?.[1];
     const found = chats.find((one) => one.id === id);
     if (id !== undefined && !found) return answer(404, { error: "No such chat.", code: "no_chat" });
@@ -572,6 +578,85 @@ describe("one message", () => {
     expect(view({ side: "out", bot: "b1" }).author).toBe("Kiri");
     expect(view({ side: "out", bot: "gone" }).author).toBe("Removed bot");
     expect(view({ side: "out", phoneEnd: undefined })).not.toHaveProperty("author");
+  });
+});
+
+describe("opening a file", () => {
+  const FILE = `${LIST}/c_1/messages/1/file`;
+  const problem = () => host.querySelector("[data-whatsapp-file-problem]")?.textContent;
+  const fileButton = () => host.querySelector<HTMLElement>("[data-whatsapp-file='1']");
+  const fileReads = () => requests.filter(({ path }) => path.endsWith("/file"));
+
+  beforeEach(() => {
+    messages.c_1 = [said("1", { kind: "image", file: { name: "photo.jpg" } }), said("2")];
+  });
+  const open = async () => {
+    await render();
+    await click(row("c_1"));
+  };
+
+  it("downloads a file only when opened, shows that it is downloading, and saves it with its name", async () => {
+    let release!: () => void;
+    answerFile = async () => {
+      await new Promise<void>((ready) => { release = ready; });
+      return new Response("the file bytes", {
+        status: 200,
+        headers: { "content-disposition": `attachment; filename="photo.jpg"; filename*=UTF-8''photo%20one.jpg` },
+      });
+    };
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:file");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const saved: { href: string; download: string }[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ href: this.href, download: this.download });
+    });
+    await open();
+    expect(fileReads()).toEqual([]);
+    expect(host.querySelectorAll("[data-whatsapp-file]")).toHaveLength(1);
+    expect(fileButton()?.textContent).toContain("Open");
+    await click(fileButton());
+    expect(fileButton()?.textContent).toContain("Downloading…");
+    await act(async () => { release(); });
+    expect(fileReads()).toEqual([{ method: "GET", path: FILE, body: undefined }]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(saved).toEqual([{ href: "blob:file", download: "photo one.jpg" }]);
+    await pass(10_000);
+    expect(revoke).toHaveBeenCalledWith("blob:file");
+    expect(problem()).toBeUndefined();
+    expect(fileButton()?.textContent).toContain("Open");
+    clicked.mockRestore();
+    create.mockRestore();
+    revoke.mockRestore();
+  });
+
+  it.each([
+    ["not_found", 404, "This file isn't on your phone any more."],
+    ["no_media", 404, "This file isn't on your phone any more."],
+    ["cleared", 409, "Seira can't open this file now. Try again."],
+    ["not_connected", 409, "WhatsApp isn't connected. Check your phone and try again."],
+    ["not_linked", 409, "WhatsApp isn't connected. Check your phone and try again."],
+    ["not_running", 409, "WhatsApp isn't running now. Try again later."],
+    ["closed", 409, "WhatsApp isn't running now. Try again later."],
+    ["too_large", 413, "This file is too large to open."],
+    ["timeout", 504, "Your phone didn't answer. Check that it is on and has internet."],
+    ["failed", 502, "Seira can't open this file now. Try again."],
+    ["another", 502, "Seira can't open this file now. Try again."],
+  ])("says why the file did not open: %s", async (code, status, words) => {
+    answerFile = async () => new Response(JSON.stringify({ error: "No.", code }), { status, headers: { "content-type": "application/json" } });
+    await open();
+    await click(fileButton());
+    expect(problem()).toBe(words);
+    expect(fileReads()).toHaveLength(1);
+  });
+
+  it("says when the request timed out or failed before an answer", async () => {
+    answerFile = async () => { throw new DOMException("timed out", "TimeoutError"); };
+    await open();
+    await click(fileButton());
+    expect(problem()).toBe("Your phone didn't answer. Check that it is on and has internet.");
+    answerFile = async () => { throw new TypeError("network"); };
+    await click(fileButton());
+    expect(problem()).toBe("Seira can't open this file now. Try again.");
   });
 });
 

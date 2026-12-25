@@ -25,9 +25,9 @@ const CHAT = "c_0123456789abcdef0123";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const run of cleanup.splice(0)) await run(); });
 
-type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks>; numbers?: Partial<WhatsAppNumbers>; settings?: Partial<WhatsAppNumberSettings>; connection?: WhatsAppHost["connection"] };
+type Options = { enabled?: boolean; available?: boolean; owner?: boolean; auth?: RequestAuth; running?: boolean; links?: Partial<WhatsAppLinks>; numbers?: Partial<WhatsAppNumbers>; settings?: Partial<WhatsAppNumberSettings>; connection?: WhatsAppHost["connection"]; clearMedia?: WhatsAppHost["clearMedia"] };
 
-async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {}, numbers: overNumbers = {}, settings: overSettings = {}, connection: details = () => ({ lastSeenAt: 5 }) }: Options = {}) {
+async function setup({ enabled = true, available = true, owner = true, auth = ADMIN, running = true, links: over = {}, numbers: overNumbers = {}, settings: overSettings = {}, connection: details = () => ({ lastSeenAt: 5 }), clearMedia: clear = () => "cleared" }: Options = {}) {
   const links = {
     start: vi.fn((_person: string, _request: unknown, onLinked?: () => void) => {
       onLinked?.();
@@ -46,11 +46,12 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
     ...overNumbers,
   };
   const connection = vi.fn(details);
+  const clearMedia = vi.fn(clear);
   const settings = { change: vi.fn(() => "saved" as const), holder: vi.fn(() => "saved" as const), rule: vi.fn(() => "saved" as const), keepPrivate: vi.fn(() => "saved" as const), stop: vi.fn(), ...overSettings };
   const rows: Omit<AdminActionRow, "at" | "actor">[] = [];
   const routes = [createWhatsAppLinkRoutes({
     enabled: () => enabled, available: () => available, owner: () => owner, person: () => "ada",
-    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined), numbers: () => (running ? numbers : undefined), settings: () => (running ? settings : undefined), connection: (id) => (running ? connection(id) : "not_running") }, record: (_auth, row) => void rows.push(row),
+    host: { links: () => (running ? (links as unknown as WhatsAppLinks) : undefined), numbers: () => (running ? numbers : undefined), settings: () => (running ? settings : undefined), connection: (id) => (running ? connection(id) : "not_running"), clearMedia: (id) => (running ? clearMedia(id) : "not_running") }, record: (_auth, row) => void rows.push(row),
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -67,8 +68,8 @@ async function setup({ enabled = true, available = true, owner = true, auth = AD
     const text = await response.text();
     return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, text, cache: response.headers.get("cache-control") };
   };
-  const touched = () => [links.start, links.read, links.cancel, links.setUp, numbers.list, numbers.remove, settings.change, settings.holder, settings.rule, connection].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
-  return { call, links, numbers, settings, rows, touched };
+  const touched = () => [links.start, links.read, links.cancel, links.setUp, numbers.list, numbers.remove, settings.change, settings.holder, settings.rule, connection, clearMedia].flatMap((fn): unknown[] => vi.mocked<(...args: never[]) => unknown>(fn).mock.calls);
+  return { call, links, numbers, settings, rows, clearMedia, touched };
 }
 
 /** Every request of these routes, each one valid. */
@@ -83,6 +84,7 @@ const REQUESTS = [
   ["POST", `${NUMBERS}/n1/rules`, { action: "remove", rule: RULE }],
   ["GET", `${NUMBERS}/n1/connection`, undefined],
   ["DELETE", `${NUMBERS}/n1`, {}],
+  ["DELETE", `${NUMBERS}/n1/media`, {}],
 ] as const;
 
 describe("who may link a number", () => {
@@ -276,12 +278,21 @@ describe("the linked numbers", () => {
     }
   });
 
-  it("gives what is known about a connection", async () => {
-    const { call } = await setup();
+  it("gives what is known about a connection and clears the downloaded files", async () => {
+    const { call, clearMedia, rows } = await setup();
     expect(await call("GET", `${NUMBERS}/n1/connection`)).toMatchObject({ status: 200, body: { lastSeenAt: 5 }, cache: "no-store" });
     expect((await call("POST", `${NUMBERS}/n1/connection`)).status).toBe(405);
     const none = await setup({ connection: () => "no_number" });
     expect(await none.call("GET", `${NUMBERS}/n1/connection`)).toMatchObject({ status: 404, body: { code: "no_number" } });
+    expect(await call("DELETE", `${NUMBERS}/n1/media`)).toMatchObject({ status: 200, body: { ok: true }, cache: "no-store" });
+    expect(clearMedia.mock.calls).toEqual([["n1"]]);
+    expect((await call("GET", `${NUMBERS}/n1/media`)).status).toBe(405);
+    expect(rows).toEqual([]);
+    for (const [result, status] of [["not_running", 409], ["no_number", 404], ["failed", 500]] as const) {
+      const refused = await setup({ clearMedia: () => result });
+      expect(await refused.call("DELETE", `${NUMBERS}/n1/media`)).toMatchObject({ status, body: { code: result } });
+      expect(refused.rows).toEqual([]);
+    }
   });
 
   it("links a number again, or says why it cannot", async () => {
