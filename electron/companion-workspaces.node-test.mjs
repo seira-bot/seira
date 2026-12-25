@@ -457,3 +457,14 @@ test("an open never hurries a wait for the same workspace that began after it wa
   assert.deepEqual(w.calls, []);
   assert.deepEqual(reported(w), [[OP_A, "failed"]]);
 });
+
+test("a cancel of the newer request before the older one heard that it lost the wait ends the older one as superseded", async () => {
+  const w = held();
+  await w.start("open", "work", OP_A);
+  await w.start("open", "work", OP_B);
+  w.settling = { id: "work", name: "Scout" };
+  await w.start("withdraw", "work", OP_B);
+  w.gates[0].resolve(null);
+  await tick();
+  assert.deepEqual(reported(w), [[OP_B, "cancelled"], [OP_A, "superseded"]]);
+});

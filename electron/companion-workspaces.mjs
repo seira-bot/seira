@@ -79,7 +79,7 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
     const by = profiles.takenBy?.(record);
     if (by?.action === "cancel") return end(record, "cancelled");
     if (by && by.id === record.id) {
-      if (by.ended) return end(record, by.ended);
+      if (by.ended) return end(record, by.ended === "cancelled" ? "superseded" : by.ended);
       by.carries.push(record);
       return undefined;
     }
