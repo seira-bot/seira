@@ -71,11 +71,12 @@ async function copyFiles(list: FileList): Promise<void> {
   for (const other of await keptNames()) if (other !== name) await caches.delete(other);
 }
 
-/** These files open nothing here (there is no saved copy). The app is not told, so when the page does not load without them
- * it asks the person what to do. */
-export async function letGoOfAppFiles(): Promise<void> {
+/** These files open nothing here (there is no saved copy). When the page does not load without them,
+ * the app asks the person what to do; that needs it not to be told. A page that something else sends does load (`loads`), so
+ * the app is told, and looks at the server before it opens it again. */
+export async function letGoOfAppFiles(loads: boolean): Promise<void> {
   ended = true;
-  await removeFiles(false).catch(() => {});
+  await removeFiles(loads).catch(() => {});
 }
 
 async function removeFiles(tell = true): Promise<void> {

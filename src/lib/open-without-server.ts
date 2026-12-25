@@ -47,8 +47,8 @@ export async function readSessionOrCopy(signedIn: (session: SessionState) => voi
   if (!owner) {
     const last = first ?? await within(SESSION_AT_LAST_MS);
     if (last && last.kind !== "unreachable") return { session: last };
-    // Nothing to show without the server: the next load fails, and the app asks what to do, as for any server that is down.
-    await letGoOfAppFiles();
+    // Nothing to show without the server. The next load is what any server that is down gives.
+    await letGoOfAppFiles(last?.answered === true);
     reload();
     return { session: last ?? { kind: "unreachable", error: "" } };
   }
@@ -58,7 +58,7 @@ export async function readSessionOrCopy(signedIn: (session: SessionState) => voi
     if (session.kind === "unreachable" || session.kind === "loopback") return noteServerDown();
     if (session.kind === "unauthenticated") return noteSessionEnded();
     const named = savedOwnerOf(session);
-    if (!named || savedCopyKey(named) !== savedCopyKey(owner)) { stop(); return void endSavedCopies().then(() => loadForAnswer(reload)); }
+    if (named && savedCopyKey(named) !== savedCopyKey(owner)) { stop(); return void endSavedCopies().then(() => loadForAnswer(reload)); }
     if (serverDown() || !confirmSavedOwner(named)) return again();
     stop();
     signedIn(session);

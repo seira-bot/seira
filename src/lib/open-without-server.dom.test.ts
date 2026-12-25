@@ -90,7 +90,7 @@ it("goes on in place when the same person is named late", async () => {
   expect(db.rows("seira-saved-copy", "copies")).toMatchObject([{ savedAt: 99 }]);
 });
 
-it.each([["another person", session("ben"), 0], ["other rights", session("anna", ["admin"]), 1]])("loads again for %s, and that load waits for the server", async (_what, found, copies) => {
+it.each([["another person", session("ben"), 0], ["other rights", session("anna", ["admin"]), 1], ["a session that does not say of which server", { ...session("anna"), environmentId: undefined }, 1]])("loads again for %s, and that load waits for the server", async (_what, found, copies) => {
   const opening = open();
   await late();
   await opening;
@@ -124,15 +124,15 @@ it("does not take something without sessions for the server that is back", async
   stop();
 });
 
-it.each([["does not answer", null], ["never answers", undefined]])("keeps no files that open to nothing: without a copy, when the server %s", async (_what, reply) => {
+it.each([["does not answer", null, []], ["never answers", undefined, []], ["is gone behind a proxy that answers", 502, [false]]])("keeps no files that open to nothing: without a copy, when the server %s", async (_what, reply, tells) => {
   await page.endSavedCopies();
   const dropped: string[] = [], told: boolean[] = [];
   vi.stubGlobal("caches", { keys: async () => ["seira-app-files:a"], delete: async (name: string) => dropped.push(name) });
   Object.assign(window, { ogb: { appFiles: { allowed: async () => true, ready: async (ready: boolean) => { told.push(ready); } } } });
   const opening = open();
-  if (reply === null) answer(null); else await vi.advanceTimersByTimeAsync(lib.SESSION_WITHIN_MS + lib.SESSION_AT_LAST_MS);
+  if (reply === null) answer(null); else if (reply) says("Bad gateway", reply); else await vi.advanceTimersByTimeAsync(lib.SESSION_WITHIN_MS + lib.SESSION_AT_LAST_MS);
   expect(await opening).toMatchObject({ session: { kind: "unreachable" } });
-  expect([dropped, told, reloads]).toEqual([["seira-app-files:a"], [], 1]);
+  expect([dropped, told, reloads]).toEqual([["seira-app-files:a"], tells, 1]);
 });
 
 it("without a copy, waits for a slow server", async () => {
