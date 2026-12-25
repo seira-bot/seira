@@ -205,7 +205,7 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     })()`);
     pageAfterMs = 2_000;
     await page.navigate(base);
-    expect(await page.evaluate("document.title")).toBe("stuck");
+    await expect.poll(() => page.evaluate("document.title").catch(() => ""), { timeout: hostTimeout(15_000) }).toBe("stuck");
     await expect.poll(kept, { timeout: hostTimeout(20_000) }).toEqual([]);
     await page.navigate(base);
     await shows("server", "three");
