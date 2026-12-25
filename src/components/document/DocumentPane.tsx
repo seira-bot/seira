@@ -1,7 +1,8 @@
 import { Download, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { DOCUMENT_LIMITS } from "../../../shared/document";
+import { WHITEBOARD_LIMITS } from "../../../shared/whiteboard";
 import { t } from "@/lib/i18n";
 import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useDocument } from "@/state/documents";
@@ -18,11 +19,16 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
   const doc = view.status === "ready" ? view.doc : null;
   const editor = useDocumentEditor(doc, replace);
 
+  const [picked, setPicked] = useState<string[]>([]);
   useEffect(() => {
-    if (doc) openPage(threadId, { document: { documentId, seq: doc.seq } });
-  }, [threadId, documentId, doc?.seq]);
+    if (doc) openPage(threadId, { document: { documentId, seq: doc.seq, ...(picked.length ? { selected: picked.slice(0, WHITEBOARD_LIMITS.selectedIds) } : {}) } });
+  }, [threadId, documentId, doc?.seq, picked]);
   const shownTitle = doc?.title;
-  useEffect(() => { if (shownTitle !== undefined) describePage(threadId, { kind: "document", title: shownTitle }); }, [threadId, documentId, shownTitle]);
+  const count = Math.min(picked.length, WHITEBOARD_LIMITS.selectedIds);
+  const selection = count === 0 ? undefined : t(count === 1 ? "page.chip.block" : "page.chip.blocks", { count });
+  useEffect(() => {
+    if (shownTitle !== undefined) describePage(threadId, { kind: "document", title: shownTitle, ...(selection ? { selection } : {}) });
+  }, [threadId, documentId, shownTitle, selection]);
   useEffect(() => () => closePage(threadId, documentId), [threadId, documentId]);
   useEffect(() => onPageOpened(() => {
     if (openPageFor(threadId)?.document?.documentId !== documentId) onClose();
@@ -44,7 +50,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
     <div ref={body} role="region" aria-label={title} data-page-pane={documentId} data-document-pane
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="document" id={documentId} title={title} maxTitle={DOCUMENT_LIMITS.title} onClose={onClose}
-        {...(doc ? { saving: editor.saving, failed: editor.note !== null, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename } : {})}>
+        {...(doc ? { saving: editor.saving, failed: editor.note !== null, seq: doc.seq } : {})} {...(canWrite && doc ? { onRename: rename, history: editor } : {})}>
         {doc && (
           <InlineMenu label={t("document.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("document.download")}</span></span>}
@@ -70,7 +76,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
       {view.status === "gone" && <div role="status" className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-ink-secondary">{t("document.gone")}</div>}
       {doc && (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <DocumentBody doc={doc} editor={editor} canWrite={canWrite} />
+          <DocumentBody doc={doc} editor={editor} canWrite={canWrite} since={changes.since} onSelection={setPicked} />
         </div>
       )}
       {doc && <PageChangeBar changes={changes} body={body} canUndo={canWrite} />}

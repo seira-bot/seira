@@ -15693,6 +15693,8 @@
   "page.change.undoFailed": "Não foi possível desfazer. Tente de novo.",
   "page.chip.title": "Sua mensagem é sobre “{title}”",
   "page.chip.remove": "Deixar “{title}” fora desta mensagem",
+  "page.chip.block": "1 parágrafo selecionado",
+  "page.chip.blocks": "{count} parágrafos selecionados",
   "page.chip.cell": "Célula {range}",
   "page.chip.cells": "Células {range}",
   "page.chip.item": "1 item selecionado",

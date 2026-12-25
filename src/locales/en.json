@@ -15693,6 +15693,8 @@
   "page.change.undoFailed": "It couldn't be undone. Try again.",
   "page.chip.title": "Your message is about “{title}”",
   "page.chip.remove": "Leave “{title}” out of this message",
+  "page.chip.block": "1 paragraph selected",
+  "page.chip.blocks": "{count} paragraphs selected",
   "page.chip.cell": "Cell {range}",
   "page.chip.cells": "Cells {range}",
   "page.chip.item": "1 item selected",

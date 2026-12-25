@@ -3,6 +3,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TextSelection } from "prosemirror-state";
 import type { DocumentBlock, DocumentOp, DocumentState } from "../../../shared/document";
 
 const writes: { seq: number; ops: DocumentOp[] }[] = [];
@@ -78,12 +79,15 @@ describe("the page of a document", () => {
     expect([editor.canUndo, editor.canRedo]).toEqual([false, true]);
   });
 
-  it("marks what a bot changed since a change, and tells which saved blocks are selected", async () => {
+  it("marks what a bot changed since a change, and tells which saved blocks are selected, not where the cursor is", async () => {
     await show({ canWrite: true, since: 5 });
     expect(all("[data-changed]").map((one) => one.dataset.documentBlock)).toEqual(["b2"]);
     await show({ canWrite: true, since: 6 });
     expect(all("[data-changed]")).toHaveLength(0);
-    expect(selected.at(-1)).toEqual(["b1"]);
+    expect(selected.at(-1)).toEqual([]);
+    const { session } = editor, { doc } = session!.state;
+    act(() => session!.dispatch(session!.state.tr.setSelection(TextSelection.create(doc, 1, doc.child(0).nodeSize + 3))));
+    expect(selected.at(-1)).toEqual(["b1", "b2"]);
   });
 
   it("completes a typed address, and takes only web and mail ones", () => {
