@@ -153,7 +153,7 @@ export type DocumentOp =
   | { op: "move"; id: string; seen?: number; after?: string | null };
 
 // A pipe in a cell is written as its character reference, so it can't split the cell and no escape needs escaping.
-const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\n/g, " ")).join(" | ")} |`;
+const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\r\n?|\n/g, " ")).join(" | ")} |`;
 
 /** One block as Markdown. `pad` is the room a list item has before its mark. */
 export function blockMarkdown(block: DocumentBlockContent, number = 1, pad = "  ".repeat(block.indent ?? 0)): string {

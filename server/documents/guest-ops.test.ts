@@ -77,6 +77,8 @@ describe("a guest's ops", () => {
     const TAG = insert({ type: "code", text: "<img src=x>" });
     for (const text of ["```", "$$", "<!-- a", "- <pre>"]) expect(codes([TAG], doc({ type: "paragraph", text })), text).toBe("guest_html");
     expect(codes([TAG], doc({ type: "code", text: "```" }))).toBe("ok");
+    const address = [insert({ type: "paragraph", text: "<https://x.test/onclick=y>" })];
+    expect([codes(address), codes(address, doc({ type: "paragraph", text: "<pre>" }))]).toEqual(["ok", "guest_html"]);
   });
 
   it("hold nothing that one program shows as text and another as a tag, a picture or a link", () => {

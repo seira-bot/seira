@@ -155,8 +155,8 @@ describe("a document", () => {
   });
 
   it("writes a pipe inside a table cell so it can't split the cell", () => {
-    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2"]] }] }))
-      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 |\n");
+    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2\r\n3\r4"]] }] }))
+      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 3 4 |\n");
   });
 
   it("checks seen against the block's own seq, and refuses a seen above it", () => {

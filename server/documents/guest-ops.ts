@@ -51,13 +51,15 @@ const REFUSED: readonly (readonly [RegExp, Rule])[] = [
   [/\]:/, LINK],
   [FENCE, CODE],
 ];
-const textProblem = (text: string): Rule | null => REFUSED.find(([sign]) => sign.test(text))?.[1] ?? null;
+/** Inside HTML that another block leaves open, "<https://x onclick=y>" is a tag too. */
+const ANY_TAG = /<[a-z!?/]/i;
+const textProblem = (text: string, open: boolean): Rule | null => (open && ANY_TAG.test(text) ? HTML : null) ?? REFUSED.find(([sign]) => sign.test(text))?.[1] ?? null;
 
-/** `open`: a block of the document can end the code block early in a Markdown file. */
+/** `open`: in a Markdown file, code, a formula or HTML of some block runs on into the blocks after it, and can end a code block early. */
 function blockProblem(block: DocumentBlockContent, open: boolean): Rule | null {
   if (block.type === "code" && !open) return null;
   for (const text of [block.text ?? "", ...(block.rows ?? []).flat()]) {
-    const problem = textProblem(text);
+    const problem = textProblem(text, open);
     if (problem) return problem;
   }
   return null;
