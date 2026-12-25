@@ -25,7 +25,8 @@ export interface SessionServer {
   saved(doc: DocumentState): void;
 }
 
-interface LostWrite { key: string; ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
+/** `seq`: the document's change that the write was made on. */
+interface LostWrite { key: string; seq: number; ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
 
 const TYPING_MS = 600;
 const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
@@ -271,16 +272,19 @@ export class DocumentSession {
   /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
    * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
    * than that write. */
-  private recognise(doc: DocumentState, { key, ops, added, nodes }: LostWrite): LostWrite | null {
+  private recognise(doc: DocumentState, lost: LostWrite): LostWrite | null {
+    const { key, seq, ops, added, nodes } = lost;
     const save = doc.saves?.find((one) => one.key === key);
     if (save) {
       added.forEach((id, index) => this.name(id, save.added[index]!));
       this.base = afterOps(this.base, ops, added, nodes);
       return null;
     }
+    // With so few changes since, the server can't have forgotten the key: the write is not in this document.
+    if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return lost;
     const was = new Map(this.base.map((block) => [block.id, block.content]));
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
-    // Only an older server leaves the page to guess which new blocks are its own.
+    // A new block taken for someone else's is there twice. The other way round, a line of someone else could go.
     const strangers = doc.saves ? [] : doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
     const found = new Set<string>();
     for (const id of added) {
@@ -306,7 +310,7 @@ export class DocumentSession {
     this.base = next(taken);
     const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
     const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
-    return rest.length ? { key, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
+    return rest.length ? { key, seq, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 
   private schedule(ms: number): void {
@@ -358,7 +362,7 @@ export class DocumentSession {
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
         const key = randomUuid();
-        lost = { key, ops, added, nodes };
+        lost = { key, seq: this.seq, ops, added, nodes };
         const answer = await this.server.write(this.seq, ops.map(this.forServer), undefined, key);
         lost = null;
         if (answer.refused === null) {

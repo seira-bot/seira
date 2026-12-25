@@ -98,6 +98,23 @@ describe("a document", () => {
     expect(store.get(doc.id)!.blocks.map((block) => block.text)).toEqual(["Ada's", "Eve's"]);
   });
 
+  it("keeps the saves of a person and a bot with the same id apart", () => {
+    const { store, doc } = fresh();
+    const person: DocumentAuthor = { kind: "person", id: BOT.id }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "divider" } }] });
+    save(BOT);
+    expect(store.get(doc.id, person)!.saves).toEqual([]);
+    expect(save(person)).toMatchObject({ ok: true, added: ["b2"] });
+    expect([store.get(doc.id, BOT)!.saves, store.get(doc.id, person)!.saves]).toEqual([[{ key, added: ["b1"] }], [{ key, added: ["b2"] }]]);
+  });
+
+  it("remembers no key of a save with more new blocks than a page sends at once", () => {
+    const { store, doc } = fresh();
+    const save = (count: number) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-for-${count}-blocks`, ops: Array.from({ length: count }, () => ({ op: "insert", block: { type: "divider" } })) });
+    expect([save(DOCUMENT_LIMITS.opsPerWrite).ok, save(DOCUMENT_LIMITS.opsPerWrite + 1).ok]).toEqual([true, true]);
+    expect(store.get(doc.id, ADA)!.saves!.map((one) => [one.key, one.added.length])).toEqual([["a-key-for-200-blocks", 200]]);
+  });
+
   it("names no save that was refused, and forgets the oldest ones", () => {
     const { store, doc } = fresh();
     const write = (count: number, ops: readonly unknown[]) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-of-the-page-${count}`, ops });

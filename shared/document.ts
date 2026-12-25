@@ -16,6 +16,8 @@ export const DOCUMENT_LIMITS = {
   /** The whole document, as JSON. */
   bytes: 1_000_000,
   opsPerWrite: 200,
+  /** Writes remembered per document: who wrote, and the key of a save. */
+  keptWriters: 200,
   /** Blocks one read shows in full. */
   readBlocks: 400,
   /** A bot's change can be taken back until the document has changed this many times since. */

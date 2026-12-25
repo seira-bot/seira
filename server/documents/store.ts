@@ -59,10 +59,9 @@ export type DocumentUndo =
 export type DocumentCreated = { ok: true; state: DocumentState } | { ok: false; code: "document_limit" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 /** One write, newest last: [seq, author kind, author id], then for a save with a key [key, added blocks]. Versions
- * before the key read the first three and keep the rest. */
+ * before the key read the first three and keep the rest. A base older than all the writes that a document remembers
+ * counts as having missed someone else's change. */
 type Writer = [seq: number, kind: DocumentAuthor["kind"], id: string, key?: string, added?: string[]];
-/** Writes remembered per document. A base older than all of them counts as having missed someone else's change. */
-const WRITERS_KEPT = 200;
 const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id === b.id;
 const savesOf = (writers: readonly Writer[], author: DocumentAuthor): DocumentSave[] =>
   writers.flatMap(([, kind, id, key, added]) => (key && added && kind === author.kind && id === author.id ? [{ key, added }] : []));
@@ -146,7 +145,7 @@ export function openDocumentStore(dataDir: string, options: {
   const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }, kept?: DocumentSave): DocumentState => {
     const id = row.id as string, seq = (row.seq as number) + 1;
     const writer: Writer = kept ? [seq, author.kind, author.id, kept.key, kept.added] : [seq, author.kind, author.id];
-    const writers = [...(JSON.parse(row.writers as string) as Writer[]), writer].slice(-WRITERS_KEPT);
+    const writers = [...(JSON.parse(row.writers as string) as Writer[]), writer].slice(-L.keptWriters);
     q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, JSON.stringify(writers), now(), id, row.seq as number);
     if (seq > L.keptChanges) q.pruneWrites.run(id, id, seq - L.keptChanges);
     return stateOf(q.get.get(id) as Record<string, unknown>);

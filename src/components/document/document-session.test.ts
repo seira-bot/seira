@@ -3,7 +3,7 @@ import { deleteSelection } from "prosemirror-commands";
 import { NodeSelection, TextSelection, type Command } from "prosemirror-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentSave, type DocumentState } from "../../../shared/document";
+import { DOCUMENT_LIMITS, documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentSave, type DocumentState } from "../../../shared/document";
 import { applyDocumentOps } from "../../../server/documents/ops";
 import { pastedBlocks, pastedText } from "./document-clipboard";
 import { blockCommands, deleteBlock, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
@@ -386,6 +386,44 @@ describe("saving", () => {
     await settle(60_000);
     expect(shown()).toEqual(["one", "same"]);
     expect(doc.blocks.map((one) => [one.text, one.by.id])).toEqual([["one", "p"], ["same", "eve"]]);
+  });
+
+  it.each<[string, () => void, DocumentOp, string[]]>([
+    ["edit", () => { at(1, 3); type("!"); }, { op: "update", id: "b2", set: { text: "two!" } }, ["one", "two!", "three"]],
+    ["deletion", () => { at(1, 0); run(deleteBlock(session.state.selection.from - 1)); }, { op: "delete", id: "b2" }, ["one", "three"]],
+    ["move", () => { run(moveBlock(0, 1)); }, { op: "move", id: "b1", after: "b2" }, ["two", "one", "three"]],
+  ])("leaves another person's %s that is the same as one the person took back before it was saved", async (_name, change, op, wanted) => {
+    for (const way of ["the next read", "news"]) {
+      open(text("one", "two", "three"));
+      mishaps = ["offline"];
+      change();
+      await settle(700);
+      expect(session.note).toBe("failed");
+      while (session.canUndo) session.undo();
+      expect(shown()).toEqual(["one", "two", "three"]);
+      expect(serverTakes(doc.seq, [op], eve).refused).toBeNull();
+      if (way === "news") session.receive(news());
+      await settle(60_000);
+      expect([way, shown(), lines().map(([, line]) => line)]).toEqual([way, wanted, wanted]);
+      // The write that never arrived is over, so the next ones save as always.
+      at(0, 0); type("so ");
+      await settle(700);
+      expect([session.note, lines()[0]![1]]).toEqual([null, `so ${wanted[0]}`]);
+      session.close();
+    }
+  });
+
+  it.each([199, 200, 300])("keeps the words typed after a save whose answer got lost, %i changes of others later", async (count) => {
+    open(text("one", "two"));
+    mishaps = ["lost"];
+    at(0, 3); type("!");
+    await settle(700);
+    type(" and more");
+    for (let n = 0; n < count; n += 1) botWrites({ op: "update", id: "b2", set: { text: `two ${n}` } });
+    saves = saves!.filter(() => count < DOCUMENT_LIMITS.keptWriters);
+    await settle(60_000);
+    expect(shown()).toEqual(["one! and more", `two ${count - 1}`]);
+    expect(lines().map(([, line]) => line)).toEqual(shown());
   });
 
   it("takes back only its own line when another person adds the same one after a save whose answer got lost", async () => {
