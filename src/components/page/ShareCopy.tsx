@@ -23,6 +23,8 @@ interface ShareCopyProps {
   title: string;
   /** The change of the original that the person sees. */
   seq: number;
+  /** A filter hides rows of the sheet from this person, and the copy has them. */
+  filtered?: boolean;
   /** The person is done here, and the copy may have gone online, changed or been taken down. */
   onChange?: () => void;
 }
@@ -56,7 +58,7 @@ function refusalOf(error: unknown): Refusal | null {
   return { text: card?.message ?? error.message, signIn: reason === "sign_in", upgrade: card?.upgrade === true };
 }
 
-function ShareCopyDialog({ origin, title, seq, onChange, onClose }: ShareCopyProps & { onClose: () => void }) {
+function ShareCopyDialog({ origin, title, seq, filtered, onChange, onClose }: ShareCopyProps & { onClose: () => void }) {
   const path = `/api/${origin.kind}s/${encodeURIComponent(origin.id)}/share`;
   const titleId = useId(), whoId = useId();
   const dialog = useRef<HTMLDivElement>(null);
@@ -126,6 +128,7 @@ function ShareCopyDialog({ origin, title, seq, onChange, onClose }: ShareCopyPro
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-5 pt-1 text-[13px] leading-relaxed">
           <p className="text-ink-secondary">{t(origin.kind === "sheet" ? "page.share.sheet" : "page.share.document")}</p>
+          {filtered && <p className="text-ink">{t("page.share.filtered")}</p>}
           {!share && !failed && <p role="status" className="flex items-center gap-2 text-ink-secondary">{spinner}{t("page.share.loading")}</p>}
           {failed && (
             <div role="alert" className="flex items-center gap-2 text-ink-secondary">

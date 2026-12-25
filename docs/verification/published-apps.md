@@ -70,9 +70,14 @@ pnpm exec vitest run server/published-pages.e2e.test.ts -t "shares a document"
 - Share is an admin route, and only for a conversation the person can see and write in. It refuses when the original or
   its link changed since the person looked. A document has one link, whichever bot of a room shares it.
 - `publish_page` takes the id of a document or sheet of the turn's own conversation, never for a guest and never live.
-- A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link. The
-  choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
-- A Team Cloud's export has no record of a page from a member's private conversation.
+- Secrets are looked for in the whole original at once, in the words as they show: a private key is hidden from its first
+  line to its last over any number of blocks, rows and cells, and without a last line to the end. In a table or a tab, so
+  is a word with letters and digits beside or below a cell that names a password or a key.
+- A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link, also when
+  the first try for a new link fails. The choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
+- An update that waited while the page was taken down publishes nothing, for a copy and for a folder.
+- A Team Cloud's export has no record of a page from a member's private conversation, and no whole copy of a file that a
+  save cut short, or content that could not be read, left in the data folder.
 
 Not proven here: the real Seira pages service, with its badge on a free page.
 

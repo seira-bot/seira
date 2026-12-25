@@ -195,6 +195,40 @@ describe("who can open a copy", () => {
     expect([...f.service.pages.values()].map((page) => page.access)).toEqual(["invited"]);
   });
 
+  it("keeps a copy's limit when its page is gone and the new one can't be made yet", async () => {
+    const f = setup({ access, sharing: true }), id = brief();
+    const { copy } = (await f.share(id, { seq: 1, access: "invited" })).body as ShareState;
+    f.service.pages.clear();
+    f.service.state.quota = 0;
+    expect((await f.share(id, { seq: 1, pageId: copy!.pageId })).status).toBe(402);
+    f.service.state.quota = 5;
+    const { copy: kept } = (await f.share(id)).body as ShareState;
+    expect(kept).toMatchObject({ pageId: copy!.pageId });
+    expect((await f.share(id, { seq: 1, pageId: kept!.pageId })).status).toBe(200);
+    expect([...f.service.pages.values()].map((page) => page.access)).toEqual(["invited"]);
+  });
+
+  it("puts a copy that was taken down meanwhile back online for nobody", async () => {
+    const id = brief();
+    let arrived!: () => void, answer!: () => void;
+    const asked = new Promise<void>((done) => { arrived = done; }), answered = new Promise<void>((done) => { answer = done; });
+    const f = setup({ access, sharing: true, fetch: async (input, init) => {
+      if (init?.method === "DELETE") { arrived(); await answered; }
+      return f.service.fetch(input, init);
+    } });
+    const { copy } = (await f.share(id, { seq: 1, access: "invited" })).body as ShareState;
+    const down = f.call(f.routes, "POST", `/api/published-pages/${copy!.pageId}/unpublish`);
+    await asked;
+    const update = f.share(id, { seq: 1, pageId: copy!.pageId }), byBot = f.tool("publish", { path: id });
+    answer();
+    expect((await down).status).toBe(200);
+    expect(await update).toMatchObject({ status: 409, body: { code: "copy_changed" } });
+    expect(await byBot).toMatchObject({ status: 409, body: { error: expect.stringContaining("taken down") } });
+    expect(f.service.pages.size).toBe(0);
+    // Asked again, with nothing online, the person is shown who a new link is for.
+    expect((await f.share(id)).body.copy).toBeNull();
+  });
+
   it("publishes nothing when the service can't keep it to invited people", async () => {
     const f = setup({ sharing: true }), id = brief();
     expect(await f.share(id, { seq: 1, access: "invited" })).toMatchObject({ status: 400, body: { reason: "refused" } });

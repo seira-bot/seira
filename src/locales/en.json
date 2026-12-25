@@ -15739,6 +15739,7 @@
   "page.share.title": "Share “{title}”",
   "page.share.document": "A read-only copy at a link. It shows the document as it is now, without its pictures. Later changes show there only after you update the link.",
   "page.share.sheet": "A read-only copy at a link. It shows every tab as it is now, without the formulas. Later changes show there only after you update the link.",
+  "page.share.filtered": "The rows that your filter hides are in the copy too.",
   "page.share.who": "Who can open it",
   "page.share.create": "Create link",
   "page.share.choose": "Choose who can open it",

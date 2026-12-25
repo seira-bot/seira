@@ -105,6 +105,16 @@ describe("Share on a document or a sheet", () => {
     expect(fixture.opened).toEqual(["https://cloud.example.test/e/share?page=x"]);
   });
 
+  it("says that rows a filter hides are in the copy, only while there is a filter", async () => {
+    await open();
+    expect(dialog()!.textContent).not.toContain("filter");
+    await click("Close");
+    await act(async () => root.render(createElement(ShareCopy, { origin: { kind: "sheet", id: "sht_0123456789abcdef" }, title: "Costs", seq: 3, filtered: true })));
+    fixture.answer = () => state;
+    await click("Share");
+    expect(dialog()!.textContent).toContain("The rows that your filter hides are in the copy too.");
+  });
+
   it("says why it made no link, in words of its own, with the way to sign in", async () => {
     window.ogb = { cloudAccount: {} } as unknown as typeof window.ogb;
     await open();

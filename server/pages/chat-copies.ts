@@ -96,7 +96,7 @@ export function createChatCopies(originals: ChatOriginals, pages: {
         botId: input.botId ?? (createdBy.kind === "bot" && bots.includes(createdBy.id) ? createdBy.id : bots[0]!),
         source: sourceOf(origin), copyOf: { ...origin, threadId, seq: original.seq },
         ...(seen?.access === "invited" || seen?.access === "team" ? { access: seen.access } : {}) });
-      return built.masked ? { ...outcome, masked: true } : outcome;
+      return { ...outcome, ...(built.masked ? { masked: true } : {}), ...(outcome.changed ? { code: "copy_changed" } : {}) };
     },
 
     async unpublish(origin: CopyOrigin, input: { threadId: string; call?: PublishInput["call"] }): Promise<PageOutcome> {

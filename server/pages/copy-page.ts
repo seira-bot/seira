@@ -2,7 +2,7 @@
 // anywhere, no formulas, and no names or ids of who wrote it.
 import { APP_THEME_STYLE } from "../../shared/app-frame/helper.ts";
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
-import { parseInline, type InlineMark, type InlinePiece } from "../../shared/document-inline.ts";
+import { parseInline, type InlineMark } from "../../shared/document-inline.ts";
 import { PAGE_MAX_BYTES } from "../../shared/published-page.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { alignsRight, shownCell } from "../../shared/sheet-format.ts";
@@ -12,6 +12,7 @@ import { intlLocale } from "../language.ts";
 import { xml } from "../office-xml.ts";
 import { serverLine } from "../server-lines.ts";
 import type { PageFile } from "./bundle.ts";
+import { hideSecrets, type ShownText } from "./copy-secrets.ts";
 
 export class CopyTooBig extends Error {}
 
@@ -55,38 +56,96 @@ function link(address: string, inside: string): string {
   return url && /^(?:https?|mailto):$/.test(url.protocol) ? `<a href="${xml(url.href)}" rel="nofollow noreferrer">${inside}</a>` : inside;
 }
 
-/** Everything the page shows passes `clean` before it becomes markup, so markup never hides a secret from it. */
-type Clean = (text: string) => string;
-
 const TAG: Record<InlineMark, string> = { bold: "strong", italic: "em", strike: "s", code: "code" };
-const hrefOf = (piece: InlinePiece) => ("raw" in piece ? undefined : piece.href);
+
+interface Piece {
+  text: string;
+  marks: readonly InlineMark[];
+  href?: string;
+  /** The text is the caption of a picture that stands here. */
+  picture?: true;
+}
+
+/** A text of a document, and the pieces it was read into. `whole` is what it says before anything in it is hidden. */
+interface Words extends ShownText { whole: string; pieces: Piece[] }
+/** The texts of each block: a table's are rows of cells. */
+type DocumentTexts = ReadonlyArray<Words | Words[][]>;
+
+const asTyped = (text: string, col = 0): Words => ({ text, whole: text, pieces: [{ text, marks: [] }], col });
+const FORMATTED: ReadonlySet<string> = new Set(["heading", "paragraph", "bullet", "numbered", "todo", "quote"]);
+
+function readDocument(blocks: readonly DocumentBlockContent[]): DocumentTexts {
+  const until = performance.now() + PARSE_MS;
+  const read = (source: string, col: number): Words => {
+    if (performance.now() > until) return asTyped(source, col);
+    const pieces = parseInline(source).map((one): Piece => {
+      if ("text" in one) return one;
+      const picture = /^!\[(.*)\]\(/s.exec(one.raw);
+      // A formula and an HTML tag show as they were typed.
+      return picture ? { text: picture[1]!, marks: [], picture: true } : { text: one.raw, marks: [] };
+    });
+    const text = pieces.map((one) => one.text).join("");
+    return { text, whole: text, pieces, col };
+  };
+  return blocks.map((block) => (block.type === "table" ? (block.rows ?? []).map((row) => row.map(read))
+    : FORMATTED.has(block.type) ? read(block.text ?? "", 0) : asTyped(block.text ?? "")));
+}
+
+/** Hides what looks like a password or a key in a document's texts and in the addresses of its links. */
+function hideInDocument(title: ShownText, texts: DocumentTexts): boolean {
+  let hidden = false;
+  for (const one of texts.flat(2)) {
+    // Signs that show as they were typed can stand in the middle of a key.
+    const bare = one.text.replace(/[*~`]+/g, "");
+    if (bare !== one.text && redactSecretsInText(one.text) === one.text && redactSecretsInText(bare) !== bare) Object.assign(one, asTyped(bare, one.col));
+    for (const piece of one.pieces) {
+      if (piece.href === undefined || redactSecretsInText(piece.href) === piece.href) continue;
+      delete piece.href;
+      hidden = true;
+    }
+  }
+  return hideSecrets([title, ...texts]) || hidden;
+}
+
+/** The pieces from one place in their text to another. */
+function cut(pieces: readonly Piece[], from: number, to: number): Piece[] {
+  let at = 0;
+  return pieces.flatMap((piece) => {
+    const text = piece.text.slice(Math.max(from - at, 0), Math.max(to - at, 0));
+    at += piece.text.length;
+    return text ? [{ ...piece, text }] : [];
+  });
+}
 
 /** `missing` is the line in place of what a copy can't show. */
-function documentBody(blocks: readonly DocumentBlockContent[], missing: string, clean: Clean, add: (part: string) => void): void {
-  const notShown = (what: string) => `<span class="missing">[${xml(missing)}${what ? `: ${xml(clean(what))}` : ""}]</span>`;
-  const piece = (one: InlinePiece): string => {
-    if ("text" in one) return one.marks.reduceRight((inside, mark) => `<${TAG[mark]}>${inside}</${TAG[mark]}>`, xml(clean(one.text)).replaceAll("\n", "<br>"));
-    const picture = /^!\[(.*)\]\(/s.exec(one.raw);
-    // A formula and an HTML tag show as they were typed.
-    return picture ? notShown(picture[1]!) : xml(clean(one.raw));
-  };
-  const until = performance.now() + PARSE_MS;
-  const text = (value: string): string => {
-    const source = clean(value), pieces: InlinePiece[] = performance.now() < until ? parseInline(source) : [{ text: source, marks: [] }];
+function drawDocument(blocks: readonly DocumentBlockContent[], texts: DocumentTexts, missing: string, add: (part: string) => void): void {
+  const notShown = (what: string) => `<span class="missing">[${xml(missing)}${what ? `: ${xml(what)}` : ""}]</span>`;
+  const piece = ({ text, marks, picture }: Piece): string => (picture ? notShown(text)
+    : marks.reduceRight((inside, mark) => `<${TAG[mark]}>${inside}</${TAG[mark]}>`, xml(text).replaceAll("\n", "<br>")));
+  const formatted = (pieces: readonly Piece[]): string => {
     let out = "";
     for (let from = 0, to; from < pieces.length; from = to) {
-      const href = hrefOf(pieces[from]!);
-      for (to = from + 1; to < pieces.length && hrefOf(pieces[to]!) === href;) to++;
+      const { href } = pieces[from]!;
+      for (to = from + 1; to < pieces.length && pieces[to]!.href === href;) to++;
       const inside = pieces.slice(from, to).map(piece).join("");
-      out += href === undefined ? inside : link(clean(href), inside);
+      out += href === undefined ? inside : link(href, inside);
     }
     return out;
+  };
+  const words = ({ text, whole, pieces }: Words): string => {
+    if (text === whole) return formatted(pieces);
+    // Around what is hidden, the words keep their formatting.
+    const most = Math.min(text.length, whole.length);
+    let head = 0, tail = 0;
+    while (head < most && text[head] === whole[head]) head++;
+    while (tail < most - head && text.at(-1 - tail) === whole.at(-1 - tail)) tail++;
+    return formatted([...cut(pieces, 0, head), { text: text.slice(head, text.length - tail), marks: [] }, ...cut(pieces, whole.length - tail, whole.length)]);
   };
   // The lists open now, one a depth, each with its last item still open for a deeper list.
   const lists: string[] = [], counts: number[] = [];
   const close = (depth: number) => { while (lists.length > depth) add(`</li></${lists.pop()}>`); };
-  for (const block of blocks) {
-    const value = block.text ?? "";
+  blocks.forEach((block, index) => {
+    const own = texts[index]!, one = "text" in own ? own : asTyped("");
     if (block.type === "bullet" || block.type === "numbered" || block.type === "todo") {
       const depth = block.indent ?? 0, tag = block.type === "numbered" ? "ol" : "ul";
       close(depth + 1);
@@ -96,32 +155,32 @@ function documentBody(blocks: readonly DocumentBlockContent[], missing: string, 
       while (lists.length < depth) { add('<ul><li class="plain">'); lists.push("ul"); }
       if (lists.length === depth) { add(`<${tag}>`); lists.push(tag); }
       if (block.type === "todo") {
-        add(`<li dir="auto" class="plain"><input type="checkbox" disabled${block.checked ? ` checked><s>${text(value)}</s>` : `>${text(value)}`}`);
+        add(`<li dir="auto" class="plain"><input type="checkbox" disabled${block.checked ? ` checked><s>${words(one)}</s>` : `>${words(one)}`}`);
       } else if (block.type === "numbered") {
         counts[depth] = (counts[depth] ?? 0) + 1;
-        add(`<li dir="auto" value="${counts[depth]}">${text(value)}`);
-      } else add(`<li dir="auto">${text(value)}`);
-      continue;
+        add(`<li dir="auto" value="${counts[depth]}">${words(one)}`);
+      } else add(`<li dir="auto">${words(one)}`);
+      return;
     }
     close(0);
     counts.length = 0;
     switch (block.type) {
-      case "heading": add(`<h${(block.level ?? 1) + 1} dir="auto">${text(value)}</h${(block.level ?? 1) + 1}>`); break;
-      case "quote": add(`<blockquote dir="auto">${text(value)}</blockquote>`); break;
-      case "code": add(`<pre>${xml(clean(value))}</pre>`); break;
+      case "heading": add(`<h${(block.level ?? 1) + 1} dir="auto">${words(one)}</h${(block.level ?? 1) + 1}>`); break;
+      case "quote": add(`<blockquote dir="auto">${words(one)}</blockquote>`); break;
+      case "code": add(`<pre>${xml(one.text)}</pre>`); break;
       case "divider": add("<hr>"); break;
       case "table": {
-        const row = (cells: readonly string[], open: string, tag: string) => `<tr>${cells.map((cell) => `<${open} dir="auto">${text(cell)}</${tag}>`).join("")}</tr>`;
-        const [head = [], ...rows] = block.rows ?? [];
+        const row = (cells: readonly Words[], open: string, tag: string) => `<tr>${cells.map((cell) => `<${open} dir="auto">${words(cell)}</${tag}>`).join("")}</tr>`;
+        const [head = [], ...rows] = "text" in own ? [] : own;
         add(`<div class="scroll" tabindex="0"><table class="text"><thead>${row(head, 'th scope="col"', "th")}</thead><tbody>`);
         for (const cells of rows) add(row(cells, "td", "td"));
         add("</tbody></table></div>");
         break;
       }
-      case "paragraph": add(`<p dir="auto">${text(value) || "<br>"}</p>`); break;
-      default: add(`<p dir="auto">${notShown(value)}</p>`);
+      case "paragraph": add(`<p dir="auto">${words(one) || "<br>"}</p>`); break;
+      default: add(`<p dir="auto">${notShown(one.text)}</p>`);
     }
-  }
+  });
   close(0);
 }
 
@@ -152,33 +211,40 @@ function keptInView(table: string, widths: readonly number[], rows: number, colu
   return css;
 }
 
-const SEPARATOR = "\n\u0000\n";
+/** A tab as the page shows it: its name, the width of each column, and what each cell says and looks like. */
+interface TabTexts { name: ShownText; widths: number[]; lines: Array<Array<{ col: number; text: string; look: string }>> }
 
-/** The sheet's tabs as tables of what each cell shows. Returns the styles that belong to them. */
-function sheetBody(sheet: SheetState, locale: string, clean: Clean, add: (part: string) => void): string {
-  const evaluator = createEvaluator(sheet.tabs), many = sheet.tabs.length > 1;
+function readSheet(sheet: SheetState, locale: string): TabTexts[] {
+  const evaluator = createEvaluator(sheet.tabs);
+  return sheet.tabs.map((tab) => {
+    const { rows, columns } = shownRows(tab);
+    const letters = Array.from({ length: columns }, (_, col) => columnName(col)), widths = letters.map((letter) => tab.widths?.[letter] ?? COLUMN_WIDTH);
+    const lines = Array.from(rows, (cols: number[] = [], row) => cols.map((col) => {
+      const address = cellAddress({ row, col }), typed = tab.cells[address]?.v ?? "", style = tab.styles?.[address];
+      const { text, value } = shownCell(typed, typed === "" ? null : evaluator.value(tab.id, address), tab.formats?.[letters[col]!], locale), number = alignsRight(value);
+      // Text wraps in its column. A number broken over two lines would read as two, so its column grows instead.
+      if (number) widths[col] = Math.max(widths[col]!, text.length * DIGIT_WIDTH + CELL_PADDING);
+      return { col, text, look: [style?.bold ? "bold" : "", style?.fill ?? "", style?.align ?? (number ? "right" : "")].filter(Boolean).join(" ") };
+    }));
+    return { name: { text: tab.name }, widths, lines };
+  });
+}
+
+/** The tabs as tables. Returns the styles that belong to them. */
+function drawSheet(sheet: SheetState, texts: readonly TabTexts[], add: (part: string) => void): string {
+  const many = sheet.tabs.length > 1;
   let css = "";
   if (many) add('<div class="tabs">');
   sheet.tabs.forEach((tab, index) => {
-    const name = xml(clean(tab.name)), table = `t${index}`, { rows, columns } = shownRows(tab);
+    const { name: { text }, widths, lines } = texts[index]!, name = xml(text), table = `t${index}`, columns = widths.length;
     if (many) add(`<input type="radio" name="tab" id="tab${index}"${index ? "" : " checked"}><label for="tab${index}"><bdi>${name}</bdi></label>`);
     add(`<section>${many || !/^Sheet ?1$/i.test(tab.name) ? `<h2 dir="auto">${name}</h2>` : ""}`);
     if (columns) {
-      const letters = Array.from({ length: columns }, (_, col) => columnName(col)), widths = letters.map((letter) => tab.widths?.[letter] ?? COLUMN_WIDTH);
-      const lines = Array.from(rows, (cols: number[] = [], row) => cols.map((col) => {
-        const address = cellAddress({ row, col }), typed = tab.cells[address]?.v ?? "", style = tab.styles?.[address];
-        const { text, value } = shownCell(typed, typed === "" ? null : evaluator.value(tab.id, address), tab.formats?.[letters[col]!], locale), number = alignsRight(value);
-        // Text wraps in its column. A number broken over two lines would read as two, so its column grows instead.
-        if (number) widths[col] = Math.max(widths[col]!, text.length * DIGIT_WIDTH + CELL_PADDING);
-        return { col, text, look: [style?.bold ? "bold" : "", style?.fill ?? "", style?.align ?? (number ? "right" : "")].filter(Boolean).join(" ") };
-      }));
-      const heads = Math.min(tab.frozen?.rows ?? 0, rows.length), kept = Math.min(tab.frozen?.columns ?? 0, columns);
+      const heads = Math.min(tab.frozen?.rows ?? 0, lines.length), kept = Math.min(tab.frozen?.columns ?? 0, columns);
       css += keptInView(table, widths, heads, kept);
       add(`<div class="scroll grid" tabindex="0"><table id="${table}" aria-label="${name}" style="width:${widths.reduce((sum, width) => sum + width, 0)}px"><colgroup>${widths.map((width) => `<col style="width:${width}px">`).join("")}</colgroup>${heads ? "<thead>" : "<tbody>"}`);
       lines.forEach((cells, row) => {
         if (row > 0 && row === heads) add("</thead><tbody>");
-        // One look at the whole row is many times faster than one at each cell, and few rows hold a secret.
-        const together = cells.map((cell) => cell.text).join(SEPARATOR), safe = redactSecretsInText(together) === together;
         const tag = row < heads ? 'th scope="col"' : "td";
         let next = 0;
         const empty = (until: number) => {
@@ -190,12 +256,12 @@ function sheetBody(sheet: SheetState, locale: string, clean: Clean, add: (part: 
         add("<tr>");
         for (const { col, text, look } of cells) {
           empty(col);
-          add(`<${tag}${look ? ` class="${look}"` : ""}>${xml(safe ? text : clean(text))}`);
+          add(`<${tag}${look ? ` class="${look}"` : ""}>${xml(text)}`);
           next = col + 1;
         }
         empty(columns);
       });
-      add(`${heads === rows.length ? "</thead>" : "</tbody>"}</table></div>`);
+      add(`${heads === lines.length ? "</thead>" : "</tbody>"}</table></div>`);
     }
     add("</section>");
   });
@@ -207,21 +273,25 @@ function sheetBody(sheet: SheetState, locale: string, clean: Clean, add: (part: 
  * key is hidden, and `masked` says so. Throws CopyTooBig past what a page may hold. */
 export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[]; masked: boolean } {
   const locale = intlLocale(language), now = new Date();
-  let masked = false, size = 0, css = "";
+  let masked: boolean, size = 0, css = "";
   const parts: string[] = [];
   const add = (part: string) => {
     size += part.length;
     if (size > PAGE_MAX_BYTES) throw new CopyTooBig();
     parts.push(part);
   };
-  const clean = (text: string) => {
-    const safe = redactSecretsInText(text);
-    masked ||= safe !== text;
-    return safe;
-  };
-  const title = clean(original.title);
-  if ("tabs" in original) css = sheetBody(original, locale, clean, add);
-  else documentBody(original.blocks, serverLine(language, "server.document.notInCopy"), clean, add);
+  const name: ShownText = { text: original.title };
+  // Security: everything is read before anything is drawn, since a key can run over many blocks or cells.
+  if ("tabs" in original) {
+    const tabs = readSheet(original, locale);
+    masked = hideSecrets([name, ...tabs.flatMap((tab) => [tab.name, tab.lines])]);
+    css = drawSheet(original, tabs, add);
+  } else {
+    const texts = readDocument(original.blocks);
+    masked = hideInDocument(name, texts);
+    drawDocument(original.blocks, texts, serverLine(language, "server.document.notInCopy"), add);
+  }
+  const title = name.text;
   const page = `<!DOCTYPE html><html lang="${xml(locale)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${xml(title)}</title><style>${STYLE}${css}</style></head><body><main${"tabs" in original ? ' class="sheet"' : ""}>`
     + `<h1 dir="auto">${xml(title)}</h1><time datetime="${now.toISOString()}">${xml(now.toLocaleDateString(locale, { dateStyle: "long" }))}</time>${parts.join("")}</main></body></html>`;

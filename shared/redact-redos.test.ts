@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holdsCredential, redactSecretsInText } from "./redact.ts";
+import { holdsCredential, privateKeySpans, redactSecretsInText } from "./redact.ts";
 
 const TIME_BOUND_MS = 1000;
 
@@ -14,6 +14,7 @@ describe("redaction runs in time linear in the text", () => {
     ["JWT: a hyphen before eyJ, repeated, with no closing dot", "-eyJ".repeat(16_000)],
     ["JWT: a long first part before a short second part", `${"-eyJ".repeat(16_000)}.a.bbbbbbbbbb`],
     ["PEM: BEGIN lines with no END line", "-----BEGIN PRIVATE KEY-----\n".repeat(32_000)],
+    ["PEM: END lines, then BEGIN lines", "-----END PRIVATE KEY-----\n".repeat(16_000) + "-----BEGIN PRIVATE KEY-----\n".repeat(16_000)],
     ["KEY_SUFFIX_ASSIGNMENT: a-, repeated, with no -key=", "a-".repeat(20_000)],
     ["KEY_VALUE: a-, repeated, before a word that is not a key", `${"a-".repeat(20_000)}x=12345678`],
     ["URL_USERINFO: a., repeated, with no ://", "a.".repeat(20_000)],
@@ -26,6 +27,7 @@ describe("redaction runs in time linear in the text", () => {
   ])("%s", (_name, text) => {
     expect(elapsedMs(() => redactSecretsInText(text))).toBeLessThan(TIME_BOUND_MS);
     expect(elapsedMs(() => holdsCredential(text))).toBeLessThan(TIME_BOUND_MS);
+    expect(elapsedMs(() => privateKeySpans(text))).toBeLessThan(TIME_BOUND_MS);
   });
 });
 

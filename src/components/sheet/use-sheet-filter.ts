@@ -12,8 +12,9 @@ export interface FilterValue { text: string; count: number; shown: boolean }
  * rows, a last row of totals, and the empty rows below always show. `textAt` is what a cell shows. */
 export function useSheetFilter(tab: SheetTab, textAt: (at: { row: number; col: number }) => string, version: unknown) {
   const [hidden, setHidden] = useState<Record<string, Hidden>>({});
-  const own = hidden[tab.id], columns = own?.width === tab.columns ? own.by : undefined;
-  const active = Boolean(columns && Object.keys(columns).length);
+  const columnsOf = (one: SheetTab) => (hidden[one.id]?.width === one.columns ? hidden[one.id]!.by : undefined);
+  const filters = (one: SheetTab) => Object.keys(columnsOf(one) ?? {}).length > 0;
+  const columns = columnsOf(tab), active = filters(tab);
   const span = useMemo(() => {
     const rows = Object.entries(tab.cells).flatMap(([address, cell]) => (cell.v === "" ? [] : [parseCellAddress(address)!]));
     if (!rows.length) return { top: 0, bottom: -1 };
@@ -40,6 +41,8 @@ export function useSheetFilter(tab: SheetTab, textAt: (at: { row: number; col: n
   });
   return {
     rows,
+    /** Whether a tab has a filter now. */
+    filters,
     /** Rows of the data the filter looks at, and how many of them show. */
     total: Math.max(0, span.bottom - span.top + 1),
     showing: rows ? rows.filter((row) => row >= span.top && row <= span.bottom).length : 0,

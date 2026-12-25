@@ -141,6 +141,21 @@ function maskPemBlocks(text: string): string {
   return pos === 0 ? text : out + text.slice(pos);
 }
 
+/** Where the private keys of a text stand, each from its BEGIN line to its END line. One without an END goes on to the end
+ * of the text. Linear, as `maskPemBlocks`. */
+export function privateKeySpans(text: string): Array<[from: number, to: number]> {
+  const spans: Array<[number, number]> = [], ends = [...text.matchAll(PEM_CLOSE)];
+  let next = 0, until = 0;
+  for (const { index } of text.matchAll(PEM_OPEN)) {
+    if (index < until) continue;
+    while (next < ends.length && ends[next]!.index < index) next++;
+    const end = ends[next];
+    until = end ? end.index + end[0].length : text.length;
+    spans.push([index, until]);
+  }
+  return spans;
+}
+
 const isWordCode = (code: number) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 95 || (code >= 97 && code <= 122);
 const isTokenCode = (code: number) => isWordCode(code) || code === 45;
 

@@ -66,6 +66,9 @@ export function omittedAsTeamPrivate(path: string, privacy: TeamPrivacy): boolea
   // No record says which member a WhatsApp chat is for, and the people in it never joined the team. So all of it stays
   // out: the chats, and the file of the numbers, which names the people that a rule or Keep private is about.
   if (/^wa(?:\/|$)/.test(path)) return true;
+  // Whole copies of a file, with the parts that the export leaves out: what a save that was cut short leaves behind
+  // (atomic.ts), and content set aside because it could not be read (unreadable-bots.ts, unreadable-aside.ts).
+  if (/^[^/]+\.(?:\d+\.[0-9a-f-]+\.tmp|(?:damaged|unreadable)-[0-9a-f]+)$/.test(path)) return true;
   const attachment = /^attachments\/([^/]+)$/.exec(path)?.[1];
   if (attachment && privacy.attachments.has(attachment)) return true;
   return path.split("/").some((part) => {

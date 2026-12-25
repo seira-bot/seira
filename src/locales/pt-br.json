@@ -15739,6 +15739,7 @@
   "page.share.title": "Compartilhar “{title}”",
   "page.share.document": "Uma cópia só para leitura em um link. Ela mostra o documento como está agora, sem as imagens. Alterações futuras só aparecem nela depois que você atualizar o link.",
   "page.share.sheet": "Uma cópia só para leitura em um link. Ela mostra todas as abas como estão agora, sem as fórmulas. Alterações futuras só aparecem nela depois que você atualizar o link.",
+  "page.share.filtered": "As linhas que o seu filtro oculta também estão na cópia.",
   "page.share.who": "Quem pode abrir",
   "page.share.create": "Criar link",
   "page.share.choose": "Escolher quem pode abrir",

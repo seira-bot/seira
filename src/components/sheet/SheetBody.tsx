@@ -69,10 +69,12 @@ export interface SheetHandle {
 /** The cells of one tab: a grid to move around with the keyboard, type into, paste into and change the shape of, the tools
  * and a formula bar above it, and the tabs and the sum of the selection below. With `since`, the cells a bot changed after
  * that change number are marked. */
-function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: {
+function SheetGrid({ sheet, editor, canWrite, since, onSelection, onFilter, onAsk, ref }: {
   sheet: SheetState; editor: SheetEditor; canWrite: boolean; since?: number;
   /** The selected cells, such as "B2:C9" ("B2:B2" for one), and the id of their tab. */
   onSelection?: (selection: { tab: string; range: string }) => void;
+  /** Whether a filter hides rows of any tab, each time that changes. */
+  onFilter?: (on: boolean) => void;
   /** Asks the bot about a cell with an error. */
   onAsk?: (text: string) => void;
   ref?: Ref<SheetHandle>;
@@ -128,6 +130,8 @@ function SheetGrid({ sheet, editor, canWrite, since, onSelection, onAsk, ref }: 
     return shownCell(typed, value, formatOf(at.col), locale);
   };
   const filter = useSheetFilter(tab, (at) => shown(at).text, evaluator);
+  const filtered = sheet.tabs.some(filter.filters);
+  useEffect(() => onFilter?.(filtered), [filtered]);
   const [hiddenError, setHiddenError] = useState<string | null>(null);
   const [filtering, setFiltering] = useState(false);
   const visible = filter.rows;

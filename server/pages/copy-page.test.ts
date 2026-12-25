@@ -2,11 +2,16 @@ import { Window } from "happy-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
-import type { SheetState, SheetTab } from "../../shared/sheet.ts";
+import { cellAddress, type SheetState, type SheetTab } from "../../shared/sheet.ts";
 import { copyPage, CopyTooBig } from "./copy-page.ts";
 
 const by = { kind: "person", id: "p_adaadaadaadaadaadaada1" } as const;
 const KEY = `sk-${"a1B2".repeat(8)}`;
+const KEY_LINES = Array.from({ length: 5 }, (_, at) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw${at}`);
+const KEY_FILE = ["-----BEGIN PRIVATE KEY-----", ...KEY_LINES, "-----END PRIVATE KEY-----"];
+const shownLines = (html: string) => KEY_LINES.filter((line) => html.includes(line));
+/** The key read down the first column and on down the second, as a long list wraps. */
+const WRAPPED = [[0, 4], [1, 5], [2, 6], [3, 7]].map((row) => row.map((at) => KEY_FILE[at] ?? "mine"));
 const windows: Window[] = [];
 afterEach(async () => { for (const window of windows.splice(0)) await window.happyDOM.close(); });
 
@@ -108,6 +113,49 @@ describe("a document as a page", () => {
     expect(open(document([{ type: "paragraph", text: "Nothing here" }])).masked).toBe(false);
   });
 
+  it.each<[string, DocumentBlockContent[]]>([
+    ["a paragraph for each line", KEY_FILE.map((text) => ({ type: "paragraph", text }))],
+    ["list items and code", KEY_FILE.map((text, at) => ({ type: at < 3 ? "bullet" : "code", text }))],
+    ["a table row for each line", [{ type: "table", rows: [["Key", "Whose"], ...KEY_FILE.map((line) => [line, "mine"])] }]],
+    ["a table read down its columns", [{ type: "table", rows: WRAPPED }]],
+    ["a paragraph and then a table", [{ type: "paragraph", text: KEY_FILE.slice(0, 3).join("\n") }, { type: "table", rows: KEY_FILE.slice(3).map((line) => [line]) }]],
+  ])("hides a private key over %s, from its first line to its last", (_how, blocks) => {
+    const { html, masked, texts } = open(document([{ type: "paragraph", text: "Before it" }, ...blocks, { type: "paragraph", text: "After it" }]));
+    expect(shownLines(html)).toEqual([]);
+    expect(masked).toBe(true);
+    expect([texts("p")[0], texts("p").at(-1)]).toEqual(["Before it", "After it"]);
+  });
+
+  it("hides all that follows a private key without a last line", () => {
+    const { html, masked, texts } = open(document([{ type: "paragraph", text: "Before it" }, ...KEY_FILE.slice(0, -1).map((text): DocumentBlockContent => ({ type: "paragraph", text })), { type: "table", rows: [[KEY_LINES[0]!, "x"]] }]));
+    expect(shownLines(html)).toEqual([]);
+    expect(masked).toBe(true);
+    expect(texts("p")[0]).toBe("Before it");
+  });
+
+  it("hides a key that formatting splits, also in text shown as it was typed, and one in a link's address", () => {
+    const half = "a1B2".repeat(3);
+    for (const text of [`Use sk-${half}**${half}** today`, `Use sk-${half}*${half}*~~${half}~~`, `[sk-${half}](https://example.com)${half}`, `${"*a* ".repeat(600)}\nsk-${half}**${half}**\nend`,
+      "password: **hunter2hunter2**", "[the file](https://ada:hunter2hunter2@example.com/x)"]) {
+      const { html, masked } = open(document([{ type: "paragraph", text }]));
+      expect(html, text.slice(0, 60)).not.toMatch(/a1B2|hunter2/);
+      expect(masked).toBe(true);
+    }
+    expect(open(document([{ type: "paragraph", text: "Use **this** plan" }])).masked).toBe(false);
+  });
+
+  it("hides a password or a key in the cell beside or below its name, and no other cell", () => {
+    const rows = (...cells: string[][]) => open(document([{ type: "table", rows: cells }]));
+    const people = rows(["User", "Password", "Room"], ["ada", "hunter2hunter2", "North2B-east"], ["bob", "", "x"], ["eve", "blue-Kettle7", "y"]);
+    expect(people.texts("td")).toEqual(["ada", expect.stringContaining("redacted"), "North2B-east", "bob", "", "x", "eve", expect.stringContaining("redacted"), "y"]);
+    expect(rows(["Wi-Fi password:", "blue-Kettle7"], ["Description", "Office2026"]).texts("th, td")).toEqual(["Wi-Fi password:", expect.stringContaining("redacted"), "Description", "Office2026"]);
+    expect(rows(["API key"], ["a1b2c3d4e5f6"]).texts("td")).toEqual([expect.stringContaining("redacted")]);
+    for (const plain of [[["Model", "Tokens", "Cost"], ["big", "12500000", "3.20"]], [["Key", "Summary"], ["PROJ-1234", "Bread"]], [["User", "Password", "Description"], ["ada", "see the vault", "Room2B-north"]],
+      [["Secret", "Santa party"], ["Token", "https://example.com/tokens2"]]]) {
+      expect(rows(...plain).masked, JSON.stringify(plain)).toBe(false);
+    }
+  });
+
   it("refuses one that is bigger than a page may be", () => {
     expect(() => copyPage(document(Array.from({ length: 400 }, () => ({ type: "code", text: "&".repeat(4_000) }))), "en")).toThrow(CopyTooBig);
   });
@@ -152,6 +200,30 @@ describe("a sheet as a page", () => {
     expect(text).toBe(104);
     expect(number).toBeGreaterThan(14 * 8);
     expect(widths({ B1: "7" })[1]).toBe(60);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["down a column", Object.fromEntries(KEY_FILE.map((line, row) => [cellAddress({ row, col: 0 }), line]))],
+    ["along a row", Object.fromEntries(KEY_FILE.map((line, col) => [cellAddress({ row: 0, col }), line]))],
+    ["down one column and on in the next", Object.fromEntries(WRAPPED.flatMap((row, at) => row.map((line, col) => [cellAddress({ row: at, col }), line])))],
+  ])("hides a private key %s, from its first line to its last", (_how, cells) => {
+    const { html, masked, texts } = open(sheet(tab("Keys", { ...cells, J20: "After it" }), tab("Costs", { A1: "Bread" })));
+    expect(shownLines(html)).toEqual([]);
+    expect(masked).toBe(true);
+    expect(texts("td")).toEqual(expect.arrayContaining(["After it", "Bread"]));
+  });
+
+  it("hides all that follows a private key without a last line, on later tabs too", () => {
+    const { html, texts } = open(sheet(tab("Keys", { A1: "Before it", ...Object.fromEntries(KEY_FILE.slice(0, -1).map((line, at) => [`A${at + 2}`, line])) }), tab("A later tab", { A1: KEY_LINES[0]! })));
+    expect(shownLines(html)).toEqual([]);
+    expect(texts("td")).toContain("Before it");
+  });
+
+  it("hides a password beside or below its name, and keeps numbers under a name such as Tokens", () => {
+    const { texts, masked } = open(sheet(tab("Logins", { A1: "User", B1: "Password", A2: "ada", B2: "hunter2hunter2", D5: "API key", E5: "a1b2c3d4e5f6" })));
+    expect(masked).toBe(true);
+    expect(texts("td").join(" ")).not.toMatch(/hunter2|a1b2c3/);
+    expect(open(sheet(tab("Use", { A1: "Model", B1: "Tokens", A2: "big", B2: "12500000" }))).masked).toBe(false);
   });
 
   it("hides what looks like a key in a cell, and only that cell", () => {

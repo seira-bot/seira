@@ -8,7 +8,14 @@ import { AUDIENCE_WORDS, type OwnEstates } from "./own-estates.ts";
 import type { PublishedPageRecord, PublishedPagesStore } from "./store.ts";
 
 /** What a publish or unpublish comes to: the sentence for the bot (or the person's card), and whether it failed. */
-export interface PageOutcome { status: number; text: string; card?: PublishedPageCard; reason?: PagesFailure["reason"] }
+export interface PageOutcome {
+  status: number;
+  text: string;
+  card?: PublishedPageCard;
+  reason?: PagesFailure["reason"];
+  /** Refused because the page got its link, or was taken down, after this publish was asked for. */
+  changed?: true;
+}
 
 export interface PublishInput {
   botId: string;
@@ -30,6 +37,7 @@ export interface PublishInput {
 
 const TITLE_MAX = 200;
 const TITLE_REQUIRED: PageOutcome = { status: 400, text: "title is required: a short name for the page." };
+const TAKEN_DOWN: PageOutcome = { status: 409, changed: true, text: "The page was taken down while this update waited, so nothing was published. Publish again only if the person wants a new link." };
 const pageTitle = (raw: string) => redactSecretsInText(raw.trim()).slice(0, TITLE_MAX);
 /** What an opaque origin cannot load, even from its own folder. */
 const NEEDS_ORIGIN = /\.(?:json|csv|tsv|ndjson|geojson|topojson|parquet|arrow|mjs|woff2?|ttf|otf)$/i;
@@ -126,18 +134,19 @@ export function createPagePublisher(deps: {
     async publish(input: PublishInput): Promise<PageOutcome> {
       if (!pageTitle(input.title)) return TITLE_REQUIRED;
       if (input.pageId !== undefined && !PAGE_ID.test(input.pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
-      let bundle, signature: string | null = null;
+      let bundle, target: string | undefined, signature: string | null = null;
       try {
         // A live page's fingerprint is taken before its files are read, so a change made during the read is published next.
         const source = await pageSource(input.path, input.roots);
-        const { target } = targetOf(input, source), remembered = target ? store.get(target) : null;
+        ({ target } = targetOf(input, source));
+        const remembered = target ? store.get(target) : null;
         if (input.live ?? remembered?.live === true) signature = await pageSignature(source);
         bundle = await readPageBundle(input.path, input.roots);
       } catch (error) {
         if (error instanceof PageBundleError) return { status: error.status, text: error.message };
         throw error;
       }
-      return publishBundle({ ...input, signature }, bundle);
+      return publishBundle({ ...input, signature }, bundle, target);
     },
 
     /** A page built here rather than read from a folder (a chat page the person publishes from the preview, a copy of a
@@ -153,12 +162,15 @@ export function createPagePublisher(deps: {
     },
   };
 
-  // A live republish names its page, so it takes only the page's queue.
-  function publishBundle(input: LivePublish, bundle: PageBundle): Promise<PageOutcome> {
+  // A live republish names its page, so it takes only the page's queue. `asked`: the page there was to update when the
+  // publish was asked for.
+  function publishBundle(input: LivePublish, bundle: PageBundle, asked = targetOf(input, bundle.source).target): Promise<PageOutcome> {
     // A page out of reach is not the one to update, so the publish goes on as if no page was named.
     const named = targetOf(input, bundle.source).target === input.pageId ? input.pageId : undefined;
-    const onPage = () => {
+    const onPage = async () => {
       const { target, left } = targetOf(input, bundle.source), wanted = { ...input, pageId: named };
+      // Security: nothing says any more who could open a page that was taken down meanwhile, so no new page takes its place.
+      if (asked && !target) return TAKEN_DOWN;
       return target ? serially(pageKey(target), () => publishNow(wanted, bundle, left, target)) : publishNow(wanted, bundle, left);
     };
     return named ? onPage() : serially(sourceKey(input, bundle.source), onPage);
@@ -171,9 +183,11 @@ export function createPagePublisher(deps: {
     // page out of reach has no page left to name here, so it makes no Estate by itself.
     if (input.refresh && !(input.pageId && store.get(input.pageId)?.live)) return { status: 409, text: "The page is no longer live." };
     const remembered = target ? store.get(target) : null;
+    // Security: as above, for a page taken down while this publish waited for the page itself.
+    if (target && !remembered && !input.pageId) return TAKEN_DOWN;
     if (remembered?.copyOf && remembered.source !== bundle.source) return { status: 409, text: `That link shows a copy of a ${remembered.copyOf.kind}. To update it, pass the ${remembered.copyOf.kind}'s id as path.` };
     // Security: an access asked for a new page says nothing about one that got its link meanwhile.
-    if (remembered && input.access) return { status: 409, text: "It has a link already. Check who can open that link, then publish again." };
+    if (remembered && input.access) return { status: 409, changed: true, text: "It has a link already. Check who can open that link, then publish again." };
     // Security: a page published for the tailnet never opens at a new address by itself, only when a person asks again.
     if (input.refresh && remembered?.audience && !deps.own?.serves(remembered)) return { status: 409, text: "This server no longer serves the page at its link." };
     const wanted = input.live ?? remembered?.live === true;
@@ -197,11 +211,11 @@ export function createPagePublisher(deps: {
     let result = await client.publish({ title, files, ...(target ? { pageId: target } : {}), ...(input.access ? { access: input.access } : {}), beforeUpload }, input.call);
     // The page this folder was published to before is gone (unpublished, or taken down): it gets a new link.
     if (!result.ok && result.reason === "gone" && !input.pageId && target) {
-      store.forget(target);
       // A new page can go to another place than the one that is gone.
       ({ held, live, signature, files } = planFor(undefined));
-      // Security: the new page opens for no more people than the one that is gone.
-      result = await client.publish({ title, files, ...(remembered?.access ? { access: remembered.access } : {}), beforeUpload }, input.call);
+      // Security: the new page opens for no more people than the one that is gone, whose record keeps that until there is one.
+      result = await client.publish({ title, files, ...(remembered?.access ? { access: remembered.access } : {}), replaces: target, beforeUpload }, input.call);
+      if (result.ok || result.uncertain) store.forget(target);
     }
     if (!result.ok) {
       if (result.uncertain) {
