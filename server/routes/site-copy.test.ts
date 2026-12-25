@@ -280,7 +280,7 @@ describe("a copied cookie stays in the browser's saved state", () => {
     writeFileSync(join(data, "notes", "kept.md"), "kept");
     const target: BrowserSitesTarget = { binaryPath: "/engine", session: "bot-pepper", env: { HOME: data, USERPROFILE: data }, encryptionKey: KEY };
     const printed = capture();
-    const { ask, start, seal } = await serve({ target, write: (to, cookies) => importIntoSites(to, cookies, { engine: async () => null }) });
+    const { ask, start, seal } = await serve({ target, write: (_to, cookies) => importIntoSites(target, cookies, { engine: async () => null }) });
     const answer = await ask(COPY, await seal(await start(), [cookie({ name: "synthetic_cookie_name" })]));
     expect(answer.status, answer.text).toBe(200);
     for (const text of [answer.text, printed.join("\n")]) {

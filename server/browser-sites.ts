@@ -60,14 +60,14 @@ export interface BrowserSitesDeps {
   stop?: (target: BrowserSitesTarget) => Promise<boolean>;
 }
 
-interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
-interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
+export interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
+export interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
 interface SavedState { cookies: unknown[]; origins: unknown[] }
 
 const EMPTY_STATE: SavedState = { cookies: [], origins: [] };
 // Everything an origin keeps but its cookies (deleted one by one) and its
 // tabs' sessionStorage (cleared in the open pages).
-const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
+export const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
 
 function stateKey(key: string): Buffer {
   return createHash("sha256").update(key).digest();
@@ -87,7 +87,7 @@ export function encryptBrowserState(text: string, key: string): Buffer {
   return Buffer.concat([nonce, body, cipher.getAuthTag()]);
 }
 
-function isCookie(value: unknown): value is Cookie {
+export function isCookie(value: unknown): value is Cookie {
   const cookie = value as Partial<Cookie> | null;
   return typeof cookie?.name === "string" && typeof cookie.domain === "string" && typeof cookie.path === "string";
 }
@@ -96,11 +96,11 @@ function isOrigin(value: unknown): value is SavedOrigin {
   return typeof (value as Partial<SavedOrigin> | null)?.origin === "string";
 }
 
-function hostOfCookie(cookie: Cookie): string {
+export function hostOfCookie(cookie: Cookie): string {
   return cookie.domain.replace(/^\./u, "").toLowerCase();
 }
 
-function hostOfOrigin(origin: string): string | null {
+export function hostOfOrigin(origin: string): string | null {
   try { return new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/gu, "") || null; }
   catch { return null; }
 }
@@ -120,7 +120,7 @@ function siteOf(host: string, hosts: ReadonlySet<string>): string {
   return host;
 }
 
-function inSite(host: string, site: string): boolean {
+export function inSite(host: string, site: string): boolean {
   return host === site || host.endsWith(`.${site}`);
 }
 
@@ -271,7 +271,7 @@ async function onPage<T>(cdp: Cdp, target: PageTarget, act: (sessionId: string) 
   finally { await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
 }
 
-function originOf(url: string): string | null {
+export function originOf(url: string): string | null {
   try {
     const parsed = new URL(url);
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
@@ -409,7 +409,7 @@ async function signOutLiveState(target: BrowserSitesTarget, deps: BrowserSitesDe
   return { running: true, sites: signedInSites(after.cookies, after.origins) };
 }
 
-function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
+export function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
   const hostOnly = !cookie.domain.startsWith(".");
   return {
     name: cookie.name,

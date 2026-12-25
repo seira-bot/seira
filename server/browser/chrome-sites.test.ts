@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { importIntoChromeSites, listChromeSites, signOutOfChromeSites, type ChromeSitesTarget } from "./chrome-sites.ts";
+import type { CdpBrowser } from "./cdp/browser.ts";
+
+const SECRET = "made-up-sign-in-value";
+type Sent = { method: string; params: Record<string, unknown> };
+
+function chrome(fails: string | null = null, used = true) {
+  let jar = [
+    { name: "a", value: SECRET, domain: ".shop.example", path: "/" },
+    { name: "b", value: SECRET, domain: "app.shop.example", path: "/" },
+    { name: "c", value: SECRET, domain: "myshop.example", path: "/" },
+  ].map((cookie) => ({ ...cookie, expires: Date.now() / 1000 + 86_400, httpOnly: true, secure: true, session: false }));
+  const root: Sent[] = [];
+  const page: Sent[] = [];
+  const send = (sent: Sent[]) => async (method: string, params: Record<string, unknown> = {}) => {
+    sent.push({ method, params });
+    if (method === fails) throw new Error(`Invalid parameters ${SECRET}`);
+    if (method === "Storage.clearCookies") jar = [];
+    if (method === "Network.deleteCookies") jar = jar.filter((cookie) => cookie.name !== params.name || cookie.domain !== params.domain);
+    return method === "Storage.getCookies" ? { cookies: jar } : {};
+  };
+  const tab = { url: () => "about:blank", session: { send: send(page) }, frames: { mainFrameId: "main", all: () => [] } };
+  const browser = { connection: { root: { send: send(root) } }, pages: () => [tab] } as unknown as CdpBrowser;
+  const forget = vi.fn();
+  const visit = vi.fn((act: Parameters<ChromeSitesTarget["visit"]>[0]) =>
+    act({ browser, running: false, visited: () => ["https://old.shop.example/x", "https://news.example/"], forget }));
+  const target = { session: "bot-a", used: () => used, visit } as unknown as ChromeSitesTarget;
+  const origins = () => page.filter((sent) => sent.method === "Storage.clearDataForOrigin").map((sent) => String(sent.params.origin));
+  return { target, root, page, forget, visit, origins };
+}
+const names = (answer: { sites: Array<{ site: string }> }) => answer.sites.map((entry) => entry.site);
+
+describe("the signed-in sites of the new browser", () => {
+  it("signs out of one site with its subdomains and its visited pages, and of no site whose name only ends like it", async () => {
+    const { target, root, page, forget, origins } = chrome();
+    expect(names(await signOutOfChromeSites(target, "shop.example"))).toEqual(["myshop.example"]);
+    expect(page.filter((sent) => sent.method === "Network.deleteCookies").map((sent) => sent.params.name)).toEqual(["a", "b"]);
+    expect(root.map((sent) => sent.method)).not.toContain("Storage.clearCookies");
+    expect(origins()).toEqual(expect.arrayContaining(["https://shop.example", "http://shop.example", "https://app.shop.example", "https://old.shop.example"]));
+    expect(origins().filter((origin) => /myshop|news/.test(origin))).toEqual([]);
+    expect(forget.mock.calls).toEqual([[false]]);
+  });
+
+  it("signs out of every site, with the visited ones that keep no cookie", async () => {
+    const { target, forget, origins } = chrome();
+    expect(await signOutOfChromeSites(target, null)).toEqual({ running: false, sites: [] });
+    expect(origins()).toContain("https://news.example");
+    expect(forget.mock.calls).toEqual([[true]]);
+  });
+
+  it("changes nothing for a site that is not on the list", async () => {
+    const { target, page, forget } = chrome();
+    expect(names(await signOutOfChromeSites(target, "other.example"))).toHaveLength(2);
+    expect(page.filter((sent) => /delete|clear/.test(sent.method))).toEqual([]);
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Storage.getCookies", (target: ChromeSitesTarget) => listChromeSites(target), "The browser did not answer. Try again."],
+    ["Network.deleteCookies", (target: ChromeSitesTarget) => signOutOfChromeSites(target, "shop.example"), "The browser did not finish signing out. Look at the list, then try again."],
+    ["Storage.setCookies", (target: ChromeSitesTarget) => importIntoChromeSites(target, [{ name: "x", value: SECRET, domain: "a.example", path: "/", expires: 0, httpOnly: true, secure: true, sameSite: "Lax" }]), "The browser did not take these sign-ins. Try again."],
+  ])("keeps Chrome's own words out of the answer when %s fails", async (method, act, words) => {
+    const error = await act(chrome(method).target).then(() => null, (thrown: unknown) => thrown as Error);
+    expect(error).toMatchObject({ message: words, status: 503 });
+    expect(error?.cause).toBeUndefined();
+  });
+
+  it("opens nothing for a browser that never ran", async () => {
+    const { target, visit } = chrome(null, false);
+    expect(await listChromeSites(target)).toEqual({ running: false, sites: [] });
+    expect(await signOutOfChromeSites(target, null)).toEqual({ running: false, sites: [] });
+    expect(visit).not.toHaveBeenCalled();
+  });
+});

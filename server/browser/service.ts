@@ -73,6 +73,18 @@ interface Running {
   closing: boolean;
 }
 
+/** What `visit` hands its caller: the profile's Chrome, which bots may be using at the same time when it was `running`. */
+export interface BrowserVisit {
+  readonly browser: CdpBrowser;
+  readonly running: boolean;
+  visited(): string[];
+  /** Deletes what only the profile's files hold, once the browser closes: see `OpenedBrowser.forget`. */
+  forget(everySite: boolean): void;
+}
+
+const visitOf = (opened: OpenedBrowser, running: boolean): BrowserVisit =>
+  ({ browser: opened.browser, running, visited: () => opened.visited?.() ?? [], forget: (everySite) => opened.forget?.(everySite) });
+
 type Reopened = { kind: "idle" | "restart" | "crash"; pages: string[] } | null;
 
 export class ProfileState {
@@ -88,6 +100,8 @@ export class ProfileState {
   /** The Chrome the pending start is opening; a stop waits for it. */
   opening: Promise<Running> | null = null;
   stopping: Promise<void> | null = null;
+  /** A closed browser is open for `visit`, which holds `stopping` so that nothing else starts it. */
+  visiting = false;
   /** Bumped by every stop: a start begun before it closes what it opened. */
   epoch = 0;
   lastUsed = Date.now();
@@ -352,7 +366,7 @@ export class BrowserService {
     const until = Date.now() + this.#options.capacityWaitMs;
     for (;;) {
       this.#stillWanted(profile, epoch);
-      const others = this.profiles().filter((other) => other !== profile && (other.run || other.starting));
+      const others = this.profiles().filter((other) => other !== profile && (other.run || other.starting || other.visiting));
       if (others.length < this.#options.maxRunning) return;
       const candidate = others.filter((other) => other.hub.size === 0 && this.#unused(other, 0)).sort((a, b) => a.lastUsed - b.lastUsed)[0];
       if (candidate) {
@@ -408,6 +422,49 @@ export class BrowserService {
 
   async closeAll(): Promise<void> {
     await Promise.all(this.profiles().map((profile) => this.#stop(profile, null)));
+  }
+
+  /** Runs `act` on the profile's Chrome. A closed one starts on a blank tab for it, shows no page, and closes after. */
+  async visit<T>(target: BrowserTarget, act: (visit: BrowserVisit) => Promise<T>): Promise<T> {
+    const profile = this.profile(target);
+    for (;;) {
+      if (profile.starting) await profile.starting.catch(() => undefined);
+      else if (profile.stopping) await profile.stopping.catch(() => undefined);
+      else break;
+    }
+    const run = profile.run;
+    if (!run?.browser.connected) {
+      const visit = this.#visitClosed(profile, profile.epoch, act);
+      void this.#barrier(profile, visit.then(() => undefined, () => undefined));
+      return visit;
+    }
+    profile.calls++;
+    try {
+      return await act(visitOf(run.opened, true));
+    } finally {
+      profile.calls--;
+    }
+  }
+
+  async #visitClosed<T>(profile: ProfileState, epoch: number, act: (visit: BrowserVisit) => Promise<T>): Promise<T> {
+    await profile.run?.opened.close().catch(() => undefined);
+    await this.#capacity(profile, epoch);
+    profile.visiting = true;
+    let opened: OpenedBrowser | null = null;
+    try {
+      const chrome = opened = await this.#options.backend(profile.key).open({ key: profile.key, mode: "headless", fresh: false, aside: true, viewport: profile.hub.viewport(), downloadDir: profile.downloadDir });
+      await chrome.browser.waitForPage(() => true, 15_000);
+      this.#stillWanted(profile, epoch);
+      return await act(visitOf(chrome, false));
+    } finally {
+      await (opened?.close() ?? Promise.resolve()).catch((error: unknown) => {
+        this.#options.log?.(`browser ${profile.key}: could not close it cleanly: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error("The browser did not close as it should. Try again.");
+      }).finally(() => {
+        profile.visiting = false;
+        rmSync(profile.downloadDir, { recursive: true, force: true });
+      });
+    }
   }
 
   // Bot calls.

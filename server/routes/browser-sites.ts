@@ -3,23 +3,27 @@
 // GET ?profile=<id> or ?bot=<id>; POST /api/browser-sites/sign-out {profile | bot, site?} signs out of one site, or every site without `site`.
 // On a Team Cloud `threadId` names the conversation whose browser is meant (a member's, a group chat's); none is the team's.
 import type { BrowserSitesTarget, ImportCookie, SignedInSites } from "../browser-sites.ts";
+import type { ChromeSitesTarget } from "../browser/chrome-sites.ts";
 import { ChromeImportError, type ChromeImportService } from "../browser/chrome-import/service.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export type BrowserSitesRef = { profile: string } | { bot: string };
 
+/** The browser as the engine that keeps its sign-ins names it. */
+export type SitesTarget = BrowserSitesTarget | ChromeSitesTarget;
+
 export interface BrowserSitesRouteDeps {
-  target(ref: BrowserSitesRef, threadId: string | null): Promise<BrowserSitesTarget | { status: number; error: string }> | BrowserSitesTarget | { status: number; error: string };
-  list(target: BrowserSitesTarget): Promise<SignedInSites>;
-  signOut(target: BrowserSitesTarget, site: string | null): Promise<SignedInSites>;
+  target(ref: BrowserSitesRef, threadId: string | null): Promise<SitesTarget | { status: number; error: string }> | SitesTarget | { status: number; error: string };
+  list(target: SitesTarget): Promise<SignedInSites>;
+  signOut(target: SitesTarget, site: string | null): Promise<SignedInSites>;
   chromeImport?: {
     enabled(auth: RequestAuth): boolean;
     owner(auth: RequestAuth): boolean;
     /** A stable name for the requester, so a ticket works only for the one who asked. */
     caller(auth: RequestAuth): string;
     service: ChromeImportService;
-    write(target: BrowserSitesTarget): (cookies: ImportCookie[]) => Promise<SignedInSites>;
+    write(target: SitesTarget): (cookies: ImportCookie[]) => Promise<SignedInSites>;
   };
   siteCopy?: RouteHandler;
 }

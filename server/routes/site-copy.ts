@@ -6,12 +6,12 @@
 import type { IncomingMessage } from "node:http";
 
 import { SITE_COPY_MAX_BYTES, siteCopyTargetName } from "../../shared/site-copy-envelope.ts";
-import type { BrowserSitesTarget, ImportCookie, SignedInSites } from "../browser-sites.ts";
+import type { ImportCookie, SignedInSites } from "../browser-sites.ts";
 import { ChromeImportError } from "../browser/chrome-import/errors.ts";
 import { checkSiteCopy, type SiteCopyRefusal } from "../browser/site-copy-rules.ts";
 import { createSiteCopyTransfers, openSiteCopy, type SiteCopyTransfers } from "../browser/site-copy-transfer.ts";
 import { isLoopbackHost, requestOrigin, type RequestAuth } from "../request-auth.ts";
-import { browserSitesRef, type BrowserSitesRouteDeps } from "./browser-sites.ts";
+import { browserSitesRef, type BrowserSitesRouteDeps, type SitesTarget } from "./browser-sites.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -19,7 +19,7 @@ export interface SiteCopyRouteDeps {
   target: BrowserSitesRouteDeps["target"];
   /** An admin session of the one person this server belongs to; false on a Cloud home and on a shared server. */
   owner(auth: RequestAuth): boolean;
-  write(target: BrowserSitesTarget, cookies: ImportCookie[]): Promise<SignedInSites>;
+  write(target: SitesTarget, cookies: ImportCookie[]): Promise<SignedInSites>;
   transfers?: SiteCopyTransfers;
 }
 

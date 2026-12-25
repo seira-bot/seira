@@ -89,7 +89,12 @@ page, then the four public bot-test pages, read-only.
 
 Each built-in browser lists its signed-in sites (Settings → Desktops & browser → Built-in browser,
 or a bot's Browser panel) with Sign out per site and Sign out of all. It works
-the same on desktop, a server and Cloud, for an open or a closed browser. A
+the same on desktop, a server and Cloud, for an open or a closed browser. On
+Seira's own driver a closed browser starts for the list, a sign-out or an import,
+on a blank tab, and closes after; its tabs come back at its next start. After a
+sign-out from a closed browser they do not, because each tab keeps its own copy of
+what a site stored. A site that keeps only storage and no cookie is listed while a
+tab shows it, and Sign out of all also clears the ones that are not listed. A
 shared profile can instead use **My Chrome**, the person's own running Chrome,
 for sites that refuse the automated one, such as Google sign-in. That needs
 Chrome 144+ with remote debugging on at `chrome://inspect/#remote-debugging`,
@@ -153,8 +158,7 @@ screen. Then choose **Copy signed-in sites**. The app offers it on Linux and
 macOS, for a server that you connected yourself. It does not offer it for Seira
 Cloud or a team's Cloud, on Windows, or in the Mac App Store version.
 
-**The bots' new browser cannot take copied sign-ins yet**, because Seira cannot
-list or remove its sign-ins. The new browser is the default on a server that has
+**The app does not copy sign-ins to the bots' new browser yet.** The new browser is the default on a server that has
 a Chrome, also in the Docker image. Turn it off on the server first: in Advanced
 mode, open **Settings → Desktops & browser** and turn off **New browser**. Leave
 it off while you use the copy. The app reads this setting before it reads a
