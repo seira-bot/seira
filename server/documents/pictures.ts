@@ -1,7 +1,8 @@
-import { basename, extname } from "node:path";
+import { statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 
 import { DOCUMENT_LIMITS as L } from "../../shared/document.ts";
-import { attachmentExists, deleteAttachment, extensionForMime, readAttachment, saveImage, saveImageUpload } from "../attachments.ts";
+import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, extensionForMime, readAttachment, saveImage, saveImageUpload } from "../attachments.ts";
 import { sniffRaster, type DecodedGeneratedImage } from "../generated-image.ts";
 import { PublicError } from "../public-error.ts";
 import type { Message } from "../store.ts";
@@ -58,37 +59,103 @@ function checked(bytes: Buffer): PictureInfo {
   return info;
 }
 
-/** The stored pictures a conversation shows, newest first: those a person sent and those in a message's attachments.
+type ChatMessage = Pick<Message, "role" | "text" | "attachments">;
+/** The name of a stored picture, wherever it stands in a text. */
+const STORED_NAME = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:png|jpg|gif|webp)/g;
+const nameOf = (path: string) => path.split(/[\\/]/).at(-1)!;
+
+/** The stored pictures a conversation shows, as one write sees them. */
+export interface ChatPictures {
+  has(name: string): boolean;
+  /** The picture at a place, 1 for the newest. */
+  at(place: number): string | undefined;
+  count(): number;
+}
+
+/** The pictures a person sent and those in a message's attachments. The chat is loaded at most once, and a message is
+ * parsed at most once and only when its text holds a picture's name, because parsing a whole chat stops the server.
  * Security: a bot's own text can name any file, so only a person's text counts. */
-export function chatPictures(messages: readonly Pick<Message, "role" | "text" | "attachments">[]): string[] {
-  const names = messages.flatMap((message) => [
-    ...(message.role === "user" && message.text ? extractTurnImages(message.text, { maxCount: Infinity, maxBytes: Infinity }).images.map((image) => image.path) : []),
-    ...(message.attachments ?? []).filter((one) => one.kind === "image").map((one) => one.path),
-  ].map((path) => path.split(/[\\/]/).at(-1)!));
-  return [...new Set(names.reverse())].filter(attachmentExists);
+export function chatPictures(load: () => readonly ChatMessage[], extract = extractTurnImages): ChatPictures {
+  let messages: readonly ChatMessage[] | null = null;
+  const all = () => messages ??= load();
+  const parsed = new Map<ChatMessage, string[]>();
+  const sent = (message: ChatMessage): string[] => {
+    let names = parsed.get(message);
+    if (!names) parsed.set(message, names = extract(message.text!, { maxCount: Infinity, maxBytes: Infinity }).images.map((image) => nameOf(image.path)));
+    return names;
+  };
+  const written = (message: ChatMessage): string[] => message.role === "user" && message.text ? message.text.match(STORED_NAME) ?? [] : [];
+  const attached = (message: ChatMessage): string[] => (message.attachments ?? []).filter((one) => one.kind === "image").map((one) => nameOf(one.path));
+
+  let holders: Map<string, ChatMessage[]> | null = null;
+  const attachments = new Set<string>();
+  const index = () => {
+    if (holders) return holders;
+    holders = new Map();
+    for (const message of all()) {
+      for (const name of attached(message)) attachments.add(name);
+      for (const name of new Set(written(message))) {
+        const holding = holders.get(name);
+        if (holding) holding.push(message);
+        else holders.set(name, [message]);
+      }
+    }
+    return holders;
+  };
+
+  const newest: string[] = [], seen = new Set<string>();
+  let left: number | null = null;
+  const find = (places: number) => {
+    left ??= all().length;
+    while (left > 0 && newest.length < places) {
+      const message = all()[--left]!;
+      for (const name of [...(written(message).length ? sent(message) : []), ...attached(message)].reverse()) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        if (attachmentExists(name)) newest.push(name);
+      }
+    }
+  };
+  return {
+    has: (name) => {
+      const texts = index().get(name) ?? [];
+      return attachments.has(name) || texts.some((message) => sent(message).includes(name));
+    },
+    at: (place) => { find(place); return newest[place - 1]; },
+    count: () => { find(Infinity); return newest.length; },
+  };
+}
+
+/** The pictures one write in a conversation may use. */
+export interface WritePictures {
+  /** The stored pictures the conversation shows. */
+  chat: ChatPictures;
+  /** Whether a document of this conversation may show the stored picture. */
+  allowed(name: string): boolean;
 }
 
 export interface DocumentPictures {
-  /** The stored pictures the conversation shows, newest first. */
-  inChat(threadId: string): readonly string[];
-  /** Whether a document of this conversation may show the stored picture. */
-  allowed(threadId: string, name: string): boolean;
+  /** Take one for each write, not for each picture: it reads the chat once. */
+  forWrite(threadId: string): WritePictures;
   /** Stores an uploaded picture and returns its name. */
   save(bytes: Buffer, uploadId?: string): Promise<string>;
   /** Stores a picture file a bot names by its path and returns its name. */
   take(path: string, copy: (path: string) => Promise<string>): Promise<string>;
   /** Gives up a stored picture that no document took. */
   discard(threadId: string, name: string): void;
-  read(name: string): Buffer | null;
+  /** The picture's bytes. Null, without reading them, when there are more than `most`. */
+  read(name: string, most: number): Buffer | null;
 }
 
 /** The pictures of documents, kept in the attachment store like those of messages and whiteboards. */
-export function createDocumentPictures(deps: Pick<DocumentPictures, "inChat" | "discard"> & { hasPicture(threadId: string, name: string): boolean }): DocumentPictures {
+export function createDocumentPictures(deps: Pick<DocumentPictures, "discard"> & { messages(threadId: string): readonly ChatMessage[]; hasPicture(threadId: string, name: string): boolean }): DocumentPictures {
   return {
-    allowed: (threadId, name) => attachmentExists(name) && (deps.hasPicture(threadId, name) || deps.inChat(threadId).includes(name)),
-    inChat: deps.inChat,
+    forWrite: (threadId) => {
+      const chat = chatPictures(() => deps.messages(threadId));
+      return { chat, allowed: (name) => attachmentExists(name) && (deps.hasPicture(threadId, name) || chat.has(name)) };
+    },
     discard: deps.discard,
-    read: (name) => readAttachment(name)?.bytes ?? null,
+    read: (name, most) => attachmentExists(name) && statSync(join(ATTACHMENTS_DIR, name)).size <= most ? readAttachment(name)?.bytes ?? null : null,
     save: async (bytes, uploadId) => basename((await saveImageUpload(bytes, checked(bytes).mime, uploadId)).path),
     take: async (path, copy) => {
       if (!PICTURE_PATH.test(path)) throw new PublicError("Use a PNG, JPEG, GIF or WebP picture.", 400);

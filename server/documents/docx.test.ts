@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DocumentBlockContent } from "../../shared/document.ts";
 import { gifFixture, jpegFixture, pngFixture, webpFixture } from "../testing/picture-fixture.ts";
 import { unzipText } from "../testing/zip-fixture.ts";
-import { DOCX_PICTURE_BYTES, DOCX_TEXT_LIMIT, DocxTooBig, documentDocx } from "./docx.ts";
+import { DOCX_PICTURE_BYTES, DOCX_TEXT_LIMIT, DocxTooBig, documentDocx, type PictureReader } from "./docx.ts";
 
 const parts = (blocks: DocumentBlockContent[], title = "Launch brief") => unzipText(documentDocx({ title, blocks: blocks.map((block, i) => ({ ...block, id: `b${i}`, seq: 1, by: { kind: "person", id: "p" } })) }));
 const body = (blocks: DocumentBlockContent[]) => parts(blocks)["word/document.xml"]!;
@@ -93,7 +93,7 @@ describe("documentDocx", () => {
 
   describe("with pictures", () => {
     const stored: Record<string, Buffer> = { "a.png": pngFixture(40, 20), "b.jpg": jpegFixture(4_000, 1_000), "c.gif": gifFixture(10, 9_000), "d.webp": webpFixture(5, 5), "broken.png": Buffer.from("<svg/>") };
-    const withPictures = (blocks: DocumentBlockContent[], read = (name: string) => stored[name] ?? null) =>
+    const withPictures = (blocks: DocumentBlockContent[], read: PictureReader = (name) => stored[name] ?? null) =>
       unzipText(documentDocx({ title: "T", blocks: blocks.map((block, i) => ({ ...block, id: `b${i}`, seq: 1, by: { kind: "person", id: "p" } })) }, { picture: read }));
     const TEXT_WIDTH = 5_731_510;
 
@@ -129,6 +129,15 @@ describe("documentDocx", () => {
       const files = withPictures([{ type: "image", attachment: "one.png" }, { type: "image", attachment: "two.png", text: "Second" }, { type: "image", attachment: "a.png" }], (name) => stored[name] ?? big);
       expect(files["word/document.xml"]!.match(/<w:drawing>/g)).toHaveLength(2);
       expect(files["word/document.xml"]).toContain("[Picture: Second]");
+    });
+
+    it("asks for no more bytes than still fit, and for none of a picture Word can't show", () => {
+      const asked: Array<[string, number]> = [], big = Buffer.concat([pngFixture(1, 1), Buffer.alloc(DOCX_PICTURE_BYTES / 2)]);
+      withPictures(["one.png", "d.webp", "two.png"].map((attachment) => ({ type: "image", attachment })), (name, most) => {
+        asked.push([name, most]);
+        return big;
+      });
+      expect(asked).toEqual([["one.png", DOCX_PICTURE_BYTES], ["two.png", DOCX_PICTURE_BYTES - big.length]]);
     });
   });
 });

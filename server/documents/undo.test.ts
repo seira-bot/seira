@@ -202,6 +202,23 @@ describe("the kept writes in the file", () => {
     disk.close();
   });
 
+  it("and the pictures of a document that an older version deleted go when the file opens", () => {
+    let disk = openDocumentStore(dir);
+    const picture = (attachment: string) => ({ op: "insert", block: { type: "image", attachment } });
+    const [gone, stays] = ["t1", "t2"].map((threadId) => disk.create({ threadId, title: "", creator: BOT })!.id);
+    disk.write(gone!, { author: BOT, base: 0, pictureOk: () => true, ops: [picture("own.png"), picture("both.png")] });
+    disk.write(stays!, { author: BOT, base: 0, pictureOk: () => true, ops: [picture("both.png")] });
+    disk.close();
+    raw((db) => db.prepare("DELETE FROM documents WHERE id = ?").run(gone!));
+    disk = openDocumentStore(dir);
+    expect(disk.pictures()).toEqual(["both.png"]);
+    expect(disk.pendingReleases()).toEqual(["own.png"]);
+    expect(disk.threadsUsingPicture("own.png")).toEqual([]);
+    expect(disk.threadsUsingPicture("both.png")).toEqual(["t2"]);
+    disk.close();
+    expect(keptFor()).toEqual([stays]);
+  });
+
   it("go with their document and with its conversation, and no others go", () => {
     const disk = openDocumentStore(dir);
     const [one, two, three] = ["t1", "t1", "t2"].map((threadId) => {

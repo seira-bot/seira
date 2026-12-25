@@ -1,7 +1,7 @@
 import type { DocumentCardData, DocumentFrame } from "../../shared/document.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { chatPictures, createDocumentPictures } from "../documents/pictures.ts";
+import { createDocumentPictures } from "../documents/pictures.ts";
 import { openDocumentStore, type DocumentStore } from "../documents/store.ts";
 import { createDocumentAgentRoutes } from "../routes/document-agent.ts";
 import { createDocumentRoutes } from "../routes/documents.ts";
@@ -54,7 +54,7 @@ export function createDocuments(deps: DocumentWiringDeps) {
   const store = openDocumentStore(deps.dataDir, { onReleased: releases.schedule });
   const pictures = createDocumentPictures({
     hasPicture: (threadId, name) => store.hasPicture(threadId, name),
-    inChat: (threadId) => chatPictures(deps.store.messagesFor(threadId)),
+    messages: (threadId) => deps.store.messagesFor(threadId),
     discard: (threadId, name) => store.dropPicture(threadId, name),
   });
   current = store;

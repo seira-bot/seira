@@ -21,7 +21,8 @@ vi.mock("../message-db.ts", () => ({
 const ROOT = mkdtempSync(join(tmpdir(), "doc-pictures-"));
 process.env.SEIRA_DATA_DIR = join(ROOT, "data");
 const { ATTACHMENTS_DIR, saveImage } = await import("../attachments.ts");
-const { pictureInfo } = await import("../documents/pictures.ts");
+const { chatPictures, pictureInfo } = await import("../documents/pictures.ts");
+const { extractTurnImages } = await import("../turn-images.ts");
 const { createDocuments, documentThreadsOf, dropDocumentsOf } = await import("./document-wiring.ts");
 
 interface Reply { status: number; body?: any }
@@ -30,6 +31,7 @@ let wired: ReturnType<typeof createDocuments>;
 let level: string;
 let hidden: string[];
 let copies: string[];
+let reads: number;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -37,9 +39,10 @@ beforeEach(() => {
   level = "chat";
   hidden = [];
   copies = [];
+  reads = 0;
   wired = createDocuments({
     dataDir: ":memory:",
-    store: { botByThread: (threadId: string) => ({ id: `bot-${threadId}` }), groupByThread: () => undefined, appendMessage: () => ({}), patchMessage: () => null, messagesFor: (threadId: string) => chats[threadId] ?? [] } as never,
+    store: { botByThread: (threadId: string) => ({ id: `bot-${threadId}` }), groupByThread: () => undefined, appendMessage: () => ({}), patchMessage: () => null, messagesFor: (threadId: string) => { reads++; return chats[threadId] ?? []; } } as never,
     emit: () => {}, person: () => "p_ada", kept: () => new Set(wired.store.pictures()),
     visible: () => ({ thread: (id: string) => !hidden.includes(id), level: () => level }) as unknown as VisibleSet,
   });
@@ -75,6 +78,7 @@ async function write(documentId: string, ops: unknown[]): Promise<Reply> {
   return reply;
 }
 
+const writeAsPerson = write;
 const make = (threadId: string) => wired.store.create({ threadId, title: "Report", creator: { kind: "person", id: "p_ada" } })!.id;
 const image = (attachment: string) => ({ op: "insert", block: { type: "image", attachment } });
 
@@ -107,6 +111,32 @@ describe("pictureInfo", () => {
     for (const bytes of [Buffer.alloc(0), Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"), Buffer.from("<html>"), pngFixture(30, 20).subarray(0, 20), jpegFixture(9, 9).subarray(0, 12), gifFixture(0, 4), Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(5_000, 0xff)])]) {
       expect(pictureInfo(bytes)).toBeNull();
     }
+  });
+});
+
+describe("chatPictures", () => {
+  it("loads the chat once, and parses only the messages that hold the name, each once", () => {
+    const names = Array.from({ length: 5 }, () => store(pngFixture(4, 4)));
+    const messages = [...names.slice(0, 4).map(sent), attached(names[4]!), { role: "user", kind: "text", text: "Thanks" }] as Message[];
+    const load = vi.fn(() => messages), extract = vi.fn(extractTurnImages);
+    const pictures = chatPictures(load, extract);
+    expect(load).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) {
+      expect(pictures.has(names[1]!)).toBe(true);
+      expect(pictures.has(names[4]!)).toBe(true);
+      expect(pictures.has("00000000-0000-4000-8000-000000000000.png")).toBe(false);
+    }
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect([pictures.at(1), pictures.at(2)]).toEqual([names[4], names[3]]);
+    expect(extract).toHaveBeenCalledTimes(2);
+    expect([pictures.count(), pictures.at(5), pictures.at(6)]).toEqual([5, names[0], undefined]);
+    expect(extract).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not count a name that a person only wrote", () => {
+    const name = store(pngFixture(4, 4)), pictures = chatPictures(() => [{ role: "user", text: `Where is ${name}?` }]);
+    expect([pictures.has(name), pictures.count()]).toEqual([false, 0]);
   });
 });
 
@@ -187,6 +217,22 @@ describe("a bot's picture", () => {
     expect((await write(bot({}), id, [insert("chat:3")])).text).toContain("picture_not_found: This chat has 2 pictures: chat:1 to chat:2.");
     expect((await write(bot({}), id, [insert("chat:0")])).isError).toBe(true);
     expect(copies).toEqual([]);
+  });
+
+  it("costs one read of the chat a write, however many the write brings, also in a person's write", async () => {
+    const names = Array.from({ length: 12 }, () => store(pngFixture(4, 4)));
+    chats["t-1"] = names.map(sent);
+    const readsOf = async (run: () => Promise<{ isError?: boolean }>) => {
+      reads = 0;
+      expect((await run()).isError).toBeFalsy();
+      return reads;
+    };
+    const byBot = (paths: string[]) => readsOf(() => write(bot({}), make("t-1"), paths.map((path) => ({ op: "insert", block: { type: "image", path } }))));
+    const one = await byBot([join(ATTACHMENTS_DIR, names[0]!)]);
+    expect(await byBot([...names.map((name) => join(ATTACHMENTS_DIR, name)), "chat:1", "chat:2"])).toBe(one);
+    chats["t-2"] = chats["t-1"];
+    const id = make("t-2");
+    expect(await readsOf(async () => ({ isError: (await writeAsPerson(id, names.map(image))).status !== 200 }))).toBe(1);
   });
 
   it("of another conversation is not used, and a file that is missing or no picture is refused with nothing kept", async () => {

@@ -128,7 +128,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
       const doc = store.get(documentId)!;
       let file: Buffer;
       try {
-        file = documentDocx(doc, { picture: (name) => deps.pictures?.read(name) ?? null });
+        file = documentDocx(doc, { picture: (name, most) => deps.pictures?.read(name, most) ?? null });
       } catch (error) {
         if (error instanceof DocxTooBig) return json(res, 413, { error: error.message, code: "document_too_big" });
         throw error;
@@ -166,7 +166,8 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
 
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "document_shape" });
-    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => deps.pictures?.allowed(summary.threadId, name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    const pictures = deps.pictures?.forWrite(summary.threadId);
+    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return notFound();
       const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")

@@ -81,8 +81,14 @@ export function openDocumentStore(dataDir: string, options: {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec(SCHEMA);
-  // An older version of the app does not know these rows, so a document it deleted left them behind.
-  db.exec("DELETE FROM document_writes WHERE document_id NOT IN (SELECT id FROM documents)");
+  // An older version of the app does not know these rows, so a document it deleted left them behind. The conversation of
+  // its pictures is no longer known, so they wait for release without one.
+  db.exec(`BEGIN IMMEDIATE;
+    DELETE FROM document_writes WHERE document_id NOT IN (SELECT id FROM documents);
+    INSERT OR IGNORE INTO document_pending_pictures (name, thread_id)
+      SELECT name, '' FROM document_pictures WHERE name NOT IN (SELECT p.name FROM document_pictures p JOIN documents d ON d.id = p.document_id);
+    DELETE FROM document_pictures WHERE document_id NOT IN (SELECT id FROM documents);
+    COMMIT`);
   const q = {
     get: db.prepare("SELECT * FROM documents WHERE id = ?"),
     byThread: db.prepare("SELECT id, thread_id, title, seq, block_count, creator, created_at, updated_at FROM documents WHERE thread_id = ? ORDER BY created_at, id"),
@@ -110,7 +116,7 @@ export function openDocumentStore(dataDir: string, options: {
     threadPicture: db.prepare("SELECT 1 AS found FROM document_pictures p JOIN documents d ON d.id = p.document_id WHERE p.name = ? AND d.thread_id = ? LIMIT 1"),
     pictureUsed: db.prepare("SELECT 1 AS found FROM document_pictures WHERE name = ? LIMIT 1"),
     allPictures: db.prepare("SELECT DISTINCT name FROM document_pictures"),
-    pictureThreads: db.prepare("SELECT d.thread_id FROM document_pictures p JOIN documents d ON d.id = p.document_id WHERE p.name = ? UNION SELECT thread_id FROM document_pending_pictures WHERE name = ?"),
+    pictureThreads: db.prepare("SELECT d.thread_id FROM document_pictures p JOIN documents d ON d.id = p.document_id WHERE p.name = ? UNION SELECT thread_id FROM document_pending_pictures WHERE name = ? AND thread_id <> ''"),
     queueRelease: db.prepare("INSERT OR IGNORE INTO document_pending_pictures (name, thread_id) VALUES (?, ?)"),
     pendingReleases: db.prepare("SELECT DISTINCT name FROM document_pending_pictures ORDER BY name"),
     releaseDone: db.prepare("DELETE FROM document_pending_pictures WHERE name = ?"),

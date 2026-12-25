@@ -52,18 +52,21 @@ class Links {
 
 interface PicturePart { id: string; file: string; mime: string; bytes: Buffer; width: number; height: number }
 
+/** Gives a picture's bytes, or null when it is gone or has more than `most`. */
+export type PictureReader = (name: string, most: number) => Buffer | null;
+
 class Pictures {
   readonly list: PicturePart[] = [];
   private readonly parts = new Map<string, PicturePart | null>();
-  private readonly read: (name: string) => Buffer | null;
+  private readonly read: PictureReader;
   private bytes = 0;
   private drawings = 0;
-  constructor(read: (name: string) => Buffer | null) { this.read = read; }
+  constructor(read: PictureReader) { this.read = read; }
 
   private part(name: string): PicturePart | null {
     const known = this.parts.get(name);
     if (known !== undefined) return known;
-    const bytes = this.read(name);
+    const bytes = /\.webp$/i.test(name) ? null : this.read(name, DOCX_PICTURE_BYTES - this.bytes);
     const info = bytes && pictureInfo(bytes);
     const extension = info && WORD_PICTURES[info.mime];
     let part: PicturePart | null = null;
@@ -221,7 +224,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles
  * (bold, italic, code, links to web and mail addresses), and its PNG, JPEG and GIF pictures as `picture` reads them from
  * the store. A picture's address in the text, fields and links to files are never written.
  * Throws DocxTooBig. */
-export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">, options: { picture?(name: string): Buffer | null } = {}): Buffer {
+export function documentDocx(doc: Pick<DocumentState, "title" | "blocks">, options: { picture?: PictureReader } = {}): Buffer {
   const links = new Links();
   const pictures = new Pictures(options.picture ?? (() => null));
   const content = body(doc, links, pictures);
