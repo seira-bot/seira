@@ -1000,7 +1000,7 @@ describe("msstore publish workflow", () => {
 
 describe("CI workflows", () => {
   it("lists each permitted workflow", () => {
-    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, SLA, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP, HELPER_INSTALL, HELPER]);
+    expect(files).toEqual([AUTO_MERGE, VENDOR, "ci.yml", CONTRIBUTORS, "deploy-e2e.yml", "docs-links.yml", CLAIMS, SLA, MAS, MILESTONES, MSSTORE, NPM, ...packageFiles, RELEASE, SMOKE, IMAGE, "server-sandbox-e2e.yml", SNAP, "ui-e2e.yml", HELPER_INSTALL, HELPER]);
   });
 
   it("runs on pull requests, merge queue entries, pushes to main and manual starts only", () => {
