@@ -15756,6 +15756,7 @@
   "page.share.tooBig": "É grande demais para compartilhar como página.",
   "page.share.masked": "Um texto que parecia ser uma senha ou chave está oculto na cópia.",
   "page.share.cut": "Um texto que parecia ser uma senha ou chave está oculto na cópia. Uma chave privada não tem a última linha, então todo o texto depois dela também está oculto.",
+  "page.share.check": "Nem toda senha pode ser encontrada, então confira a cópia antes de enviar o link.",
   "page.share.elsewhere": "Uma cópia anterior talvez ainda abra em {url}. Não dá para alterá-la por aqui.",
   "page.saving": "Salvando…",
   "page.saved": "Salvo",

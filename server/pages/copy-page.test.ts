@@ -217,6 +217,14 @@ describe("a document as a page", () => {
     expect(open(document([{ type: "code", text: "API_KEY=blue-Kettle7" }, { type: "paragraph", text: "It is blue-Kettle7" }])).says()).not.toContain("blue-Kettle7");
   });
 
+  it("asks for a look at the copy when nothing was hidden and the original still mentions a password", () => {
+    const asked = (text: string) => open(document([{ type: "paragraph", text }])).check;
+    for (const text of ["The password is on the door", "Password: hunter2", "Passwords below", "Das WLAN-Passwort steht dort", "A senha fica com a Ada", "管理员密码在门上", "Your PIN comes by mail"]) expect(asked(text), text).toBe(true);
+    for (const text of ["Bread and cake", "Pin the note", "Uma resenha que ela desenha", "Una parola di più"]) expect(asked(text), text).toBe(false);
+    expect(open(document([{ type: "paragraph", text: `password: ${PASSWORD}` }])).check).toBe(false);
+    expect(open(sheet(tab("Rules", { A1: "Password rules" }))).check).toBe(true);
+  });
+
   it("hides a password that Seira keeps for the person, in the text and in an address, and leaves the other texts whole", () => {
     const remove = addHeldSecretScrubber((text) => text.split("kittens").join(HELD_SECRET_MASK));
     try {
@@ -288,6 +296,25 @@ describe("a document as a page", () => {
       // Not a heading for sure, and still nothing that looks like a password stays below it.
       expect(rows(["Team", "Kitchen"], ["Password", "User"], ["dogs", "ada"], [PASSWORD, "eve"]).at(-2)).toEqual(HIDDEN);
       expect(rows(["Team", "Kitchen", "May"], ["user_name", "user_password", "room"], ["ada", PASSWORD, "4"])).toEqual(["Team", "Kitchen", "May", "user_name", "user_password", "room", "ada", HIDDEN, "4"]);
+    });
+
+    it.each<[string, string[][], string[]]>([
+      ["short codes below a line of facts", [["Office", "Berlin", "2026"], ["Name", "PIN", "Floor"], ["ada", "4821", "3"], ["eve", "7730", "4"]], ["4821", "7730"]],
+      ["plain words below a line of facts", [["Team", "Kitchen", "May"], ["User", "Password", "Room"], ["ada", "kittens", "4"], ["eve", "dogs", "5"]], ["kittens", "dogs"]],
+      ["a heading with a digit beside it", [["User", "Password", "2FA"], ["ada", "kittens", "yes"], ["eve", "dogs", "no"]], ["kittens", "dogs"]],
+      ["a long heading beside it", [["Red", "Contraseña", "Observaciones"], ["Casa", "gatitos", "abajo"], ["Bar", "perros", ""]], ["gatitos", "perros"]],
+      ["a table turned around", [["Network", "Office", "Guest"], ["Password", "sunshine", "welcome"], ["Floor", "one", "two"]], ["sunshine", "welcome"]],
+      ["codes in a table turned around", [["Door", "Front", "Back"], ["PIN", "4821", "7730"], ["Floor", "one", "two"]], ["4821", "7730"]],
+    ])("hides both below and beside a name that can be a heading or a label: %s", (_what, table, secrets) => {
+      const shown = rows(...table);
+      for (const secret of secrets) expect(shown).not.toContain(secret);
+      // The first column names the rows, and it stays.
+      for (const [name] of table) expect(shown).toContain(name);
+    });
+
+    it("keeps a numbered list in which a task ends in password, but for the cell beside that task", () => {
+      expect(rows(["No.", "Task", "Who"], ["1", "Reset password", "Ada"], ["2", "Call the bank", "Bob"], ["3", "Order flour", "Kim"]))
+        .toEqual(["No.", "Task", "Who", "1", "Reset password", HIDDEN, "2", "Call the bank", "Bob", "3", "Order flour", "Kim"]);
     });
 
     it.each(["Senha", "Passwort", "Kennwort", "Contraseña", "Mot de passe", "Kata sandi", "Hasło", "Parola", "Mật khẩu", "Пароль", "पासवर्ड", "パスワード", "비밀번호", "密码", "密碼", "PIN"])("knows %s as a heading and as a label, only as the whole cell", (name) => {

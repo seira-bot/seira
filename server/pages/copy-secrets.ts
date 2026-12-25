@@ -27,7 +27,8 @@ const rowsOf = (part: ShownPart): readonly (readonly ShownText[])[] => ("text" i
 /** No secret runs over it, so texts can be read in one go and still each alone. */
 const SEPARATOR = "\n\u0000\n";
 /** A secret with a look of its own is looked for everywhere, up to this many of them: each takes one more read of the whole.
- * None is longer than `LONGEST`, and past `PLACES`, more than any real page has, everything is hidden: each takes memory. */
+ * None is longer than `LONGEST`, and past `PLACES` for all of them, more than any real page has, everything is hidden: each
+ * takes memory. */
 const REPEATED = 100, LONGEST = 256, PLACES = 250_000;
 /** What stands before the value of a name that only ends in "key", such as `partition_key=`. That is often no secret. */
 const SOME_KEY = /(?<!api|access|private|secret)[_-]keys?["']?\s*[:=]\s*["']?$/i;
@@ -40,6 +41,8 @@ const KEY = new RegExp(String.raw`(?:^|[\s_./&-])(?:secrets?|tokens?|(?:api|acce
 /** The word for a password in the app's other languages, only as the whole cell. */
 const PASSWORDS = new Set(["contraseña", "hasło", "kata sandi", "kennwort", "mot de passe", "mật khẩu", "parola", "passwort", "senha", "пароль", "पासवर्ड", "パスワード", "비밀번호", "密码", "密碼"]);
 const NAME_MAX = 60, COLON = /[:：=]$/;
+/** A word for a password anywhere in a text. "Parola" is not one here, since in Italian it means any word. */
+const MENTION = new RegExp(String.raw`password|passwd|passphrase|passcode|(?<!\p{Script=Latin})(?:${[...PASSWORDS].filter((word) => word !== "parola").join("|")})`, "iu");
 
 type Test = (text: string) => boolean;
 const anything: Test = () => true, nothing: Test = () => false;
@@ -64,9 +67,9 @@ interface Below {
 }
 
 /** The cells that hold what another cell names. A heading names all that stands below it, a label what stands beside it.
- * With "Password" that is hidden whatever it says, and below a label too what looks like a password. "Token" and "Secret"
- * name other things too, and a name from a program can have words beside it, so with those only what looks like a key or a
- * password is hidden. */
+ * With "Password" that is hidden whatever it says, both ways when it can be either, and below a label too what looks like a
+ * password. "Token" and "Secret" name other things too, and a name from a program can have words beside it, so with those
+ * only what looks like a key or a password is hidden. */
 function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownText> {
   const filled = rows.map((row) => row.filter(({ text }) => text.trim())), column = (cell: ShownText) => cell.col ?? 0;
   const nameOf = ({ text }: ShownText) => {
@@ -84,13 +87,14 @@ function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownT
   }
 
   const columns = new Map<number, Test>();
-  let above: ReadonlySet<number> = new Set();
+  /** The columns filled in the row above, and how many rows of more than one cell stand above this one. */
+  let above: ReadonlySet<number> = new Set(), lines = 0;
   for (const row of filled) {
-    let beside = nothing, along = nothing;
+    let beside = nothing, along = nothing, across = false;
     const headings = row.length > 1 && row.every(({ text }) => COLON.test(text.trim()));
     for (const [at, cell] of row.entries()) {
       const col = column(cell), text = cell.text.trim(), name = nameOf(cell);
-      if (columns.get(col)?.(text) || (!name && (beside(text) || along(text)))) yield cell;
+      if (columns.get(col)?.(text) || (!name && (beside(text) || along(text) || (across && above.has(col))))) yield cell;
       beside = nothing;
       if (!name) continue;
       const next = row[at + 1], right = next && column(next) === col + 1 ? next : null, under = below.get(cell);
@@ -99,15 +103,20 @@ function* namedValues(rows: readonly (readonly ShownText[])[]): Generator<ShownT
         : right ? !colon && (top ? under.values || !likeValue(right.text) : at > 0 && under.secret)
         // With nothing beside it, it can also be a label whose value was emptied: then the row above has one.
         : !above.has(col + 1) && (!colon || under.alone)));
-      const down = name === "password" ? (heading ? anything : likePassword) : heading ? likeKey : nothing;
+      // On top, or below one line of facts with only words before it, it can be a heading as well. In a numbered list it isn't.
+      const unsure = at > 0 && !code && (top || (lines === 1 && !row.slice(0, at).some((one) => likeValue(one.text))));
+      const down = name === "password" ? (heading || unsure ? anything : likePassword) : heading ? likeKey : nothing;
       if (down !== nothing && columns.get(col) !== anything) columns.set(col, down);
       // First in its row, a heading can be a label after all.
       if (heading && (at > 0 || headings)) continue;
       along = name === "password" ? likePassword : likeKey;
       if (right) beside = name === "password" && !code ? anything : along;
+      // First in its row below others, it can name all of its row: each column is then one network, door or person.
+      across ||= at === 0 && name === "password" && !code && !heading;
     }
     // A text alone in its row is the title of what follows.
     above = new Set(row.length > 1 ? row.map(column) : []);
+    lines = row.length > 1 ? lines + 1 : 0;
   }
 }
 
@@ -204,8 +213,9 @@ const decoded = (address: string): string => {
 };
 
 /** Hides, in place, what looks like a password or a key. `parts`: everything the page shows, in the order it is read.
- * `masked`: something was hidden. `cut`: a private key has no last line, so all that follows it was. */
-export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut: boolean } {
+ * `masked`: something was hidden. `cut`: a private key has no last line, so all that follows it was. `check`: nothing was,
+ * and still a password is mentioned. */
+export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut: boolean; check: boolean } {
   const tables = parts.map(rowsOf), texts = tables.flatMap((rows) => rows.flat()), hidden = new Map<ShownText, Span[]>();
   const hide = (one: ShownText, place: Span) => {
     const places = hidden.get(one);
@@ -248,5 +258,6 @@ export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut
     if (one.pieces) one.pieces = safePieces(one, places, (address) => hidden.has(addresses.get(address)!));
     one.text = withMasks(one.text, places);
   }
-  return { masked: hidden.size > 0, cut };
+  const masked = hidden.size > 0;
+  return { masked, cut, check: !masked && texts.some(({ text }) => MENTION.test(text) || /\bPIN\b/.test(text)) };
 }

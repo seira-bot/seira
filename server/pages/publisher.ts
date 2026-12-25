@@ -58,8 +58,9 @@ type LivePublish = Pick<PublishInput, "botId" | "threadId" | "title" | "pageId" 
   copyOf?: PublishedPageRecord["copyOf"];
   /** Who can open a new page, when it is fewer than anyone with the link. */
   access?: Exclude<EstateAccess, "link">;
-  /** Something in the copy looked like a secret and was hidden; `cut`: so was all that follows a private key. */
-  masked?: boolean; cut?: boolean;
+  /** Something in the copy looked like a secret and was hidden; `cut`: so was all that follows a private key; `check`:
+   * nothing was, though the copy mentions a password. */
+  masked?: boolean; cut?: boolean; check?: boolean;
 };
 
 /** A live page is published again at most this often, however often its folder changes. */
@@ -246,6 +247,7 @@ export function createPagePublisher(deps: {
         : "A card with the link, Copy link and Unpublish is in the chat. Publishing the same file or folder again updates this same link.",
       ...(input.copyOf && !result.audience && result.access !== "invited" ? [`${result.access === "team" ? "Only the team" : "Anyone with the link"} can open it; say so in your reply.`] : []),
       ...(input.masked ? [`Text that looked like a password or key is hidden in the copy.${input.cut ? " A private key in it has no last line, so all text after that key is hidden too." : ""} Tell the person.`] : []),
+      ...(input.masked || input.check ? ["Not every password can be found. Ask the person to check the copy before they send the link."] : []),
       ...(live ? [`It is live: when a file in its folder changes, it is published again by itself (at most once a minute)${result.audience ? "; open copies show it after a reload" : " and open copies reload"}.`] : []),
       ...(held ? ["It is not live, and does not update by itself: other people sign in to this server and can change files here, so its link changes only when someone who may publish asks. After a change, publish it again. Tell the person."] : []),
       ...(left ? [`An earlier page from before this server, ${left.url}, is not updated and may still open. This server can't change it or take it down; that is done where it was published. It stays on the Estates page.`] : []),

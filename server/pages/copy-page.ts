@@ -262,8 +262,8 @@ function htmlPage({ title, locale, csp, style, sheet, date = "", parts }: { titl
 }
 
 /** A document or a sheet as one read-only page, dated today, in the language given. Text that looks like a password or a
- * key is hidden, and `masked` and `cut` say so (`hideSecrets`). Throws CopyTooBig past what a page may hold. */
-export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[]; masked: boolean; cut: boolean } {
+ * key is hidden, and `masked`, `cut` and `check` say so (`hideSecrets`). Throws CopyTooBig past what a page may hold. */
+export function copyPage(original: DocumentState | SheetState, language: string | undefined): { title: string; files: PageFile[] } & ReturnType<typeof hideSecrets> {
   const locale = intlLocale(language), now = new Date();
   let hidden: ReturnType<typeof hideSecrets>, size = 0, css = "";
   const parts: string[] = [];
