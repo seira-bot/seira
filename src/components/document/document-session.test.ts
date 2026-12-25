@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DOCUMENT_LIMITS, documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentSave, type DocumentState } from "../../../shared/document";
 import { applyDocumentOps } from "../../../server/documents/ops";
+import { openDocumentStore } from "../../../server/documents/store";
 import { pastedBlocks, pastedText } from "./document-clipboard";
 import { blockCommands, deleteBlock, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
 import { DocumentSession } from "./document-session";
@@ -973,6 +974,56 @@ describe("saving", () => {
     act();
     await settle(700);
     expect([session.note, shown(), lines()]).toEqual([null, [line], [["paragraph", line]]]);
+  });
+
+  it("does not go back to older text when a save that the page gave up on arrives after a newer one", async () => {
+    const store = openDocumentStore(":memory:");
+    const { id } = store.create({ threadId: "t", title: "Brief", creator: by })!;
+    store.write(id, { author: by, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "Plan" } }] });
+    const deliver = (seq: number, ops: readonly DocumentOp[], key?: string) => {
+      const answer = store.write(id, { author: by, base: seq, ops, ...(key ? { key } : {}) });
+      return { doc: store.get(id, by)!, added: answer.ok ? answer.added : [], refused: answer.ok ? null : answer.code === "refused" ? answer.refused : [] };
+    };
+    const late: (() => void)[] = [];
+    let cut = true;
+    const page = () => new DocumentSession(store.get(id, by)!, {
+      write: async (seq, ops, _title, key) => {
+        if (!cut) return deliver(seq, ops, key);
+        cut = false;
+        late.push(() => { deliver(seq, ops, key); });
+        throw new Error("offline");
+      },
+      read: async () => store.get(id, by)!,
+      saved: () => {},
+      upload: () => Promise.reject(new Error("no pictures here")),
+    });
+    const words = () => store.get(id)!.blocks.map((one) => one.text);
+    session = page();
+    at(0, 4);
+    type(" A");
+    await settle(700);
+    type(" and B");
+    await settle(4_000);
+    expect(words()).toEqual(["Plan A and B"]);
+    late.shift()!();
+    expect(words()).toEqual(["Plan A and B"]);
+    session.receive(store.get(id, by)!);
+    expect(shown()).toEqual(["Plan A and B"]);
+
+    const first = session;
+    session = page();
+    at(0, 12);
+    type(" and C");
+    await settle(700);
+    expect(words()).toEqual(["Plan A and B and C"]);
+    first.receive(store.get(id, by)!);
+    session.close();
+    session = first;
+    at(0, 0);
+    type("My ");
+    await settle(700);
+    expect(words()).toEqual(["My Plan A and B and C"]);
+    store.close();
   });
 
   it("renames from the change the person began typing at, not the newest", async () => {

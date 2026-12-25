@@ -3,7 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentSave, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, laterSave, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentSave, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
 import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
@@ -233,7 +233,8 @@ export function openDocumentStore(dataDir: string, options: {
         return { ok: true, state: stateOf(q.get.get(made.id) as Record<string, unknown>) } as const;
       });
     },
-    /** Applies a batch of ops, and a new title, as one change. The same author's write with the same `key` counts once. */
+    /** Applies a batch of ops, and a new title, as one change. The same author's write with the same `key` counts once, and
+     * one that arrives after a later save of the same page is refused. */
     write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; key?: string; pictureOk?(name: string): boolean }): DocumentWrite {
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
@@ -244,8 +245,11 @@ export function openDocumentStore(dataDir: string, options: {
         if (base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${base} is newer than the document (${current}). Read it again.` });
         const author = input.author;
         const writers = JSON.parse(row.writers as string) as Writer[];
-        const again = input.key && savesOf(writers, author).find((one) => one.key === input.key);
+        const key = input.key, saves = key ? savesOf(writers, author) : [];
+        const again = saves.find((one) => one.key === key);
         if (again) return { ok: true, state: stateOf(row), seen: input.base, writeId: null, added: again.added, changed: [], removed: [] } as const;
+        // The page gave this save up and sent what it held again in a later one, so its text is older than the document's.
+        if (key && saves.some((one) => laterSave(one.key, key))) return refuse({ index: -1, code: "late_save", message: "A later save of the same page is already in the document." });
         const renamed = input.title === undefined ? null : title(input.title);
         const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
         if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {
