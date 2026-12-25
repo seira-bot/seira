@@ -3,7 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentSave, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
 import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
@@ -58,11 +58,13 @@ export type DocumentUndo =
   | { ok: false; code: "document_not_found" | "already_undone" | "document_too_big" };
 export type DocumentCreated = { ok: true; state: DocumentState } | { ok: false; code: "document_limit" } | { ok: false; code: "refused"; refused: Refusal[] };
 
-/** One write, newest last: [seq, author kind, author id]. */
-type Writer = [number, DocumentAuthor["kind"], string];
-/** Writes remembered per document. A base older than all of them counts as having missed someone else's change. */
-const WRITERS_KEPT = 200;
+/** One write, newest last: [seq, author kind, author id], then for a save with a key [key, added blocks]. Versions
+ * before the key read the first three and keep the rest. A base older than all the writes that a document remembers
+ * counts as having missed someone else's change. */
+type Writer = [seq: number, kind: DocumentAuthor["kind"], id: string, key?: string, added?: string[]];
 const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id === b.id;
+const savesOf = (writers: readonly Writer[], author: DocumentAuthor): DocumentSave[] =>
+  writers.flatMap(([, kind, id, key, added]) => (key && added && kind === author.kind && id === author.id ? [{ key, added }] : []));
 const refuse = (refusal: Refusal): DocumentWrite => ({ ok: false, code: "refused", refused: [refusal] });
 
 /** Documents, one SQLite file in the data folder. Every write is one transaction, so a document is never half changed. */
@@ -140,9 +142,10 @@ export function openDocumentStore(dataDir: string, options: {
     }
   };
   /** Saves the blocks and title as change `seq` of the document, and forgets the writes that are too old to take back. */
-  const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }): DocumentState => {
+  const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }, kept?: DocumentSave): DocumentState => {
     const id = row.id as string, seq = (row.seq as number) + 1;
-    const writers = [...(JSON.parse(row.writers as string) as Writer[]), [seq, author.kind, author.id]].slice(-WRITERS_KEPT);
+    const writer: Writer = kept ? [seq, author.kind, author.id, kept.key, kept.added] : [seq, author.kind, author.id];
+    const writers = [...(JSON.parse(row.writers as string) as Writer[]), writer].slice(-L.keptWriters);
     q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, JSON.stringify(writers), now(), id, row.seq as number);
     if (seq > L.keptChanges) q.pruneWrites.run(id, id, seq - L.keptChanges);
     return stateOf(q.get.get(id) as Record<string, unknown>);
@@ -195,9 +198,11 @@ export function openDocumentStore(dataDir: string, options: {
   return {
     /** The conversation already has as many documents as it may. */
     full,
-    get(id: string): DocumentState | null {
+    /** With a `reader`, also the saves that this reader made. Security: the saves of others are never in the answer. */
+    get(id: string, reader?: DocumentAuthor): DocumentState | null {
       const row = q.get.get(id) as Record<string, unknown> | undefined;
-      return row ? stateOf(row) : null;
+      if (!row) return null;
+      return { ...stateOf(row), ...(reader ? { saves: savesOf(JSON.parse(row.writers as string) as Writer[], reader) } : {}) };
     },
     summary(id: string): DocumentSummary | null {
       const row = q.get.get(id) as Record<string, unknown> | undefined;
@@ -228,8 +233,8 @@ export function openDocumentStore(dataDir: string, options: {
         return { ok: true, state: stateOf(q.get.get(made.id) as Record<string, unknown>) } as const;
       });
     },
-    /** Applies a batch of ops, and a new title, as one change. */
-    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; pictureOk?(name: string): boolean }): DocumentWrite {
+    /** Applies a batch of ops, and a new title, as one change. The same author's write with the same `key` counts once. */
+    write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; key?: string; pictureOk?(name: string): boolean }): DocumentWrite {
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
@@ -239,6 +244,8 @@ export function openDocumentStore(dataDir: string, options: {
         if (base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${base} is newer than the document (${current}). Read it again.` });
         const author = input.author;
         const writers = JSON.parse(row.writers as string) as Writer[];
+        const again = input.key && savesOf(writers, author).find((one) => one.key === input.key);
+        if (again) return { ok: true, state: stateOf(row), seen: input.base, writeId: null, added: again.added, changed: [], removed: [] } as const;
         const renamed = input.title === undefined ? null : title(input.title);
         const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
         if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {
@@ -252,7 +259,8 @@ export function openDocumentStore(dataDir: string, options: {
         });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const titleChanged = renamed !== null && renamed !== titled.title;
-        const state = save(row, author, { title: titleChanged ? { title: renamed, seq, by: author } : titled, nextB, blocks: JSON.stringify(applied.blocks), blockCount: applied.blocks.length });
+        const state = save(row, author, { title: titleChanged ? { title: renamed, seq, by: author } : titled, nextB, blocks: JSON.stringify(applied.blocks), blockCount: applied.blocks.length },
+          input.key && applied.added.length <= L.opsPerWrite ? { key: input.key, added: applied.added } : undefined);
         const brought = [...new Set(applied.blocks.flatMap((block) => (block.attachment && !known.has(block.attachment) ? [block.attachment] : [])))];
         if (brought.length) keepPictures(id, row.thread_id as string, brought, applied.blocks);
         let writeId: string | null = null;

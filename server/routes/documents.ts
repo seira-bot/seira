@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { atLeast } from "../../shared/bot-access.ts";
-import { DOCUMENT_LIMITS as L, documentMarkdown, type DocumentAuthor, type DocumentImported, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, type DocumentAuthor, type DocumentImported, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { DocumentPictures } from "../documents/pictures.ts";
 import { DocxTooBig, documentDocx } from "../documents/docx.ts";
@@ -45,7 +45,7 @@ export interface DocumentRoutesDeps {
 }
 
 const createBody = z.object({ threadId: z.string().min(1).max(200), title: z.string().max(L.title * 4).optional() });
-const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional() });
+const writeBody = z.object({ seq: z.number().int().min(0), ops: z.array(z.unknown()).max(L.opsPerWrite * 10), title: z.string().max(L.title * 4).optional(), key: z.string().regex(DOCUMENT_SAVE_KEY_PATTERN).optional() });
 
 /** The person's side of documents: list, open, create, make from a Word file, edit, take a bot's change back, delete and download. A document is seen only by
  * someone who can see its conversation, and changed only by someone who may chat in it. */
@@ -158,7 +158,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     if (!summary || !visible.thread(summary.threadId)) return notFound();
 
     if (!action) {
-      if (method === "GET") return json(res, 200, store.get(documentId));
+      if (method === "GET") return json(res, 200, store.get(documentId, author));
       if (method !== "DELETE") return json(res, 405, { error: "method not allowed" });
       if (!allowWrite(summary.threadId)) return;
       const untouched = url.searchParams.get("untouched") === "1";
@@ -234,7 +234,7 @@ export function createDocumentRoutes(deps: DocumentRoutesDeps): RouteHandler {
     const parsed = writeBody.safeParse(await readBody(req, BODY_BYTES));
     if (!parsed.success) return json(res, 400, { error: "Send seq and ops.", code: "document_shape" });
     const pictures = deps.pictures?.forWrite(summary.threadId);
-    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}) });
+    const outcome = store.write(documentId, { ops: parsed.data.ops, author, base: parsed.data.seq, pictureOk: (name) => pictures?.allowed(name) === true, ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}), ...(parsed.data.key ? { key: parsed.data.key } : {}) });
     if (!outcome.ok) {
       if (outcome.code === "document_not_found") return notFound();
       const error = outcome.refused.some((one) => one.code === "document_changed" || one.code === "bad_seq")
