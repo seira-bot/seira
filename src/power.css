@@ -238,7 +238,8 @@
   border: 1px solid var(--color-edge);
   box-shadow: var(--menu-shadow);
   transform: translateX(-50%);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 24px);
   animation: power-toast-in 200ms var(--power-ease) both;
 }
 :root[dir="rtl"] .power-toast {
@@ -248,6 +249,7 @@
   padding-inline-end: 14px;
 }
 .power-toast-text {
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 .power-toast-mark {
@@ -261,6 +263,8 @@
   animation: power-spin 900ms linear infinite;
 }
 .power-toast-button {
+  flex: none;
+  white-space: nowrap;
   height: 28px;
   padding: 0 12px;
   border: 0;

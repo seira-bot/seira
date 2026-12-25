@@ -48,6 +48,8 @@ resumed for each in its own place.
   `all: true` is there while every bot is paused.
 - `POST /api/paused` with `{ "kind": "bot" | "department", "id": "<bot id or department name>", "paused": true | false }`:
   answers with the new state, `stopped`, how many conversations it stopped, and `mayStillRun`, how many bots may still
-  be working because a stop failed. Pausing again what is already paused tries again to stop the work that still runs.
+  be working because a stop failed. `0` does not prove that nothing runs: the number leaves out work handed to other
+  bots, helper groups, and an engine that does not report a failed stop. Pausing again what is already paused tries
+  again to stop the work that still runs.
   Resuming stops nothing.
 - `POST /api/paused` with `{ "kind": "all", "paused": true | false }` pauses or resumes every bot, with the same answer.
