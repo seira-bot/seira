@@ -613,6 +613,13 @@ describe("the link between a computer and its Cloud", () => {
     expect(cloud.runs).toHaveLength(1);
   });
 
+  it("knows work that another link sent away: each link wraps the host of the one before it", async () => {
+    const { computer } = await two();
+    const inner = { away: () => false, elsewhere: (node: HandoffView) => node.botId === "on-another-server" } as unknown as CoordinatorHost;
+    const wrapped = computer.link.host(inner), child = (botId: string) => ({ botId, threadId: "t", id: "n", parentId: "p" }) as HandoffView;
+    expect(["on-another-server", onCloud("analyst"), "local-writer"].map((id) => wrapped.elsewhere?.(child(id)))).toEqual([true, true, false]);
+  });
+
   it("a requester cut by two restarts fails the hand-off and stops the work where it runs", async () => {
     const { computer, cloud } = await two();
     let stopped = false;
