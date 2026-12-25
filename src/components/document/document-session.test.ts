@@ -8,6 +8,7 @@ import { applyDocumentOps } from "../../../server/documents/ops";
 import { openDocumentStore } from "../../../server/documents/store";
 import { pastedBlocks, pastedText } from "./document-clipboard";
 import { blockCommands, deleteBlock, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
+import { KeptShelf, underBlock } from "./document-kept";
 import { DocumentSession } from "./document-session";
 import { addColumn, addRow, cellAt, deleteColumn, deleteRow } from "./document-tables";
 
@@ -42,7 +43,7 @@ function serverTakes(seq: number, ops: readonly DocumentOp[], author: DocumentBl
 const news = (): DocumentState => ({ ...doc, ...(saves ? { saves: [...saves] } : {}) });
 const botWrites = (...ops: DocumentOp[]) => { expect(serverTakes(doc.seq, ops, bot).refused).toBeNull(); };
 
-function open(blocks: DocumentBlock[] = []) {
+function open(blocks: DocumentBlock[] = [], kept?: KeptShelf) {
   doc = { id: "doc_0000000000000001", threadId: "t", title: "Brief", seq: 3, blockCount: blocks.length, createdBy: by, createdAt: 0, updatedAt: 0, blocks };
   session = new DocumentSession(doc, {
     write: async (seq, ops, title, key) => {
@@ -65,7 +66,7 @@ function open(blocks: DocumentBlock[] = []) {
       stored.add(PICTURE);
       return { type: "image", attachment: PICTURE };
     },
-  });
+  }, kept ? { kept } : {});
 }
 const settle = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); while (held.length) { held.shift()!(); await vi.advanceTimersByTimeAsync(0); } };
 const lines = () => doc.blocks.map((one) => [one.type, one.text ?? ""]);
@@ -446,9 +447,10 @@ describe("saving", () => {
       await vi.advanceTimersByTimeAsync(700);
       session.receive(older);
       await settle();
-      expect([way, session.note, shown(), lines().map(([, line]) => line)]).toEqual([way, "conflict", ["foo", "two"], wanted]);
+      expect([way, session.note, shown(), lines().map(([, line]) => line)]).toEqual([way, _name === "edit" ? "kept" : "conflict", ["foo", "two"], wanted]);
       await settle(60_000);
       expect([way, shown(), lines().map(([, line]) => line)]).toEqual([way, wanted, wanted]);
+      expect(session.kept).toEqual([]);
       session.close();
     }
   });
@@ -833,8 +835,191 @@ describe("saving", () => {
     await settle(700);
     expect(lines().map(([, line]) => line)).toEqual(["one, by Mira", "two!"]);
     expect(shown()).toEqual(["one, by Mira", "two!"]);
-    expect(session.note).toBe("conflict");
+    expect(session.note).toBe("kept");
     expect([...session.changedByBots(3)]).toEqual(["b1"]);
+  });
+
+  describe("the person's words when someone else's version shows", () => {
+    const mine = () => session.kept.map((one) => [one.node.textContent, session.state.doc.resolve(underBlock(session.state.doc, one)).index()]);
+    /** The person and a bot both change the first block. */
+    async function lose(words = "!", bots = "one, by Mira") {
+      at(0, session.state.doc.child(0).content.size); type(words);
+      botWrites({ op: "update", id: "b1", set: { text: bots } });
+      await settle(700);
+    }
+
+    it("stay under the block through more news, and go back in with one Undo of their own", async () => {
+      open(text("one", "two"));
+      await lose();
+      expect([shown(), mine(), session.canUndo]).toEqual([["one, by Mira", "two"], [["one!", 1]], false]);
+      botWrites({ op: "update", id: "b1", set: { text: "one, by Mira again" } }, { op: "insert", after: null, block: { type: "paragraph", text: "top" } });
+      session.receive(news());
+      expect([shown(), mine()]).toEqual([["top", "one, by Mira again", "two"], [["one!", 2]]]);
+      session.putBackKept(session.kept[0]!.key);
+      expect([shown(), mine(), session.note]).toEqual([["top", "one!", "two"], [], null]);
+      type("?");
+      await settle(700);
+      expect(lines().map(([, line]) => line)).toEqual(["top", "one!?", "two"]);
+      expect(doc.blocks[1]!.id).toBe("b1");
+      while (session.canUndo) session.undo();
+      await settle(700);
+      expect(lines().map(([, line]) => line)).toEqual(["top", "one, by Mira again", "two"]);
+    });
+
+    it("are all there when they lose twice, and each goes when it is dismissed", async () => {
+      open(text("one", "two"));
+      await lose();
+      await lose("?", "one, by Mira again");
+      expect(mine()).toEqual([["one!", 1], ["one, by Mira?", 1]]);
+      session.dismissKept(session.kept[0]!.key);
+      expect([mine(), session.note]).toEqual([[["one, by Mira?", 1]], "kept"]);
+      session.dismissKept(session.kept[0]!.key);
+      expect([mine(), session.note, shown()]).toEqual([[], null, ["one, by Mira again", "two"]]);
+    });
+
+    it("stay where the block was when it goes, and come back as a block of their own", async () => {
+      open(text("one", "two", "three"));
+      run(moveBlock(0, 1));
+      await settle(700);
+      at(1, 3); type("!");
+      botWrites({ op: "update", id: "b1", set: { text: "ONE" } });
+      await settle(700);
+      botWrites({ op: "delete", id: "b1" });
+      session.receive(news());
+      expect([shown(), mine()]).toEqual([["two", "three"], [["one!", 1]]]);
+      session.putBackKept(session.kept[0]!.key);
+      await settle(700);
+      expect(lines().map(([, line]) => line)).toEqual(["two", "one!", "three"]);
+      expect(new Set(ids()).size).toBe(3);
+    });
+
+    it("stay under the line that their block was joined into", async () => {
+      open(text("zero", "one", "two"));
+      at(1, 3); type("!");
+      botWrites({ op: "update", id: "b2", set: { text: "ONE" } });
+      await settle(700);
+      at(1, 0); press("Backspace");
+      expect([shown(), mine()]).toEqual([["zeroONE", "two"], [["one!", 1]]]);
+    });
+
+    it("stay when the page has no room for them", async () => {
+      made = DOCUMENT_LIMITS.blocks;
+      open(text(...Array.from({ length: DOCUMENT_LIMITS.blocks }, (_one, index) => `line ${index}`)));
+      await lose();
+      botWrites({ op: "delete", id: "b1" }, { op: "insert", after: "b2", block: { type: "paragraph", text: "full" } });
+      session.receive(news());
+      session.putBackKept(session.kept[0]!.key);
+      expect([mine(), session.note]).toEqual([[["line 0!", 0]], "limit"]);
+    });
+
+    it("are not made of a change without words, nor of a block that was deleted", async () => {
+      open(text("one", "two"));
+      at(0, 0, 0, 3);
+      session.dispatch(session.state.tr.deleteSelection());
+      botWrites({ op: "update", id: "b1", set: { text: "one, by Mira" } });
+      await settle(700);
+      run(deleteBlock(0));
+      botWrites({ op: "update", id: "b1", set: { text: "ONE" } });
+      await settle(700);
+      expect([shown(), mine(), session.note]).toEqual([["ONE", "two"], [], "conflict"]);
+    });
+
+    it("wait for the person when the document closes and opens again, also in a block that is new", async () => {
+      const kept = new KeptShelf();
+      open(text("one"), kept);
+      at(0, 3); type("\nnew");
+      await settle(700);
+      const id = doc.blocks[1]!.id;
+      type("!");
+      botWrites({ op: "update", id, set: { text: "new, by Mira" } });
+      await settle(700);
+      session.close();
+      open(doc.blocks, kept);
+      expect(mine()).toEqual([["new!", 2]]);
+      session.dismissKept(session.kept[0]!.key);
+      expect(kept.of(doc.id)).toEqual([]);
+    });
+
+    it("show on the page that opened before the closed one lost them, and are gone for good once dismissed", async () => {
+      const kept = new KeptShelf();
+      open(text("one", "two"), kept);
+      const closed = session;
+      at(0, 3); type("!");
+      botWrites({ op: "update", id: "b1", set: { text: "ONE" } });
+      slow = true;
+      closed.close();
+      const { blocks, seq } = doc;
+      open(blocks, kept);
+      doc = { ...doc, seq };
+      session.reopen();
+      expect(mine()).toEqual([]);
+      await settle();
+      expect([mine(), session.note]).toEqual([[["one!", 1]], "kept"]);
+      slow = false;
+      at(1, 3); type("?");
+      botWrites({ op: "update", id: "b2", set: { text: "TWO" } });
+      await settle(700);
+      expect(mine()).toEqual([["one!", 1], ["two?", 2]]);
+      session.dismissKept(session.kept[0]!.key);
+      botWrites({ op: "insert", after: null, block: { type: "paragraph", text: "top" } });
+      closed.receive(news());
+      session.receive(news());
+      expect(mine()).toEqual([["two?", 3]]);
+      const there = () => closed.kept.map((one) => one.node.textContent);
+      expect(there()).toEqual(["one!"]);
+      closed.reopen();
+      expect(there()).toEqual(["two?"]);
+      closed.close();
+      session.dismissKept(session.kept[0]!.key);
+      expect(there()).toEqual(["two?"]);
+    });
+
+    it("find their place again on a page that changed while the document was closed", async () => {
+      const kept = new KeptShelf();
+      open(text("one", "two", "three"), kept);
+      at(2, 5); type("!");
+      botWrites({ op: "update", id: "b3", set: { text: "THREE" } });
+      await settle(700);
+      session.close();
+      const [first, , third] = doc.blocks;
+      open([third!, first!], kept);
+      expect(mine()).toEqual([["three!", 1]]);
+      session.close();
+      open([first!], kept);
+      expect(mine()).toEqual([["three!", 1]]);
+    });
+
+    it("keep their place when lines above change after their block is gone", async () => {
+      open(text("one", "two", "three"));
+      at(1, 3); type("!");
+      botWrites({ op: "update", id: "b2", set: { text: "TWO" } });
+      await settle(700);
+      botWrites({ op: "delete", id: "b2" });
+      session.receive(news());
+      at(0, 3); type(" and more\nnew");
+      expect([shown(), mine()]).toEqual([["one and more", "new", "three"], [["two!", 2]]]);
+    });
+
+    it("go back in as one change, apart from what is typed before and after", async () => {
+      open(text("one", "two"));
+      await lose();
+      type(" ok");
+      session.putBackKept(session.kept[0]!.key);
+      type("?");
+      session.undo();
+      expect(shown()[0]).toBe("one!");
+      session.undo();
+      expect(shown()[0]).toBe("one, by Mira ok");
+    });
+
+    it("show once when the same words lose again", async () => {
+      open(text("one"));
+      await lose();
+      session.dispatch(session.state.tr.insertText("one!", 1, session.state.doc.content.size - 1));
+      botWrites({ op: "update", id: "b1", set: { text: "ONE" } });
+      await settle(700);
+      expect(mine()).toEqual([["one!", 1]]);
+    });
   });
 
   it("keeps new blocks when someone else changed the block before them", async () => {
@@ -851,7 +1036,8 @@ describe("saving", () => {
     botWrites({ op: "update", id: "b1", set: { rows: [["Name", "Team"], ["Ada", "Ops"]] } });
     await settle(700);
     expect(doc.blocks[0]!.rows).toEqual([["Name", "Team"], ["Ada", "Ops"]]);
-    expect(session.note).toBe("conflict");
+    expect(session.kept.map((one) => one.node.textContent)).toEqual(["WhoRoleAda"]);
+    expect(session.note).toBe("kept");
   });
 
   it("keeps one copy of a new block when the news comes before the answer", async () => {

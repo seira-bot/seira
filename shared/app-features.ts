@@ -224,7 +224,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "documents",
     name: "Documents",
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
-    does: "A chat's document that person and bot edit together beside it. Format with the tools at the top or /. Opens a Word .docx; downloads as .docx, PDF or Markdown. Share puts a read-only copy at a link. Bot changes have Undo; a newer edit stays.",
+    does: "A chat's document that person and bot edit together beside it. Format with the tools or /. Opens .docx; downloads .docx, PDF, Markdown. Share puts a read-only copy at a link. Bot changes have Undo. Your words stay when another edit wins.",
     tools: ["document"],
     releaseNotes: ["documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },

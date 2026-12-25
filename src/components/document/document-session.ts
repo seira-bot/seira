@@ -1,5 +1,5 @@
 import { baseKeymap } from "prosemirror-commands";
-import { redo, redoDepth, undo, undoDepth } from "prosemirror-history";
+import { closeHistory, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node } from "prosemirror-model";
 import { EditorState, Plugin, type Command, type Transaction } from "prosemirror-state";
@@ -11,10 +11,11 @@ import { DOCUMENT_LIMITS, documentSaveKey } from "../../../shared/document";
 import { randomUuid } from "@/lib/random-uuid";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
 import { keepHistory, ownHistory } from "./document-history";
+import { KeptShelf, followKept, putBack, type KeptVersion } from "./document-kept";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
 import { afterOps, changesFrom, rebase, sameContent, savedBlocks, standing, type SavedBlock } from "./document-sync";
 
-export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
+export type EditorNote = "conflict" | "kept" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
 export interface SessionServer {
   /** `key` names this write in the `saves` of a later read, so the page knows it even when the answer gets lost. */
@@ -113,6 +114,11 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
 export class DocumentSession {
   state: EditorState;
   note: EditorNote = null;
+  /** The person's own versions of blocks that show someone else's now, until the person chooses what happens to them. */
+  kept: readonly KeptVersion[] = [];
+  /** Where these outlive this page. */
+  private readonly shelf: KeptShelf;
+  private unhear: (() => void) | null = null;
   private seq: number;
   private server: SessionServer;
   private listeners = new Set<() => void>();
@@ -147,7 +153,7 @@ export class DocumentSession {
     for (const { content } of blocks) if (content.attachment) this.pictures.add(content.attachment);
   }
 
-  constructor(doc: DocumentState, server: SessionServer, options: { plugins?: Plugin[] } = {}) {
+  constructor(doc: DocumentState, server: SessionServer, options: { plugins?: Plugin[]; kept?: KeptShelf } = {}) {
     this.server = server;
     this.documentId = doc.id;
     this.seq = doc.seq;
@@ -168,6 +174,8 @@ export class DocumentSession {
         withinLimits(() => { this.note = "limit"; }),
       ],
     });
+    this.shelf = options.kept ?? new KeptShelf();
+    this.kept = followKept(this.shelf.of(doc.id), this.state.doc);
   }
 
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -182,7 +190,9 @@ export class DocumentSession {
   composed = (): void => { const news = this.waiting; if (news && !this.busy) { this.waiting = null; this.receive(news); } };
 
   dispatch = (tr: Transaction): void => {
+    const before = this.state.doc;
     this.state = this.state.apply(tr);
+    if (this.state.doc !== before && this.kept.length) this.keep(followKept(this.kept, this.state.doc, tr.mapping));
     this.view?.show(this.state);
     if (tr.docChanged && !tr.getMeta(REMOTE)) this.schedule(TYPING_MS);
     this.tell();
@@ -240,6 +250,32 @@ export class DocumentSession {
     }
     if (stored.length) this.run(insertPictures(blockId, stored));
   }
+  private keep(kept: readonly KeptVersion[]): void {
+    const was = this.kept;
+    this.kept = kept;
+    this.shelf.change(this.documentId, was, kept.map((one) => ({ ...one, id: this.toServer(one.id) })));
+    if (!kept.length && this.note === "kept") this.note = null;
+  }
+  /** Another page of this document kept or dropped something. */
+  private hearKept = (): void => {
+    const shelf = this.shelf.of(this.documentId), mine = new Map(this.kept.map((one) => [one.key, one]));
+    if (shelf.length === mine.size && shelf.every((one) => mine.has(one.key))) return;
+    this.kept = followKept(shelf.map((one) => mine.get(one.key) ?? { ...one, id: this.toLocal(one.id) }), this.state.doc);
+    if (shelf.some((one) => !mine.has(one.key))) this.note = "kept";
+    else if (!shelf.length && this.note === "kept") this.note = null;
+    this.tell();
+  };
+  dismissKept = (key: string): void => { this.keep(this.kept.filter((one) => one.key !== key)); this.tell(); };
+  /** The page takes nothing that is over the document's limits. The version then stays where it is. */
+  putBackKept = (key: string): void => {
+    const version = this.kept.find((one) => one.key === key), before = this.state.doc;
+    if (!version) return;
+    this.dispatch(putBack(this.state.tr, version));
+    if (this.state.doc === before) return;
+    // What is typed next is a change of its own for Undo.
+    this.dispatch(closeHistory(this.state.tr));
+    this.dismissKept(key);
+  };
   clearNote = (): void => { this.note = null; this.tell(); };
 
   private toServer = (id: string) => this.serverIds.get(id) ?? id;
@@ -270,11 +306,15 @@ export class DocumentSession {
     if (this.unsure) this.unsure = this.recognise(doc, this.unsure);
     const now = !this.base.length && isBlank(this.state.doc) ? [] : blocksOf(this.state.doc);
     const newer = savedBlocks(doc.blocks, this.toLocal, new Map(this.base.map((block) => [block.id, block])));
-    const { blocks, conflict } = rebase(this.base, now, newer);
+    const { blocks, conflict, lost } = rebase(this.base, now, newer);
     const tr = showBlocks(this.state, blocks), news = tr && keepHistory(this.state, tr).setMeta("addToHistory", false).setMeta(REMOTE, true);
     this.base = newer;
     this.seq = doc.seq;
-    if (conflict) this.note = "conflict";
+    if (conflict) this.note = lost.length ? "kept" : "conflict";
+    const there = new Map(newer.map((block) => [block.id, block.node]));
+    const again = (node: Node) => this.kept.some((one) => one.id === node.attrs.id && sameBlock(one.node, node));
+    const kept = [...this.kept, ...lost.filter((node) => !again(node)).map((node) => ({ key: randomUuid(), id: node.attrs.id as string, node, pos: 0 }))].filter((one) => !sameBlock(one.node, there.get(one.id) ?? N.paragraph!.create()));
+    if (kept.length || this.kept.length) this.keep(followKept(kept, this.state.doc));
     if (news) this.dispatch(news);
     else this.tell();
     if (this.pending().ops.length) this.schedule(TYPING_MS);
@@ -436,10 +476,16 @@ export class DocumentSession {
   /** The page closes: what is typed still goes out, once. */
   close(): void {
     this.closed = true;
+    this.unhear?.();
+    this.unhear = null;
     if (this.title || this.pending().ops.length) void this.save();
     else if (this.timer) clearTimeout(this.timer);
   }
 
   /** The page opens again on the same document. */
-  reopen(): void { this.closed = false; }
+  reopen(): void {
+    this.closed = false;
+    this.unhear ??= this.shelf.listen(this.hearKept);
+    this.hearKept();
+  }
 }

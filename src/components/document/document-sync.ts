@@ -108,10 +108,11 @@ export function afterOps(saved: readonly SavedBlock[], ops: readonly DocumentOp[
 }
 
 /** The person's own unsaved changes, put on top of a newer document. A block that both changed shows the newer document's
- * version, and `conflict` says so. A block the person is changing that someone else deleted stays, as a new block. */
-export function rebase(base: readonly SavedBlock[], now: readonly Node[], newer: readonly SavedBlock[]): { blocks: Node[]; conflict: boolean } {
+ * version: `conflict` says so, and `lost` has the person's own ones that hold words. A block the person is changing that someone else deleted stays, as a new block. */
+export function rebase(base: readonly SavedBlock[], now: readonly Node[], newer: readonly SavedBlock[]): { blocks: Node[]; conflict: boolean; lost: Node[] } {
   const was = new Map(base.map((block) => [block.id, block])), theirs = new Map(newer.map((block) => [block.id, block]));
   const mine = new Map(now.map((node) => [idOf(node), node]));
+  const lost: Node[] = [];
   let conflict = false;
   const show = (id: string): Node | null => {
     const node = mine.get(id), old = was.get(id), remote = theirs.get(id);
@@ -124,7 +125,10 @@ export function rebase(base: readonly SavedBlock[], now: readonly Node[], newer:
       return remote.node;
     }
     if (!theyChanged) return node;
-    if (!sameBlock(old.node, node) && !sameContent(blockContent(node), remote.content)) conflict = true;
+    if (!sameBlock(old.node, node) && !sameContent(blockContent(node), remote.content)) {
+      conflict = true;
+      if (node.textContent.trim()) lost.push(node);
+    }
     return remote.node;
   };
   const order = (ids: readonly string[]) => ids.filter((id) => was.has(id) && mine.has(id) && theirs.has(id)).join();
@@ -138,5 +142,5 @@ export function rebase(base: readonly SavedBlock[], now: readonly Node[], newer:
     ids.splice(before === undefined ? 0 : ids.indexOf(before) + 1, 0, id);
     there.add(id);
   });
-  return { blocks: ids.flatMap((id) => show(id) ?? []), conflict };
+  return { blocks: ids.flatMap((id) => show(id) ?? []), conflict, lost };
 }

@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Selection, TextSelection, type Command } from "prosemirror-state";
+import { Selection, TextSelection, type Command, type EditorState } from "prosemirror-state";
 import { CellSelection } from "prosemirror-tables";
 import { EditorView } from "prosemirror-view";
 
@@ -16,9 +16,10 @@ import { insertItems, type InsertItem } from "./document-insert";
 import { N, isBlank, isLine, isPlain } from "./document-schema";
 import type { DocumentSession } from "./document-session";
 import { cellAt } from "./document-tables";
-import { documentDecorations, nodeViews, type RawPiece } from "./document-view";
+import { documentDecorations, nodeViews, type KeptPlace, type Places, type RawPiece } from "./document-view";
 import { DocumentHandles } from "./DocumentHandles";
 import { DocumentInsertMenu, insertRowId } from "./DocumentInsertMenu";
+import { DocumentKept } from "./DocumentKept";
 import { DocumentLink, linkAddress } from "./DocumentLink";
 import { DocumentStart } from "./DocumentStart";
 import { DocumentTableTools } from "./DocumentTableTools";
@@ -47,6 +48,11 @@ export function DocumentBody({ editor, ...props }: DocumentBodyProps) {
 const PICTURE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const pictureFiles = (data: DataTransfer | null) => [...data?.files ?? []].filter((file) => PICTURE_TYPES.includes(file.type));
 
+const listed = <T,>(change: Dispatch<SetStateAction<readonly T[]>>): Places<T> => ({
+  add: (place) => change((all) => [...all, place]),
+  remove: (place) => change((all) => all.filter((one) => one !== place)),
+});
+
 type InsertAt = { from: "button"; spot: Spot; pos: number | null } | null;
 type LinkAt = { from: number; to: number; href: string } | null;
 
@@ -54,6 +60,7 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   const host = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView | null>(null);
   const [pieces, setPieces] = useState<readonly RawPiece[]>([]);
+  const [keptPlaces, setKeptPlaces] = useState<readonly KeptPlace[]>([]);
   const [insert, setInsert] = useState<InsertAt>(null);
   const [active, setActive] = useState(0);
   const [link, setLinkAt] = useState<LinkAt>(null);
@@ -121,19 +128,17 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
   const changed = useMemo(() => (since === undefined ? new Set<string>() : session.changedByBots(since)), [since, state.doc]);
   const shown = useRef({ canWrite, changed });
   shown.current = { canWrite, changed };
+  const places = useRef(listed(setKeptPlaces));
+  const decorations = (now: EditorState) => documentDecorations(now, shown.current, session.kept, places.current);
 
   useLayoutEffect(() => {
-    const raw = {
-      add: (piece: RawPiece) => setPieces((all) => [...all, piece]),
-      remove: (piece: RawPiece) => setPieces((all) => all.filter((one) => one !== piece)),
-    };
     const made = new EditorView(host.current!, {
       state: session.state,
       dispatchTransaction: session.dispatch,
       editable: () => shown.current.canWrite,
       attributes: { class: "doc-surface", "aria-label": t("document.text"), "aria-multiline": "true", role: "textbox" },
-      nodeViews: nodeViews(raw),
-      decorations: (now) => documentDecorations(now, shown.current),
+      nodeViews: nodeViews(listed(setPieces)),
+      decorations,
       handleKeyDown: (_view, event) => keys.current(event),
       handleDOMEvents: {
         focus: () => { setFocused(true); return false; },
@@ -172,10 +177,10 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
     setView(made);
     const busy = document.activeElement;
     if (shown.current.canWrite && isBlank(session.state.doc) && (!busy || busy === document.body || busy.tagName === "BUTTON")) made.focus();
-    return () => { detach(); made.destroy(); setPieces([]); setView(null); };
+    return () => { detach(); made.destroy(); setPieces([]); setKeptPlaces([]); setView(null); };
   }, [session]);
 
-  useEffect(() => { view?.setProps({ editable: () => shown.current.canWrite, decorations: (now) => documentDecorations(now, shown.current) }); }, [view, canWrite, changed]);
+  useEffect(() => { view?.setProps({ editable: () => shown.current.canWrite, decorations }); }, [view, canWrite, changed, session.kept]);
 
   useEffect(() => {
     if (!view) return;
@@ -237,6 +242,11 @@ function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps,
         {!canWrite && isBlank(state.doc) && <p className="text-[14px] leading-5 text-ink-secondary">{t("document.empty")}</p>}
         <div ref={host} className="contents" />
         {pieces.map((piece, index) => createPortal(<ChatMarkdown text={piece.source} />, piece.dom, `${index}`))}
+        {keptPlaces.map(({ dom, key }) => {
+          const version = session.kept.find((one) => one.key === key);
+          return version && createPortal(<DocumentKept version={version} onDismiss={() => { session.dismissKept(key); view?.focus(); }}
+            {...(canWrite ? { onPutBack: () => { session.putBackKept(key); view?.focus(); } } : {})} />, dom, key);
+        })}
         {current && canWrite && <DocumentHandles view={current} state={state} run={run} onInsert={(pos, button) => { current.focus(); setInsert({ from: "button", spot: spotUnder(button), pos }); }} />}
         {current && cell && <DocumentTableTools view={current} cell={cell} run={run} />}
         {current && canWrite && items.length > 0 && (

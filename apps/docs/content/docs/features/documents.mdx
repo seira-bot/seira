@@ -79,6 +79,14 @@ Each change the bot makes shows as a Document card in the chat, with how many bl
 
 A block you changed after the bot last read the document is never overwritten: the bot's change to it is refused, and the bot reads the document again first. The same holds for you: if the bot changed a block you were typing in, your editor shows the bot's version and says so.
 
+What you wrote is not lost. **Your version** stands under that block, also when more changes come in:
+
+- **Put back** puts it in place of the newer one. **Undo** brings the newer one back.
+- **Copy** copies its text.
+- **Dismiss** lets it go.
+
+The same happens when another person changes the block you are writing in. Your version waits for your choice, also when you close the document and open it again. It is only in this window, so reloading the page or closing Seira drops it.
+
 ## Open a Word file
 
 Make a new document, then choose **Open a Word file** on its empty page. A Word file (.docx, up to 25 MB) becomes a new document in the chat. The file itself does not change and is not kept.
