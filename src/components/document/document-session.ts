@@ -283,7 +283,9 @@ export class DocumentSession {
     // Where this document has another version of a block, the page shows that one. The write then no longer says what the page holds.
     const was = new Map(this.base.map((block) => [block.id, block.content])), now = new Map(doc.blocks.map((block) => [block.id, block]));
     const untouched = (id: string) => was.has(id) && now.has(this.toServer(id)) && sameContent(was.get(id)!, now.get(this.toServer(id))!);
-    const left = (some: readonly DocumentOp[]) => some.filter((op) => op.op === "insert" || op.op === "move" || untouched(op.id));
+    // A deletion that the person took back since stays: the block is on the page again.
+    const back = (op: DocumentOp) => op.op === "delete" && blocksOf(this.state.doc).some((node) => node.attrs.id === op.id);
+    const left = (some: readonly DocumentOp[]) => some.filter((op) => op.op === "insert" || op.op === "move" || untouched(op.id) || back(op));
     // With so few changes since, the server can't have forgotten the key: the write is not in this document.
     if (doc.saves && doc.seq - seq <= DOCUMENT_LIMITS.keptWriters) return { ...lost, ops: left(ops) };
     const known = new Set(this.base.map((block) => this.toServer(block.id)));

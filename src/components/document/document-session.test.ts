@@ -435,6 +435,20 @@ describe("saving", () => {
     }
   });
 
+  it("keeps a block whose deletion the person took back, when the deletion's answer got lost and older news changed the block", async () => {
+    open(text("one", "two"));
+    mishaps = ["lost"];
+    at(0, 0);
+    run(deleteBlock(session.state.selection.from - 1));
+    serverTakes(doc.seq, [{ op: "update", id: "b1", set: { text: "foo" } }]);
+    const older = news();
+    await vi.advanceTimersByTimeAsync(700);
+    session.undo();
+    session.receive(older);
+    await settle(60_000);
+    expect([shown(), lines().map(([, line]) => line)]).toEqual([["foo", "two"], ["foo", "two"]]);
+  });
+
   it.each([199, 200, 300])("keeps the words typed after a save whose answer got lost, %i changes of others later", async (count) => {
     open(text("one", "two"));
     mishaps = ["lost"];
