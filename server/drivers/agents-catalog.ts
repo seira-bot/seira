@@ -38,37 +38,33 @@ export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday",
 const ROUTINE_SCHEDULE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  description: 'e.g. {"type":"daily","time":"09:00"} or {"type":"cron","expression":"0 9 1 * *","timeZone":"Asia/Kolkata"}.',
+  description: 'e.g. {"type":"daily","time":"09:00"}.',
   properties: {
-    type: {
-      type: "string",
-      enum: ["once", "weekly", "daily", "interval", "cron"],
-      description: "interval = every N elapsed minutes; cron = a calendar rule.",
-    },
+    type: { type: "string", enum: ["once", "weekly", "daily", "interval", "cron"] },
     expression: {
       type: "string",
       maxLength: 256,
       description: "cron: five fields, e.g. 0 9 L * * = last day of each month, 0 9 * * MON#2 = second Monday. Never a daily date check instead.",
     },
-    timeZone: { type: "string", maxLength: 128, description: "Only for cron, and required there: an IANA zone such as Asia/Kolkata." },
-    at: { type: "string", description: "once: future RFC3339 with an offset, e.g. 2026-09-01T09:00:00+05:30." },
+    timeZone: { type: "string", maxLength: 128, description: "Only for cron, required there: an IANA zone such as Asia/Kolkata." },
+    at: { type: "string", description: "once: future RFC3339 with an offset." },
     time: { type: "string", description: "weekly or daily: local HH:MM." },
     weekdays: { type: "array", items: { type: "string", enum: WEEKDAYS }, description: "weekly: required. interval: optional." },
     every_minutes: { type: "integer", minimum: 5, maximum: 1_440, description: "interval: 5 to 1440." },
     starts_at: { type: "string", description: "interval: optional RFC3339 anchor." },
     window_start: { type: "string", description: "interval: local HH:MM, inclusive." },
-    window_end: { type: "string", description: "interval: local HH:MM, exclusive, same day." },
+    window_end: { type: "string", description: "interval: exclusive, same day." },
     ends_at: { type: "string", description: "interval: RFC3339 cutoff, inclusive." },
-    every_day: { type: "boolean", description: "interval update: true clears the weekdays." },
-    all_day: { type: "boolean", description: "interval update: true clears the window." },
-    never_ends: { type: "boolean", description: "interval update: true clears ends_at." },
+    every_day: { type: "boolean", description: "interval update: clears the weekdays." },
+    all_day: { type: "boolean", description: "interval update: clears the window." },
+    never_ends: { type: "boolean", description: "interval update: clears ends_at." },
   },
   required: ["type"],
 } as const;
 
 // Written out in full on each tool: $ref/$defs do not survive provider conversions.
 const TRIGGER_FIELDS_SCHEMA = {
-  name: { type: "string", minLength: 1, maxLength: 80, description: "Shown on the automation's card." },
+  name: { type: "string", minLength: 1, maxLength: 80 },
   instructions: {
     type: "string",
     minLength: 1,
@@ -107,8 +103,8 @@ const TRIGGER_FIELDS_SCHEMA = {
     description: "Omit normally: seira (default) = the bot's configured computer, INCLUDING a self-hosted VPS; box = its cloud computer.",
   },
   timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Schedules: optional limit on a run, 5 to 240." },
-  clear_timeout: { type: "boolean", description: "Update: true removes the limit." },
-  same_conversation: { type: "boolean", description: "app_event, webhook or schedule: each run continues the last run's conversation." },
+  clear_timeout: { type: "boolean", description: "Update: removes the limit." },
+  same_conversation: { type: "boolean", description: "Not for limit_reset: each run continues the last run's conversation." },
   continuity: { type: "boolean", description: "Schedules: each run gets the last run's report." },
   overlap: { type: "string", enum: ["skip", "queue"], description: "Schedules: while a run works, skip (default) or queue one." },
   run_on_startup: { type: "boolean", description: "Repeating schedules: also run when Seira starts." },
@@ -696,7 +692,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger",
     description:
-      "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work (\"every morning send me…\", \"whenever I get an email from…\", \"when another app calls…\"); something to do once, now, is not one. when=schedule runs on a time rule or cron (trigger_info first for the current time); app_event when a connected app's event happens (trigger_info action=events first; better than a schedule that keeps checking); webhook when another app calls its private address, which you may paste only into that app's setup; limit_reset when an AI's usage limit resets. A schedule that runs a saved workflow takes workflow_id instead of instructions; to change what it does, change the workflow's steps under Automations → Workflows. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
+      "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work (\"every morning send me…\", \"whenever I get an email from…\", \"when another app calls…\"); something to do once, now, is not one. when=schedule: a time rule or cron (trigger_info first for the current time); app_event: a connected app's event (trigger_info action=events first; better than a schedule that keeps checking); webhook: another app calls its private address, which you may paste only into that app's setup; limit_reset: an AI's usage limit resets. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -707,10 +703,10 @@ const TOOL_DEFINITIONS = [
         ...TRIGGER_FIELDS_SCHEMA,
         workflow_id: {
           type: ["string", "null"],
-          description: "when=schedule: the id of a saved workflow (trigger_info action=workflows, or the workflow tool) that each run does instead of instructions. Its first step's bot owns the automation. update: null stops running it and needs instructions.",
+          description: "when=schedule: a saved workflow (trigger_info action=workflows, or the workflow tool) that each run does instead of instructions. update: null stops running it and needs instructions.",
         },
-        app: { type: "string", description: "app_event: slug from trigger_info action=events." },
-        event: { type: "string", description: "app_event: slug from trigger_info action=events." },
+        app: { type: "string", description: "app_event: slug." },
+        event: { type: "string", description: "app_event: slug." },
         account: { type: "string", description: "app_event: only when the app has several accounts." },
         engine: { type: "string", description: "limit_reset: e.g. claude or codex; omit for your own." },
         repeat: { type: "string", enum: ["once", "every_reset"] },
