@@ -74,7 +74,7 @@ const SERVERS: RailPlace[] = [
   place("home", "My Cloud", { color: "blue", active: true }),
   place("a", "Client A", { color: "teal" }),
   place("acme", teamName, { kind: "team", color: "purple" }),
-  place("vps", "Office", { kind: "server", server: true }),
+  place("vps", "Office", { kind: "server", server: true, copySites: true }),
   place("signed-in:s-mini", "Mac mini", { kind: "server", opens: false, ownNetwork: true, server: true, offline: true, lastSeenAt: Date.now() - 2 * 3_600_000 }),
   place("signed-in:s-render", "Render VPS", { kind: "server", color: "red", opens: false, pairs: true, server: true }),
 ];

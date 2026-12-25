@@ -184,6 +184,17 @@ it("holds a bounded number of Estates, and leaves a page at a Seira link to the 
   expect(await f.publish(f.folder("site", { "index.html": "a" }))).toMatchObject({ status: 400, text: expect.stringContaining("Take one down first") });
 });
 
+it("gives an Estate whose file is gone a new link, also while it holds the most it can", async () => {
+  const f = await setup(DOMAIN), site = f.folder("site", { "index.html": "a" }), { id } = await f.publish(site);
+  rmSync(join(f.dataDir, "estates", `${id}.estate`));
+  for (let n = 1; n < MAX_OWN_ESTATES; n++) f.pages.store.published({ pageId: `held${String(n).padStart(20, "0")}`, url: "https://x.test/", title: "x", botId: "bot-1", source: `/s/${n}`, card: null, audience: "link" });
+  const again = await f.publish(site);
+  expect(again.status).toBe(200);
+  expect(again.id).not.toBe(id);
+  expect(f.pages.store.get(id)).toBeNull();
+  expect(f.pages.store.list()).toHaveLength(MAX_OWN_ESTATES);
+});
+
 it("reads its address strictly, and is off for anything else", () => {
   const read = (value?: string) => ownEstatesAddress({ SEIRA_OWN_ESTATES_URL: value });
   expect(read("https://seira.example.test/")).toEqual({ origin: "https://seira.example.test", audience: "link" });

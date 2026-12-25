@@ -40,13 +40,15 @@ type DraftKind = "all" | "whiteboards" | "documents" | "sheets" | "apps";
 type Draft = { kind: "whiteboard" | "document" | "sheet" | "app"; at: number } & ({ board: WhiteboardSummary } | { page: DraftPage } | { doc: DocumentSummary } | { sheet: SheetSummary });
 const KIND_OF: Record<Exclude<DraftKind, "all">, Draft["kind"]> = { whiteboards: "whiteboard", documents: "document", sheets: "sheet", apps: "app" };
 
-/** Whiteboards, documents, sheets and pages from chats as one list, the latest change first, without a page that is listed as an Estate. */
+/** Whiteboards, documents, sheets and pages from chats as one list, the latest change first, without what is listed as an
+ * Estate: a page, or a document or sheet with a shared copy. */
 export function draftList(boards: readonly WhiteboardSummary[], pages: readonly DraftPage[], online: readonly PublishedApp[], docs: readonly DocumentSummary[] = [], sheets: readonly SheetSummary[] = []): Draft[] {
   const links = new Set(online.map((app) => app.url).filter(Boolean));
+  const shared = new Set(online.flatMap((app) => app.copyOf?.id ?? []));
   return [
     ...boards.map((board): Draft => ({ kind: "whiteboard", at: board.updatedAt, board })),
-    ...docs.map((doc): Draft => ({ kind: "document", at: doc.updatedAt, doc })),
-    ...sheets.map((sheet): Draft => ({ kind: "sheet", at: sheet.updatedAt, sheet })),
+    ...docs.filter((doc) => !shared.has(doc.id)).map((doc): Draft => ({ kind: "document", at: doc.updatedAt, doc })),
+    ...sheets.filter((sheet) => !shared.has(sheet.id)).map((sheet): Draft => ({ kind: "sheet", at: sheet.updatedAt, sheet })),
     ...pages.filter((page) => !page.publishedUrl || !links.has(page.publishedUrl)).map((page): Draft => ({ kind: page.whiteboard ? "whiteboard" : "app", at: page.at, page })),
   ].sort((a, b) => b.at - a.at);
 }
@@ -82,6 +84,12 @@ export function PublishedAppsPage() {
     }
   }, []);
   useEffect(() => { void load(); return () => loading.current?.abort(); }, [load]);
+  const loadWritten = useCallback((signal?: AbortSignal) => {
+    api<{ documents: DocumentSummary[] }>("/api/documents?recent=1", { signal })
+      .then((list) => { if (!signal?.aborted) setDocs(list.documents); }, () => undefined);
+    api<{ sheets: SheetSummary[] }>("/api/sheets?recent=1", { signal })
+      .then((list) => { if (!signal?.aborted) setSheets(list.sheets ?? []); }, () => undefined);
+  }, []);
   // Drafts are extra: when whiteboards can't be read the page still lists what is online.
   useEffect(() => {
     const controller = new AbortController();
@@ -89,12 +97,9 @@ export function PublishedAppsPage() {
       .then((list) => { if (!controller.signal.aborted) setBoards(list.whiteboards); }, () => undefined);
     api<{ pages: DraftPage[] }>("/api/draft-pages", { signal: controller.signal })
       .then((list) => { if (!controller.signal.aborted) setPages(list.pages); }, () => undefined);
-    api<{ documents: DocumentSummary[] }>("/api/documents?recent=1", { signal: controller.signal })
-      .then((list) => { if (!controller.signal.aborted) setDocs(list.documents); }, () => undefined);
-    api<{ sheets: SheetSummary[] }>("/api/sheets?recent=1", { signal: controller.signal })
-      .then((list) => { if (!controller.signal.aborted) setSheets(list.sheets ?? []); }, () => undefined);
+    loadWritten(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [loadWritten]);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
   const open = (url: string) => void openExternalLink(url).catch(() => undefined);
@@ -125,10 +130,15 @@ export function PublishedAppsPage() {
     dispatch(chat.action);
     openDocument(doc.threadId, doc.id);
   };
+  /** The chat an Estate came from; a shared copy's document or sheet opens beside it. */
+  const openSource = (app: PublishedApp) => {
+    if (openChat(app) && app.copyOf && app.threadId) (app.copyOf.kind === "sheet" ? openSheet : openDocument)(app.threadId, app.copyOf.id);
+  };
   const showPage = (page: DraftPage) => {
     const hit = { ...page, role: "bot", kind: "app", snippet: "", matchStart: 0, matchLength: 0, onActivePath: true };
     void landOnSearchHit(hit, state, dispatch, showThreads).catch(() => dispatch({ type: "error", message: t("chat.conversationGone") }));
   };
+  const written = () => { void load(); loadWritten(); };
   const drafts = draftList(boards, pages, apps ?? [], docs, sheets);
   const kinds = (["whiteboards", "documents", "sheets", "apps"] as const).map((kind) => [kind, drafts.filter((draft) => draft.kind === KIND_OF[kind]).length] as const).filter(([, count]) => count > 0);
   // The kinds can be picked only while two or more are listed; otherwise every draft shows.
@@ -172,7 +182,7 @@ export function PublishedAppsPage() {
             <ul aria-label={t("publishedApps.title")} className="grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-4">
               {apps.map((app) => (
                 <PublishedAppCard key={app.id} app={app} onOpen={open} onPreview={() => preview(app)}
-                  onAsk={app.bot.name && chatFor(app, state) ? () => void openChat(app) : undefined} onDelete={() => remove(app)} />
+                  onAsk={app.bot.name && chatFor(app, state) ? () => openSource(app) : undefined} onDelete={() => remove(app)} />
               ))}
             </ul>
           ) : null}
@@ -195,12 +205,12 @@ export function PublishedAppsPage() {
                   if ("sheet" in draft) {
                     const { sheet } = draft;
                     const chat = chatForThread(sheet.threadId, state);
-                    return <DraftDocumentCard key={sheet.id} doc={sheet} kind="sheet" place={chat?.name} onOpen={chat ? () => openSheetDraft(sheet) : undefined} />;
+                    return <DraftDocumentCard key={sheet.id} doc={sheet} kind="sheet" place={chat?.name} onOpen={chat ? () => openSheetDraft(sheet) : undefined} onShared={written} />;
                   }
                   if ("doc" in draft) {
                     const { doc } = draft;
                     const chat = chatForThread(doc.threadId, state);
-                    return <DraftDocumentCard key={doc.id} doc={doc} place={chat?.name} onOpen={chat ? () => openDoc(doc) : undefined} />;
+                    return <DraftDocumentCard key={doc.id} doc={doc} place={chat?.name} onOpen={chat ? () => openDoc(doc) : undefined} onShared={written} />;
                   }
                   if ("page" in draft) {
                     const { page } = draft;

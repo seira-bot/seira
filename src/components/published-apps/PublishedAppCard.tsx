@@ -1,18 +1,14 @@
 import { useState } from "react";
-import { ArrowUpRight, Check, Copy, Eye, MessageSquare, Settings2, Trash2, UserPlus } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Eye, MessageSquare, PanelRight, Settings2, Trash2, UserPlus } from "lucide-react";
 
 import { opensWithLogin, type PublishedApp } from "../../../shared/published-apps";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { relativeTime } from "@/lib/memory";
+import { ACCESS_LABEL } from "@/lib/published-apps";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SiteThumb } from "./SiteThumb";
-
-const ACCESS: Record<PublishedApp["access"], LocaleKey | null> = {
-  public: "publishedApps.access.public", "netlify-team": "publishedApps.access.netlifyTeam", link: "publishedApps.access.link", tailnet: "publishedApps.access.tailnet",
-  invited: "publishedApps.access.invited", team: "publishedApps.access.team", unknown: null,
-};
 
 const SOURCE: Record<PublishedApp["source"], LocaleKey> = {
   included: "publishedApps.source.included", netlify: "publishedApps.source.netlify", page: "publishedApps.source.page",
@@ -25,7 +21,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
   app: PublishedApp;
   onOpen: (url: string) => void;
   onPreview: () => void;
-  /** Absent when the bot is gone. */
+  /** Opens the chat the app came from, a copy's document or sheet beside it. Absent when the bot is gone. */
   onAsk?: () => void;
   /** Resolves with what went wrong, or null once the app is deleted. */
   onDelete: () => Promise<DeleteProblem | null>;
@@ -34,7 +30,8 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [problem, setProblem] = useState<DeleteProblem | null>(null);
-  const access = ACCESS[app.access];
+  const access = ACCESS_LABEL[app.access];
+  const ask = app.copyOf ? t("publishedApps.drafts.openOf", { name: app.title }) : t("publishedApps.card.ask", { bot: app.bot.name });
   const online = !app.status && Boolean(app.url);
   const pill = "inline-block rounded-full bg-inset px-2 py-0.5 text-[12px]";
   const facts = [app.bot.name, relativeTime(app.publishedAt)].filter(Boolean).join(" · ");
@@ -60,7 +57,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
           <h2 dir="auto" className="truncate text-[15px] font-semibold text-ink" title={app.title}>{app.title}</h2>
           <p dir="auto" className="mt-0.5 truncate text-[13px] text-ink-secondary">{facts}</p>
           <p className="mt-1.5 flex flex-wrap gap-1.5">
-            <span data-app-source={app.source} className={`${pill} text-ink-secondary`}>{t(SOURCE[app.source])}</span>
+            <span data-app-source={app.source} className={`${pill} text-ink-secondary`}>{t(app.copyOf ? `publishedApps.drafts.${app.copyOf.kind}` : SOURCE[app.source])}</span>
             {app.status ? <span data-app-status={app.status} className={`${pill} text-danger`}>{t(STATUS[app.status])}</span>
               : access && <span data-app-access={app.access} className={`${pill} text-ink-secondary`}>{t(access)}</span>}
           </p>
@@ -79,7 +76,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
                 {copied === "copied" ? <Check size={15} /> : <Copy size={15} />}
               </button>
             )}
-            {onAsk && <button type="button" className={icon} onClick={onAsk} aria-label={t("publishedApps.card.ask", { bot: app.bot.name })} title={t("publishedApps.card.ask", { bot: app.bot.name })}><MessageSquare size={15} /></button>}
+            {onAsk && <button type="button" className={icon} onClick={onAsk} aria-label={ask} title={ask}>{app.copyOf ? <PanelRight size={15} /> : <MessageSquare size={15} />}</button>}
             {app.manageUrl && <button type="button" className={icon} onClick={() => onOpen(app.manageUrl!)} aria-label={t("publishedApps.card.manage")} title={t("publishedApps.card.manage")}><Settings2 size={15} /></button>}
             {app.canDelete && <button type="button" className={`${icon} hover:text-danger`} onClick={() => { setProblem(null); setConfirming(true); }} aria-label={t("publishedApps.card.delete", { name: app.title })} title={t("common.delete")}><Trash2 size={15} /></button>}
           </span>
@@ -94,7 +91,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
       <ConfirmDialog
         open={confirming}
         title={t("publishedApps.delete.title", { name: app.title })}
-        body={t("publishedApps.delete.body")}
+        body={t(app.copyOf ? "publishedApps.delete.copyBody" : "publishedApps.delete.body")}
         confirmLabel={t("common.delete")}
         pending={deleting}
         onCancel={() => { if (!deleting) setConfirming(false); }}

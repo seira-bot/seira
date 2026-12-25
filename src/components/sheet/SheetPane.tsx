@@ -8,6 +8,7 @@ import { useSheet } from "@/state/sheets";
 import { InlineMenu } from "../document/InlineMenu";
 import { PageBar } from "../page/PageBar";
 import { PageChangeBar } from "../page/PageChangeBar";
+import { ShareCopy } from "../page/ShareCopy";
 import { usePageChanges } from "../page/use-page-changes";
 import { SheetBody, type SheetHandle } from "./SheetBody";
 import { useSheetEditor } from "./use-sheet-editor";
@@ -42,6 +43,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
     if (openPageFor(threadId)?.sheet?.sheetId !== sheetId) onClose();
   }), [threadId, sheetId, onClose]);
 
+  const [filtered, setFiltered] = useState(false);
   const cells = useRef<SheetHandle>(null);
   const changes = usePageChanges(threadId, "sheet", sheetId, sheet?.seq);
   const title = sheet?.title ?? t("sheet.title");
@@ -59,6 +61,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
       className="absolute inset-0 flex flex-col bg-panel">
       <PageBar threadId={threadId} kind="sheet" id={sheetId} title={title} maxTitle={SHEET_LIMITS.title} onClose={onClose}
         {...(sheet ? { saving: editor.saving, failed: editor.note !== null, seq: sheet.seq } : {})} {...(canWrite && sheet ? { onRename: rename } : {})}>
+        {sheet && canWrite && <ShareCopy origin={{ kind: "sheet", id: sheetId }} title={title} seq={sheet.seq} filtered={filtered} />}
         {sheet && (
           <InlineMenu label={t("sheet.download")} align="end"
             trigger={<span className="ui-button ui-button-sm"><Download size={16} aria-hidden /><span className="hidden @min-[34rem]/pagebar:inline">{t("sheet.download")}</span></span>}
@@ -82,7 +85,7 @@ export function SheetPane({ threadId, sheetId, canWrite, onClose }: { threadId: 
         </div>
       )}
       {view.status === "gone" && <div role="status" className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-ink-secondary">{t("sheet.gone")}</div>}
-      {sheet && <SheetBody ref={cells} sheet={sheet} editor={editor} canWrite={canWrite} since={changes.since} onSelection={pick} />}
+      {sheet && <SheetBody ref={cells} sheet={sheet} editor={editor} canWrite={canWrite} since={changes.since} onSelection={pick} onFilter={setFiltered} />}
       {sheet && <PageChangeBar changes={changes} onStep={(by) => cells.current?.stepChange(by)} canUndo={canWrite} className="bottom-14" />}
     </div>
   );

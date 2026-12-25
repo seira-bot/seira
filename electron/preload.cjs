@@ -236,6 +236,8 @@ const bridge = {
     // Make a server of the person's own their bots' home, from a click on the rail's own page (main refuses any other page).
     makeHome: (id) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
+    // Opens the app's own window that copies signed-in sites to a server the window's rail lists (main refuses any page but the rail's).
+    ...(isLocalPage ? { copySites: (id) => ipcRenderer.invoke("workspaces:copy-sites", String(id)) } : {}),
     // The ids of the servers main offers Make … my home for now (this computer's own page and the rail's only).
     homeOffers: () => ipcRenderer.invoke("workspaces:home-offers"),
     onChanged: (cb) => {

@@ -1,8 +1,8 @@
 // Copies signed-in sites from this computer to the person's own server: the desktop app's side.
 //
-// Security: this is for the app's own windows only. No ipc channel, preload function or HTTP route leads here, so a page
-// that a server shows can't start a copy, list profiles or learn which other sites exist. The cookies are read and sealed
-// in a separate process (server/site-copy-sender.worker.ts); this one sees only the sealed text. The server can't tell
+// Security: only the app's own copy window leads here (site-copy-main.mjs), and no HTTP route does, so a page that a
+// server shows can't start a copy, list profiles or learn which other sites exist. The cookies are read and sealed in a
+// separate process (server/site-copy-sender.worker.ts); this one sees only the sealed text. The server can't tell
 // whether its certificate is valid, so the check is here: Chromium's, with no way to go on after an error.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -19,6 +19,9 @@ const LENIENT_SWITCHES = ["ignore-certificate-errors", "ignore-certificate-error
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const problem = (name, more = {}) => ({ ok: false, problem: name, ...more });
+
+/** Whether a request failed because the server's certificate is not valid. */
+export const badCertificate = (error) => CERTIFICATE.test(`${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""}`);
 
 /** Whether this app was started so that a bad certificate passes. */
 export const acceptsBadCertificates = (commandLine) => LENIENT_SWITCHES.some((name) => commandLine.hasSwitch(name));
@@ -40,8 +43,8 @@ function readTarget(target) {
   return typeof target.profile === "string" && NAME.test(target.profile) ? { profile: target.profile } : null;
 }
 
-/** The answer's JSON object, or null for anything else or more than ANSWER_MAX_BYTES. */
-async function readAnswer(response) {
+/** The answer's JSON object, null for anything else, undefined for more than `max` bytes, which are not read. */
+export async function readAnswer(response, max = ANSWER_MAX_BYTES) {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const chunks = [];
@@ -50,9 +53,9 @@ async function readAnswer(response) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > ANSWER_MAX_BYTES) {
+    if (size > max) {
       void reader.cancel().catch(() => {});
-      return null;
+      return undefined;
     }
     chunks.push(value);
   }
@@ -133,7 +136,7 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
     });
     return { status: response.status, body: await readAnswer(response) };
   }
-  const failure = (error, otherwise) => problem(CERTIFICATE.test(`${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""}`) ? "certificate" : otherwise);
+  const failure = (error, otherwise) => problem(badCertificate(error) ? "certificate" : otherwise);
 
   /**
    * One copy to one saved server: `profiles()`, `sites(profileId)`, then `send({ target, listing, sites })` once. Every

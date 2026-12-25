@@ -54,9 +54,13 @@ pnpm exec vitest run src/components/inbox/InboxReading.dom.test.ts src/component
   Needs you number stays, the bot filter covers lines and events, and opening an event reads it. One
   reply has one row: an unread event stands for its thread. **Mark all as read** shows while the
   server has any unread event, an answered ask included.
+- `server/host/settled-asks.test.ts`: the server reads an ask's notifications for everyone when the ask settles (allowed,
+  denied, answered, stopped, timed out, or its conversation in the Trash or deleted), and at the start those that settled
+  before. An ask that still waits stays unread, also when another ask in its conversation settles.
+  `server/card-answerers.e2e.test.ts` checks it on a running server, for a chat and for a routine's report.
 
 ```sh
-pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts
+pnpm exec vitest run src/lib/notification-preferences.test.ts src/components/inbox/inbox-events.test.ts src/components/inbox/InboxEveryEvent.dom.test.ts server/host/settled-asks.test.ts server/card-answerers.e2e.test.ts
 ```
 
 ## Unread replies

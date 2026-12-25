@@ -57,6 +57,42 @@ so neither runs. They hold, on a domain and on the tailnet:
 In a browser, open a page whose script tries `fetch('/api/bots')`, `document.cookie`, `localStorage`, a service worker,
 a form post to `/api/bots`, and another Estate's address, while the same browser is signed in to Seira.
 
+## Read-only copies of documents and sheets
+
+```sh
+pnpm exec vitest run server/pages/copy-page.test.ts server/routes/shared-copies.test.ts src/components/page/ShareCopy.dom.test.ts
+pnpm exec vitest run server/published-pages.e2e.test.ts -t "shares a document"
+```
+
+- A copy is one HTML file with no script and a policy that loads nothing. It has no formulas and no ids or names of who
+  wrote it. Markup in the text shows as text, a link goes to a web or mail address or nowhere, and a block of a kind it
+  doesn't know becomes one plain line.
+- Share is an admin route, and only for a conversation the person can see and write in. It refuses when the original or
+  its link changed since the person looked. A document has one link, whichever bot of a room shares it.
+- `publish_page` takes the id of a document or sheet of the turn's own conversation, never for a guest and never live.
+- Secrets are looked for in the whole original at once: in the words as they show, in each formatted part alone, and
+  without signs such as `*`. A private key is hidden from its first line to its last over any number of blocks, rows and
+  cells. Without a last line it is hidden to the end, and Share and the bot's answer say so.
+- Only the secret itself is hidden, and the rest keeps its formatting. A link that loses any of its words loses its
+  address, since `ada:password@example.com` also reads as a mail address. A secret that its look gives away in one place
+  is hidden in every other place, the title and addresses included.
+- In a table or a tab, a heading such as "Password" hides all below it, also when the headings end in a colon or stand below
+  a line of facts, and a label such as "Password" hides the cell beside it. When it can be either, both are hidden. In a
+  table turned around, the label hides its whole row. A cell that is the one word for a password in another language of the
+  app, or PIN, counts too. For "Token", "Secret" and "API key" only what looks like a key is hidden, and `color-red-500`
+  stays. A name from code, such as `SMTP_PASSWORD`, leaves the words beside it alone.
+- Not every password is found. Share and the bot's answer say so and ask for a look at the copy whenever something was
+  hidden, and also when nothing was but the original mentions a password.
+- Cells made to slow the reading down take no longer than others. When the repeats of all secrets together have more than
+  250,000 places, everything is hidden.
+- A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link, also when
+  the first try for a new link fails. The choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
+- An update that waited while the page was taken down publishes nothing, for a copy and for a folder.
+- A Team Cloud's export has no record of a page from a member's private conversation, and no whole copy of a file that a
+  save cut short, or content that could not be read, left in the data folder.
+
+Not proven here: the real Seira pages service, with its badge on a free page.
+
 ## The page, the cards and the preview
 
 ```sh

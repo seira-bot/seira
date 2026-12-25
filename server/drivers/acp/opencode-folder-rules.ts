@@ -159,6 +159,31 @@ const BRACE = randomUUID();
 const literal = (resource: string): string => resource.replaceAll("{", BRACE);
 const inFolder = (resource: string): string => literal(resource.replace(/^[~$]/u, "?"));
 
+/** Names the instruction files of a project whose own configuration is off; false when there are none. */
+function addProjectInstructions(config: Json, turn: { cwd: string; ownFolder: boolean }): boolean {
+  const files = turn.ownFolder ? [] : projectInstructions(turn.cwd).map(literal);
+  if (files.length) config.instructions = [...(Array.isArray(config.instructions) ? config.instructions : []), ...files];
+  return files.length > 0;
+}
+
+function setConfigContent(env: Env, config: Json): void {
+  const content = JSON.stringify(config).replaceAll(BRACE, "\\u007b");
+  // One variable holds at most 128 KB on Linux and 32,767 characters on Windows. The engine cannot start above that.
+  if (Buffer.byteLength(content) > (process.platform === "win32" ? 32_000 : 128_000)) {
+    throw new Error("OpenCode cannot take this many folder rules at once. Give this bot fewer read-only folders, or remove permission settings from some of your OpenCode agents.");
+  }
+  env.OPENCODE_CONFIG_CONTENT = content;
+}
+
+/** OpenCode 1 takes the turn's rules from OPENCODE_PERMISSION, and does not start when its configuration has the
+ * `permissions` of OpenCode 2 (1.18.35, 1.19.6). Only a turn without the project's configuration needs an entry here. */
+export function configureOpenCode1(env: Env, turn: { folders?: TurnFolders; cwd: string; ownFolder: boolean }): void {
+  if (!limitsFolders(turn.folders)) return;
+  const own = env.OPENCODE_CONFIG_CONTENT?.trim() ? object(parseJsonc(env.OPENCODE_CONFIG_CONTENT)) : {};
+  // OpenCode fills in variables before it reads the content, so it may read one that this driver cannot.
+  if (own && addProjectInstructions(own, turn)) setConfigContent(env, own);
+}
+
 /** Gives OpenCode 2 the turn's folder rules. It takes rules from its configuration, where OPENCODE_CONFIG_CONTENT comes
  * after every file of the person's. An agent's own rules follow the general ones, so each agent that allows more gets the turn's rules again. */
 export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders; cwd: string; fullAuto: boolean; globalDir: string; ownFolder: boolean }): void {
@@ -189,13 +214,7 @@ export function configureOpenCodeFolders(env: Env, turn: { folders?: TurnFolders
       agents[name] = { ...readableFields(own), permissions: after(own?.permissions) };
     }
     if (Object.keys(agents).length) next.agents = agents;
-    const instructions = turn.ownFolder ? [] : projectInstructions(turn.cwd).map(literal);
-    if (instructions.length) next.instructions = [...(Array.isArray(config.instructions) ? config.instructions : []), ...instructions];
+    addProjectInstructions(next, turn);
   }
-  const content = JSON.stringify(next).replaceAll(BRACE, "\\u007b");
-  // One variable holds at most 128 KB on Linux and 32,767 characters on Windows. The engine cannot start above that.
-  if (Buffer.byteLength(content) > (process.platform === "win32" ? 32_000 : 128_000)) {
-    throw new Error("OpenCode cannot take this many folder rules at once. Give this bot fewer read-only folders, or remove permission settings from some of your OpenCode agents.");
-  }
-  env.OPENCODE_CONFIG_CONTENT = content;
+  setConfigContent(env, next);
 }

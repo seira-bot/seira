@@ -54,12 +54,21 @@ function press(anchor: string): boolean {
   return true;
 }
 
-export function EstatesOnServer() {
+/** An admin on the page of a Seira that someone hosts: not this computer, and not a Cloud. */
+function useSelfHostedAdmin(): boolean {
   const { state } = useStore();
-  const advanced = useAdvancedMode();
   const admin = useOwnerOrAdmin() === true;
-  const shown = advanced && admin && !pageIsThisComputer() && !state.config?.cloudHome && !window.ogb?.remoteClient?.active;
-  return shown ? <> {t("onboarding.tour.estates-server")}</> : null;
+  return admin && !pageIsThisComputer() && !state.config?.cloudHome && !window.ogb?.remoteClient?.active;
+}
+
+export function EstatesOnServer() {
+  const advanced = useAdvancedMode();
+  return useSelfHostedAdmin() && advanced ? <> {t("onboarding.tour.estates-server")}</> : null;
+}
+
+/** Sign-ins are copied only over HTTPS. */
+export function SiteCopyToServer() {
+  return useSelfHostedAdmin() && window.location?.protocol === "https:" ? <> {t("onboarding.tour.site-copy")}</> : null;
 }
 
 export function PanelHold() {
@@ -248,7 +257,7 @@ export function GuidedTour() {
       secondary={closing ? undefined : { label: t("onboarding.tour.skip"), onClick: finish }}
       onDone={finish}
     >
-      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t("onboarding.tour.select-format")} {t("onboarding.tour.make-with")} {t("onboarding.tour.setup")} {t("onboarding.tour.working")} {t("onboarding.tour.groups")}<PanelHold /><TypeBeforeConnected /></>}{closing && ` ${t("onboarding.tour.track")}`}{closing && helperTasksEnabled(state.config) && ` ${t("onboarding.tour.helpers")}`}{closing && <BoardOnPhone />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}{step.id === "tour.model" && <HelperModelsHint />}
+      {copy(step, sendKeyLabel(sendKey))}{step.id === "tour.composer" && <> {t("onboarding.tour.select-format")} {t("onboarding.tour.make-with")} {t("onboarding.tour.setup")} {t("onboarding.tour.working")} {t("onboarding.tour.groups")}<PanelHold /><TypeBeforeConnected /></>}{closing && ` ${t("onboarding.tour.track")}`}{closing && helperTasksEnabled(state.config) && ` ${t("onboarding.tour.helpers")}`}{closing && <BoardOnPhone />}{closing && linkedWork && ` ${t("onboarding.tour.linked-work")}`}{step.id === "tour.automations-page" && ` ${t("onboarding.tour.automations-board")}`}{step.id === "tour.estates" && <EstatesOnServer />}{step.id === "tour.computer-browser" && <SiteCopyToServer />}{step.id === "tour.model" && <HelperModelsHint />}
       {failed && <p role="alert" className="mt-2 text-danger">{t("onboarding.tour.error")}</p>}
     </Spotlight>
   );

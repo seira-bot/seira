@@ -544,6 +544,21 @@ test("remote-only: the server menu lists the saved servers and Connect, never Th
   assert.deepEqual(ids({ remoteOnly: true }), ["workspace-office", "separator", "workspace-connect", "workspace-forget"]);
 });
 
+test("Copy signed-in sites… is in the server menu for the server on screen, where main offers it, also once My Cloud is home", () => {
+  const office = { id: "office", kind: "remote", name: "Office", origin: "https://office.example" }, cloud = { id: "cloud", kind: "remote", name: "My Cloud", origin: "https://cloud.example", home: true };
+  const opened = [], copySites = { offers: (entry) => entry.id === "office", open: (id) => opened.push(id), label: (entry) => `Copy to ${new URL(entry.origin).host}` };
+  const menu = (activeId, options = {}) => env.workspaceMenuTemplate({ environments: [cloud, office], activeId }, { onSwitch() {}, onConnect() {}, onForget() {}, copySites, ...options });
+  const item = (...args) => menu(...args).find((entry) => entry.id === "workspace-copy-sites");
+  for (const options of [{}, { homeOrigin: cloud.origin }, { remoteOnly: true }]) {
+    assert.equal(item("office", options).label, "Copy to office.example", "main's words, never the server's own name as it is");
+    item("office", options).click();
+    assert.equal(item("cloud", options), undefined, "not for a Cloud");
+    assert.equal(item("local", options), undefined, "not for this computer");
+    assert.equal(item("office", { ...options, copySites: null }), undefined);
+  }
+  assert.deepEqual(opened, ["office", "office", "office"]);
+});
+
 test("remote-only: a named workspace of this computer is left out of the server menu, and the menu can show This computer again", () => {
   const lab = { id: "lab", kind: "local", name: "Lab", dataDir: "/data/lab" };
   const state = { environments: [{ id: "office", kind: "remote", name: "Office", origin: "https://office.example" }, lab], activeId: "office" };
