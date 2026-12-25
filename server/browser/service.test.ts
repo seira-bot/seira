@@ -689,6 +689,29 @@ describe("a visit for the signed-in sites", () => {
     expect(await service.visit(a, async ({ running }) => running)).toBe(false);
   });
 
+  it("remembers what a closed browser held until it runs again, and nothing when it did not close", async () => {
+    const { service, backend } = setup();
+    const found = { running: false, sites: [{ site: "shop.example", cookies: 1, storage: 0 }] };
+    const look = () => service.visit(a, async ({ remember }) => remember(found));
+    expect(await service.remembered(a)).toBeNull();
+    const looking = look();
+    expect(await service.remembered(a)).toEqual(found);
+    await looking;
+    await service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    expect(await service.remembered(a)).toBeNull();
+    await look();
+    await service.close("a");
+    expect(await service.remembered(a)).toBeNull();
+
+    const open = backend.open.bind(backend);
+    vi.spyOn(backend, "open").mockImplementation(async (request) => {
+      const opened = await open(request);
+      return Object.assign(opened, { close: async () => { opened.browser.connection.close(); throw new Error("still there"); } });
+    });
+    await expect(look()).rejects.toThrow("The browser did not close as it should. Try again.");
+    expect(await service.remembered(a)).toBeNull();
+  });
+
   it("counts toward the browsers that run at once", async () => {
     const { service, backend } = setup({ maxRunning: 1, capacityWaitMs: 20 });
     let finish: () => void = () => {};

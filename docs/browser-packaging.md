@@ -93,8 +93,21 @@ the same on desktop, a server and Cloud, for an open or a closed browser. On
 Seira's own driver a closed browser starts for the list, a sign-out or an import,
 on a blank tab, and closes after; its tabs come back at its next start. After a
 sign-out from a closed browser they do not, because each tab keeps its own copy of
-what a site stored. A site that keeps only storage and no cookie is listed while a
-tab shows it, and Sign out of all also clears the ones that are not listed. A
+what a site stored. Seira remembers the list of a closed browser until it runs
+again. A site that keeps only storage and no cookie is listed while a tab shows it,
+and Sign out of all also clears the ones that are not listed.
+
+Three limits of a sign-out on Seira's own driver:
+
+- What a site stored inside a page of another site can stay. Sign out of all in a
+  closed browser deletes that too.
+- In a running browser, a tab that left the site can keep its session storage until
+  the browser closes. Closing then deletes the session storage of every tab. Chrome
+  also writes to disk with a short delay, so a crash right after can undo a sign-out.
+- A profile that came from the earlier built-in browser was copied. The copy that
+  browser uses keeps its sign-ins, and shows them again if you turn New browser off.
+
+A
 shared profile can instead use **My Chrome**, the person's own running Chrome,
 for sites that refuse the automated one, such as Google sign-in. That needs
 Chrome 144+ with remote debugging on at `chrome://inspect/#remote-debugging`,

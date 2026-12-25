@@ -15,6 +15,8 @@ export interface ChromeSitesTarget {
   session: string;
   /** False while neither this browser nor the one its profile is copied from ever ran, so it has no sign-in. */
   used(): boolean;
+  /** What the last visit found, while the browser is closed and has not run since. */
+  remembered(): Promise<SignedInSites | null>;
   visit<T>(act: (visit: BrowserVisit) => Promise<T>): Promise<T>;
 }
 
@@ -53,8 +55,10 @@ async function openOrigins(browser: CdpBrowser): Promise<SavedOrigin[]> {
   return found.flat();
 }
 
-async function read({ browser, running }: BrowserVisit): Promise<SignedInSites> {
-  return { running, sites: signedInSites(await cookiesOf(browser), await openOrigins(browser)) };
+async function read({ browser, running, remember }: BrowserVisit): Promise<SignedInSites> {
+  const found = { running, sites: signedInSites(await cookiesOf(browser), await openOrigins(browser)) };
+  remember(found);
+  return found;
 }
 
 /** Chrome writes its history file some seconds late, so each tab's own history counts too. */
@@ -90,22 +94,20 @@ async function clear({ browser, visited }: BrowserVisit, site: string | null): P
   for (const open of browser.pages()) await clearOpenPages(open, matches);
 }
 
-export function listChromeSites(target: ChromeSitesTarget): Promise<SignedInSites> {
-  return target.used() ? target.visit((visit) => inOwnWords(UNREAD, () => read(visit))) : Promise.resolve(NONE);
+export async function listChromeSites(target: ChromeSitesTarget): Promise<SignedInSites> {
+  if (!target.used()) return NONE;
+  return await target.remembered() ?? target.visit((visit) => inOwnWords(UNREAD, () => read(visit)));
 }
 
-/** Every site without `site`. A closed browser forgets its tabs too: each keeps its own copy of what a site stored. */
+/** Every site without `site`. One that keeps only storage leaves the list with its tab, so a `site` that is not on it is
+ * cleared all the same. A closed browser forgets its tabs too: each keeps its own copy of what a site stored. */
 export function signOutOfChromeSites(target: ChromeSitesTarget, site: string | null): Promise<SignedInSites> {
   if (!target.used()) return Promise.resolve(NONE);
-  return target.visit(async (visit) => {
-    const before = await inOwnWords(UNREAD, () => read(visit));
-    if (site !== null && !before.sites.some((entry) => entry.site === site)) return before;
-    return inOwnWords(UNFINISHED, async () => {
-      visit.forget(site === null);
-      await clear(visit, site);
-      return read(visit);
-    });
-  });
+  return target.visit((visit) => inOwnWords(UNFINISHED, async () => {
+    visit.forget(site === null);
+    await clear(visit, site);
+    return read(visit);
+  }));
 }
 
 /** Same name, domain and path replace. */

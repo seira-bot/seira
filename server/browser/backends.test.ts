@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,9 @@ function backend(platform: NodeJS.Platform) {
   const dataDir = mkdtempSync(join(tmpdir(), "seira-backends-test-"));
   folders.push(dataDir);
   const chromes: FakeChrome[] = [];
+  const starts: Array<{ url: string | null; files: string[] }> = [];
+  const dir = profileDir(dataDir, "bot:warm");
+  const files = () => (existsSync(join(dir, "Default")) ? readdirSync(join(dir, "Default")).filter((name) => name !== "Preferences").sort() : []);
   const local = new LocalBackend({
     dataDir,
     host: "desktop",
@@ -26,7 +29,8 @@ function backend(platform: NodeJS.Platform) {
     binary: async () => ({ path: "/fake/chrome", identity: { ...FAKE_IDENTITY } }),
     screen: async () => ({ width: 1920, height: 1080, deviceScaleFactor: 1 }),
     egressPort: async () => null,
-    launch: async () => {
+    launch: async (options) => {
+      starts.push({ url: options.startUrl ?? null, files: files() });
       const chrome = new FakeChrome({ navigationErrors: ["net::ERR_ABORTED"] });
       chromes.push(chrome);
       const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => chrome.onClose(() => resolve({ code: 0, signal: null })));
@@ -37,9 +41,61 @@ function backend(platform: NodeJS.Platform) {
       return launched;
     },
   });
-  const open = () => local.open({ key: "bot:warm", mode: "headless", fresh: false, viewport: { width: 1280, height: 800 }, downloadDir: join(dataDir, "downloads") });
-  return { open, chromes };
+  const open = (aside = false) => local.open({ key: "bot:warm", mode: "headless", fresh: false, aside, viewport: { width: 1280, height: 800 }, downloadDir: join(dataDir, "downloads") });
+  const keep = (...names: string[]) => {
+    mkdirSync(join(dir, "Default"), { recursive: true });
+    for (const name of names) writeFileSync(join(dir, "Default", name), "x");
+  };
+  return { open, chromes, starts, files, keep };
 }
+
+describe("a closed browser opened for its sign-ins", () => {
+  const TABS = ["SessionStorage", "Sessions"], SITES = ["Cookies", "LocalStorage"];
+  const used = async () => {
+    const own = backend("linux");
+    await (await own.open()).close();
+    own.keep(...TABS, ...SITES);
+    return own;
+  };
+
+  it("starts blank without its tabs, and has them again once it closed", async () => {
+    const own = await used();
+    const opened = await own.open(true);
+    expect(own.starts.at(-1)).toEqual({ url: "about:blank", files: SITES });
+    own.keep("SessionStorage-wal");
+    await opened.close();
+    expect(own.files()).toEqual([...SITES, ...TABS].sort());
+    await (await own.open()).close();
+    expect(own.starts.at(-1)).toEqual({ url: null, files: [...SITES, ...TABS].sort() });
+  });
+
+  it("has them at its next start when Seira stopped before it closed", async () => {
+    const own = await used();
+    await own.open(true);
+    own.chromes.at(-1)!.exit();
+    await (await own.open()).close();
+    expect(own.starts.at(-1)?.files).toEqual([...SITES, ...TABS].sort());
+  });
+
+  it("loses its tabs with a sign-out, and with one of every site what sites stored", async () => {
+    for (const everySite of [false, true]) {
+      const own = await used();
+      const opened = await own.open(true);
+      opened.forget!(everySite);
+      own.keep("SessionStorage");
+      await opened.close();
+      expect(own.files()).toEqual(everySite ? ["Cookies"] : SITES);
+    }
+  });
+
+  it("keeps the tabs and later storage of a browser that ran, but not what its tabs kept", async () => {
+    const own = await used();
+    const opened = await own.open();
+    opened.forget!(true);
+    await opened.close();
+    expect(own.files()).toEqual([...SITES, "Sessions"]);
+  });
+});
 
 describe("a fresh profile's first navigation on Windows", () => {
   it("is taken by a page of our own in a tab of its own, so the bot's first page opens", async () => {

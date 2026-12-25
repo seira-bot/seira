@@ -10,6 +10,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { scrubHeldSecrets } from "../../shared/redact.ts";
+import type { SignedInSites } from "../browser-sites.ts";
 import { BrowserLanes } from "../browser-lane.ts";
 import { BROWSER_CALL_DEFAULTS, type BrowserTiming } from "../browser-runtime.ts";
 import { SecretHolds, type SecretHold } from "../browser-secret-hold.ts";
@@ -80,10 +81,12 @@ export interface BrowserVisit {
   visited(): string[];
   /** Deletes what only the profile's files hold, once the browser closes: see `OpenedBrowser.forget`. */
   forget(everySite: boolean): void;
+  /** Keeps what a closed browser holds for `remembered`, so the next list of it does not start it again. */
+  remember(sites: SignedInSites): void;
 }
 
-const visitOf = (opened: OpenedBrowser, running: boolean): BrowserVisit =>
-  ({ browser: opened.browser, running, visited: () => opened.visited?.() ?? [], forget: (everySite) => opened.forget?.(everySite) });
+const visitOf = (opened: OpenedBrowser, running: boolean, remember: BrowserVisit["remember"] = () => undefined): BrowserVisit =>
+  ({ browser: opened.browser, running, visited: () => opened.visited?.() ?? [], forget: (everySite) => opened.forget?.(everySite), remember });
 
 type Reopened = { kind: "idle" | "restart" | "crash"; pages: string[] } | null;
 
@@ -102,6 +105,8 @@ export class ProfileState {
   stopping: Promise<void> | null = null;
   /** A closed browser is open for `visit`, which holds `stopping` so that nothing else starts it. */
   visiting = false;
+  /** The sign-ins of a closed browser, as its last visit left them. Every start forgets them. */
+  signedIn: SignedInSites | null = null;
   /** Bumped by every stop: a start begun before it closes what it opened. */
   epoch = 0;
   lastUsed = Date.now();
@@ -223,6 +228,7 @@ export class BrowserService {
     profile.fresh = false;
     rmSync(profile.downloadDir, { recursive: true, force: true });
     mkdirSync(profile.downloadDir, { recursive: true, mode: 0o700 });
+    profile.signedIn = null;
     const opened = await this.#options.backend(profile.key).open({ key: profile.key, mode: "headless", fresh, viewport: profile.hub.viewport(), downloadDir: profile.downloadDir });
     const run: Running = { opened, browser: opened.browser, offs: [], closing: false };
     const browser = opened.browser;
@@ -424,6 +430,13 @@ export class BrowserService {
     await Promise.all(this.profiles().map((profile) => this.#stop(profile, null)));
   }
 
+  /** What the last visit of a closed browser found, and null once it has run since or when nobody looked. */
+  async remembered(target: BrowserTarget): Promise<SignedInSites | null> {
+    const profile = this.profile(target);
+    while (profile.stopping) await profile.stopping.catch(() => undefined);
+    return profile.run || profile.starting ? null : profile.signedIn;
+  }
+
   /** Runs `act` on the profile's Chrome. A closed one starts on a blank tab for it, shows no page, and closes after. */
   async visit<T>(target: BrowserTarget, act: (visit: BrowserVisit) => Promise<T>): Promise<T> {
     const profile = this.profile(target);
@@ -450,15 +463,17 @@ export class BrowserService {
     await profile.run?.opened.close().catch(() => undefined);
     await this.#capacity(profile, epoch);
     profile.visiting = true;
+    profile.signedIn = null;
     let opened: OpenedBrowser | null = null;
     try {
       const chrome = opened = await this.#options.backend(profile.key).open({ key: profile.key, mode: "headless", fresh: false, aside: true, viewport: profile.hub.viewport(), downloadDir: profile.downloadDir });
       await chrome.browser.waitForPage(() => true, 15_000);
       this.#stillWanted(profile, epoch);
-      return await act(visitOf(chrome, false));
+      return await act(visitOf(chrome, false, (sites) => { profile.signedIn = sites; }));
     } finally {
       await (opened?.close() ?? Promise.resolve()).catch((error: unknown) => {
         this.#options.log?.(`browser ${profile.key}: could not close it cleanly: ${error instanceof Error ? error.message : String(error)}`);
+        profile.signedIn = null;
         throw new Error("The browser did not close as it should. Try again.");
       }).finally(() => {
         profile.visiting = false;

@@ -650,6 +650,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     return {
       session,
       used: () => readProfileRecord(profileDir(DATA_DIR, target.key)) !== null || existsSync(browserProfileDirectory(session, DATA_DIR)),
+      remembered: () => chromeEngine.service.remembered(target),
       visit: async (act) => {
         const full = processRoom && !chromeEngine.service.runs(session) ? await processRoom.enter(session) : null;
         if (full) throw new ChromeImportError(503, full);

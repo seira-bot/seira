@@ -60,6 +60,8 @@ describe("the quiet rule", () => {
   it("keeps page commands off the browser session and browser commands off pages", () => {
     expect(methodRefusal("browser", "Page.navigate", {})).toMatch(/allowlist/);
     expect(methodRefusal("page", "Browser.close", {})).toMatch(/allowlist/);
+    expect(methodRefusal("browser", "Storage.clearDataForOrigin", {})).toMatch(/allowlist/);
+    expect(methodRefusal("page", "Storage.clearDataForOrigin", {})).toBeNull();
     expect(methodRefusal("browser", "Target.setAutoAttach", {})).toBeNull();
     expect(methodRefusal("page", "Input.dispatchKeyEvent", {})).toBeNull();
   });

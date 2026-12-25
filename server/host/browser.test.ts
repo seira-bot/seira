@@ -174,6 +174,13 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
       expect(target.session).toBe("bot" in which ? "bot-scout" : "p-work");
       expect(target.used()).toBe(false);
     }
+    const before = browserProfileDirectory("p-work");
+    mkdirSync(before, { recursive: true });
+    try {
+      expect(await host.signedInSitesTarget({ profile: "work" })).toSatisfy((target: { used(): boolean }) => target.used());
+    } finally {
+      rmSync(before, { recursive: true });
+    }
     expect(await host.signedInSitesTarget({ profile: "gone" })).toEqual({ status: 404, error: "This browser profile was removed." });
     expect(await host.signedInSitesTarget({ profile: "mine" })).toMatchObject({ status: 409 });
   });

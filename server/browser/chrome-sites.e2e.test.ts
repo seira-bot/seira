@@ -38,6 +38,7 @@ suite("the signed-in sites of the new browser on real Chrome", () => {
   const sitesOf = (target: BrowserTarget): ChromeSitesTarget => ({
     session: target.session,
     used: () => existsSync(profileDir(real.dataDir, target.key)),
+    remembered: () => real.service.remembered(target),
     visit: (act) => real.service.visit(target, act),
   });
   const cookie = (domain: string, more: Partial<ImportCookie> = {}): ImportCookie =>
@@ -109,6 +110,18 @@ suite("the signed-in sites of the new browser on real Chrome", () => {
     await real.call(target, "agent_browser_open", { url: "about:blank" });
     if (!running) await real.service.close(target.session);
     await signOutOfChromeSites(sitesOf(target), null);
+    await real.call(target, "agent_browser_open", { url: page });
+    expect(await real.read(target, `localStorage.getItem("token")`)).toBeNull();
+  }, hostTimeout(120_000));
+
+  for (const closes of [true, false]) it(`signs out of a site that kept only storage and left the list since, because ${closes ? "the browser closed" : "its tab moved on"}`, async () => {
+    const target = bot();
+    const page = fx.route(`/left-the-list-${closes}`, { body: `<!doctype html><title>storage</title><script>if (location.search === "?in") localStorage.setItem("token", "${VALUE}")</script>` });
+    await real.call(target, "agent_browser_open", { url: `${page}?in` });
+    expect(names(await listChromeSites(sitesOf(target)))).toEqual(["127.0.0.1"]);
+    if (closes) await real.service.close(target.session);
+    else await real.call(target, "agent_browser_open", { url: "about:blank" });
+    expect(await signOutOfChromeSites(sitesOf(target), "127.0.0.1")).toEqual({ running: !closes, sites: [] });
     await real.call(target, "agent_browser_open", { url: page });
     expect(await real.read(target, `localStorage.getItem("token")`)).toBeNull();
   }, hostTimeout(120_000));
