@@ -402,6 +402,18 @@ Allowed in the first release:
   list, a change, a delete, a start, a restore and the bot picker of todos stay
   closed to a phone that connects through the computer. A phone that is paired
   with a server directly reaches them by its scope. An older computer answers 404.
+- Read the announcements (`GET /api/announcements`), the same public cards that
+  the desktop's Announcements page shows. `cards` lists the cards that have not
+  ended. Each has `id`, `kind`, `title`, `body`, `primary` and `ends`, and may
+  have `label`, `image`, `secondary`, `starts` and `audience`; `announcements.md`
+  describes them. A text is one string, or one per language with `en` among
+  them. `updatedAt` says when the cards last changed. `disabled: true` comes in
+  its place, with no cards, when the owner turned announcements off. Leave out a
+  card whose `kind` or button action the app does not know, or whose `starts` is
+  still ahead, and a card with an `audience` that the phone does not match or
+  cannot read. Counting a card (`POST /api/announcements/events`) stays closed
+  to a phone that connects through the computer. An older computer answers 404:
+  show no Announcements page then.
 - Create a basic bot.
 - Duplicate a bot (`POST /api/bots/:id/duplicate`). The body carries only a
   retry key. The harness reads the source, keeps its limits on the copy (what it

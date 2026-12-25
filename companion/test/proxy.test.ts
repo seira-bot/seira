@@ -119,6 +119,7 @@ beforeAll(async () => {
       HOME: home,
       USERPROFILE: home,
       SEIRA_PORT: String(HARNESS_PORT),
+      SEIRA_DISABLE_ANNOUNCEMENTS: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -348,6 +349,13 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
     expect((await todos()).map((todo) => todo.title)).toEqual(["Buy stamps"]);
     expect((await fetch(`${HARNESS}/api/todos/${id}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("lets a device read the announcements, and never count a card", async () => {
+    expect(await device("GET", "/api/announcements")).toMatchObject({ status: 200, body: { cards: [], disabled: true } });
+    expect((await device("GET", "/api/announcements", { token: null })).status).toBe(401);
+    const path = "/api/announcements/events";
+    expect(await device("POST", path, { body: { id: "any-card", action: "shown" } })).toMatchObject({ status: 404, body: { error: `no route: POST ${path}` } });
   });
 
   it("lets a device answer an approval, and manage its own chats", async () => {

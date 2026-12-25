@@ -214,6 +214,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Adds one todo for one bot. The harness refuses a repeat, a start condition, a source message and any other field from
   // a phone. The list, a change, a delete, a start, a restore and the bot picker stay closed.
   { method: "POST", path: /^\/api\/todos$/ },
+  // The same public cards for everyone. Counting a card (POST /api/announcements/events) stays closed.
+  { method: "GET", path: /^\/api\/announcements$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
   { method: "GET", path: /^\/api\/whiteboards$/ },
   { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },
