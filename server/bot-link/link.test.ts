@@ -659,19 +659,43 @@ describe("the link between a computer and its Cloud", () => {
     expect([computer.spooled(), cloud.spooled()]).toEqual([[], []]);
   });
 
-  it("a Cloud back from a restart takes the files of a result before its hand-off runs again, and of no other", async () => {
-    const { computer, cloud } = await two();
+  it("a Cloud back from a restart takes the files of a result before its hand-off runs again, only from the computer that works on it (security)", async () => {
+    const { computer, cloud, cloudOrigin } = await two();
+    const laptop = place("laptop", [{ id: "typist", name: "Typist" }]).boot(), LAPTOP = peerKey("laptop-environment");
+    places.push(laptop);
+    await laptop.listen();
+    await pair(laptop, cloud, cloudOrigin, { id: "laptop-environment", name: "Sam's laptop" });
     computer.engine(() => new Promise(() => {}));
+    const { receipts } = await cloud.handOff("cloud-analyst", call(["Writer"], "Draft the summary"));
+    const id = receipts[0]!.requestId!;
+    const wanted = (peer: string, which: string) => [!cloud.link.holds(peer, which, "returned", 0, "draft.md", 9), cloud.link.incoming(peer, which, "returned", 0, "draft.md") !== null];
+    await until(() => computer.runs.length === 1, "the work starts");
+    expect([wanted(COMPUTER, id), wanted(LAPTOP, id), wanted(COMPUTER, "another")]).toEqual([[true, true], [false, false], [false, false]]);
+    await computer.dialer.stop();
+    await laptop.dialer.stop();
+    await cloud.restart();
+    expect(cloud.coordinator.node(id)?.status).toBe("queued");
+    expect([wanted(COMPUTER, id), wanted(LAPTOP, id), wanted(COMPUTER, "another")]).toEqual([[true, true], [false, false], [false, false]]);
+  });
+
+  it("a result kept while its computer went away is taken from the new session, not from the old copy whose files are gone", async () => {
+    const { computer, cloud } = await two();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    computer.engine(async (node) => { await gate; computer.attach(node.id, "draft.md", "# Summary"); return { ok: true, text: "Drafted." }; });
     const { receipts } = await cloud.handOff("cloud-analyst", call(["Writer"], "Draft the summary"));
     const id = receipts[0]!.requestId!;
     await until(() => computer.runs.length === 1, "the work starts");
     await computer.dialer.stop();
     await cloud.restart();
-    expect(cloud.coordinator.node(id)?.status).toBe("queued");
-    expect(cloud.link.holds(COMPUTER, id, "returned", 0, "draft.md", 9)).toBe(false);
-    expect(cloud.link.incoming(COMPUTER, id, "returned", 0, "draft.md")).toContain("draft.md");
-    expect(cloud.link.holds(COMPUTER, "another", "returned", 0, "draft.md", 9)).toBe(true);
-    expect(cloud.link.incoming(COMPUTER, "another", "returned", 0, "draft.md")).toBeNull();
+    cloud.link.receive(COMPUTER, [{ t: "result", id, ok: true, text: "Drafted.", files: [{ name: "draft.md", mime: "text/plain", kind: "file", bytes: 9 }] } satisfies Frame]);
+    expect(cloud.link.outgoing(COMPUTER, 0).filter((entry) => entry.frame.t === "done")).toEqual([]);
+    computer.dialer.start();
+    await until(() => cloud.coordinator.node(id)?.status === "running", "the hand-off runs again");
+    release();
+    await until(() => cloud.results.length === 1, "the result is back");
+    expect(cloud.results[0]).toMatchObject({ status: "completed", result: "Drafted." });
+    expect(cloud.carries(id, "returned")).toEqual({ from: "Writer", files: [["draft.md", "# Summary"]] });
   });
 
   it("files wait for a computer that is off, and a file the working side will not take ends the hand-off with the reason", async () => {

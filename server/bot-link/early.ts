@@ -31,7 +31,8 @@ export function createEarly(node: (id: string) => HandoffView | undefined, settl
       kept.delete(id);
       return one?.peer === peer ? one.frame : undefined;
     },
-    /** The link to this place (to every place when null) ended. */
+    /** The link to this place (to every place when null) ended, or it sends its results again in a new session: the files
+     * of an old copy may be gone by then. */
     drop(peer: string | null): void { for (const [id, one] of kept) if (peer === null || one.peer === peer) kept.delete(id); },
   };
 }

@@ -919,7 +919,7 @@ export function createBotLink(deps: BotLinkDeps) {
     /** A session with a place began: each side sends again what the other has not acknowledged. */
     sessionStarted(peer: string): void {
       if (!state?.peers[peer]) return;
-      Object.assign(linkOf(peer), { outbox: [], results: new Map() });
+      early.drop(peer); Object.assign(linkOf(peer), { outbox: [], results: new Map() });
       prune();
       hello(peer);
       for (const [id, entry] of pending) { if (entry.peer !== peer) continue; if (entry.cancelled) send(peer, { t: "cancel", id }); else dispatch(entry); }
