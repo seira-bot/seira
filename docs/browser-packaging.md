@@ -156,9 +156,9 @@ Cloud or a team's Cloud, on Windows, or in the Mac App Store version.
 **The bots' new browser cannot take copied sign-ins yet**, because Seira cannot
 list or remove its sign-ins. The new browser is the default on a server that has
 a Chrome, also in the Docker image. Turn it off on the server first: in Advanced
-mode, **Settings → Desktops & browser → New browser**. Leave it off while you use
-the copy. The app reads this setting before it reads a browser on your computer,
-and tells you when it is on.
+mode, open **Settings → Desktops & browser** and turn off **New browser**. Leave
+it off while you use the copy. The app reads this setting before it reads a
+browser on your computer, and tells you when it is on.
 
 The server also needs:
 

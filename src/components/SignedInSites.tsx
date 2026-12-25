@@ -57,7 +57,7 @@ export function SignedInSites({ target, scope = {}, sharedBy, disabled = false, 
 
   // Over https this page comes from another computer, whose own browsers are no use to the person. The desktop app copies
   // from theirs, but not while the list can't be read: its reason comes first.
-  const elsewhere = window.location.protocol === "https:";
+  const elsewhere = typeof window !== "undefined" && window.location?.protocol === "https:";
   const note = !noProfile ? null : elsewhere ? sites && t("settings.sites.copyHint") : t("settings.sites.import.noProfile");
   const locked = disabled || busy;
   const buttonClass = "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50";
