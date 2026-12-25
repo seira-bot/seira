@@ -389,7 +389,10 @@ export interface PauseDeps {
 /** After a pause that could not stop everything: says so, and offers to pause again, which tries the stop again. */
 export function showMayStillRun(result: PauseResult, tryAgain: () => void, more: ToastAction[] = []): boolean {
   if (!result.mayStillRun) return false;
-  showToast(t("pause.mayStillRun"), { ttl: 20_000, actions: [{ label: t("common.tryAgain"), run: tryAgain }, ...more] });
+  const shown = showToast(t("pause.mayStillRun"), {
+    ttl: 20_000,
+    actions: [{ label: t("common.tryAgain"), run: () => { dismissToast(shown); tryAgain(); } }, ...more],
+  });
   return true;
 }
 

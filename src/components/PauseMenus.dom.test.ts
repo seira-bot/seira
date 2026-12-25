@@ -65,7 +65,6 @@ it("says when a paused department may still be working, and tries again", async 
   await act(async () => container.querySelector<HTMLButtonElement>('[data-team-pause="pause"]')!.click());
   const toast = getPowerToast()!;
   expect(toast.text).toBe("Paused. Some work may still be running.");
-  resetPowerForTest();
   fixture.mayStillRun = 0;
   await act(async () => toast.actions[0]!.run());
   expect(fixture.calls.map((call) => call.body)).toEqual(Array(2).fill({ kind: "department", id: "Sales", paused: true }));
