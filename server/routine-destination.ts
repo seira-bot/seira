@@ -131,7 +131,7 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
     earlier(routine: Routine, threadId: string | undefined): string | null {
       if (!threadId) return null;
       if (store.taskByThread(routine.botId, threadId)) return threadId;
-      return team && (team.home(routine) !== null || team.home({ ...routine, resultsThreadId: undefined }) !== null) ? threadId : null;
+      return team && team.home(routine) !== null ? threadId : null;
     },
     /** An undone change leaves no empty thread behind. `own`: the thread that was opened for the routine's reports. */
     undone(operation: RoutineRequestOperation, routine: Routine, own: string | undefined, routines: Routines): void {

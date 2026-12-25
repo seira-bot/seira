@@ -181,6 +181,35 @@ describe("where a routine set up in chat reports", () => {
     expect(f.discarded).toEqual(["own-2", "own-1"]);
   });
 
+  it("still knows its own thread after Undo of a delete, and of a move away from an archived one", async () => {
+    const f = setup();
+    const { id } = await f.create("own"), ownThread = () => f.tasks.scout!.find((task) => task.threadId === "own-1")!;
+    ownThread().archivedAt = 1;
+    const second = await f.update(id, { resultsTo: "own" });
+    expect(f.at(id)).toBe("own-2");
+    f.undo(second.requestId);
+    delete ownThread().archivedAt;
+    await f.update(id, { resultsTo: "own" });
+    expect(f.at(id)).toBe("own-1");
+    const deleted = await f.submit({ action: "delete", routineId: id });
+    const { restoredId } = f.undo(deleted.requestId) as { restoredId: string };
+    await f.update(restoredId, { resultsTo: "own" });
+    expect(f.at(restoredId)).toBe("own-1");
+    expect(f.discarded).toEqual(["own-2"]);
+  });
+
+  it("opens another when a second routine reports in its own thread, and Undo of a move by name removes none", async () => {
+    const f = setup();
+    const { id } = await f.create("own"), other = await f.create("own-1");
+    await f.update(id, { resultsTo: "own" });
+    expect([f.at(id), f.at(other.id)]).toEqual(["own-2", "own-1"]);
+    f.routines.update(id, { resultsThreadId: "reports" });
+    const back = await f.update(id, { resultsTo: "own-2" });
+    f.undo(back.requestId);
+    expect(f.at(id)).toBe("reports");
+    expect(f.discarded).toEqual([]);
+  });
+
   it("takes no thread for its own by its name alone, and never removes one", async () => {
     const f = setup();
     f.tasks.scout!.push({ threadId: "mine", title: "Reports: Morning brief" });

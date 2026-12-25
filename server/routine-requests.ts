@@ -1058,9 +1058,10 @@ export class RoutineRequestService {
     throw new RoutineRequestError(result.state === "invalid" ? result.error : "The routine change could not be applied", result.state === "invalid" ? result.status : 409);
   }
 
-  private snapshotOf(routineId: string, owner: string): RoutineRequestSnapshot | undefined {
+  private snapshotOf(routineId: string, owner: string): (RoutineRequestSnapshot & { ownThread?: true }) | undefined {
     const routine = ownedRoutine(this.routines, routineId, owner);
-    return routine ? routineSnapshot(routine) : undefined;
+    const snapshot = routine && routineSnapshot(routine);
+    return snapshot?.resultsThreadId && this.routines.ownReportsThread(routineId) === snapshot.resultsThreadId ? { ...snapshot, ownThread: true } : snapshot || undefined;
   }
 
   private recordAutoApplied(
@@ -1110,7 +1111,7 @@ export class RoutineRequestService {
     }
     const operation = payload.operation;
     const owner = operation.forBot?.botId ?? payload.botId;
-    const undo = payload.undo;
+    const undo = payload.undo, ownBefore = parsed.data.undo?.before?.ownThread ? undo?.before?.resultsThreadId : undefined;
     const stale: UndoRoutineRequestResult = { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     const now = this.now();
     let routineId: string;
@@ -1140,6 +1141,7 @@ export class RoutineRequestService {
             : { enabled: operation.action === "pause" };
           if (!this.routines.update(routineId, patch)) return stale;
           if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, current, this.routines.ownReportsThread(routineId), this.routines);
+          if (ownBefore && changesResultsTo(operation)) this.routines.keepReportsThread(routineId, ownBefore);
           break;
         }
         case "delete": {
@@ -1161,6 +1163,7 @@ export class RoutineRequestService {
             ...(before.runOnStartup ? { runOnStartup: true } : {}), ...(before.workflowId ? { workflowId: before.workflowId } : {}),
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
           }).id;
+          if (ownBefore) this.routines.keepReportsThread(restoredId, ownBefore);
           break;
         }
         default:

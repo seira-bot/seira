@@ -405,6 +405,8 @@ export class RoutineManager {
   }
 
   ownReportsThread(id: string): string | undefined { return this.routines.find((routine) => routine.id === id)?.ownReportsThreadId; }
+  /** Undo gave a routine its own thread back. That stands when the note cannot be saved: its next `own` then opens another. */
+  keepReportsThread(id: string, threadId: string): void { const routine = this.routines.find((candidate) => candidate.id === id); if (routine) try { this.commitMutation(() => { routine.ownReportsThreadId = threadId; }); } catch (error) { console.error("routine: could not note its reports thread", error); } }
 
   clearFrozenResultsThreads(): void {
     if (!this.frozenPending) return;
@@ -1471,9 +1473,7 @@ export class RoutineManager {
       routine.resultsThreadId = destination.threadId;
       return () => this.options.discardResultsThread?.(routine.botId, destination.threadId);
     }
-    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) {
-      throw new PublicError("Choose a visible results thread belonging to this bot", 400);
-    }
+    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) throw new PublicError("Choose a visible results thread belonging to this bot", 400);
     routine.resultsThreadId = value.trim();
   }
 
