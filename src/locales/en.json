@@ -637,7 +637,7 @@
   "releaseNotes.items.whiteboardTools.title": "Whiteboards start with a question and have named tools",
   "releaseNotes.items.whiteboardTools.body": "An empty whiteboard asks what to draw: tell the bot, or start from Flow, Ideas or Plan. The tools have names, colors and text sizes, there are more shapes, and arrows take a label with a double-click. Undo and Redo are at the top.",
   "releaseNotes.items.formatSelected.title": "Select words in the message box to format them",
-  "releaseNotes.items.formatSelected.body": "The Aa button is gone. Select words in the message box, and a small toolbar offers bold, italic, link, list, quote and code. Files show as cards, dictation shows sound bars with Cancel and Done, and typing / lists each command with what it does.",
+  "releaseNotes.items.formatSelected.body": "The Aa button is gone. Select words in the message box, and a small toolbar offers bold, italic, link, list, quote and code. Files show as cards, dictation shows a timer with Cancel and Done, and typing / lists each command with what it does.",
   "releaseNotes.items.threadReply.title": "Hear about new replies in a group chat's thread",
   "releaseNotes.items.threadReply.body": "When you started a thread in a group chat, or replied in it, you now get a notification for a new reply from a person or a bot. A click opens that thread. You hear nothing while you have the thread open. The phone apps open the group chat for now.",
   "releaseNotes.items.typeOffline.title": "Type before Seira connects",

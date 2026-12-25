@@ -613,7 +613,7 @@
   "releaseNotes.items.whiteboardTools.title": "Quadros brancos com perguntas e ferramentas com nome",
   "releaseNotes.items.whiteboardTools.body": "Um quadro branco vazio pergunta o que desenhar: diga ao bot ou comece com Fluxo, Ideias ou Plano. As ferramentas têm nomes, cores e tamanhos de texto, há mais formas, e as setas recebem um rótulo com um clique duplo. Desfazer e Refazer ficam no topo.",
   "releaseNotes.items.formatSelected.title": "Selecione palavras na caixa de mensagem para formatar",
-  "releaseNotes.items.formatSelected.body": "O botão Aa saiu. Selecione palavras na caixa de mensagem, e uma pequena barra oferece negrito, itálico, link, lista, citação e código. Arquivos aparecem como cartões, o ditado mostra barras de som com Cancelar e Concluir, e digitar / lista cada comando com o que ele faz.",
+  "releaseNotes.items.formatSelected.body": "O botão Aa saiu. Selecione palavras na caixa de mensagem, e uma pequena barra oferece negrito, itálico, link, lista, citação e código. Arquivos aparecem como cartões, o ditado mostra um cronômetro com Cancelar e Concluir, e digitar / lista cada comando com o que ele faz.",
   "releaseNotes.items.threadReply.title": "Saiba de novas respostas em uma conversa do grupo",
   "releaseNotes.items.threadReply.body": "Quando você começou uma conversa em um grupo, ou respondeu nela, agora recebe uma notificação de cada nova resposta de uma pessoa ou de um bot. Um clique abre essa conversa. Nada avisa enquanto ela está aberta. Os apps de celular abrem o grupo por enquanto.",
   "releaseNotes.items.typeOffline.title": "Escreva antes de o Seira se conectar",
