@@ -454,11 +454,13 @@ export class DocumentSession {
       if (wanted) {
         const answer = await this.server.write(Math.min(this.seq, wanted.base), [], wanted.title);
         if (this.title === wanted) this.title = null;
-        const news = this.unsure.length ? await this.server.read() : answer.doc;
-        if (news.seq > this.seq) this.take(news);
-        this.server.saved(news);
+        const refused = answer.refused !== null;
+        // A read that fails must not hide that the title was refused.
+        const news = this.unsure.length ? await this.server.read().catch((error: unknown) => { if (refused) return null; throw error; }) : answer.doc;
+        if (news && news.seq > this.seq) this.take(news);
+        if (news) this.server.saved(news);
         this.reached();
-        if (answer.refused !== null) { this.note = "conflict"; return false; }
+        if (refused) { this.note = "conflict"; return false; }
       }
       this.reached();
       if (this.refused) return false;

@@ -1221,7 +1221,8 @@ describe("saving", () => {
       const late: (() => void)[] = [], fates: ("answered" | "late" | "gone" | "unanswered")[] = [];
       /** Run as the next write reaches the server. */
       const before: (() => void)[] = [];
-      const read = async () => store.get(id, by)!;
+      let deaf = 0;
+      const read = async () => { if (deaf) { deaf -= 1; throw new Error("offline"); } return store.get(id, by)!; };
       const page = () => new DocumentSession(store.get(id, by)!, {
         write: async (seq, ops, title, key) => {
           const deliver = () => {
@@ -1239,7 +1240,7 @@ describe("saving", () => {
         saved: () => {},
         upload: () => Promise.reject(new Error("no pictures here")),
       });
-      return { store, id, late, fates, before, page, read, words: () => store.get(id)!.blocks.map((one) => one.text) };
+      return { store, id, late, fates, before, page, read, miss: (reads: number) => { deaf = reads; }, words: () => store.get(id)!.blocks.map((one) => one.text) };
     }
 
     it.each([
@@ -1298,6 +1299,23 @@ describe("saving", () => {
       const lines = store.get(id)!.blocks.map((one) => [one.text, one.by.id]);
       expect(lines.toSorted()).toEqual(next === "save" ? [["one", "p"], ["same!", "p"], ["same", "eve"]] : [["one", "p"], ["same", "eve"]]);
       expect(shown()).toEqual(words());
+      session.close();
+      store.close();
+    });
+
+    it("still say that a title was refused when the read after it fails", async () => {
+      const { store, id, fates, page, miss } = network();
+      session = page();
+      fates.push("gone");
+      at(0, 3); type("!");
+      await settle(700);
+      session.undo();
+      await settle(4_000);
+      store.write(id, { author: eve, base: 1, title: "Eve's", ops: [] });
+      miss(1);
+      expect(await session.rename("Mine", 1)).toBe(false);
+      await settle(60_000);
+      expect([session.note, store.get(id)!.title]).toEqual(["conflict", "Eve's"]);
       session.close();
       store.close();
     });
