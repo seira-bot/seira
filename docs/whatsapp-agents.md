@@ -27,7 +27,7 @@ Below the rules, **Connection** shows as what the number is linked, when it was 
 connected, and how much storage the chats and files of all your numbers take. A detail
 that Seira does not know is left out. In Advanced, **Downloaded files** shows how much
 space the files that Seira saved from chats of all your numbers take, and **Clear** deletes them. Seira
-downloads a file only when you open it, and a later open downloads it again if your phone still has it.
+downloads a file only when you open it, and a later open downloads it again if WhatsApp still has it.
 
 To keep a chat private, open it in the **Chats** tab and choose **Keep private**.
 Seira deletes the messages and files that it saved from the chat, including files
@@ -38,8 +38,7 @@ that come from then on.
 
 In a chat, choose a file on a message to open it. Seira downloads it from your phone
 the first time and uses the saved copy after that. The chat shows while it is
-downloading, and says when the file is gone from your phone or WhatsApp is not
-connected.
+downloading, and says when the file is gone or WhatsApp is not connected.
 
 In Advanced, **Load older messages** at the top of a chat asks your phone for up
 to 50 messages from before the oldest one that Seira has. Your phone must be on
