@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.238 and its pages beside the chat", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.238");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["pageBesideChat", "pageChanges", "composerStop", "plusMenu", "sheetTools", "whiteboardTools", "formatSelected", "threadReply", "typeOffline", "askedAbove", "boardWaits", "tourPhone"]);
+  it("starts with 0.1.239 and its document editor", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.239");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["documentEditor", "documentPictures", "documentStart", "documentPointing", "whiteboardTriangle", "ownFormats", "boardNarrow", "openCodeLimits", "savedCopyRetry", "importFailureReasons"]);
+  });
+  it("keeps the pages beside the chat for 0.1.238", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.238")!.items.map(item => item.id)).toEqual(["pageBesideChat", "pageChanges", "composerStop", "plusMenu", "sheetTools", "whiteboardTools", "formatSelected", "threadReply", "typeOffline", "askedAbove", "boardWaits", "tourPhone"]);
   });
   it("keeps the helper tasks and Board goals for 0.1.237", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.237")!.items.map(item => item.id)).toEqual(["helperTasks", "manyThreads", "boardGoals", "trackThread", "documentTyping", "inboxNumber", "roomGroups", "helperFollow", "handoffWaits", "waitingCardClear", "inboxUnread", "importReasons"]);

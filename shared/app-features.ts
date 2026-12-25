@@ -157,7 +157,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there; a banner says when the server does not answer. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
-    releaseNotes: ["typeOffline"],
+    releaseNotes: ["savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -211,7 +211,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
-    releaseNotes: ["whiteboardTools", "nativeWhiteboard"],
+    releaseNotes: ["whiteboardTriangle", "whiteboardTools", "nativeWhiteboard"],
   },
   {
     id: "documents",
@@ -219,7 +219,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A document of one chat that person and bot edit together beside the chat. Format with the tools at the top, / or Markdown signs. Opens a Word .docx; downloads as .docx or Markdown. Bot changes show as cards with Undo; a newer edit stays.",
     tools: ["document"],
-    releaseNotes: ["documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -234,14 +234,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
     does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
-    releaseNotes: ["pageBesideChat"],
+    releaseNotes: ["documentPointing", "pageBesideChat"],
   },
   {
     id: "page-changes",
     name: "Keep or Undo on a page",
     place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
     does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
-    releaseNotes: ["pageChanges"],
+    releaseNotes: ["documentPointing", "pageChanges"],
   },
   {
     id: "waits",
@@ -312,7 +312,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Formatting",
     place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
     does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the format, not the marks.",
-    releaseNotes: ["formatSelected", "formatToolbar"],
+    releaseNotes: ["ownFormats", "formatSelected", "formatToolbar"],
   },
   {
     id: "bots",
@@ -524,7 +524,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -795,7 +795,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -825,7 +825,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Move from another AI",
     place: "Settings → Import & export → Bring things in → Move from another AI",
     does: "Brings the persona, memories, skills, tools, routines and chats of ChatGPT, Claude.ai, Claude Code, Hermes or OpenClaw into Seira. Hermes on another computer makes one file from copied steps. The person reviews it first.",
-    releaseNotes: ["importReasons", "aiImport", "hermesExport"],
+    releaseNotes: ["importFailureReasons", "importReasons", "aiImport", "hermesExport"],
   },
   {
     id: "backups",
