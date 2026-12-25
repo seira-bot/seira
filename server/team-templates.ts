@@ -54,7 +54,7 @@ export function createTeamTemplates(dataDir: string, now: () => number = Date.no
     writeFileAtomic(indexFile, JSON.stringify({ v: 1, templates }), { mode: 0o600 });
   };
   const folderOf = (slug: string) => {
-    if (!TEAM_TEMPLATE_SLUG.test(slug)) throw new ShareError(GONE, 404);
+    if (!TEAM_TEMPLATE_SLUG.test(slug)) throw new ShareError(GONE, 404, "deleted");
     return join(root, slug);
   };
   /** The folder at `slug` moves to <slug>.previous/, replacing an older one there. */
@@ -76,7 +76,7 @@ export function createTeamTemplates(dataDir: string, now: () => number = Date.no
     add(slug: string, files: ShareFolderFiles, about: { name: string; scope: TemplateScope; tagline: string; addedBy?: string }): { template: TeamTemplate; replaced: boolean } {
       const target = folderOf(slug);
       const templates = read();
-      if (!templates[slug] && Object.keys(templates).length >= MAX_TEMPLATES) throw new ShareError(`The team's library holds at most ${MAX_TEMPLATES} templates. Remove one first.`, 409);
+      if (!templates[slug] && Object.keys(templates).length >= MAX_TEMPLATES) throw new ShareError(`The team's library holds at most ${MAX_TEMPLATES} templates. Remove one first.`, 409, "library_full");
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const incoming = join(root, `.incoming-${randomBytes(6).toString("hex")}`);
       try {
@@ -95,7 +95,7 @@ export function createTeamTemplates(dataDir: string, now: () => number = Date.no
     /** The template's files as they are on disk now, for the folder reader. */
     files(slug: string): ShareFolderFiles {
       const folder = folderOf(slug);
-      if (!read()[slug] || !isFolder(folder)) throw new ShareError(GONE, 404);
+      if (!read()[slug] || !isFolder(folder)) throw new ShareError(GONE, 404, "deleted");
       return readFolderFromDisk(folder);
     },
 
@@ -107,7 +107,7 @@ export function createTeamTemplates(dataDir: string, now: () => number = Date.no
     remove(slug: string): void {
       folderOf(slug);
       const templates = read();
-      if (!templates[slug]) throw new ShareError(GONE, 404);
+      if (!templates[slug]) throw new ShareError(GONE, 404, "deleted");
       if (isFolder(join(root, slug))) keepPrevious(slug);
       delete templates[slug];
       write(templates);

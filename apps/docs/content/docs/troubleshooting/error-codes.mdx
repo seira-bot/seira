@@ -13,6 +13,7 @@ When a step fails because its MCP server does, the step's line ends with a code 
 When a bot package or an export from another AI app can't be imported, the reason ends with a code such as `SEI-BOT-147`.
 When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as `SEI-VOICE-204` or `SEI-TOOL-304`.
 When GitHub or a bot's WhatsApp agent can't be connected, the message ends with a code such as `SEI-TOOL-306`.
+When a template can't be shared, or read from GitHub or the team's library, the message ends with a code such as `SEI-TEAM-124`.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -1273,9 +1274,45 @@ Input or refusal. You see: Write what to save first.
 
 Input or refusal. You see: Only the person who saved this, or an admin, can remove it.
 
+### SEI-TEAM-124
+
+Input or refusal. You see: The template was deleted, or it is not one that you can open. Make it again, or choose another one.
+
+### SEI-TEAM-125
+
+Input or refusal. You see: The template's folder, or the bot.md or team.md in it, is gone. Make the template again.
+
+### SEI-TEAM-126
+
+Input or refusal. You see: Seira could not open the folder, or it is a file. Choose another folder, or let Seira read this one.
+
+### SEI-TEAM-127
+
+Input or refusal. You see: Something in the template looks like a key or password, and the message says where. Remove it from the template, then try again.
+
+### SEI-TEAM-128
+
+Input or refusal. You see: The team's library has no room for another template. Remove one first.
+
+### SEI-TEAM-129
+
+Input or refusal. You see: The link is not one to a template on GitHub that Seira can read. Paste the https link of a repository, a template folder, a bot.md or a team.md.
+
+### SEI-TEAM-130
+
+Input or refusal. You see: No template was found at the GitHub address. Check the address, and connect GitHub in Apps if the repository is private.
+
 ### SEI-TEAM-201
 
 Setup. You see: Your own apps can't be connected on \{team\} yet. Ask an admin to add the team's Composio key.
+
+### SEI-TEAM-202
+
+Setup. You see: The GitHub connection may not change the repository or its branch. Get write access, or publish with a pull request.
+
+### SEI-TEAM-301
+
+Outside service. You see: GitHub could not be reached, or did not give a usable answer. Try again in a few minutes.
 
 ## PHONE: The phone app and paired phones
 

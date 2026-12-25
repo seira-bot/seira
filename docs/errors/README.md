@@ -11,7 +11,8 @@ or warns. When a chat's turn fails because of its engine or AI provider, the fai
 `SEI-TOOL-302`. When a bot package or an export from another AI app can't be imported, the reason ends with a code such
 as `SEI-BOT-147`. When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as
 `SEI-VOICE-204` or `SEI-TOOL-304`. When GitHub or a bot's WhatsApp agent can't be connected, the message ends with a code
-such as `SEI-TOOL-306`.
+such as `SEI-TOOL-306`. When a template can't be shared, or read from GitHub or the team's library, the message ends with a
+code such as `SEI-TEAM-124`.
 
 ## Reading a code
 
@@ -38,7 +39,7 @@ such as `SEI-TOOL-306`.
 | [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 34 |
 | [FILE](file.md) | Files, attachments, pages, backups and the data folder | 26 |
 | [SEC](sec.md) | Secrets, credentials and mailboxes | 25 |
-| [TEAM](team.md) | People, teams, sharing and who bots report to | 24 |
+| [TEAM](team.md) | People, teams, sharing and who bots report to | 33 |
 | [PHONE](phone.md) | The phone app and paired phones | 3 |
 | [VOICE](voice.md) | Voice and speech providers | 16 |
 | [PLAN](plan.md) | Premium keys, Seira Cloud and plan limits | 5 |
@@ -78,4 +79,5 @@ MCP server is there too, keyed by `mcp.<kind>`. A tool's own error has no code, 
 stopped is keyed by `package.<kind>`, `grok.<kind>` or `import.<kind>` (`shared/import-error-codes.ts`).
 A failed OpenAI readout is keyed by `voice.<code>`, and a failed X or research call by `research.<code>`.
 A failed GitHub connection is keyed by `github.<kind>`, and a failed connect or test of a WhatsApp agent by
-`whatsapp.<kind>`. Kinds that mean the same to a person share one entry.
+`whatsapp.<kind>`. A template that could not be shared or read is keyed by `template.<kind>`
+(`shared/import-error-codes.ts`). Kinds that mean the same to a person share one entry.

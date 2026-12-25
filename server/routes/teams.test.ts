@@ -105,11 +105,28 @@ describe("a template that this Seira cannot read", () => {
     expect(await load("POST", "/api/teams/import", { format: "other" })).toEqual({ status: 400, body: { error: "This is not a Seira team file", errorCode: "SEI-BOT-145" } });
   });
 
-  it("gives no code when the template could not be downloaded", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+  it.each([
+    ["GitHub has no such file", () => new Response("", { status: 404 }), 404, "GitHub returned HTTP 404", "SEI-TEAM-130"],
+    ["GitHub fails", () => new Response("", { status: 503 }), 502, "GitHub returned HTTP 503", "SEI-TEAM-301"],
+    ["GitHub limits the calls", () => new Response("", { status: 429 }), 502, "GitHub returned HTTP 429", "SEI-TEAM-301"],
+    ["the file says that it is too large", () => new Response("{}", { headers: { "content-length": "2000000" } }), 502, "The remote team file is too large", "SEI-BOT-149"],
+    ["the file is too large", () => new Response("x".repeat(1_000_001)), 502, "The remote team file is too large", "SEI-BOT-149"],
+  ])("answers the code when %s", async (_case, answer, status, error, errorCode) => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
     const { load } = fixture();
-    const answer = await load("GET", "/api/team-library/teams/newer");
-    expect(answer?.status).toBe(404);
-    expect(answer?.body).not.toHaveProperty("errorCode");
+    expect(await load("GET", "/api/team-library/teams/newer")).toEqual({ status, body: { error, errorCode } });
+    expect(await load("GET", "/api/team-library/catalog")).toEqual({ status: 502, body: { error, errorCode } });
+    const fromLink = { status: status === 404 ? 404 : 400, body: { error, errorCode } };
+    for (const file of ["team.json", "team.md"]) {
+      expect(await load("POST", "/api/team-library/github", { url: `https://github.com/ada/teams/blob/main/${file}` }), file).toEqual(fromLink);
+    }
+  });
+
+  it("answers the code of a template folder of the team library that GitHub does not serve", async () => {
+    const folder = { ...CATALOG, teams: CATALOG.teams.map((team) => ({ ...team, folder: `teams/${team.slug}` })) };
+    for (const [status, expected, errorCode] of [[404, 404, "SEI-TEAM-130"], [500, 502, "SEI-TEAM-301"]] as const) {
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => String(input).endsWith("catalog.json") ? new Response(JSON.stringify(folder)) : new Response("", { status })));
+      expect(await fixture().load("GET", "/api/team-library/teams/newer")).toMatchObject({ status: expected, body: { errorCode } });
+    }
   });
 });
