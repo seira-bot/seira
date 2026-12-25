@@ -208,17 +208,17 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     const { cfg, host, bots } = setup("agent-browser", { bots: ["scout", "pepper", "iris", "temp"], server: true });
     const at = (id: string) => bots.find((bot) => bot.id === id)! as { browserProfile?: string; browser: boolean };
     at("temp").browserProfile = "guest";
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", engine: "agent-browser", bots: ["scout"] });
     at("scout").browserProfile = at("pepper").browserProfile = "work";
     at("pepper").browser = false;
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "p-work", bots: ["scout", "pepper"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "p-work", engine: "agent-browser", bots: ["scout", "pepper"] });
     expect(host.signedInSitesUsers({ profile: "work" })?.bots).toEqual(["scout", "pepper"]);
     at("iris").browserProfile = "work";
     expect(host.signedInSitesUsers({ bot: "scout" })?.bots).toEqual(["scout", "pepper", "iris"]);
     expect(host.temporaryBrowserSessions.size, "looking starts no temporary browser").toBe(0);
 
     cfg.browserProfiles = [];
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", engine: "agent-browser", bots: ["scout"] });
     expect([{ bot: "temp" }, { bot: "gone" }, { profile: "work" }].map((which) => host.signedInSitesUsers(which as { bot: string }))).toEqual([null, null, null]);
   });
 
@@ -228,7 +228,7 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     for (const [which, users] of [[{ bot: "scout" }, ["scout"]], [{ bot: "pepper" }, ["pepper"]], [{ profile: "work" }, ["pepper"]]] as const) {
       const target = await host.signedInSitesTarget(which);
       if (!("visit" in target)) throw new Error(JSON.stringify(target));
-      expect(host.signedInSitesUsers(which)).toEqual({ session: target.session, bots: users });
+      expect(host.signedInSitesUsers(which)).toEqual({ session: target.session, engine: "chrome", bots: users });
     }
     expect(host.signedInSitesUsers({ profile: "mine" })).toBeNull();
     const team = setup("chrome", { cloudHome: true, browserBox: () => null });

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { siteCopyAAD, SITE_COPY_INFO, type SiteCopyBinding, type SiteCopyTarget } from "../../shared/site-copy-envelope.ts";
 import { browserRestoreKey } from "../browser-engine.ts";
 import { decryptBrowserState, importIntoSites, type BrowserSitesTarget, type ImportCookie } from "../browser-sites.ts";
+import type { BrowserEngineKind } from "../browser/config.ts";
 import type { BrowserVisit } from "../browser/service.ts";
 import { ChromeImportError } from "../browser/chrome-import/errors.ts";
 import { createSiteCopyTransfers } from "../browser/site-copy-transfer.ts";
@@ -52,7 +53,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
   const facts: OwnServerFacts = { managed: false, shared: false, admins: [], ...options.facts };
   const written: Array<{ session: string; cookies: ImportCookie[] }> = [];
   const asked: BrowserSitesRef[] = [];
-  const browser = { session: "bot-pepper", bots: ["pepper"], boxed: true, gone: false };
+  const browser = { session: "bot-pepper", engine: "agent-browser" as BrowserEngineKind, bots: ["pepper"], boxed: true, gone: false };
   const signedOut = new Set<string>(), live = (id: string) => !signedOut.has(id);
   const transfers = createSiteCopyTransfers();
   const auths: RequestAuth[] = [];
@@ -61,7 +62,7 @@ async function serve(options: { facts?: Partial<OwnServerFacts>; write?: SiteCop
     if ("bot" in which && which.bot === "guest-bot") return { status: 409, error: "A temporary browser saves no sign-ins." };
     return options.target ?? { binaryPath: "/engine", session: browser.session, env: {}, encryptionKey: KEY };
   };
-  const users = () => (browser.gone ? null : { session: browser.session, bots: browser.bots });
+  const users = () => (browser.gone ? null : { session: browser.session, engine: browser.engine, bots: browser.bots });
   const routes = [options.hosted ? createBrowserSiteRoutes(createBrowserSitesHost({ target, users, live, boxed: () => browser.boxed, local: false, owner: () => false, remoteOwner: (who) => ownServerOwner(facts, who) })) : createBrowserSiteRoutes({
     target,
     list: async () => ({ running: false, sites: [] }),
@@ -214,6 +215,7 @@ describe("copying sealed sign-ins to a server", () => {
       ["bots can run outside the box now", ["box"], (browser) => { browser.boxed = false; }],
       ["both", ["bots", "box"], (browser) => { browser.bots = ["pepper", "iris"]; browser.boxed = false; }],
       ["the bot uses another browser", ["bot"], (browser) => { browser.session = "profile-work"; }],
+      ["the bot's browser moved to the other engine", ["bot"], (browser) => { browser.engine = "chrome"; }],
       ["the browser takes no copy any more", ["bot"], (browser) => { browser.gone = true; }],
     ];
 
@@ -445,6 +447,7 @@ describe("a copied cookie stays in the browser's saved state", () => {
       visit: async (act) => act({ browser: chrome, running: false, visited: () => [], forget: () => {}, remember: () => {} }),
     };
     const { ask, start, seal, browser } = await serve({ hosted: true, target });
+    browser.engine = "chrome";
     const body = await seal(await start(), [cookie()]);
     browser.bots = ["pepper", "iris"];
     expect(await ask(COPY, body)).toMatchObject({ status: 409, body: { code: "copy_changed", changed: ["bots"] } });
@@ -452,6 +455,17 @@ describe("a copied cookie stays in the browser's saved state", () => {
     browser.bots = ["pepper"];
     expect((await ask(COPY, await seal(await start(), [cookie()]))).status).toBe(200);
     expect(sent[0]).toBe("Storage.setCookies");
+  });
+
+  it("writes nothing into the engine that the browser had for a moment", async () => {
+    const visit = vi.fn();
+    const old: SitesTarget = { binaryPath: "/engine", session: "bot-pepper", env: {}, encryptionKey: KEY };
+    const options: NonNullable<Parameters<typeof serve>[0]> = { hosted: true, target: old };
+    const { ask, start, seal } = await serve(options);
+    const body = await seal(await start(), [cookie()]);
+    options.target = { session: "bot-pepper", used: () => true, remembered: async () => null, visit };
+    expect(await ask(COPY, body)).toMatchObject({ status: 409, body: { code: "copy_changed", changed: ["bot"] } });
+    expect(visit).not.toHaveBeenCalled();
   });
 
   it("and not in the error of a failed import", async () => {

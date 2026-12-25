@@ -681,10 +681,10 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   }
   /** Every bot that uses that browser now, or null when it saves no sign-ins any more. A removed profile leaves its bots in
    * browsers of their own, and a temporary browser is nobody else's. */
-  function signedInSitesUsers(which: BrowserSitesRef): { session: string; bots: string[] } | null {
+  function signedInSitesUsers(which: BrowserSitesRef): { session: string; engine: BrowserEngineKind; bots: string[] } | null {
     const saved = savedSitesSession(which, "team");
     if ("error" in saved) return null;
-    return { session: saved.session, bots: store.bots.filter((bot) => bot.browserProfile !== "guest" && currentBrowserSession(bot.id, bot.browserProfile) === saved.session).map((bot) => bot.id) };
+    return { session: saved.session, engine: onChrome(saved.profile) ? "chrome" : "agent-browser", bots: store.bots.filter((bot) => bot.browserProfile !== "guest" && currentBrowserSession(bot.id, bot.browserProfile) === saved.session).map((bot) => bot.id) };
   }
   /** The saved sign-ins of a bot's or a shared profile's browser, for one audience. */
   async function signedInSitesTarget(which: BrowserSitesRef, audience: Audience = "team"): Promise<SitesTarget | { status: number; error: string }> {

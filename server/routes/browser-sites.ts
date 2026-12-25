@@ -4,6 +4,7 @@
 // On a Team Cloud `threadId` names the conversation whose browser is meant (a member's, a group chat's); none is the team's.
 import type { BrowserSitesTarget, ImportCookie, SignedInSites } from "../browser-sites.ts";
 import type { ChromeSitesTarget } from "../browser/chrome-sites.ts";
+import type { BrowserEngineKind } from "../browser/config.ts";
 import { ChromeImportError, type ChromeImportService } from "../browser/chrome-import/service.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -12,6 +13,8 @@ export type BrowserSitesRef = { profile: string } | { bot: string };
 
 /** The browser as the engine that keeps its sign-ins names it. */
 export type SitesTarget = BrowserSitesTarget | ChromeSitesTarget;
+/** Both engines name a browser's session the same, so the name alone does not tell where a sign-in goes. */
+export const engineOf = (target: SitesTarget): BrowserEngineKind => ("visit" in target ? "chrome" : "agent-browser");
 
 export interface BrowserSitesRouteDeps {
   target(ref: BrowserSitesRef, threadId: string | null): Promise<SitesTarget | { status: number; error: string }> | SitesTarget | { status: number; error: string };
