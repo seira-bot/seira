@@ -667,7 +667,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "pages-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
-    does: "What is online: pages, apps and shared copies of documents and sheets, each with its link, who can open it, a preview and Delete. Drafts lists chat whiteboards, documents, sheets and show_html pages. Bots publish only on request.",
+    does: "What is online: pages, apps and shared copies of documents and sheets, each with link, who can open it, preview, Share (Seira links) and Delete. Drafts lists chat whiteboards, documents, sheets and show_html pages. Bots publish on request.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },
@@ -688,7 +688,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "estates-connection",
     name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",
-    does: "An admin sees where new Estates go and who can open them, and chooses when there is more than one way. They connect the server to the Estates service with a code, or disconnect it. The connection publishes nothing yet.",
+    does: "An admin sees where new Estates go and who can open them, and chooses when there is more than one way. They connect the server to the Estates service with a code, or disconnect it; over it, pages go to Seira links, private until shared.",
   },
   {
     id: "own-estates",

@@ -88,7 +88,7 @@ function brief(threadId = "chat", text = "Bread and cake") {
 describe("sharing a copy", () => {
   it("puts a document online as it is, then brings the same link up to date, and takes it down", async () => {
     const f = setup(), id = brief();
-    expect((await f.share(id)).body).toEqual({ copy: null, choices: ["link"] });
+    expect((await f.share(id)).body).toEqual({ copy: null, choices: ["link", "invited"] });
     const first = (await f.share(id, { seq: 1 })).body as ShareState;
     expect(first.copy).toMatchObject({ seq: 1, access: "link", url: expect.stringMatching(/^https:/) });
     expect(first).not.toHaveProperty("masked");
@@ -116,7 +116,7 @@ describe("sharing a copy", () => {
   });
 
   it("puts nothing online that the person has not seen, or at another link than the one they were shown", async () => {
-    const f = setup(), id = brief();
+    const f = setup({ sharing: false }), id = brief();
     write(id, "a line they never read");
     for (const body of [{ seq: 1 }, { seq: 2, pageId: "abcdefghijklmnopqrstuvwxyz" }, { seq: 2, access: "invited" }]) {
       expect(await f.share(id, body), JSON.stringify(body)).toMatchObject({ status: 409, body: { code: "copy_changed" } });
@@ -200,7 +200,7 @@ describe("who can open a copy", () => {
 
   it("is a choice only once Seira links can be shared, and stays as narrow when the page gets a new link", async () => {
     const id = brief();
-    expect((await setup({ access }).share(id)).body.choices).toEqual(["link"]);
+    expect((await setup({ access, sharing: false }).share(id)).body.choices).toEqual(["link"]);
     const f = setup({ access, sharing: true });
     expect((await f.share(id)).body.choices).toEqual(["link", "invited"]);
     const { copy } = (await f.share(id, { seq: 1, access: "invited" })).body as ShareState;

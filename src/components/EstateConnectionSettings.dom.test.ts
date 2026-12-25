@@ -72,9 +72,9 @@ afterEach(async () => {
 });
 
 describe("each state", () => {
-  it("offers nothing to press while the service is unavailable", async () => {
+  it("offers nothing to press while connecting is turned off", async () => {
     await open({ state: "unavailable" });
-    expect(text()).toContain("Not available yet");
+    expect(text()).toContain("Turned off");
     expect(buttons()).toEqual([]);
   });
 

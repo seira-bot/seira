@@ -20,7 +20,7 @@ An Estate is anything a bot published for you, or a document or sheet that you s
 | Kind | Where it lives | Label on the card |
 | --- | --- | --- |
 | **Seira page:** a page, report or dashboard the bot shared from the chat | A Seira link | Anyone with the link |
-| **Document or Sheet:** a read-only copy of a [document](/docs/features/documents#share-a-read-only-copy) or a [sheet](/docs/features/sheets#share-a-read-only-copy) from a chat | A Seira link, or your own server | Anyone with the link, or Anyone on your tailnet |
+| **Document or Sheet:** a read-only copy of a [document](/docs/features/documents#share-a-read-only-copy) or a [sheet](/docs/features/sheets#share-a-read-only-copy) from a chat | A Seira link, or your own server | Anyone with the link, Only people you invite, or Anyone on your tailnet |
 | **Your Netlify:** a site or app the bot published to [your own Netlify account](/docs/features/publish-to-netlify) | Your Netlify account | Public, or Only your Netlify team |
 | **Included hosting:** a site or app on the hosting your Cloud plan includes | Seira's hosting | Public |
 | **Seira page on your own server:** the same, when a self-hosted server [serves its own Estates](/docs/self-hosting/networking#serve-estates-from-your-own-server) | Your server, at its own address | Anyone on your tailnet, or Anyone with the link |
@@ -43,6 +43,7 @@ When more than one kind is there, the chips above the list (All, Whiteboards, Do
 - **Preview** opens it beside the chat, in a safe frame. Some sites refuse to be shown inside another app; open those in your browser.
 - **Open** opens the link in your browser. The copy button copies the link.
 - **Ask the bot to change it** opens the chat where the bot published it. Ask for the change there; the same link then shows the new version. For a shared document or sheet this button opens the original beside its chat, where **Share**, then **Update link** brings the copy up to date.
+- **Share** (a page at a Seira link) opens the page of your Seira account where you choose who can open it: only people you invite by email, your team, or anyone with the link. You can also replace the link, so the old one stops working. The label on the card follows what you chose there.
 - **Manage on Netlify** opens the site's page in your Netlify account, for a domain or access settings.
 - **Delete** takes it down. The link stops working for everyone, and this can't be undone. A shared document or sheet itself stays in its chat.
 
@@ -60,13 +61,13 @@ On a server you run yourself, **Settings → Overview → Estates** (in Advanced
 - **On this server**, when it was [started with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server): the address, and who can open a page there.
 - **Nowhere yet**, when the server has no way to publish. The page says how to turn it on.
 
-The choice of **Seira links** appears only when the server is connected and can publish over that connection. It can't do that yet, so today this server is the one place. When both work, an admin chooses. The choice is for new Estates: one that is already online stays where it is, and publishing it again updates it there. If the chosen way stops working, nothing new goes online until it works again or an admin chooses the other one.
+The choice of **Seira links** appears once the server is [connected to the Estates service](#connect-a-self-hosted-server). When both work, an admin chooses. The choice is for new Estates: one that is already online stays where it is, and publishing it again updates it there. If the chosen way stops working, nothing new goes online until it works again or an admin chooses the other one.
 
 ## Connect a self-hosted server
 
-On a server you run yourself, an admin connects it to the Estates service in **Settings → Overview → Estates**, in Advanced or Panel mode. The connection publishes nothing yet. To put pages online from the server itself, without this service, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
+On a server you run yourself, an admin connects it to the Estates service in **Settings → Overview → Estates**, in Advanced or Panel mode. The server then publishes pages at Seira links for the Seira account that approved the connection. A new page opens only for that account's owner until they choose who else can open it with **Share**. To put pages online from the server itself, without this service, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
 
-The service is not open yet, so the section says **Not available yet** and has no Connect button. When it is available:
+The server connects to the Seira service unless its operator sets `SEIRA_ESTATES_SERVICE_URL` to another address, or to `off`. With `off` the section says **Turned off** and has no Connect button.
 
 1. Select **Connect**. Seira shows a code and the page to open.
 2. Open the page, sign in and type the code yourself. Enter a code only if you started the connection. A code asked for from another sign-in is not shown to you.
