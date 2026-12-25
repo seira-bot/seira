@@ -198,6 +198,15 @@ describe("where a routine set up in chat reports", () => {
     expect(f.discarded).toEqual(["own-2"]);
   });
 
+  it("does not take the person's thread for its own after Undo went back to it", async () => {
+    const f = setup();
+    const { id } = await f.create("reports");
+    f.undo((await f.update(id, { resultsTo: "own" })).requestId);
+    expect(f.at(id)).toBe("reports");
+    await f.update(id, { resultsTo: "own" });
+    expect(f.at(id)).toBe("own-2");
+  });
+
   it("opens another when a second routine reports in its own thread, and Undo of a move by name removes none", async () => {
     const f = setup();
     const { id } = await f.create("own"), other = await f.create("own-1");
