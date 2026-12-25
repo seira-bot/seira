@@ -756,7 +756,7 @@ const support = (
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
     limitFacts: (text, model, error) => ({ ...openCodeLimitFacts(text, model, priceCatalog, errorNameOf(error)), ...openCodeLimitReset(error) }),
-    namesLimit: (error) => LIMIT_ERROR_NAMES.has(errorNameOf(error)),
+    namesLimit: (error) => LIMIT_ERROR_NAMES.has(errorNameOf(error)) || errorNameOf(error) === GO_ACCESS,
     describeAccountError: describeOpenCodeAccountError,
     accountErrorText: (code, model) => code === "quota_or_region_restriction"
       ? { key: "chat.notice.usageLimit", params: { provider: refusingProvider(model).name, detail: "" } }
@@ -801,6 +801,9 @@ const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set([
   "provider.quota", "provider.free-limit", "provider.go-active", "provider.go-limit", "provider.budget-limit",
   "provider.model-budget-limit", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit",
 ]);
+
+/** OpenCode Go ended, is paused, waits for its renewal, or was never bought. */
+const GO_ACCESS = "provider.go-access";
 
 const errorNameOf = (error: unknown): unknown =>
   (error as { data?: { errorName?: unknown } } | null | undefined)?.data?.errorName;
@@ -860,8 +863,7 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
     : {};
   const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
   if (code === -32603 && data.errorName === "APIError") return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
-  // OpenCode Go ended, is paused, waits for its renewal, or was never bought.
-  if (code === -32603 && data.errorName === "provider.go-access") return "inactive_subscription";
+  if (code === -32603 && data.errorName === GO_ACCESS) return "inactive_subscription";
   if (code === -32003 || (code === -32603 && LIMIT_ERROR_NAMES.has(data.errorName))) {
     return data.status === 402 || engineFailureKind(text) === "credits" ? "insufficient_funds" : "quota_or_region_restriction";
   }

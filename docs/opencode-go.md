@@ -82,10 +82,10 @@ OpenCode 2 names each refusal, and Seira goes by that name:
 | `provider.free-limit`, `provider.go-active` | Zen's free allowance | Holds that login's free models |
 | `provider.go-limit` | Go's rolling, weekly or monthly allowance | Holds the Go models |
 | `provider.model-budget-limit` | A spend limit for this model, set in OpenCode Console | Holds this model |
-| `provider.budget-limit` | The workspace's spend limit, set in OpenCode Console | Holds Zen's paid models |
+| `provider.budget-limit` | The workspace's spend limit, set in OpenCode Console | Holds Zen's paid models. A model of another provider holds the account |
 | `provider.quota` | The provider's quota, or its credit | Holds the account; for credit, asks to add some |
 | `provider.chatgpt-limit`, `provider.chatgpt-workspace-limit` | A ChatGPT sign-in's allowance | Holds the account |
-| `provider.go-access` | Go ended, is paused, waits for its renewal, or was never bought | Asks for an active Go subscription |
+| `provider.go-access` | Go ended, is paused, waits for its renewal, or was never bought | Holds the Go models, and asks for an active Go subscription |
 
 "Holds" means that new turns go to a backup AI until the limit resets. When
 OpenCode names no reset, the hold ends after an hour or when a turn works again.

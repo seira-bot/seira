@@ -1057,14 +1057,21 @@ describe("OpenCode turns without a sign-in gate", () => {
     });
   });
 
-  it("asks for an active Go subscription when Go ended, and does not call that a limit or a sign-out", async () => {
+  it("asks for an active Go subscription when Go ended, holds the Go models alone, and is no sign-out", async () => {
     const f = await open("opencode-2-go-access", (scratch) => ({ FAKE_ACP_MODELS: "opencode-go/minimax-m3", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
     writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32603, message: "Internal error: OpenCode Go is paused.", data: { service: "session", errorName: "provider.go-access", status: 403 } }));
     const { done, events } = await f.run("t-2-go-access", "opencode-go/minimax-m3");
-    const error = events.find((event) => event.type === "runtime.error") as { message: string; limit?: string; setup?: boolean };
+    const error = events.find((event) => event.type === "runtime.error") as { message: string };
     expect(error).toMatchObject({ setup: true, message: "This model needs an active OpenCode Go subscription. Subscribe at opencode.ai, or choose a Zen model for this bot." });
-    expect(error.limit).toBeUndefined();
+    expect(error).toMatchObject({ limit: "model", limitModels: ["opencode-go/minimax-m3"], errorCode: "SEI-ENG-214" });
     expect(signedOutStop((done as { stopReason?: string }).stopReason, error.message)).toBe(false);
+  });
+
+  it("leaves the account free when OpenCode 2's quota refusal is about credit", async () => {
+    const f = await open("opencode-2-credit", (scratch) => ({ FAKE_ACP_MODELS: "openrouter/openai/gpt-4o-mini", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32003, message: "Insufficient balance", data: { service: "session", errorName: "provider.quota", status: 402 } }));
+    const { events } = await f.run("t-2-credit", "openrouter/openai/gpt-4o-mini");
+    expect(events.find((event) => event.type === "runtime.error")).not.toHaveProperty("limit");
   });
 
   it("holds the account only for the wait that the provider named", async () => {
