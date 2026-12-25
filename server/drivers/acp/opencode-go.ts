@@ -22,9 +22,10 @@ import {
   type OpenCodeModelSources,
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
-import { configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
+import { configureOpenCode1, configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
 import { parseJsonc } from "./opencode-jsonc.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
+import { OpenCodeProgram } from "./opencode-version.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import { engineFailureKind } from "../engine-errors.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
@@ -224,26 +225,6 @@ function sameModelIds(left: ModelCatalog | undefined, right: ModelCatalog): bool
   return ids.size === right.options.length && right.options.every((option) => ids.has(option.id));
 }
 
-/** What a turn's environment still needs once the version of its OpenCode is known. */
-const folderTurns = new WeakMap<Record<string, string | undefined>, Parameters<typeof configureOpenCodeFolders>[1]>();
-
-const VERSION_TTL_MS = 5 * 60_000;
-const notVersion1Until = new Map<string, number>();
-
-/** Whether `cli` is OpenCode 1. Asked again for each turn while it is, because rules kept from an OpenCode 2 that
- * replaced it would leave a bot's folders open; a program that gives no version counts as OpenCode 2 for that reason. */
-function isOpenCode1(cli: string, environment: Record<string, string | undefined>): Promise<boolean> {
-  const key = JSON.stringify([cli, environment.PATH]);
-  if ((notVersion1Until.get(key) ?? 0) > Date.now()) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    execCliBoxed(cli, ["--version"], { timeout: 8_000, env: environment, box: { allowEnv: [] } }, (error, stdout) => {
-      const first = !error && /^(?:opencode )?v?1\.\d/u.test(stdout.trim());
-      if (!error && !first) notVersion1Until.set(key, Date.now() + VERSION_TTL_MS);
-      resolve(first);
-    });
-  });
-}
-
 /** The session's own effort choices win over `models --verbose`: they are what set_config_option accepts. */
 function withEfforts(
   option: ModelCatalog["options"][number],
@@ -332,7 +313,6 @@ export function resetOpenCodeModelCache() {
   lastSuccessfulCatalog.clear();
   catalogRevisions.clear();
   discoveryProbeCache.clear();
-  notVersion1Until.clear();
 }
 
 export const resetOpenCodeGoModelCache = resetOpenCodeModelCache;
@@ -693,6 +673,7 @@ const support = (
   loadCatalog: OpenCodeCatalogLoader,
   ownAccess = new Map<string, boolean>(),
   sources: OpenCodeModelSources = {},
+  program = new OpenCodeProgram("opencode"),
 ): AcpSupport => {
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
@@ -747,30 +728,24 @@ const support = (
       declareLiveOpenCodeModels(env, sources.liveLists);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
     },
-    spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
-    applyTurnEnv: (env, { fullAuto, botId, cwd, folders }) => {
+    spawnFingerprint: (env, config) => `${openCodeSpawnFingerprint(env, config.cli)}#${program.madeFor1(env) ? 1 : 2}`,
+    acceptAgent: (initializeResult, env) => program.accept(initializeResult, env),
+    processStarted: (child) => program.watch(child),
+    applyTurnEnv: async (env, { fullAuto, botId, cwd, folders }) => {
+      const openCode1 = await program.startsOpenCode1(env);
       const ownFolder = seiraOwnsWorkingFolder(cwd);
       if (ownFolder || limitsFolders(folders)) withoutProjectConfig(env);
-      if (!fullAuto) {
-        allowOwnedDirectories(env, botId, cwd);
-        applyFolderGrants(env, folders, botId, cwd);
-        folderTurns.set(env, { folders, cwd, fullAuto: false, globalDir: opencodeConfigDir(env), ownFolder });
-        return;
-      }
+      if (fullAuto) {
         // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
-      env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
-        "*", "external_directory", "read", "edit", "bash", "glob", "grep",
-        "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
-        "todoread", "todowrite", "doom_loop",
-      ].map((permission) => [permission, "allow"])));
+        env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
+          "*", "external_directory", "read", "edit", "bash", "glob", "grep",
+          "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
+          "todoread", "todowrite", "doom_loop",
+        ].map((permission) => [permission, "allow"])));
+      } else allowOwnedDirectories(env, botId, cwd);
       applyFolderGrants(env, folders, botId, cwd);
-      // OpenCode 2 needs nothing here for Full access without folder limits, so its version does not matter.
-      if (limitsFolders(folders)) folderTurns.set(env, { folders, cwd, fullAuto: true, globalDir: opencodeConfigDir(env), ownFolder });
-    },
-    resolveCommand: async (env, config) => {
-      const turn = folderTurns.get(env);
-      if (turn) configureOpenCodeFolders(env, { ...turn, version1: await isOpenCode1(config.cli, env) });
-      return { command: config.cli };
+      if (openCode1) configureOpenCode1(env, { folders, cwd, ownFolder });
+      else configureOpenCodeFolders(env, { folders, cwd, fullAuto, globalDir: opencodeConfigDir(env), ownFolder });
     },
     pickAuthMethod: () => null,
     authFailure: "continue",
@@ -918,7 +893,7 @@ export function createOpenCodeDriver(
         if (disposed) throw new Error("OpenCode instance is disposed");
         return catalog;
       };
-      const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
+      const instance = await createAcpDriver(support(discover, ownAccess, schedule, new OpenCodeProgram(input.config.cli))).create(input);
       const dispose = instance.dispose.bind(instance);
       instance.dispose = async () => { disposed = true; await dispose(); };
       keepOpenCodeModelsFresh(instance, input.instanceId, schedule);

@@ -32,9 +32,10 @@
 //   FAKE_ACP_AUTH_METHOD=oauth-personal  also answers agentInfo as agy_acp_server 1.4.3 (FAKE_ACP_AGENT_VERSION sets the version)
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl
 //     and <dump>.initialize.json for the initialize params
-//   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
+//   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup, except by `--version`
 //   FAKE_ACP_VERSION_REJECT=1  `--version` exits 2 with "unknown option", as `mcode acp --version` does
-//   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
+//   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own.
+//     A bare 1.x version is OpenCode 1 (1.19.6): `acp` exits 1 when OPENCODE_CONFIG_CONTENT gives `permissions`
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
 //   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
 //   FAKE_ACP_RPC_FAILURE_FILE  JSON-RPC error for session/prompt; once read the process stays poisoned
@@ -379,6 +380,14 @@ if (argv.includes("--version")) {
   }
   console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
   process.exit(0);
+}
+if (argv[0] === "acp" && /^1\.\d+\.\d+$/.test(process.env.FAKE_ACP_VERSION ?? "") && process.env.OPENCODE_CONFIG_CONTENT) {
+  const content = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+  const agents = ["agents", "agent", "mode"].flatMap((key) => Object.values<any>(content[key] ?? {}));
+  if ([content, ...agents].some((entry) => Object.hasOwn(entry, "permissions"))) {
+    console.error('Error: Configuration is invalid at OPENCODE_CONFIG_CONTENT\n↳ V2 permissions are not supported by OpenCode V1. Use V1 "permission" rules or run opencode2. permissions');
+    process.exit(1);
+  }
 }
 // Cursor's driver probes `agent status` / `agent models` on the binary it spawns for ACP.
 if (argv[0] === "status" || argv[0] === "whoami") {

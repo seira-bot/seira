@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { TurnFolders } from "../../folder-access.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
-import { configureOpenCodeFolders, limitsFolders, projectInstructions, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
+import { configureOpenCode1, configureOpenCodeFolders, limitsFolders, projectInstructions, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
 import { parseJsonc } from "./opencode-jsonc.ts";
 
 let root: string, globalDir: string, cwd: string;
@@ -21,9 +21,9 @@ const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursi
 const OUTSIDE = { action: "external_directory", resource: "*", effect: "deny" };
 const LIMITED: TurnFolders = { limited: true, grants: [] };
 
-function configure(env: Record<string, string | undefined> = {}, turn: { folders?: TurnFolders; fullAuto?: boolean; ownFolder?: boolean; version1?: boolean } = {}) {
+function configure(env: Record<string, string | undefined> = {}, turn: { folders?: TurnFolders; fullAuto?: boolean; ownFolder?: boolean } = {}) {
   const all: Record<string, string | undefined> = { HOME: root, USERPROFILE: root, OPENCODE_PERMISSION: '{"external_directory":{"*":"deny"}}', ...env };
-  configureOpenCodeFolders(all, { folders: "folders" in turn ? turn.folders : LIMITED, cwd, fullAuto: turn.fullAuto ?? false, globalDir, ownFolder: turn.ownFolder ?? false, version1: turn.version1 });
+  configureOpenCodeFolders(all, { folders: "folders" in turn ? turn.folders : LIMITED, cwd, fullAuto: turn.fullAuto ?? false, globalDir, ownFolder: turn.ownFolder ?? false });
   return { text: all.OPENCODE_CONFIG_CONTENT, config: all.OPENCODE_CONFIG_CONTENT ? JSON.parse(all.OPENCODE_CONFIG_CONTENT) : undefined };
 }
 
@@ -45,14 +45,6 @@ describe("OpenCode 2's folder rules", () => {
     expect(config).toEqual({ permission: { edit: "allow" }, permissions: [
       own, OUTSIDE, { action: "external_directory", resource: "/srv/a", effect: "allow" }, { action: "edit", resource: "*", effect: "ask" },
     ] });
-  });
-
-  it("gives OpenCode 1 no permissions, but still the instruction files of a turn with limits", () => {
-    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: { permission: { edit: "allow" } } } }));
-    put(join(cwd, "AGENTS.md"), "a");
-    const env = { OPENCODE_CONFIG_CONTENT: '{"model":"a/b"}', OPENCODE_PERMISSION: '{"external_directory":{"*":"deny"}}' };
-    expect(configure({ ...env }, { version1: true }).config).toEqual({ model: "a/b", instructions: [join(cwd, "AGENTS.md")] });
-    expect(configure({ OPENCODE_PERMISSION: '{"edit":"ask"}' }, { folders: undefined, version1: true }).text).toBeUndefined();
   });
 
   it("refuses changes in a read-only folder, and allows nothing for every folder", () => {
@@ -245,5 +237,47 @@ describe("OpenCode 2's folder rules", () => {
   it("reads JSON with comments and trailing commas without touching its strings", () => {
     expect(parseJsonc('{ "a": "x,]y", // note\n "b": [1, 2, /* c */ ], "c": "//,}", "d": "\\\\", "e": "\\",]", }')).toEqual({ a: "x,]y", b: [1, 2], c: "//,}", d: "\\", e: '",]' });
     expect(parseJsonc("{nope")).toBeUndefined();
+  });
+});
+
+describe("OpenCode 1's configuration", () => {
+  const READ_ONLY: TurnFolders = { limited: false, grants: [{ path: "/srv/a", write: false }] };
+  const configure1 = (content?: string, turn: { folders?: TurnFolders; ownFolder?: boolean; cwd?: string } = {}) => {
+    const env: Record<string, string | undefined> = { HOME: root, OPENCODE_PERMISSION: '{"external_directory":{"*":"deny"},"edit":"ask"}', ...(content === undefined ? {} : { OPENCODE_CONFIG_CONTENT: content }) };
+    configureOpenCode1(env, { folders: "folders" in turn ? turn.folders : LIMITED, cwd: turn.cwd ?? cwd, ownFolder: turn.ownFolder ?? false });
+    return env.OPENCODE_CONFIG_CONTENT;
+  };
+
+  it.each([["limited folders", LIMITED], ["a read-only folder", READ_ONLY]])("names the project's instruction files after the person's own, and nothing else, for %s", (_what, folders) => {
+    put(join(cwd, ".git", "HEAD"), ""); put(join(cwd, "AGENTS.md"), "a"); put(join(cwd, "app", "CLAUDE.md"), "b");
+    put(join(globalDir, "opencode.json"), JSON.stringify({ agent: { build: { permission: "allow" } } }));
+    const own = { theme: "dark", agent: { build: { permission: { edit: "allow" } } } };
+    const files = [join(cwd, "AGENTS.md"), join(cwd, "app", "CLAUDE.md")];
+    const turn = { folders, cwd: join(cwd, "app") };
+    expect(JSON.parse(configure1(JSON.stringify({ ...own, instructions: ["mine.md"] }), turn)!)).toEqual({ ...own, instructions: ["mine.md", ...files] });
+    expect(JSON.parse(configure1(undefined, turn)!)).toEqual({ instructions: files });
+  });
+
+  it.each<[string, string | undefined, Parameters<typeof configure1>[1]]>([
+    ["a turn without folders", '{"theme":"dark",}', { folders: undefined }],
+    ["a turn that may change its one folder", undefined, { folders: { limited: false, grants: [{ path: "/srv/a", write: true }] } }],
+    ["a folder of Seira's own", '{"theme":"dark"}', { ownFolder: true }],
+    ["a configuration that only OpenCode can read", '{"agent":{"build":{"steps":{env:NUM},"permission":{"bash":"deny"}}}}', {}],
+  ])("stays as it is for %s", (_what, content, turn) => {
+    put(join(cwd, "AGENTS.md"), "a");
+    expect(configure1(content, turn)).toBe(content);
+  });
+
+  it("stays as it is without an instruction file", () => {
+    expect(configure1()).toBeUndefined();
+    expect(configure1('{"theme":"dark",}')).toBe('{"theme":"dark",}');
+  });
+
+  it("keeps a folder name that OpenCode would read as a variable", () => {
+    const folder = join(cwd, "a{env:HOME}b");
+    put(join(folder, "AGENTS.md"), "a");
+    const content = configure1(undefined, { cwd: folder })!;
+    expect(content).not.toContain("{env:");
+    expect(JSON.parse(content)).toEqual({ instructions: [join(folder, "AGENTS.md")] });
   });
 });
