@@ -637,6 +637,49 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.spooled()).toEqual([]);
   });
 
+  it.each(["no restart", "restart while the work runs", "restart with the result waiting"] as const)("a returned file arrives, or the result says it did not: %s", async (when) => {
+    const { computer, cloud } = await two();
+    const reply = "Counted: see totals.csv";
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    cloud.engine(async (node) => { await gate; cloud.attach(node.id, "totals.csv", "orders,42"); return { ok: true, text: reply }; });
+    const { receipts } = await computer.handOff("local-writer", call(["Analyst"], "Count the orders"));
+    const id = receipts[0]!.requestId!;
+    await until(() => cloud.runs.length === 1, "the work starts");
+    const work = cloud.coordinator.all().find((node) => node.botId === "cloud-analyst")!.id;
+    if (when !== "no restart") await computer.restart();
+
+    const taken: Array<{ request: string | undefined; files: number }> = [];
+    const receive = computer.link.receive.bind(computer.link);
+    computer.link.receive = (peer, frames) => {
+      for (const frame of frames as readonly Frame[]) if (frame.t === "result") taken.push({ request: computer.coordinator.node(id)?.status, files: frame.files?.length ?? 0 });
+      receive(peer, frames);
+    };
+    if (when === "restart while the work runs") {
+      computer.dialer.start();
+      await until(() => computer.link.online() && computer.coordinator.node(id)?.status === "running", "the request is registered again");
+    }
+    if (when === "restart with the result waiting") expect(computer.coordinator.node(id)?.status).toBe("queued");
+    release();
+    if (when === "restart with the result waiting") {
+      await until(() => cloud.coordinator.node(work)?.status === "completed", "the work ends while the computer is away");
+      expect(computer.results).toEqual([]);
+      computer.dialer.start();
+    }
+    await until(() => computer.results.length === 1, "the result is back");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const arrived = computer.carries(id, "returned");
+    const told = computer.results[0]!.result !== reply;
+    const fileReads = cloud.requests.filter((request) => request === "GET /api/bot-link/file").length;
+    console.log(JSON.stringify({ when, results: computer.results.length, status: computer.results[0]!.status, textUnchanged: !told, file: arrived ?? null, resultFrames: taken, fileReads, runs: cloud.runs.length }));
+    expect(computer.results).toHaveLength(1);
+    expect(computer.results[0]!.status).toBe("completed");
+    expect(cloud.runs).toHaveLength(1);
+    if (when === "restart with the result waiting") expect(taken[0]).toEqual({ request: "queued", files: 1 });
+    if (when !== "restart with the result waiting" || !told) expect(arrived).toEqual({ from: "Analyst", files: [["totals.csv", "orders,42"]] });
+  });
+
   it("files wait for a computer that is off, and a file the working side will not take ends the hand-off with the reason", async () => {
     const { computer, cloud } = await two();
     await computer.dialer.stop();
