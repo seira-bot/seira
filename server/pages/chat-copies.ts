@@ -23,6 +23,8 @@ export interface ChatOriginals {
   language(threadId: string): string | undefined;
   /** Someone other than this server's owner drives the conversation's turn. */
   guestDriven(threadId: string): boolean;
+  /** Marks a conversation as holding outside text. False when it can't hold the mark. */
+  markOutside(threadId: string): boolean;
 }
 
 /** `changed`: the original, or its link, is no longer the one the person looked at. */
@@ -81,6 +83,8 @@ export function createChatCopies(originals: ChatOriginals, pages: {
     async publish(origin: CopyOrigin, input: Pick<PublishInput, "threadId" | "post" | "call"> & { botId?: string; seen?: { seq: number; pageId?: string; access?: CopyAudience } }): Promise<CopyOutcome> {
       const { threadId, seen } = input, original = whole(origin), bots = threadBots(threadId);
       if (!original || original.threadId !== threadId || !bots.length) return { status: 404, text: `There is no such ${origin.kind} in this conversation.` };
+      // Security: a bot can open the link it gets, so its publish counts as a read of what a guest wrote.
+      if (input.botId && "guestWrote" in original && original.guestWrote && !originals.markOutside(threadId)) return { status: 403, text: "Someone from outside wrote in this document, so a bot can't publish it in this conversation. The person can, with Share." };
       const page = shown(origin);
       // Security: nothing goes online that the person has not seen, or for other people than the ones they were shown.
       if (seen && (seen.seq !== original.seq || seen.pageId !== page?.pageId || (seen.access && (page || !pages.choices().includes(seen.access))))) return CHANGED;

@@ -14,6 +14,8 @@ export interface DocumentWiringDeps {
   dataDir: string;
   store: Pick<Store, "botByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "messagesFor">;
   emit(frame: DocumentFrame): void;
+  /** Marks a conversation as holding outside text, for good. False when it can't hold the mark. */
+  markOutside(threadId: string): boolean;
   visible(auth: RequestAuth): VisibleSet;
   person(auth: RequestAuth): string;
   /** The language the chat's lines, and the words a printed page adds, are written in. */
@@ -104,6 +106,7 @@ export function createDocuments(deps: DocumentWiringDeps) {
   const agentRoutes = createDocumentAgentRoutes({
     store: () => store,
     pictures,
+    markOutside: deps.markOutside,
     changed: ({ state, from, writeId, added, changed, removed, created }) => {
       announce(state.id, state.threadId, state.seq);
       postCard({ threadId: state.threadId, from, created: created === true, card: { documentId: state.id, title: state.title, seq: state.seq, ...(writeId ? { writeId } : {}), added, changed, removed } });
