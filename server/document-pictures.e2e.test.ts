@@ -54,6 +54,9 @@ it("a person's picture is stored, served safely, kept out of other conversations
   const word = unzipText(Buffer.from(await (await fetch(`${url}/api/documents/${id}/docx`)).arrayBuffer()));
   expect(word["word/_rels/document.xml.rels"]).toContain('Target="media/image1.png"');
   expect(word).toHaveProperty(["word/media/image1.png"]);
+  const print = await fetch(`${url}/api/documents/${id}/print`);
+  expect(print.headers.get("content-security-policy")).toMatch(/^sandbox; default-src 'none'/);
+  expect(await print.text()).toContain(`<img src="data:image/png;base64,${pngFixture(20, 10).toString("base64")}"`);
   await api("DELETE", `/api/documents/${id}`);
   await expect.poll(() => existsSync(stored(attachment)), { timeout: 20_000 }).toBe(false);
 }, 60_000);

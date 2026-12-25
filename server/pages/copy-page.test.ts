@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 import { cellAddress, type SheetState, type SheetTab } from "../../shared/sheet.ts";
-import { copyPage, CopyTooBig } from "./copy-page.ts";
+import { DOCX_PICTURE_BYTES } from "../documents/docx.ts";
+import { jpegFixture, pngFixture } from "../testing/picture-fixture.ts";
+import { copyPage, CopyTooBig, printPage } from "./copy-page.ts";
 
 const by = { kind: "person", id: "p_adaadaadaadaadaadaada1" } as const;
 const KEY = `sk-${"a1B2".repeat(8)}`;
@@ -27,16 +29,74 @@ const tab = (name: string, cells: Record<string, string>, more: Partial<SheetTab
 });
 const sheet = (...tabs: SheetTab[]): SheetState => ({ id: "sht_0123456789abcdef", threadId: "thread-secret-1", title: "Costs", seq: 7, tabCount: tabs.length, createdBy: by, createdAt: 1, updatedAt: 2, tabs });
 
-function open(original: DocumentState | SheetState, language = "en") {
-  const built = copyPage(original, language), html = built.files[0]!.data.toString();
+function parsed(html: string) {
   const window = new Window();
   windows.push(window);
   const page = new window.DOMParser().parseFromString(html, "text/html");
   const texts = (selector: string) => [...page.querySelectorAll(selector)].map((one) => one.textContent);
   /** All that the page says, as a reader and as a program sees it: its text, every attribute, and each address decoded. */
   const says = () => [html, page.documentElement.textContent, ...[...page.querySelectorAll("*")].flatMap((one) => [...one.attributes].flatMap(({ value }) => [value, decodeURI(value ?? "")]))].join("\n");
-  return { ...built, html, page, texts, says };
+  return { html, page, texts, says };
 }
+function open(original: DocumentState | SheetState, language = "en") {
+  const built = copyPage(original, language);
+  return { ...built, ...parsed(built.files[0]!.data.toString()) };
+}
+
+describe("a document to print", () => {
+  const picture = (attachment: string, text = "", more: Partial<DocumentBlockContent> = {}): DocumentBlockContent => ({ type: "image", attachment, text, ...more });
+
+  it("shows its pictures at their width, with nothing loaded and nothing that runs", () => {
+    const store: Record<string, Buffer> = { "a.png": pngFixture(20, 10), "b.jpg": jpegFixture(8, 4) };
+    const { page, texts, html } = parsed(printPage(document([picture("a.png", 'Sales <b>& "costs"</b>', { width: 40 }), picture("b.jpg")]), "en", (name) => store[name] ?? null));
+    const [first, second] = [...page.querySelectorAll("figure img")];
+    expect(first!.getAttribute("src")).toBe(`data:image/png;base64,${store["a.png"]!.toString("base64")}`);
+    expect(first!.getAttribute("alt")).toBe('Sales <b>& "costs"</b>');
+    expect(first!.getAttribute("style")).toBe("width:40%");
+    expect(second!.getAttribute("src")).toMatch(/^data:image\/jpeg;base64,/);
+    expect(second!.hasAttribute("style")).toBe(false);
+    expect(texts("figcaption")).toEqual(['Sales <b>& "costs"</b>']);
+    expect(page.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute("content")!.split("; ")).toEqual(expect.arrayContaining(["default-src 'none'", "img-src data:"]));
+    expect(html).not.toMatch(/<script|https?:\/\//);
+  });
+
+  it("shows a picture that is gone, of another kind or past the size of one download as its caption", () => {
+    const large = Buffer.concat([pngFixture(2, 2), Buffer.alloc(DOCX_PICTURE_BYTES / 2)]);
+    const store: Record<string, Buffer> = { "page.png": Buffer.from("<svg onload=alert(1)>"), "large.png": large };
+    const read = (name: string, most: number) => (store[name] && store[name].length <= most ? store[name] : null);
+    const { page, texts } = parsed(printPage(document([picture("gone.png", "Gone"), picture("page.png", "A page"), picture("large.png", "One"), picture("large.png", "Two")]), "en", read));
+    expect(texts(".missing")).toEqual(["[Not shown in this copy: Gone]", "[Not shown in this copy: A page]", "[Not shown in this copy: Two]"]);
+    expect(page.querySelectorAll("img")).toHaveLength(1);
+  });
+
+  it("holds the whole text of the document, as its other downloads do", () => {
+    const { texts } = parsed(printPage(document([{ type: "paragraph", text: `Use **${KEY}**` }, { type: "todo", text: "Send", checked: true }], "The key"), "en", () => null));
+    expect(texts("h1, title, main p, main li")).toEqual(["The key", "The key", `Use ${KEY}`, "Send"]);
+    expect(texts("time")).toEqual([]);
+  });
+
+  it("gives a column of a table room for its longest word, and makes the letters smaller before many words break", () => {
+    const table = (rows: string[][]) => {
+      const { page } = parsed(printPage(document([{ type: "table", rows }]), "en", () => null));
+      return { small: page.querySelector("table")!.classList.contains("small"), widths: [...page.querySelectorAll("th")].map((cell) => Number(/calc\((\d+)ch/.exec(cell.getAttribute("style")!)![1]) - 1) };
+    };
+    expect(table([["Item", "Pieces", "Note"], ["Bread", "7", "Ordered on Monday"]])).toEqual({ small: false, widths: [5, 6, 7] });
+    const address = `https://example.com/${"a".repeat(200)}`, long = table([["Item", "Address"], ["Bread", address]]);
+    expect(long.small).toBe(false);
+    expect(long.widths[0]).toBe(5);
+    expect(long.widths[1]).toBeLessThan(74);
+    const many = table([Array.from({ length: 12 }, () => "Department"), Array.from({ length: 12 }, () => "")]);
+    expect(many).toEqual({ small: true, widths: Array.from({ length: 12 }, () => 5) });
+    expect(open(document([{ type: "table", rows: [["Item"], ["Bread"]] }])).html).not.toContain("min-width:calc");
+  });
+
+  it("has no tag that the desktop app refuses, also when the document writes about one", () => {
+    const about = '<link rel="dns-prefetch" href="//x.example"><iframe srcdoc="x"></iframe><object data="x"><embed src="x">';
+    const { html, texts } = parsed(printPage(document([{ type: "paragraph", text: about }, { type: "code", text: about }, picture("gone.png", about), picture("a.png", about), { type: "table", rows: [[about]] }], about), "en", (name) => (name === "a.png" ? pngFixture(2, 2) : null)));
+    expect(html).not.toMatch(/<(?:link|i?frame|object|embed)\b/i);
+    expect(texts("pre, th")).toEqual([about, about]);
+  });
+});
 
 describe("a document as a page", () => {
   it("shows every kind of block, with its inline marks and links", () => {

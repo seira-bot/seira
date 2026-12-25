@@ -252,6 +252,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/documents/:id
 /api/documents/:id/docx
 /api/documents/:id/markdown
+/api/documents/:id/print
 /api/documents/:id/write
 /api/documents/import
 /api/draft-pages

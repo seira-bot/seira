@@ -527,6 +527,8 @@ const __APP_VERSION__: string;
       saveFile?(filePath: string): Promise<string | null>;
       /** Desktop only: opens HTML this page already showed in the default browser, from a temp copy main writes. */
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
+      /** The PDF of a page that this app wrote, drawn without scripts or a network. Absent on an older app. */
+      htmlToPdf?(html: string): Promise<Uint8Array<ArrayBuffer>>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
