@@ -201,7 +201,7 @@ async function install(scenario: string, target: Server, id: string, code: MoveC
  * the export and the connection is then broken, or held open until `release`.
  */
 async function faultyProxy(target: string, exportId: string) {
-  const steps: Array<{ at: number; then: "cut" | "hold" }> = [];
+  const steps: Array<{ at: number; action: "cut" | "hold" }> = [];
   const starts: number[] = [];
   let held: ServerResponse | undefined;
   const download = `/api/workspace-backup/download/${exportId}`;
@@ -221,7 +221,7 @@ async function faultyProxy(target: string, exportId: string) {
       res.flushHeaders();
       const part = bytes.subarray(0, Math.max(0, step.at - start));
       const stop = () => {
-        if (step.then === "hold") held = res;
+        if (step.action === "hold") held = res;
         else setTimeout(() => res.destroy(), 100);
       };
       if (part.length) res.write(part, stop);
@@ -280,7 +280,7 @@ describe("an interrupted move between two servers", () => {
       expect(code.bytes).toBeGreaterThan(LARGE_FILE_BYTES);
       const proxy = await faultyProxy(source.url, code.id);
       const cuts = [0, Math.floor(code.bytes / 4), Math.floor(code.bytes / 2), code.bytes - 1];
-      proxy.steps.push(...cuts.map((at) => ({ at, then: "cut" as const })));
+      proxy.steps.push(...cuts.map((at) => ({ at, action: "cut" as const })));
       try {
         const id = await startMove(target, proxy.url, code);
         await moveUntil(target, id, (status) => status.state === "ready");
@@ -309,7 +309,7 @@ describe("an interrupted move between two servers", () => {
       const code = await moveCode(source);
       const half = Math.floor(code.bytes / 2);
       const proxy = await faultyProxy(source.url, code.id);
-      proxy.steps.push({ at: half, then: "hold" });
+      proxy.steps.push({ at: half, action: "hold" });
       try {
         const interrupted = await startMove(target, proxy.url, code);
         await moveUntil(target, interrupted, (status) => status.received === half);
@@ -342,7 +342,7 @@ describe("an interrupted move between two servers", () => {
       const code = await moveCode(source);
       const half = Math.floor(code.bytes / 2);
       const proxy = await faultyProxy(source.url, code.id);
-      proxy.steps.push({ at: half, then: "hold" });
+      proxy.steps.push({ at: half, action: "hold" });
       try {
         const interrupted = await startMove(target, proxy.url, code);
         await moveUntil(target, interrupted, (status) => status.received === half);
