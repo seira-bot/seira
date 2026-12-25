@@ -131,6 +131,7 @@ export class DocumentSession {
   private serverIds = new Map<string, string>();
   private localIds = new Map<string, string>();
   private made = 0;
+  private fresh = () => `new${++this.made}`;
   private busy: Promise<unknown> | null = null;
   private waiting: DocumentState | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -158,10 +159,9 @@ export class DocumentSession {
     this.documentId = doc.id;
     this.seq = doc.seq;
     this.base = savedBlocks(doc.blocks, (id) => id);
-    const fresh = () => `new${++this.made}`;
     this.state = EditorState.create({
       schema: documentSchema,
-      doc: documentSchema.node("doc", null, this.base.length ? this.base.map((block) => block.node) : [N.paragraph!.create({ id: fresh() })]),
+      doc: documentSchema.node("doc", null, this.base.length ? this.base.map((block) => block.node) : [N.paragraph!.create({ id: this.fresh() })]),
       plugins: [
         ...(options.plugins ?? []),
         typingShortcuts(),
@@ -172,7 +172,7 @@ export class DocumentSession {
         browserHistory((from) => this.step(from)),
         history(),
         slashMenu,
-        ownIds(fresh),
+        ownIds(this.fresh),
         withinLimits(() => { this.note = "limit"; }),
       ],
     });
@@ -263,7 +263,15 @@ export class DocumentSession {
   clearNote = (): void => { this.note = null; this.tell(); };
 
   private toServer = (id: string) => this.serverIds.get(id) ?? id;
-  private toLocal = (id: string) => this.localIds.get(id) ?? id;
+  /** The page's id for a block of the server. A block that was deleted there can come back after the page saved its text as
+   * a new block. That one keeps the id on the page, so the one that comes back gets another. */
+  private toLocal = (id: string): string => {
+    const known = this.localIds.get(id);
+    if (known !== undefined || !this.serverIds.has(id)) return known ?? id;
+    const local = this.fresh();
+    this.name(local, id);
+    return local;
+  };
   private name(local: string, server: string) {
     const old = this.serverIds.get(local);
     if (old) this.localIds.delete(old);

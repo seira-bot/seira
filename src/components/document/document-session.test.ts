@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
 import { applyDocumentOps } from "../../../server/documents/ops";
 import { pastedBlocks, pastedText } from "./document-clipboard";
-import { blockCommands, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
+import { blockCommands, deleteBlock, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
 import { DocumentSession } from "./document-session";
 import { addColumn, addRow, cellAt, deleteColumn, deleteRow } from "./document-tables";
 
@@ -543,6 +543,29 @@ describe("saving", () => {
     await settle(60_000);
     expect(lines().map(([, line]) => line)).toEqual(["onetwo", "three"]);
     expect(shown()).toEqual(["onetwo", "three"]);
+  });
+
+  it.each(["kept", "restored"])("saves all that is typed after a deleted block came back beside the text the person kept, and they deleted the %s one", async (copy) => {
+    open(text("one", "two", "three"));
+    at(1, 3); type(" and more");
+    const deleted = doc.blocks[1]!;
+    botWrites({ op: "delete", id: "b2" });
+    await settle(700);
+    expect(shown()).toEqual(["one", "two and more", "three"]);
+    // Undo in the change bar brings the block back under its old id.
+    doc = { ...doc, seq: doc.seq + 1, blocks: [doc.blocks[0]!, { ...deleted, seq: doc.seq + 1 }, ...doc.blocks.slice(1)] };
+    session.receive(doc);
+    await settle(700);
+    expect(shown()).toEqual(["one", "two", "two and more", "three"]);
+    expect(lines().map(([, line]) => line)).toEqual(shown());
+    at(copy === "kept" ? 2 : 1, 0);
+    run(deleteBlock(session.state.selection.from - 1));
+    await settle(700);
+    at(2, 5); type(" and the end");
+    await settle(700);
+    expect(session.note).toBeNull();
+    expect(shown()).toEqual(["one", copy === "kept" ? "two" : "two and more", "three and the end"]);
+    expect(lines().map(([, line]) => line)).toEqual(shown());
   });
 
   it("does not send a refused document again until the person changes it", async () => {
