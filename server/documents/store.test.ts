@@ -80,6 +80,34 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "update", id: one, set: { text: "read first" } }] })).toMatchObject({ ok: true, seen: 4 });
   });
 
+  it("names a save by its key to its own author only, and counts it once", () => {
+    const { store, doc } = fresh();
+    const EVE: DocumentAuthor = { kind: "person", id: "eve" }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor, text: string) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "paragraph", text } }] });
+    const first = save(ADA, "Ada's");
+    expect(first).toMatchObject({ ok: true, added: ["b1"] });
+    // Someone else with the same key gets a save of their own, and changes nothing in Ada's.
+    expect(save(EVE, "Eve's")).toMatchObject({ ok: true, added: ["b2"] });
+    expect(store.get(doc.id, ADA)!.saves).toEqual([{ key, added: ["b1"] }]);
+    expect(store.get(doc.id, EVE)!.saves).toEqual([{ key, added: ["b2"] }]);
+    expect(store.get(doc.id, BOT)!.saves).toEqual([]);
+    expect(store.get(doc.id)).not.toHaveProperty("saves");
+    expect(JSON.stringify(store.get(doc.id))).not.toContain(key);
+
+    expect(save(ADA, "Ada's")).toMatchObject({ ok: true, added: ["b1"], state: { seq: 2 } });
+    expect(store.get(doc.id)!.blocks.map((block) => block.text)).toEqual(["Ada's", "Eve's"]);
+  });
+
+  it("names no save that was refused, and forgets the oldest ones", () => {
+    const { store, doc } = fresh();
+    const write = (count: number, ops: readonly unknown[]) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-of-the-page-${count}`, ops });
+    expect(write(0, [{ op: "delete", id: "b9" }]).ok).toBe(false);
+    expect(store.get(doc.id, ADA)!.saves).toEqual([]);
+    for (let count = 1; count <= 201; count += 1) write(count, []);
+    const kept = store.get(doc.id, ADA)!.saves!;
+    expect([kept.length, kept[0]!.key, kept.at(-1)!.key]).toEqual([200, "a-key-of-the-page-2", "a-key-of-the-page-201"]);
+  });
+
   it("refuses a base newer than the document, and a rename over someone else's newer title", () => {
     const { store, doc } = fresh();
     expect(store.write(doc.id, { author: BOT, base: 999, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });

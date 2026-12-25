@@ -130,6 +130,21 @@ describe("the document routes", () => {
     expect(shape).toMatchObject({ status: 409, body: { error: "This change could not be saved. The document was loaded again.", refused: [{ code: "bad_block" }] } });
   });
 
+  it("gives a save's key back to the person who sent it, to no bot and no download, and refuses a wrong one", async () => {
+    const { body: doc } = await call("POST", "/api/documents", { threadId: "t-1" });
+    const key = "0f8fad5b-d9cb-469f-a165-70867728950e", ops = [{ op: "insert", block: { type: "paragraph", text: "Mine" } }];
+    for (const wrong of ["short", "x".repeat(65), "with a space in the key", 7]) {
+      expect((await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key: wrong })).status).toBe(400);
+    }
+    const written = await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key });
+    const { added } = written.body;
+    expect((await call("GET", `/api/documents/${doc.id}`)).body.saves).toEqual([{ key, added }]);
+    // The same request delivered twice.
+    expect((await call("POST", `/api/documents/${doc.id}/write`, { seq: 0, ops, key })).body).toMatchObject({ seq: 1, added });
+    expect((await call("GET", `/api/documents/${doc.id}/markdown`)).text).not.toContain(key);
+    expect(JSON.stringify((await agent().send({ action: "read", documentId: doc.id })).body)).not.toContain(key);
+  });
+
   it("deletes an untouched document only while nobody wrote in it", async () => {
     const make = async (title = "Plan") => (await call("POST", "/api/documents", { threadId: "t-1", title })).body.id as string;
     const [empty, written, pictured] = [await make(), await make(), await make()];

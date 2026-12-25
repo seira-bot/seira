@@ -8,6 +8,7 @@ import { tableEditing } from "prosemirror-tables";
 
 import type { DocumentBlockContent, DocumentOp, DocumentState } from "../../../shared/document";
 import { DOCUMENT_LIMITS } from "../../../shared/document";
+import { randomUuid } from "@/lib/random-uuid";
 import { blockCommands, insertPictures, slashMenu, typingShortcuts } from "./document-commands";
 import { keepHistory, ownHistory } from "./document-history";
 import { N, blockContent, blocksOf, documentSchema, isBlank, sameBlock } from "./document-schema";
@@ -16,14 +17,15 @@ import { afterOps, changesFrom, rebase, sameContent, savedBlocks, standing, type
 export type EditorNote = "conflict" | "refused" | "failed" | "limit" | "picture" | "pictureSize" | null;
 export type WriteAnswer = { doc: DocumentState; added: string[]; refused: { id?: string; code: string }[] | null };
 export interface SessionServer {
-  write(seq: number, ops: readonly DocumentOp[], title?: string): Promise<WriteAnswer>;
+  /** `key` names this write in the `saves` of a later read, so the page knows it even when the answer gets lost. */
+  write(seq: number, ops: readonly DocumentOp[], title?: string, key?: string): Promise<WriteAnswer>;
   read(): Promise<DocumentState>;
   upload(file: File): Promise<DocumentBlockContent>;
   /** The server took a write or sent a newer document. */
   saved(doc: DocumentState): void;
 }
 
-interface LostWrite { ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
+interface LostWrite { key: string; ops: readonly DocumentOp[]; added: string[]; nodes: ReadonlyMap<string, Node> }
 
 const TYPING_MS = 600;
 const RETRY_MS = [3_000, 6_000, 12_000, 30_000];
@@ -269,10 +271,17 @@ export class DocumentSession {
   /** Finds what the server took of a write whose answer got lost. That is the person's own work and not news, so an Undo
    * since then still counts, and new blocks are not made a second time. Gives back what may still come: news can be older
    * than that write. */
-  private recognise(doc: DocumentState, { ops, added, nodes }: LostWrite): LostWrite | null {
+  private recognise(doc: DocumentState, { key, ops, added, nodes }: LostWrite): LostWrite | null {
+    const save = doc.saves?.find((one) => one.key === key);
+    if (save) {
+      added.forEach((id, index) => this.name(id, save.added[index]!));
+      this.base = afterOps(this.base, ops, added, nodes);
+      return null;
+    }
     const was = new Map(this.base.map((block) => [block.id, block.content]));
     const known = new Set(this.base.map((block) => this.toServer(block.id)));
-    const strangers = doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
+    // Only an older server leaves the page to guess which new blocks are its own.
+    const strangers = doc.saves ? [] : doc.blocks.filter((block) => !known.has(block.id) && block.by.kind === "person");
     const found = new Set<string>();
     for (const id of added) {
       const content = blockContent(nodes.get(id)!);
@@ -297,7 +306,7 @@ export class DocumentSession {
     this.base = next(taken);
     const untouched = (id: string) => was.has(id) && there.has(id) && sameContent(was.get(id)!, there.get(id)!);
     const rest = ops.filter((op) => !taken.includes(op) && (op.op !== "update" || untouched(op.id)));
-    return rest.length ? { ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
+    return rest.length ? { key, ops: rest, added: added.filter((id) => !found.has(id)), nodes } : null;
   }
 
   private schedule(ms: number): void {
@@ -348,8 +357,9 @@ export class DocumentSession {
         const ops = all.slice(0, DOCUMENT_LIMITS.opsPerWrite);
         const added = allAdded.slice(0, ops.filter((op) => op.op === "insert").length);
         const nodes = new Map(blocksOf(doc).map((node) => [node.attrs.id as string, node]));
-        lost = { ops, added, nodes };
-        const answer = await this.server.write(this.seq, ops.map(this.forServer));
+        const key = randomUuid();
+        lost = { key, ops, added, nodes };
+        const answer = await this.server.write(this.seq, ops.map(this.forServer), undefined, key);
         lost = null;
         if (answer.refused === null) {
           added.forEach((id, index) => { if (answer.added[index]) this.name(id, answer.added[index]!); });

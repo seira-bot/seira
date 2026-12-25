@@ -3,7 +3,7 @@ import { deleteSelection } from "prosemirror-commands";
 import { NodeSelection, TextSelection, type Command } from "prosemirror-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
+import { documentMarkdown, type DocumentBlock, type DocumentOp, type DocumentSave, type DocumentState } from "../../../shared/document";
 import { applyDocumentOps } from "../../../server/documents/ops";
 import { pastedBlocks, pastedText } from "./document-clipboard";
 import { blockCommands, deleteBlock, dropBlock, indent, insertBlock, instead, linkAt, moveBlock, setLink, setPictureWidth, slashKey, turnInto } from "./document-commands";
@@ -25,6 +25,8 @@ let slow: boolean;
 let held: (() => void)[];
 /** The pictures the server keeps for the document. */
 let stored: Set<string>;
+/** The person's saves that the server names in a read. Null: a server from before saves had a key. */
+let saves: DocumentSave[] | null;
 const PICTURE = "0f8fad5b-d9cb-469f-a165-70867728950e.png";
 let session: DocumentSession;
 
@@ -35,23 +37,26 @@ function serverTakes(seq: number, ops: readonly DocumentOp[], author: DocumentBl
   doc = { ...doc, seq: doc.seq + 1, blocks: result.blocks };
   return { doc, added: result.added, refused: null };
 }
+/** The document as the person's page reads it. */
+const news = (): DocumentState => ({ ...doc, ...(saves ? { saves: [...saves] } : {}) });
 const botWrites = (...ops: DocumentOp[]) => { expect(serverTakes(doc.seq, ops, bot).refused).toBeNull(); };
 
 function open(blocks: DocumentBlock[] = []) {
   doc = { id: "doc_0000000000000001", threadId: "t", title: "Brief", seq: 3, blockCount: blocks.length, createdBy: by, createdAt: 0, updatedAt: 0, blocks };
   session = new DocumentSession(doc, {
-    write: async (seq, ops, title) => {
+    write: async (seq, ops, title, key) => {
       writes.push({ seq, ops, ...(title === undefined ? {} : { title }) });
       const mishap = mishaps.shift();
       if (slow) await new Promise<void>((resolve) => held.push(resolve));
       if (mishap === "offline") throw new Error("offline");
       if (mishap === "too big") return { doc, added: [], refused: [{ code: "too_big" }] };
       const answer = serverTakes(seq, ops);
+      if (key && answer.refused === null) saves?.push({ key, added: answer.added });
       if (title !== undefined) doc = { ...doc, title, seq: doc.seq + 1 };
       if (mishap === "lost") throw new Error("lost");
       return title === undefined ? answer : { ...answer, doc };
     },
-    read: async () => { if (deafness) { deafness -= 1; throw new Error("offline"); } return doc; },
+    read: async () => { if (deafness) { deafness -= 1; throw new Error("offline"); } return news(); },
     saved: () => {},
     upload: async (file) => {
       if (slow) await new Promise<void>((resolve) => held.push(resolve));
@@ -84,7 +89,7 @@ function type(letters: string) {
 const run = (command: Command) => session.run(command);
 const press = (key: string) => run(blockCommands[key]!);
 
-beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; deafness = 0; slow = false; held = []; stored = new Set(); made = 100; });
+beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; deafness = 0; slow = false; held = []; stored = new Set(); saves = []; made = 100; });
 afterEach(() => { session.close(); vi.useRealTimers(); });
 
 describe("typing", () => {
@@ -274,7 +279,7 @@ describe("saving", () => {
     at(0, 3); type("!");
     await settle(700);
     botWrites({ op: "update", id: "b2", set: { text: "two, by Mira" } });
-    session.receive(doc);
+    session.receive(news());
     session.undo();
     expect(shown()).toEqual(["one", "two, by Mira"]);
     expect([session.canUndo, session.canRedo]).toEqual([false, true]);
@@ -369,16 +374,68 @@ describe("saving", () => {
     expect(shown()).toEqual(["one", ""]);
   });
 
+  const eve = { kind: "person", id: "eve" } as const;
+  it.each(["the next read", "news"] as const)("leaves another person's line that is the same as one the person took back before it was saved, with %s", async (way) => {
+    open(text("one"));
+    mishaps = ["offline"];
+    at(0, 3); type("\nsame");
+    await settle(700);
+    while (session.canUndo) session.undo();
+    serverTakes(doc.seq, [{ op: "insert", after: "b1", block: { type: "paragraph", text: "same" } }], eve);
+    if (way === "news") session.receive(news());
+    await settle(60_000);
+    expect(shown()).toEqual(["one", "same"]);
+    expect(doc.blocks.map((one) => [one.text, one.by.id])).toEqual([["one", "p"], ["same", "eve"]]);
+  });
+
+  it("takes back only its own line when another person adds the same one after a save whose answer got lost", async () => {
+    open(text("one"));
+    mishaps = ["lost"];
+    at(0, 3); type("\nsame");
+    await settle(700);
+    while (session.canUndo) session.undo();
+    serverTakes(doc.seq, [{ op: "insert", after: "b1", block: { type: "paragraph", text: "same" } }], eve);
+    await settle(60_000);
+    expect(shown()).toEqual(["one", "same"]);
+    expect(doc.blocks.map((one) => [one.text, one.by.id])).toEqual([["one", "p"], ["same", "eve"]]);
+  });
+
+  it.each<[string, (id: string) => DocumentOp, string[]]>([
+    ["moves", (id) => ({ op: "move", id, after: null }), ["new words", "one", "two"]],
+    ["deletes", (id) => ({ op: "delete", id }), ["one", "two"]],
+  ])("keeps one copy of a new block that a bot %s after a save whose answer got lost", async (_name, change, wanted) => {
+    open(text("one", "two"));
+    mishaps = ["lost"];
+    at(0, 3); type("\nnew words");
+    await settle(700);
+    botWrites(change(doc.blocks[1]!.id));
+    await settle(60_000);
+    expect(shown()).toEqual(wanted);
+    expect(lines().map(([, line]) => line)).toEqual(wanted);
+  });
+
+  it("makes no block twice after a lost answer of a server that does not name saves", async () => {
+    saves = null;
+    open(text("one"));
+    mishaps = ["lost"];
+    at(0, 3); type("\ntwo");
+    await settle(700);
+    type("!");
+    await settle(60_000);
+    expect(shown()).toEqual(["one", "two!"]);
+    expect(lines().map(([, line]) => line)).toEqual(["one", "two!"]);
+  });
+
   it("still knows a save whose answer got lost when news from before it comes in", async () => {
     open(text("one", "two"));
     botWrites({ op: "update", id: "b2", set: { text: "two by Mira" } });
-    const news = doc;
+    const older = news();
     mishaps = ["lost"];
     at(0, 3); type("!\nnew");
     await settle(700);
     type(" words");
     at(0, 4); type("?");
-    session.receive(news);
+    session.receive(older);
     await settle(60_000);
     expect([shown(), session.note]).toEqual([["one!?", "new words", "two by Mira"], null]);
     expect(lines().map(([, line]) => line)).toEqual(shown());
@@ -389,7 +446,7 @@ describe("saving", () => {
     mishaps = ["lost"];
     at(0, 3); type("!");
     await settle(700);
-    for (const line of ["one by Mira", "one!"]) { botWrites({ op: "update", id: "b1", set: { text: line } }); session.receive(doc); }
+    for (const line of ["one by Mira", "one!"]) { botWrites({ op: "update", id: "b1", set: { text: line } }); session.receive(news()); }
     await settle(60_000);
     expect([shown(), lines()]).toEqual([["one!"], [["paragraph", "one!"]]]);
   });
@@ -434,7 +491,7 @@ describe("saving", () => {
     ])("starts fresh when a bot changes a pasted draft, with %s", async (_name, undo, redo) => {
       await draft();
       botWrites({ op: "update", id: idAt(2), set: { text: "p2 by Mira" } }, { op: "insert", after: idAt(3), block: { type: "table", rows: [["a", "b"], ["c", "d"]] } });
-      session.receive(doc);
+      session.receive(news());
       const page = ["start", "p1", "p2 by Mira", "p3", "abcd", "p4"];
       expect([shown(), session.canUndo, session.canRedo]).toEqual([page, false, false]);
       undo(); redo();
@@ -465,7 +522,7 @@ describe("saving", () => {
       await settle(700);
       expect(session.canUndo).toBe(true);
       expect(serverTakes(doc.seq, ops(), { kind: "person", id: "ada" }).refused).toBeNull();
-      session.receive(doc);
+      session.receive(news());
       const page = shown(), saved = documentMarkdown(doc);
       expect([session.canUndo, session.canRedo]).toEqual([false, false]);
       session.undo(); session.redo();
@@ -486,7 +543,7 @@ describe("saving", () => {
       session.undo();
       await settle(700);
       expect(serverTakes(doc.seq, ops, { kind: "person", id: "ada" }).refused).toBeNull();
-      session.receive(doc);
+      session.receive(news());
       const page = shown(), withLine = (mine: string) => page.map((one) => (one === "two!" ? mine : one));
       session.undo();
       expect([shown(), session.canUndo]).toEqual([withLine("two"), false]);
@@ -503,7 +560,7 @@ describe("saving", () => {
       run(deleteBlock(6));
       await settle(700);
       botWrites({ op: "update", id: "b1", set: { text: "one! by Mira" } }, { op: "update", id: "b3", set: { text: "three by Mira" } });
-      session.receive(doc);
+      session.receive(news());
       session.undo();
       expect([shown(), session.canUndo]).toEqual([["one! by Mira", "two", "three by Mira"], false]);
       session.redo();
@@ -523,7 +580,7 @@ describe("saving", () => {
       session.undo();
       await settle(700);
       botWrites({ op: "update", id, set: { text: "by Mira" } });
-      session.receive(doc);
+      session.receive(news());
       expect([session.canUndo, session.canRedo]).toEqual([kept === "Undo", kept === "Redo"]);
       if (kept === "Undo") session.undo(); else session.redo();
       expect(shown()).toEqual(after);
@@ -533,7 +590,7 @@ describe("saving", () => {
       open(text("one", "two"));
       at(0, 3); type("!");
       botWrites({ op: "update", id: "b2", set: { text: "TWO" } });
-      session.receive(doc);
+      session.receive(news());
       type("?");
       session.undo();
       expect([shown(), session.canUndo]).toEqual([["one", "TWO"], false]);
@@ -543,7 +600,7 @@ describe("saving", () => {
       open(text("one"));
       at(0, 3); type("\na");
       botWrites({ op: "update", id: "b1", set: { text: "by Mira" } });
-      session.receive(doc);
+      session.receive(news());
       expect(session.canUndo).toBe(false);
       type("b");
       session.undo();
@@ -559,7 +616,7 @@ describe("saving", () => {
         await settle(700);
       }
       botWrites({ op: "update", id: "b4", set: { text: "by Mira" } });
-      session.receive(doc);
+      session.receive(news());
       for (let n = 298; n >= 250; n -= 1) { session.undo(); expect(shown()).toEqual([...pages[n]!, "by Mira"]); }
       expect(session.canUndo).toBe(false);
       for (let n = 251; n < 300; n += 1) { session.redo(); expect(shown()).toEqual([...pages[n]!, "by Mira"]); }
@@ -574,7 +631,7 @@ describe("saving", () => {
       session.undo();
       await settle(700);
       botWrites({ op: "update", id: idAt(1), set: { text: "two by Mira" } });
-      session.receive(doc);
+      session.receive(news());
       session.redo();
       await settle(700);
       expect(shown()).toContain("two by Mira");
@@ -625,7 +682,7 @@ describe("saving", () => {
               botWrites({ op: "insert", after: block.id, block: line(`**${words}**`) });
               for (const [one, times] of count([words])) theirs.set(one, (theirs.get(one) ?? 0) + times);
             }
-            session.receive(doc);
+            session.receive(news());
           }
           else if (deed === 8) { mishaps.push(random(2) ? "lost" : "offline"); deafness = random(3); }
           else if (random(3)) session.undo();
@@ -660,7 +717,7 @@ describe("saving", () => {
             const block = doc.blocks[random(doc.blocks.length)]!, line = `bot${step}`;
             if (deed === 5) botWrites({ op: "update", id: block.id, set: { text: line } });
             else botWrites({ op: "insert", after: block.id, block: { type: "paragraph", text: line } });
-            session.receive(doc);
+            session.receive(news());
             session.state.doc.forEach((one) => { if (one.textContent === line) theirs.set(one.attrs.id as string, line); });
           } else {
             if (random(2)) session.undo(); else session.redo();
@@ -788,7 +845,7 @@ describe("saving", () => {
     expect(shown()).toEqual(["one", "two and more", "three"]);
     // Undo in the change bar brings the block back under its old id.
     doc = { ...doc, seq: doc.seq + 1, blocks: [doc.blocks[0]!, { ...deleted, seq: doc.seq + 1 }, ...doc.blocks.slice(1)] };
-    session.receive(doc);
+    session.receive(news());
     await settle(700);
     expect(shown()).toEqual(["one", "two", "two and more", "three"]);
     expect(lines().map(([, line]) => line)).toEqual(shown());
@@ -852,7 +909,7 @@ describe("saving", () => {
     for (let seed = 1; seed <= 60; seed += 1) {
       let state = seed * 7919;
       const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
-      made = 100; writes = []; mishaps = [];
+      made = 100; writes = []; mishaps = []; saves = [];
       open(text("alpha", "beta", "gamma", "delta"));
       const typed: string[] = [];
       for (let step = 0; step < 40; step += 1) {
@@ -866,17 +923,16 @@ describe("saving", () => {
         else if (deed === 7) { mishaps.push(random(2) ? "lost" : "offline"); deafness = random(3); }
         else if (random(2)) session.undo();
         else session.redo();
-        // The bot only adds and moves blocks here, so no save and no news may take a letter of the rest. A repeat can happen:
-        // when a bot moves a new block whose save got lost, the server names the bot as its author, and it is there twice.
+        // The bot only adds and moves blocks here, so no save and no news may take a letter of the rest.
         const letters = () => [...shown().join("|").replace(/bot\d+/g, "").replaceAll("|", "")];
         const lost = letters();
-        if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(doc); }
+        if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(news()); }
         for (const letter of letters()) { const found = lost.indexOf(letter); if (found >= 0) lost.splice(found, 1); }
         expect({ seed, step, lost }).toEqual({ seed, step, lost: [] });
       }
       mishaps = []; deafness = 0;
       for (let wait = 0; wait < 4; wait += 1) await settle(31_000);
-      session.receive(doc);
+      session.receive(news());
       const local = shown().filter(Boolean), remote = doc.blocks.map((one) => one.text ?? "").filter(Boolean);
       expect({ seed, lines: local }).toEqual({ seed, lines: remote });
       expect(new Set(ids()).size).toBe(ids().length);
