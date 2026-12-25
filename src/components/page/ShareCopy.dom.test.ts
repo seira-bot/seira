@@ -115,15 +115,22 @@ describe("Share on a document or a sheet", () => {
     expect(dialog()!.textContent).toContain("The rows that your filter hides are in the copy too.");
   });
 
-  it("says that a password or key was hidden, and when all text after a private key was", async () => {
+  it("says what was hidden, and that not every password can be found", async () => {
+    const check = "Not every password can be found, so check the copy before you send the link.";
     await open();
     publish = () => ({ ...state, copy: copy({}), masked: true });
     await click("Create link");
-    expect(dialog()!.textContent).toContain("Text that looked like a password or key is hidden in the copy.");
-    expect(dialog()!.textContent).not.toContain("all text after that key");
+    expect(dialog()!.textContent).toContain(`Text that looked like a password or key is hidden in the copy. ${check}`);
     publish = () => ({ ...state, copy: copy({}), masked: true, cut: true });
     await click("Update link");
-    expect(dialog()!.textContent).toContain("all text after that key is hidden too.");
+    expect(dialog()!.textContent).toContain(`all text after that key is hidden too. ${check}`);
+    publish = () => ({ ...state, copy: copy({}), check: true });
+    await click("Update link");
+    expect(dialog()!.textContent).toContain(check);
+    expect(dialog()!.textContent).not.toContain("is hidden");
+    publish = () => ({ ...state, copy: copy({}) });
+    await click("Update link");
+    expect(dialog()!.textContent).not.toContain(check);
   });
 
   it("says why it made no link, in words of its own, with the way to sign in", async () => {

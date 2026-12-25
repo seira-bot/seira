@@ -31,4 +31,6 @@ export interface ShareState {
   masked?: true;
   /** A private key in it has no last line, so all text after that key was hidden too. */
   cut?: true;
+  /** Nothing was hidden, though the original mentions a password. */
+  check?: true;
 }

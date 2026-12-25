@@ -29,7 +29,8 @@ export function createSharedCopyRoutes(copies: ChatCopies): RouteHandler {
       const { status, text, card, reason, code } = outcome;
       return json(res, status, { error: text, ...(card ? { card } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}) });
     }
-    const state: ShareState = { ...await copies.state(origin), ...(outcome.masked ? { masked: true } : {}), ...(outcome.cut ? { cut: true } : {}) };
+    const { masked, cut, check } = outcome;
+    const state: ShareState = { ...await copies.state(origin), ...(masked ? { masked } : {}), ...(cut ? { cut } : {}), ...(check ? { check } : {}) };
     json(res, 200, state);
   };
 }

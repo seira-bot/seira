@@ -165,6 +165,18 @@ describe("sharing a copy", () => {
     expect(f.online()[0]).not.toContain(key);
   });
 
+  it("asks to check the copy when it hid something and when the original only mentions a password, and so does the bot's answer", async () => {
+    const f = setup(), ask = "Ask the person to check the copy before they send the link.";
+    const only = brief("chat", "The password is on the door"), plain = brief(), hides = brief("chat", "password=hunter2hunter2");
+    const { body } = await f.share(only, { seq: 1 });
+    expect(body).toMatchObject({ check: true });
+    expect(body).not.toHaveProperty("masked");
+    expect((await f.share(plain, { seq: 1 })).body).not.toHaveProperty("check");
+    expect((await f.tool("publish", { path: only })).body.text).toContain(ask);
+    expect((await f.tool("publish", { path: hides })).body.text).toContain(ask);
+    expect((await f.tool("publish", { path: plain })).body.text).not.toContain(ask);
+  });
+
   it("says when all text after a private key was hidden, since that key has no last line", async () => {
     const f = setup(), id = brief("chat", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC");
     expect((await f.share(id, { seq: 1 })).body).toMatchObject({ masked: true, cut: true });

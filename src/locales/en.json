@@ -15752,6 +15752,7 @@
   "page.share.tooBig": "This is too big to share as a page.",
   "page.share.masked": "Text that looked like a password or key is hidden in the copy.",
   "page.share.cut": "Text that looked like a password or key is hidden in the copy. A private key in it has no last line, so all text after that key is hidden too.",
+  "page.share.check": "Not every password can be found, so check the copy before you send the link.",
   "page.share.elsewhere": "An earlier copy may still open at {url}. It can't be changed from here.",
   "page.saving": "Saving…",
   "page.saved": "Saved",

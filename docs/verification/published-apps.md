@@ -77,10 +77,14 @@ pnpm exec vitest run server/published-pages.e2e.test.ts -t "shares a document"
   address, since `ada:password@example.com` also reads as a mail address. A secret that its look gives away in one place
   is hidden in every other place, the title and addresses included.
 - In a table or a tab, a heading such as "Password" hides all below it, also when the headings end in a colon or stand below
-  a line of facts, and a label such as "Password" hides the cell beside it. A cell that is the one word for a password in
-  another language of the app, or PIN, counts too. For "Token", "Secret" and "API key" only what looks like a key is
-  hidden, and `color-red-500` stays. A name from code, such as `SMTP_PASSWORD`, leaves the words beside it alone.
-- Cells made to slow the reading down take no longer than others. One secret with more than 250,000 places hides everything.
+  a line of facts, and a label such as "Password" hides the cell beside it. When it can be either, both are hidden. In a
+  table turned around, the label hides its whole row. A cell that is the one word for a password in another language of the
+  app, or PIN, counts too. For "Token", "Secret" and "API key" only what looks like a key is hidden, and `color-red-500`
+  stays. A name from code, such as `SMTP_PASSWORD`, leaves the words beside it alone.
+- Not every password is found. Share and the bot's answer say so and ask for a look at the copy whenever something was
+  hidden, and also when nothing was but the original mentions a password.
+- Cells made to slow the reading down take no longer than others. When the repeats of all secrets together have more than
+  250,000 places, everything is hidden.
 - A copy made for fewer people than anyone with the link stays that narrow when its page has to get a new link, also when
   the first try for a new link fails. The choice shows only while Seira links can be shared (`SHARES_SEIRA_LINKS`).
 - An update that waited while the page was taken down publishes nothing, for a copy and for a folder.
