@@ -269,7 +269,7 @@ describe("copying sealed sign-ins to a server", () => {
         expect(await ask(`${COPY}/ticket`, { bot: "pepper", sites: ["shop.test"], seen }), JSON.stringify(seen)).toMatchObject({ status: 400, body: { error: expect.stringContaining("Update the Seira app") } });
       }
       expect(transfers.size()).toBe(0);
-      expect(await ask(`${COPY}/ticket`, {})).toMatchObject({ status: 400, body: { comparesSeen: true } });
+      expect(await ask(`${COPY}/ticket`, {}), "what the app reads first").toMatchObject({ status: 400, body: { comparesSeen: true, copiesToNewBrowser: true } });
       const most = { sites: Array.from({ length: 50 }, (_, at) => `${`${"a".repeat(60)}.`.repeat(3)}shop${at}.test`), seen: { bots: ["pepper", ...Array.from({ length: 199 }, (_, at) => `${at}`.padStart(128, "b"))], boxed: true } };
       expect((await ask(`${COPY}/ticket`, { bot: "pepper", ...most })).status, "the longest request fits").toBe(200);
     });

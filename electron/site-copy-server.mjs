@@ -1,7 +1,8 @@
 // What a saved server says about itself before a copy of sign-ins goes to it: whether it takes one from this sign-in,
 // which bots have a browser that keeps sign-ins, which bots share it, and whether every bot runs in a box. Nothing about
 // this computer goes along: the question to the copy route names no bot and no site, so a server that takes copies
-// answers 400, and says there that it compares what the person saw right before it writes.
+// answers 400, and says there that it compares what the person saw right before it writes, and that it takes a copy into
+// the bots' new browser.
 //
 // Security: every word here is the server's, and it may run anyone's code. Only these fields pass, names as short plain
 // text, and no answer or list is read past a limit.
@@ -70,7 +71,8 @@ export async function readCopyServer(origin, fetchImpl) {
   if (takes.status === 400 && takes.body?.comparesSeen !== true) return problem("oldServer");
   if (takes.status !== 400 || !record(config.body) || listed.body === null) return problem("badAnswer");
   const engine = config.body.browserEngine;
-  if (config.body.features?.browser === true && engine?.engine === "chrome") return problem("newBrowser");
+  // A server that does not say so refuses the ticket, after the person has chosen the sites here.
+  if (config.body.features?.browser === true && engine?.engine === "chrome" && takes.body.copiesToNewBrowser !== true) return problem("newBrowser");
   if (config.body.features?.browser !== true || engine?.kind !== "engine") return problem("browserOff");
   const all = records(listed.body?.bots);
   if (!listed.body || all.length > MAX_BOTS) return problem("longList");

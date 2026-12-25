@@ -157,13 +157,40 @@ describe.runIf(process.platform === "linux")("copying signed-in sites in the app
     expect(pc.text()).toContain("Bots on Office can run outside a box. A command that a bot runs there can then read these sign-ins.");
   });
 
-  it("names the setting before it looks at any browser here when the server runs the new browser", async () => {
+  it("copies to a server whose bots use the new browser", async () => {
     const facts = serverFacts();
     facts.config.browserEngine.engine = "chrome";
     const remote = await remoteServer(cleanup, { facts }), pc = desktop(remote);
+    await pc.consent();
+    pc.press("Copy 1 site");
+    await pc.at("Copied 1 site to Office");
+    expect(remote.written.map(({ value }) => value)).toEqual([VALUE]);
+  });
+
+  it.each([["chrome", "agent-browser"], ["agent-browser", "chrome"]])("copies nothing and asks again when the bots move from %s to %s between the ticket and the import", async (before, after) => {
+    const facts = serverFacts();
+    facts.config.browserEngine.engine = before;
+    const remote = await remoteServer(cleanup, { facts, answer: (at) => { if (at === COPY) facts.config.browserEngine.engine = after; return false; } }), pc = desktop(remote);
+    await pc.consent();
+    pc.press("Copy 1 site");
+    await vi.waitFor(() => expect(pc.text()).toContain("Nothing was copied. This changed since you read it: the bot. Check it again."), { timeout: 15_000 });
+    expect(remote.asked.filter(({ path }) => path === COPY)).toHaveLength(1);
+    expect(remote.written).toEqual([]);
+
+    pc.read();
+    pc.press("Copy 1 site");
+    await pc.at("Copied 1 site to Office");
+    expect(remote.written).toHaveLength(1);
+  });
+
+  it("asks for an update before it looks at any browser here when an older server runs the new browser", async () => {
+    const facts = serverFacts();
+    facts.config.browserEngine.engine = "chrome";
+    const remote = await remoteServer(cleanup, { facts, older: true }), pc = desktop(remote);
     pc.siteCopy.open("vps");
     await pc.at("Nothing was copied");
-    expect(pc.text()).toContain("in Advanced mode, open Settings → Desktops & browser and turn off New browser");
+    expect(pc.text()).toContain("Update Seira on Office, then start again.");
+    expect(pc.text()).not.toContain("New browser");
     await gone(pc.children[0]);
     expect(pc.asks).toEqual([]);
 

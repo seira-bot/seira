@@ -141,8 +141,9 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
 
     const body = await readBody(req, asking ? TICKET_BODY_BYTES : COPY_BODY_BYTES);
     const which = body && typeof body === "object" ? browserSitesRef(body) : null;
-    // `comparesSeen` tells the app, before it reads anything on the person's computer, that this server compares.
-    if (!which) return json(res, 400, { error: "Name one browser profile or one bot.", ...(asking ? { comparesSeen: true } : {}) });
+    // Both tell the app, before it reads anything on the person's computer, what this server does: `comparesSeen` that it
+    // compares, `copiesToNewBrowser` that it takes a copy also while the bots use Seira's own Chrome driver.
+    if (!which) return json(res, 400, { error: "Name one browser profile or one bot.", ...(asking ? { comparesSeen: true, copiesToNewBrowser: true } : {}) });
     const send = (answer: SiteCopyAnswer) => json(res, answer.status, answer.body);
 
     if (asking) {

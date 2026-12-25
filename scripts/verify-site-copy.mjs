@@ -29,6 +29,7 @@ if (!process.versions.electron) {
 
   const cleanup = [() => rmSync(scratch, { recursive: true, force: true })];
   const say = (change = () => {}) => { const facts = serverFacts(); change(facts); return facts; };
+  const newBrowser = () => say((facts) => { facts.config.browserEngine.engine = "chrome"; });
   // Read twice in each run: when the window opens, and after Copy.
   const changing = say();
   const first = changing.bots, later = { bots: [...first.bots.slice(0, 2), { ...first.bots[2], browserProfile: "work" }] };
@@ -44,7 +45,8 @@ if (!process.versions.electron) {
     Garage: await remoteServer(cleanup, { answer: (at, _req, res) => at === TICKET && (tickets += 1) % 3 === 0 && (json(res, 403, {}), true) }),
     Cabin: await remoteServer(cleanup, { answer: (at, req) => at === COPY && (req.socket.destroy(), true) }),
     Harbor: await remoteServer(cleanup, { answer: (at, req) => at === COPY && (setTimeout(() => req.socket.destroy(), 1_000), true) }),
-    Attic: await remoteServer(cleanup, { facts: say((facts) => { facts.config.browserEngine.engine = "chrome"; }) }),
+    Attic: await remoteServer(cleanup, { facts: newBrowser(), older: true }),
+    Annex: await remoteServer(cleanup, { facts: newBrowser() }),
     Cellar: await remoteServer(cleanup),
     Loft: await remoteServer(cleanup, { facts: joining, answer: (at) => { if (at === COPY) joining.bots.bots[2].browserProfile = "work"; return false; } }),
   };
@@ -64,6 +66,7 @@ if (!process.versions.electron) {
   if (code !== 0) console.error(log);
   assert.equal(code, 0, "Electron fixture failed");
   assert.equal(made.Office.written.length, 2 * SITES.length - 2, "two of the three sites, in both themes");
+  assert.equal(made.Annex.written.length, SITES.length - 1, "two of the three sites, once");
   assert.equal(["Workshop", "Garage", "Attic", "Cellar", "Loft"].reduce((count, name) => count + made[name].written.length, 0), 0);
   for (const word of [...SECRETS, ...SITES]) assert.ok(!log.includes(word), "the app's output names no sign-in and no site");
   console.log(`${readFileSync(join(out, "receipt.json"), "utf8")}\n${out}`);
@@ -141,10 +144,15 @@ if (!process.versions.electron) {
         }
         await open("Attic");
         await at("Nothing was copied");
-        assert.match(await text(), /turn off New browser/);
-        await shoot("9-new-browser");
+        assert.match(await text(), /Update Seira on Attic, then start again/);
+        await shoot("9-older-server");
       }
-      checks.push("choice, consent and result with the real reader process and receiving routes", "a refusal", "a connection that stops after the send", "a change while the person reads", "bots outside a box", "a server with the new browser");
+      checks.push("choice, consent and result with the real reader process and receiving routes", "a refusal", "a connection that stops after the send", "a change while the person reads", "bots outside a box", "an older server with the new browser");
+
+      await consent("Annex");
+      await press("Copy 2 sites");
+      await at("Copied 2 sites to Annex");
+      checks.push("a copy to a server with the new browser");
 
       await consent("Loft");
       await press("Copy 2 sites");

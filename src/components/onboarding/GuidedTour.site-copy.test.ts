@@ -18,9 +18,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows an admin of a self-hosted server how to copy signed-in sites to it, and that the new browser can't take them yet", () => {
+it("shows an admin of a self-hosted server how to copy signed-in sites to it, whichever browser its bots use", () => {
   expect(words()).toContain("choose Copy signed-in sites");
-  expect(words()).toContain("First turn off New browser here, in Settings → Desktops &amp; browser in Advanced mode: it can&#x27;t take copied sign-ins yet.");
+  expect(words()).not.toContain("New browser");
   for (const other of [{ admin: false }, { admin: null }, { here: true }, { cloudHome: true }]) {
     const before = { ...on };
     Object.assign(on, other);
