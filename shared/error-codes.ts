@@ -307,11 +307,14 @@ export const ERROR_CODE_BY_CHECK = {
 
 export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
 
-/** Failures with no `serverError.*` key: engine, provider, MCP and import failures. Engine and provider failures end a turn, and the failed-turn row shows the code
+/** Failures with no `serverError.*` key: engine, provider, MCP, import, voice, research, GitHub, WhatsApp and template failures. Engine and provider failures end a turn, and the failed-turn row shows the code
  * after its sentence; an MCP failure is one failed step, and its line ends with the code. Keyed by
  * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts), `provider.<ProviderErrorCode>` (server/contracts.ts) and
  * `mcp.<McpFailureKind>` (server/mcp-failure.ts); an import that stopped shows its code after the reason, keyed as
- * shared/import-error-codes.ts lists. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+ * shared/import-error-codes.ts lists. `voice.<OpenAiVoiceErrorCode>` (shared/openai-voice.ts) is an OpenAI readout that failed, and
+ * `research.<XResearchErrorCode>` (server/x-research.ts) a failed X or research call. `github.<GithubBrokerErrorKind>`
+ * (server/github/broker-client.ts) is a failed GitHub connection, and `whatsapp.<WaAgentErrorKind>` (server/whatsapp-agent/client.ts) a failed
+ * connect or test of a WhatsApp agent. `template.<TemplateFailureKind>` (shared/import-error-codes.ts) is a template that could not be shared or read; kinds that mean the same to a person share an entry. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
 export const ERROR_CODE_BY_FAILURE = {
   "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
   "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
@@ -357,7 +360,45 @@ export const ERROR_CODE_BY_FAILURE = {
   "import.secret-file": { code: "SEI-FILE-113", text: "The export from another AI app holds a password or key file, so Seira did not open it. Make the export again and leave that file out." },
   "import.bad-export": { code: "SEI-FILE-114", text: "The export file has a mistake in it, so Seira did not open it. Make the export again with the latest steps." },
   "import.worker-failed": { code: "SEI-FILE-501", text: "Reading what came from another AI app, or adding it to Seira, stopped on a problem. Try again, or use another file." },
-} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import"}.${string}`, { code: ErrorCode; text: string }>;
+  "voice.limit": { code: "SEI-VOICE-102", text: "The speech OpenAI made for one part of the text is larger than 8 MiB. Read a shorter text aloud." },
+  "voice.cancelled": { code: "SEI-VOICE-103", text: "Reading aloud with OpenAI was cancelled before the audio was ready. Start it again if you still want it." },
+  "voice.key": { code: "SEI-VOICE-203", text: "There is no OpenAI API key to read replies aloud with. Add one in Settings → AI." },
+  "voice.auth": { code: "SEI-VOICE-204", text: "OpenAI rejected the API key, or the key may not use the Realtime API. Check the key and its project permissions." },
+  "voice.voice": { code: "SEI-VOICE-205", text: "No OpenAI voice is chosen, or OpenAI does not have the chosen one. Choose an OpenAI voice before reading replies aloud." },
+  "voice.rateLimit": { code: "SEI-VOICE-303", text: "OpenAI speech is rate limited or out of API credits. Check the API usage with OpenAI, then try again." },
+  "voice.timeout": { code: "SEI-VOICE-304", text: "OpenAI did not finish the speech in time, so nothing was played for that part. Try again." },
+  "voice.connection": { code: "SEI-VOICE-305", text: "The connection to OpenAI speech failed or was cut off. Check the server's connection and proxy settings." },
+  "voice.empty": { code: "SEI-VOICE-306", text: "OpenAI finished without any speech audio. Try again." },
+  "voice.invalid": { code: "SEI-VOICE-307", text: "OpenAI sent a speech answer that Seira could not read. Try again." },
+  "voice.failed": { code: "SEI-VOICE-308", text: "OpenAI could not make the speech. Check the API access and usage with OpenAI, then try again." },
+  "research.bad_input": { code: "SEI-TOOL-105", text: "The X or research request was refused because of what it asked for. Check the query, handle, post link or parameters." },
+  "research.not_found": { code: "SEI-TOOL-106", text: "The X post, X account or research endpoint was not found. A post may be deleted or private." },
+  "research.bad_key": { code: "SEI-TOOL-210", text: "The treg key, or the Seira Cloud sign-in used for research, was refused. Check the key in Settings → AI → Other services, or sign in to Seira Cloud again." },
+  "research.no_credit": { code: "SEI-TOOL-211", text: "The treg balance is too low for the call, or the Seira Cloud account has no active plan for research. Top up at treg, or check the plan." },
+  "research.off": { code: "SEI-TOOL-212", text: "Research is not on for this Seira Cloud account." },
+  "research.rate_limited": { code: "SEI-TOOL-303", text: "The research service is limiting calls, or the plan's calls for this month are used up. Wait and try again, or add your own treg key." },
+  "research.unavailable": { code: "SEI-TOOL-304", text: "The research service, or the provider behind it, did not give a usable answer. Try again shortly." },
+  "research.in_progress": { code: "SEI-TOOL-305", text: "The same research call is still running. Try again in a moment." },
+  "github.bad_code": { code: "SEI-TOOL-107", text: "The code that was entered to connect GitHub is wrong, too old or already used. Copy it again from GitHub, or connect again to get a new one." },
+  "github.reconnect": { code: "SEI-TOOL-213", text: "GitHub, or the account that was linked, is no longer connected to Seira. Connect GitHub again in Apps." },
+  "github.unreachable": { code: "SEI-TOOL-306", text: "Seira could not reach GitHub through its connection service, or could not use the answer. Try again in a few minutes." },
+  "whatsapp.not_creator": { code: "SEI-TOOL-108", text: "The WhatsApp agent can write only to the person who made it, and that person has to write first. Send a message to the agent in WhatsApp, then try again." },
+  "whatsapp.key_rejected": { code: "SEI-TOOL-214", text: "WhatsApp did not accept the agent's key. Make a new key in WhatsApp and paste it in the bot's settings." },
+  "whatsapp.used_elsewhere": { code: "SEI-TOOL-215", text: "Another program already uses the WhatsApp agent's key. Stop that program, or make a new key in WhatsApp and paste it in the bot's settings." },
+  "whatsapp.rate_limited": { code: "SEI-TOOL-307", text: "WhatsApp is limiting how often Seira may ask. Wait a minute, then try again." },
+  "whatsapp.unreachable": { code: "SEI-TOOL-308", text: "Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again." },
+  "whatsapp.uncertain": { code: "SEI-TOOL-309", text: "WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again." },
+  "whatsapp.bad_request": { code: "SEI-TOOL-310", text: "WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp." },
+  "template.deleted": { code: "SEI-TEAM-124", text: "The template was deleted, or it is not one that you can open. Make it again, or choose another one." },
+  "template.folder_gone": { code: "SEI-TEAM-125", text: "The template's folder, or the bot.md or team.md in it, is gone. Make the template again." },
+  "template.folder_unreadable": { code: "SEI-TEAM-126", text: "Seira could not open the folder, or it is a file. Choose another folder, or let Seira read this one." },
+  "template.secret": { code: "SEI-TEAM-127", text: "Something in the template looks like a key or password, and the message says where. Remove it from the template, then try again." },
+  "template.library_full": { code: "SEI-TEAM-128", text: "The team's library has no room for another template. Remove one first." },
+  "template.bad_link": { code: "SEI-TEAM-129", text: "The link is not one to a template on GitHub that Seira can read. Paste the https link of a repository, a template folder, a bot.md or a team.md." },
+  "template.not_found": { code: "SEI-TEAM-130", text: "No template was found at the GitHub address. Check the address, and connect GitHub in Apps if the repository is private." },
+  "template.github_no_write": { code: "SEI-TEAM-202", text: "The GitHub connection may not change the repository or its branch. Get write access, or publish with a pull request." },
+  "template.github_unreachable": { code: "SEI-TEAM-301", text: "GitHub could not be reached, or did not give a usable answer. Try again in a few minutes." },
+} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import" | "voice" | "research" | "github" | "whatsapp" | "template"}.${string}`, { code: ErrorCode; text: string }>;
 
 export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
 

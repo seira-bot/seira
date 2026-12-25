@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Gauge, RotateCcw, Shrink } from "lucide-react";
+import { Gauge, Shrink } from "lucide-react";
 
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
-import { compactedSinceReading } from "@/lib/context-warning";
+import { compactedSinceReading, CONTEXT_WARNING_PERCENT } from "@/lib/context-warning";
 import { contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -12,8 +12,8 @@ import { api } from "@/state/api";
 import { visibleMessages, type Bot, type Group, type Message } from "@/state/store";
 import type { ContextBreakdown } from "../../shared/context-breakdown";
 import { useContextAction } from "./ContextWarning";
-import { COMPOSER_CHIP } from "./composer-simple";
-import { MENU_ICON, MENU_LABEL, MENU_NOTE, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "./menu-recipe";
+import { SIMPLE_CONTROL } from "./composer-simple";
+import { MENU_ICON, MENU_LABEL, MENU_NOTE, MENU_ROW, MENU_SHEET } from "./menu-recipe";
 
 const TONE_INK: Record<ContextTone, string> = { quiet: "", warning: "text-warning", danger: "text-danger" };
 const TONE_FILL: Record<ContextTone, string> = { quiet: "bg-ink-tertiary", warning: "bg-warning", danger: "bg-danger" };
@@ -141,33 +141,57 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
   return last?.moment === moment ? last.breakdown : null;
 }
 
-function ChatContext({ bot, reading, breakdown, detailed, onDone }: { bot: Bot; reading: ContextReading | null; breakdown: ContextBreakdown | null; detailed: boolean; onDone: () => void }) {
+/** The chat's own size: the engine's count while `open` asks for one, else the last turn's reading. */
+function useChatReading(bot: Bot | undefined, open: boolean) {
+  const breakdown = useContextBreakdown(useAdvancedMode() ? bot : undefined, open);
+  const context = bot && currentContext(bot, visibleMessages(bot));
+  return { breakdown, reading: contextReading(breakdown?.tokens, breakdown?.window) ?? contextReading(context?.tokens, context?.window) };
+}
+
+/** How full the chat is, and whether there is anything in it to summarize. */
+export function useChatFullness(bot: Bot): { percent?: number; offers: boolean } {
+  const context = currentContext(bot, visibleMessages(bot));
+  return { percent: contextReading(context?.tokens, context?.window)?.percent, offers: visibleMessages(bot).length > 0 };
+}
+
+const ACTION = "rounded-full px-3.5 py-2 text-[13px] font-medium leading-4 disabled:cursor-default disabled:opacity-45";
+
+/** How full the chat is, and the two ways to make room in it. Advanced mode adds the tokens and what they are.
+ * `counted` is a size that the opener already asked for. */
+export function ChatRoom({ bot, onDone, counted }: { bot: Bot; onDone: () => void; counted?: ReturnType<typeof useChatReading> }) {
+  const detailed = useAdvancedMode();
+  const own = useChatReading(bot, !counted);
+  const { breakdown, reading } = counted ?? own;
   const compact = useContextAction();
   const fresh = useContextAction();
   const messages = visibleMessages(bot);
   const rows = contextRows(breakdown);
   const atFreshStart = messages.at(-1)?.compaction?.fresh === true;
   const idle = !bot.busy && !compact.pending && !fresh.pending && messages.length > 0 && !atFreshStart;
+  const percent = reading?.percent;
   return (
-    <>
-      <div className={MENU_LABEL}>{t("contextMenu.title")}</div>
-      {reading && (detailed || reading.percent !== undefined) ? <Meter reading={reading} detailed={detailed} /> : <p className={MENU_NOTE}>{t("contextMenu.empty")}</p>}
-      {rows && <Breakdown rows={rows} />}
-      {breakdown?.autoCompact === true && <p className={MENU_NOTE}>{t("contextMenu.providerCompacts")}</p>}
-      <div className={MENU_SEPARATOR} />
-      <button type="button" data-context-compact className={MENU_ROW} disabled={!idle || compactedSinceReading(messages)}
-        title={t(bot.busy ? "contextWarning.busy" : "contextMenu.compactHint")}
-        onClick={() => compact.run(`/api/bots/${bot.id}/compact`, { threadId: bot.threadId })}>
-        <Shrink size={16} className={MENU_ICON} />
-        <span className="min-w-0 truncate">{compact.pending ? t("contextWarning.compacting") : t("contextMenu.compact")}</span>
-      </button>
-      <button type="button" data-context-fresh className={MENU_ROW} disabled={!idle}
-        title={t(bot.busy ? "contextWarning.busy" : "chat.startFresh.hint")}
-        onClick={() => { fresh.run(`/api/bots/${bot.id}/start-fresh`, { threadId: bot.threadId }); onDone(); }}>
-        <RotateCcw size={16} className={MENU_ICON} />
-        <span className="min-w-0 truncate">{t("chat.startFresh")}</span>
-      </button>
-    </>
+    <div data-context-meter={percent ?? ""} className="flex flex-col">
+      <h3 className="text-[14px] font-semibold leading-5 text-ink">{percent === undefined ? t("composer.full.make") : t("composer.full.title", { percent })}</h3>
+      {reading && percent !== undefined && (
+        <div aria-hidden="true" className="mt-2.5 h-1.5 shrink-0 overflow-hidden rounded-full bg-ink/[0.08]">
+          <div className={cn("h-full rounded-full", percent >= CONTEXT_WARNING_PERCENT ? "bg-warning" : "bg-ink-tertiary")} style={{ width: `${Math.min(100, percent)}%` }} />
+        </div>
+      )}
+      {detailed && <p className="mt-2 text-[12px] leading-4 tabular-nums text-ink-tertiary">{reading ? tokensLine(reading) : t("contextMenu.empty")}</p>}
+      <p className="mt-2.5 text-[13px] leading-[18px] text-ink-secondary">{t("composer.full.note", { name: bot.name })}</p>
+      {rows && <div className="-mx-2 mt-1.5"><Breakdown rows={rows} /></div>}
+      {breakdown?.autoCompact === true && <p className="mt-1.5 text-[12px] leading-4 text-ink-tertiary">{t("contextMenu.providerCompacts")}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" data-context-compact disabled={!idle || compactedSinceReading(messages)} title={bot.busy ? t("contextWarning.busy") : undefined}
+          onClick={() => compact.run(`/api/bots/${bot.id}/compact`, { threadId: bot.threadId })} className={cn(ACTION, "bg-ink text-app enabled:hover:opacity-90")}>
+          {t(compact.pending ? "composer.full.summarizing" : "composer.full.summarize")}
+        </button>
+        <button type="button" data-context-fresh disabled={!idle} title={t(bot.busy ? "contextWarning.busy" : "chat.startFresh.hint")}
+          onClick={() => { fresh.run(`/api/bots/${bot.id}/start-fresh`, { threadId: bot.threadId }); onDone(); }} className={cn(ACTION, "bg-ink/[0.07] text-ink enabled:hover:bg-ink/[0.12]")}>
+          {t("chat.startFresh")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -195,8 +219,9 @@ function RoomContext({ group, members, detailed }: { group: Group; members: read
   );
 }
 
-/** `chip` is the Advanced card's quiet 28px chip: the ring and "Context 34%". Without it the trigger is the bare icon. */
-export function ComposerContextMenu({ bot, group, members, className, chip = false }: { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; chip?: boolean }) {
+/** The message box says how full the chat is only when it is nearly full. `always` keeps a quiet ring below that, for a
+ * chat with no setup panel to hold the reading. */
+export function ComposerContextMenu({ bot, group, members, always = false, touch = false }: { bot?: Bot; group?: Group; members?: readonly Bot[]; always?: boolean; touch?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -207,25 +232,30 @@ export function ComposerContextMenu({ bot, group, members, className, chip = fal
     if (open) panel.current?.focus();
   }, [open]);
   const advanced = useAdvancedMode();
-  const breakdown = useContextBreakdown(group || !advanced ? undefined : bot, open);
+  const counted = useChatReading(group ? undefined : bot, open);
   if (!bot && !group) return null;
-  const context = bot && currentContext(bot, visibleMessages(bot));
   const fullest = group
     ? roomContextReadings(group, members ?? []).map((entry) => entry.reading).sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0))[0]
-    : contextReading(breakdown?.tokens, breakdown?.window) ?? contextReading(context?.tokens, context?.window);
-  const name = fullest?.percent === undefined ? t("contextMenu.title") : t("contextMenu.button", { percent: fullest.percent });
+    : counted.reading;
+  const percent = fullest?.percent;
+  const nearlyFull = percent !== undefined && percent >= CONTEXT_WARNING_PERCENT;
+  if (!nearlyFull && !always && !open) return null;
+  const name = percent === undefined ? t("contextMenu.title") : t("composer.full.chip", { percent });
   return (
-    <span ref={root} data-composer-context className="relative flex shrink-0">
+    <span ref={root} data-composer-context className="flex shrink-0">
       <button ref={trigger} type="button" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className={cn(chip ? cn(COMPOSER_CHIP, "gap-1.5 tabular-nums text-ink-tertiary") : "flex shrink-0 items-center justify-center rounded-full", className, fullest && TONE_INK[fullest.tone], open && "bg-ink/[0.09] text-ink")}>
-        {fullest?.percent === undefined ? <Gauge size={chip ? 14 : 16} /> : <ContextRing percent={fullest.percent} size={chip ? 14 : RING} />}
-        {chip && <span className="@max-[460px]/composer:hidden">{name}</span>}
+        className={cn("flex shrink-0 items-center justify-center rounded-full", nearlyFull
+          ? cn("gap-1.5 whitespace-nowrap bg-warning/10 font-medium tabular-nums text-warning hover:bg-warning/15", touch ? "size-11" : "h-8 px-2.5 text-[13px] @max-[440px]/composer:w-8 @max-[440px]/composer:px-0")
+          : cn(SIMPLE_CONTROL, "aria-expanded:bg-ink/[0.09] aria-expanded:text-ink"))}>
+        {percent === undefined ? <Gauge size={16} /> : <ContextRing percent={percent} />}
+        {nearlyFull && !touch && <span className="@max-[440px]/composer:hidden">{name}</span>}
       </button>
       {open && (
-        <div ref={panel} role="dialog" tabIndex={-1} aria-label={t("contextMenu.title")} data-context-panel
-          className={cn("animate-pop-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(28rem,calc(100dvh-8rem))] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain outline-none", MENU_SHEET)}>
-          {group ? <RoomContext group={group} members={members ?? []} detailed={advanced} /> : bot && <ChatContext bot={bot} reading={fullest ?? null} breakdown={breakdown} detailed={advanced} onDone={close} />}
+        // Placed against the message box, not the button, so a narrow chat or a phone never cuts it off.
+        <div ref={panel} role="dialog" tabIndex={-1} aria-label={name} data-context-panel
+          className={cn("animate-pop-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(30rem,calc(100dvh-14.5rem))] w-full max-w-[340px] overflow-y-auto overscroll-contain outline-none", MENU_SHEET, !group && "p-4")}>
+          {group ? <RoomContext group={group} members={members ?? []} detailed={advanced} /> : bot && <ChatRoom bot={bot} onDone={close} counted={counted} />}
         </div>
       )}
     </span>

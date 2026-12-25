@@ -1058,7 +1058,7 @@ describe("PATCH /api/bots/:id keepsOwnLevel", () => {
     // The request names only the limit: the server does the rest.
     expect((await patch(bot.id, { keepsOwnLevel: true })).status).toBe(200);
     expect([raised, custom, { threadId: bot.threadId }].map(task => level(store, bot.id, task.threadId))).toEqual(["edits", "custom", "ask"]);
-    expect(store.messagesFor(raised.threadId).at(-1)?.tool?.name).toBe("Back to Auto-accept edits: this bot keeps its own level");
+    expect(store.messagesFor(raised.threadId).at(-1)?.tool?.name).toBe("Back to Edit files freely: this bot keeps its own level");
 
     // A person raises a conversation again while the limit is on: that is their choice, and sending the limit again keeps it.
     store.patchTask(bot.id, raised.threadId, { approvalMode: "full", autoApprove: false });

@@ -1,7 +1,7 @@
-import type { SheetCardData, SheetFrame } from "../../shared/sheet.ts";
+import type { SheetCardData, SheetFrame, SheetState } from "../../shared/sheet.ts";
 import type { InternalTriggerContext } from "../app-trigger-host.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { openSheetStore, type SheetStore } from "../sheets/store.ts";
+import { openSheetStore, type SheetMade, type SheetStore } from "../sheets/store.ts";
 import { createSheetAgentRoutes } from "../routes/sheet-agent.ts";
 import { createSheetRoutes } from "../routes/sheets.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -32,7 +32,8 @@ export function dropSheetsOf(threadId: string): void {
 }
 
 /** The sheet store, its routes, and the chat card a bot's change shows. A bot's next change to the same sheet updates the
- * card when nothing was said after it, so filling a sheet in steps is one card. */
+ * card when nothing was said after it and nobody else wrote in between, so filling a sheet in steps is one card, and one
+ * Undo. */
 export function createSheets(deps: SheetWiringDeps) {
   const store = openSheetStore(deps.dataDir);
   current = store;
@@ -41,26 +42,43 @@ export function createSheets(deps: SheetWiringDeps) {
   const cardText = (card: SheetCardData, created: boolean): string => {
     const language = deps.language?.();
     if (created) return serverLine(language, "server.sheet.started", { title: card.title });
-    return serverLine(language, "server.sheet.updated", { title: card.title, cells: card.cells });
+    return serverLine(language, card.cells === 1 ? "server.sheet.updatedOne" : "server.sheet.updated", { title: card.title, cells: card.cells });
   };
   const threadBots = (threadId: string): readonly string[] => {
     const bot = deps.store.botByThread(threadId);
     return bot ? [bot.id] : deps.store.groupByThread(threadId)?.memberIds ?? [];
   };
   const announce = (sheetId: string, threadId: string, seq: number) => deps.emit({ kind: "sheet.changed", sheetId, threadId, sheetSeq: seq });
-  const postCard = (input: { threadId: string; from: InternalTriggerContext["from"]; card: SheetCardData; created: boolean }) => {
-    const last = deps.store.messagesFor(input.threadId).at(-1);
-    const previous = last?.sheetCard;
-    if (!input.created && previous?.sheetId === input.card.sheetId && last!.from?.botId === input.from.id) {
-      const card = { ...input.card, cells: previous.cells + input.card.cells, shape: previous.shape + input.card.shape };
-      deps.store.patchMessage(input.threadId, last!.id, { text: cardText(card, false), sheetCard: card });
-      return;
+  type CardInput = { state: SheetState; from: InternalTriggerContext["from"]; cells: number; shape: number; created?: boolean; made?: SheetMade };
+  const postNew = ({ state, from, cells, shape, created, made }: CardInput) => {
+    const writeId = made ? store.keep(state, made) : null;
+    const card: SheetCardData = { sheetId: state.id, title: state.title, seq: state.seq, cells, shape, ...(writeId ? { writeId } : {}) };
+    deps.store.appendMessage(state.threadId, { role: "bot", kind: "text", text: cardText(card, created === true), sheetCard: card, from: { botId: from.id, name: from.name, color: from.color } });
+  };
+  const postCard = (input: CardInput) => {
+    const { state, cells, shape, made } = input;
+    // A change of widths alone shows no card of its own.
+    const quiet = !input.created && cells + shape === 0;
+    const last = deps.store.messagesFor(state.threadId).at(-1), previous = last?.sheetCard;
+    if (last && previous && !input.created && previous.sheetId === state.id && last.from?.botId === input.from.id && !previous.undone) {
+      const empty = previous.cells + previous.shape === 0;
+      const joined = made && (empty || previous.writeId) ? store.keep(state, made, previous.writeId) : null;
+      // A card has one Undo for all it shows, so what can't be joined to it gets its own.
+      if (joined || empty) {
+        if (quiet && empty) return;
+        const card: SheetCardData = { sheetId: state.id, title: state.title, seq: state.seq, cells: previous.cells + cells, shape: previous.shape + shape, ...(joined ? { writeId: joined } : {}) };
+        deps.store.patchMessage(state.threadId, last.id, { text: cardText(card, false), sheetCard: card });
+        return;
+      }
     }
-    deps.store.appendMessage(input.threadId, { role: "bot", kind: "text", text: cardText(input.card, input.created), sheetCard: input.card,
-      from: { botId: input.from.id, name: input.from.name, color: input.from.color } });
+    if (!quiet) postNew(input);
+  };
+  const undone = ({ writeId, threadId, restored, skipped }: { writeId: string; threadId: string; restored: number; skipped: number }) => {
+    const row = deps.store.messagesFor(threadId).find((message) => message.sheetCard?.writeId === writeId);
+    if (row?.sheetCard) deps.store.patchMessage(threadId, row.id, { sheetCard: { ...row.sheetCard, undone: { restored, skipped } } });
   };
   const routes = createSheetRoutes({
-    store: () => store, visible: deps.visible, threadBots, person: deps.person,
+    store: () => store, visible: deps.visible, threadBots, person: deps.person, undone,
     changed: (change) => {
       if ("removed" in change) deps.emit({ kind: "sheet.deleted", sheetId: change.removed.id, threadId: change.removed.threadId });
       else announce(change.state.id, change.state.threadId, change.state.seq);
@@ -68,11 +86,9 @@ export function createSheets(deps: SheetWiringDeps) {
   });
   const agentRoutes = createSheetAgentRoutes({
     store: () => store,
-    changed: ({ state, from, cells, shape, created }) => {
-      announce(state.id, state.threadId, state.seq);
-      if (created || cells + shape > 0) {
-        postCard({ threadId: state.threadId, from, created: created === true, card: { sheetId: state.id, title: state.title, seq: state.seq, cells, shape } });
-      }
+    changed: (change) => {
+      announce(change.state.id, change.state.threadId, change.state.seq);
+      postCard(change);
     },
   });
   return { store, routes, agentRoutes };

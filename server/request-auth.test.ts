@@ -269,6 +269,7 @@ describe("scopes", () => {
       ["POST", "/api/threads/t/messages/m/workflow-draft"],
       ["POST", "/api/whiteboards"], ["POST", "/api/whiteboards/b1/write"], ["POST", "/api/whiteboards/b1/typing"], ["POST", "/api/whiteboards/b1/restore"],
       ["PATCH", "/api/whiteboards/b1"], ["DELETE", "/api/whiteboards/b1"], ["POST", "/api/whiteboards/writes/w1/undo"],
+      ["POST", "/api/documents/writes/w1/undo"],
       ["GET", "/api/whiteboards/b1/write"], ["GET", "/api/whiteboards/b1/pages/p1/svg/extra"], ["GET", "/api/whiteboards/b1/pages//svg"],
       ["POST", "/api/tts/voices/add"], ["GET", "/api/inbox/read-all"], ["PUT", "/api/inbox/read-all"], ["POST", "/api/inbox/read-all/extra"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
@@ -325,6 +326,7 @@ describe("scopes", () => {
     expect(clientBotPatchViolation({ section: "Work" }, false, true)).toBe("section");
     expect(clientBotPatchViolation({ section: "" }, false, true)).toBe("section");
     for (const method of ["POST", "PUT"]) expect(requiredScope(method, "/api/sidebar-sections"), method).toBe("admin");
+    for (const method of ["GET", "POST"]) expect(requiredScope(method, "/api/sidebar-sections/paused"), method).toBe("admin");
   });
 
   it("lets a bot's maker without the admin scope say who it is and how it looks, never what it may do or whom it directs", () => {
@@ -588,12 +590,13 @@ describe("resolveRequestAuth", () => {
     expect(connectorRefresh.status).toBe(403);
     for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok",
       "/api/local-computer", "/api/bots/bot-1/local-computer", "/api/usb-phones/PHONE1/stream", "/api/usb-phones/emulator-5554/stream", "/api/usb-phones/SM.G991B/stream",
+      "/api/whatsapp/numbers", "/api/whatsapp/numbers/n1/connection", "/api/whatsapp/numbers/n1/activity",
       "/api/whatsapp/numbers/n1/chats", "/api/whatsapp/numbers/n1/chats/c_00000000000000000001/messages", "/api/whatsapp/links", "/api/whatsapp/links/l1"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).status, path).toBe(403);
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", "x-seira-desktop-owner": "owner-token-123" }, "GET"), options(path)).auth?.kind, path)
         .toBe("loopback");
     }
-    for (const path of ["/api/webhooks", "/api/local-computer/instances", "/api/bots/bot-1/local-computer/screenshot", "/api/usb-phones", "/api/whatsapp/numbers"]) {
+    for (const path of ["/api/webhooks", "/api/local-computer/instances", "/api/bots/bot-1/local-computer/screenshot", "/api/usb-phones", "/api/whatsapp"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).auth?.kind, path).toBe("loopback");
     }
     expect(resolveRequestAuth(

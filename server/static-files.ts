@@ -22,6 +22,9 @@ const PAGE_HEADERS = { "content-security-policy": "frame-ancestors 'none'", "x-f
 /** Pages with an entry of their own: the app, and the desktop window's rail of places. */
 const PAGES: Record<string, string> = { "/": "/index.html", "/rail": "/rail.html" };
 
+/** What the desktop app checks its kept copy of this page against (src/lib/app-files.ts): always asked for again. */
+const KEPT_FILES = new Set(["/app-files.json", "/app-files-worker.js"]);
+
 /** Public by design: the same bundle anyone can download, with no secrets, and /pair must load before a session exists. */
 export function serveStatic(res: ServerResponse, path: string, staticDir: string | null): boolean {
   if (!staticDir) return false;
@@ -31,7 +34,7 @@ export function serveStatic(res: ServerResponse, path: string, staticDir: string
     const data = readFileSync(file);
     const type = MIME[extname(file)] ?? "application/octet-stream";
     // Vite content-hashes every file under /assets/, so those URLs are immutable while public/ has no assets/ dir.
-    const cache = type === "text/html" ? "no-cache" : safe.startsWith("/assets/") ? "public, max-age=31536000, immutable" : null;
+    const cache = type === "text/html" || KEPT_FILES.has(safe) ? "no-cache" : safe.startsWith("/assets/") ? "public, max-age=31536000, immutable" : null;
     res.writeHead(200, { "content-type": type, ...(type === "text/html" ? PAGE_HEADERS : {}), ...(cache ? { "cache-control": cache } : {}) });
     res.end(data);
     return true;

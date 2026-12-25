@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { readEstateAccess, type EstateAccess, type OwnEstateAudience } from "../../shared/estate-access.ts";
 import { PAGE_ID } from "../../shared/published-page.ts";
+import type { CopyOrigin } from "../../shared/shared-copy.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
 /** One page this server published: its link, the bot that owns it, the file or folder it came from, and the chat cards
@@ -12,6 +13,8 @@ export interface PublishedPageRecord {
   title: string;
   botId: string;
   source: string;
+  /** The document or sheet the page is a read-only copy of, its conversation, and the change of it that the page shows. */
+  copyOf?: CopyOrigin & { threadId: string; seq: number };
   cards: Array<{ threadId: string; messageId: string }>;
   createdAt: number;
   updatedAt: number;
@@ -76,11 +79,12 @@ export class PublishedPagesStore {
 
   /** Records a publish (a new page or an update) and the card that shows it. */
   published(input: { pageId: string; url: string; title: string; botId: string; source: string; card: { threadId: string; messageId: string } | null;
-    live?: boolean; signature?: string | null; uncertain?: boolean; audience?: OwnEstateAudience; access?: EstateAccess }, now = Date.now()): PublishedPageRecord {
+    live?: boolean; signature?: string | null; uncertain?: boolean; audience?: OwnEstateAudience; access?: EstateAccess; copyOf?: PublishedPageRecord["copyOf"] }, now = Date.now()): PublishedPageRecord {
     const existing = this.get(input.pageId);
     const cards = [...(existing?.cards ?? []), ...(input.card ? [input.card] : [])].slice(-MAX_CARDS);
     const record: PublishedPageRecord = { pageId: input.pageId, url: input.url, title: input.title, botId: input.botId, source: input.source, cards,
       createdAt: existing?.createdAt ?? now, updatedAt: now,
+      ...(input.copyOf ? { copyOf: input.copyOf } : {}),
       ...(input.live ? { live: true as const, ...(input.signature ? { signature: input.signature } : {}) } : {}), ...(input.uncertain ? { uncertain: true } : {}),
       ...(input.audience ? { audience: input.audience } : {}), ...(!input.audience && input.access && input.access !== "link" ? { access: input.access } : {}) };
     this.records = [...this.records.filter((each) => each.pageId !== input.pageId), record].slice(-MAX_RECORDS);

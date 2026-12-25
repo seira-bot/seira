@@ -64,11 +64,24 @@ export function cardsIn(cards: readonly BoardCard[], column: BoardColumn): Board
   return cards.filter((card) => card.column === column);
 }
 
-/** The cards that moved to Done since midnight here. */
+/** The cards of work that finished or was closed since midnight here. A conversation that only rested is not among them. */
 export function doneTodayIn(cards: readonly BoardCard[]): BoardCard[] {
   const day = new Date();
   day.setHours(0, 0, 0, 0);
-  return cards.filter((card) => card.column === "done" && card.updatedAt >= day.getTime());
+  return cards.filter((card) => card.column === "done" && !card.rested && card.updatedAt >= day.getTime());
+}
+
+/** The groups of the one list that a narrow window shows. Together they hold the cards of the four columns; Done keeps
+ * several days, so its older cards stand apart from the ones of today. */
+export function listGroups(cards: readonly BoardCard[]): Array<{ id: string; label: LocaleKey; cards: BoardCard[] }> {
+  const today = new Set(doneTodayIn(cards));
+  return [
+    { id: "needs-you", label: "board.column.needsYou", cards: cardsIn(cards, "needs-you") },
+    { id: "working", label: "board.column.working", cards: cardsIn(cards, "working") },
+    { id: "todo", label: "board.column.todo", cards: cardsIn(cards, "todo") },
+    { id: "done-today", label: "board.byBot.doneToday", cards: [...today] },
+    { id: "done-earlier", label: "board.group.doneEarlier", cards: cardsIn(cards, "done").filter((card) => !today.has(card)) },
+  ];
 }
 
 /** A conversation that nobody tracks and that is here only until the person answers. */
@@ -78,12 +91,10 @@ export const waitsUntracked = (card: BoardCard): boolean => card.untracked === t
  * before the list of needs is read. */
 export const allDone = (shown: readonly BoardCard[], all: readonly BoardCard[], needs: readonly NeedsYouItem[] | null): boolean =>
   needs !== null && shown.length > 0 && shown.every((card) => card.column === "done")
-  && !all.some((card) => card.column === "needs-you") && needsYouTotal(needs, null) === 0;
+  && !all.some((card) => card.column === "needs-you") && needsYouTotal(needs) === 0;
 
-/** The number on Needs you: the things that need the person, for one bot when the Board shows one. A card can stand for
- * several of them, and some have no card. */
-export const needsYouTotal = (items: readonly NeedsYouItem[], botId: string | null): number =>
-  items.filter((item) => countsAsNeed(item) && (!botId || ("botIds" in item ? item.botIds.includes(botId) : item.botId === botId))).length;
+/** The number of things that need the person. A card can stand for several of them, and some have no card. */
+export const needsYouTotal = (items: readonly NeedsYouItem[]): number => items.filter(countsAsNeed).length;
 
 export const isStoppable = (card: BoardCard): boolean => card.column === "working" && !card.idle && (card.state === "running" || card.state === "waiting-teammate");
 

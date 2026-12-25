@@ -112,6 +112,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Can only file visible bots. The harness refuses a move that changes the folders a bot may use.
   { method: "POST", path: /^\/api\/sidebar-sections$/ },
   { method: "PATCH", path: /^\/api\/sidebar-sections$/ },
+  // One department: no single bot and never every bot, so `/api/paused` stays closed. The harness shows and pauses only
+  // a department that the device sees whole.
+  { method: "GET", path: /^\/api\/sidebar-sections\/paused$/ },
+  { method: "POST", path: /^\/api\/sidebar-sections\/paused$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/respond$/ },
@@ -211,6 +215,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/board$/ },
   // A move can start a todo or put a finished one back in its queue, as the same person can on the computer.
   { method: "POST", path: /^\/api\/board\/(?:close|move)$/ },
+  // Adds one todo for one bot. The harness refuses a repeat, a start condition, a source message and any other field from
+  // a phone. The list, a change, a delete, a start, a restore and the bot picker stay closed.
+  { method: "POST", path: /^\/api\/todos$/ },
+  // The same public cards for everyone. Counting a card (POST /api/announcements/events) stays closed.
+  { method: "GET", path: /^\/api\/announcements$/ },
   // Whiteboards are read-only on a phone: the list, one board, its changes, and its pictures.
   { method: "GET", path: /^\/api\/whiteboards$/ },
   { method: "GET", path: /^\/api\/whiteboards\/[\w-]+$/ },
@@ -246,11 +255,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/phones\/self$/ },
   { method: "GET", path: /^\/api\/phones\/self$/ },
   { method: "DELETE", path: /^\/api\/phones\/self$/ },
-  // Sidecar-owned: the workspaces of this computer, a request to open one, and the read of that request. The proxy answers all three locally.
+  // Sidecar-owned: the workspaces of this computer, a request to open one, and the read of that request. The proxy answers them locally.
   { method: "GET", path: /^\/api\/phones\/self\/workspaces$/ },
   { method: "POST", path: /^\/api\/phones\/self\/workspaces\/switch$/ },
-  // A phone reads how its own switch ended, by the operation id. No other path below the switch route.
+  // A phone reads how its own switch ended, or cancels it while it waits, by the operation id. No other path below the switch route.
   { method: "GET", path: /^\/api\/phones\/self\/workspaces\/switch\/[^/]+$/ },
+  { method: "POST", path: /^\/api\/phones\/self\/workspaces\/switch\/[^/]+\/cancel$/ },
   { method: "GET", path: /^\/api\/phones\/self\/jobs$/ },
   { method: "POST", path: /^\/api\/phones\/self\/jobs\/[\w-]+\/(?:lease|result)$/ },
   // The phone's closed-app alert registration: its own device token, never another phone's.

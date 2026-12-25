@@ -221,6 +221,9 @@ describe("a message that came in the quiet period", () => {
       s.say(ANN, "A1", { at: NOW + 1_000 });
       passed(s);
       s.chats.storeMany("n1", [own("O1", at)], "history");
+      // What the person writes in another chat is no answer, and a call is not one either.
+      s.fromPhone(BEN);
+      s.say(ANN, "CALL", { from_me: true, sender: SELF, at: NOW + 3_000, kind: "call" });
       expect(s.person.endQuiet("n1", id(ANN))).toBe("ended");
       expect(due(s.chats)).toEqual(given);
     }

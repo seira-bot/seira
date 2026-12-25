@@ -143,7 +143,8 @@ last release, which the release's version bump records
 `writes` past what the last release reads fails with the two steps spelled
 out.
 
-What exists today, all of it format 1: the server has no numbered migrations.
+What exists today: format 2 lets a whiteboard hold a triangle and a note with a
+text size, and moves nothing. The server has no numbered migrations.
 Each store repairs or extends its own files when it opens them, and decides
 by looking (a column that is missing, a legacy file that is still there, a
 marker file such as `thread-model-copies-cleared`), so every one of them is
@@ -160,9 +161,9 @@ While a clone to another server holds this one, the marker's `format` is
 `HELD_FORMAT`, far above any `reads`, and `dataFormat` keeps the real number. A
 version that doesn't know the hold then refuses the folder.
 
-**What the marker protects today: only that hold.** Both numbers are 1 and no
-version writes format 2, so the marker stops no other rollback, and a
-rollback of one release can still lose data without it noticing:
+**What the marker protects today: that hold, and a way back past the first
+version that reads format 2.** It stops no other rollback, and a rollback of
+one release can still lose data without it noticing:
 
 - Many JSON stores accept only `"version": 1` and throw, or start empty, on
   anything else: among them `server/command-allowlist.ts`, `server/fleet.ts`,
@@ -180,9 +181,10 @@ rollback of one release can still lose data without it noticing:
   carry it (it describes the folder it is in), so a backup a newer version
   made, restored into an older server, is not stopped by it.
 - A marker that cannot be read (empty or full of NULs after a power loss, not
-  readable by the server's user) counts as format 1 while `writes` is 1, and
-  a marker that cannot be written is said in the log and skipped: the check
-  must never be the reason a healthy install does not start.
+  readable by the server's user) stops the start, because the data may be in a
+  format this version does not know. The marker is flushed to disk when it is
+  written, so a power loss should not leave one. A marker that cannot be
+  written is said in the log and skipped.
 
 For the rule to hold by itself, these would have to change:
 

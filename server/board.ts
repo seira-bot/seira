@@ -127,10 +127,13 @@ function plainLine(text: string, limit: number): string {
 }
 export const plainTitle = (text: string): string => plainLine(text, BOARD_TITLE_CHARS);
 
-function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
+export function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "thread" | "bot">): BoardCard[] {
   const botOf = new Map(rows.map((row) => [row.id, row.botId]));
   const byId = new Map(rows.map((row) => [row.id, row]));
   const cards: BoardCard[] = [];
+  // Security invariant: an earlier hand-off that the viewer may not see is not named.
+  const lostTitles = (ids: readonly string[]): string[] => ids.flatMap((id) => byId.get(id) ?? [])
+    .filter((earlier) => (earlier.status === "failed" || earlier.status === "cancelled") && viewer.thread(earlier.threadId)).map((earlier) => plainTitle(earlier.text));
   for (const row of rows) {
     if (!row.parentId || row.status === "source" || row.status === "cancelled" || row.mode === "notify" || row.statusOnly) continue;
     if (!viewer.thread(row.threadId)) continue;
@@ -149,7 +152,7 @@ function handoffCards(rows: readonly HandoffRow[], viewer: Pick<BoardViewer, "th
     else if (row.status === "waiting") {
       const asksPerson = Boolean(row.question) && !row.decide;
       cards.push(asksPerson
-        ? { ...base, column: "needs-you", state: "needs-input", question: row.question! }
+        ? { ...base, column: "needs-you", state: "needs-input", question: row.question!, ...(row.waitsFor ? { notDone: lostTitles(row.waitsFor) } : {}) }
         : { ...base, column: "working", state: "waiting-teammate" });
     } else if (row.status === "failed") {
       const error = plain(row.outcomeDetail || row.result, TEXT_CHARS);
@@ -330,7 +333,7 @@ function stalled(card: BoardCard, rest: Rest, now: number): BoardCard {
 /** After three days without a message an idle conversation rests in Done, unless its bot still waits for something. */
 function rested(card: BoardCard, rest: Rest, now: number): BoardCard {
   if (!card.idle || now - card.updatedAt < BOARD_IDLE_DONE_MS || (card.threadId && rest.openWait(card.threadId))) return card;
-  const done: BoardCard = { ...card, column: "done", state: "completed", updatedAt: card.updatedAt + BOARD_IDLE_DONE_MS };
+  const done: BoardCard = { ...card, column: "done", state: "completed", rested: true, updatedAt: card.updatedAt + BOARD_IDLE_DONE_MS };
   delete done.idle;
   return done;
 }

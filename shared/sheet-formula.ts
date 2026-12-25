@@ -16,7 +16,7 @@ export const MAX_TEXT = 32_767;
 /** How deeply one formula may nest. */
 const MAX_NESTING = 64;
 /** Cells and steps one evaluator may visit before every further formula answers #NUM!. */
-const STEP_BUDGET = 3_000_000;
+export const STEP_BUDGET = 3_000_000;
 /** How deep one formula may reach through others, in cells and in nested parts of formulas, before the chain is
  * computed from its far end first. */
 const DEPTH = 200;
@@ -213,7 +213,8 @@ class Deep {
 class OutOfSteps {}
 
 /** Values of a sheet's cells, computed on demand and remembered. Make a new one after the sheet changes. */
-export function createEvaluator(tabs: readonly Tab[], options: { today?: () => number } = {}) {
+export function createEvaluator(tabs: readonly Tab[], options: { today?: () => number; steps?: number } = {}) {
+  const budget = options.steps ?? STEP_BUDGET;
   const byId = new Map(tabs.map((tab) => [tab.id, tab]));
   const byName = new Map(tabs.map((tab) => [tab.name.toLowerCase(), tab]));
   const parsed = new Map<string, Node | FormulaError>();
@@ -223,7 +224,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
   let steps = 0, depth = 0, frames = 0, spent = false;
   const step = (n = 1) => {
     steps += n;
-    if (steps > STEP_BUDGET) { spent = true; throw new OutOfSteps(); }
+    if (steps > budget) { spent = true; throw new OutOfSteps(); }
   };
   const filledOf = (tab: Tab) => {
     let list = filled.get(tab.id);
@@ -743,7 +744,7 @@ export function createEvaluator(tabs: readonly Tab[], options: { today?: () => n
     }
   };
 
-  return { value };
+  return { value, /** Steps taken so far. Past the budget, the values not computed yet are #NUM!. */ used: () => ({ steps, spent }) };
 }
 
 export const FORMULA_FUNCTIONS = [
@@ -768,6 +769,23 @@ export function plainFormula(formula: string, tabNames: readonly string[]): bool
       : token.t === "ref" ? token.sheet === null || names.has(token.sheet.toLowerCase())
         : token.t === "name" ? token.v === "TRUE" || token.v === "FALSE" : true);
 }
+
+/** One piece of a formula as typed: `start` counts from the "=". `body` and `sheet` are those of a reference. */
+export interface FormulaPart { kind: Token["t"]; text: string; start: number; sheet?: string | null; body?: string }
+
+/** The pieces of a formula, also of one still being typed, or null when a character or an open quote can't be read. */
+export function formulaParts(formula: string): FormulaPart[] | null {
+  if (!formula.startsWith("=") || formula.length > MAX_FORMULA) return null;
+  let start = 1;
+  return tokenize(formula.slice(1))?.map((token) => {
+    const part: FormulaPart = { kind: token.t, text: token.s, start, ...(token.t === "ref" ? { sheet: token.sheet, body: token.body } : {}) };
+    start += token.s.length;
+    return part;
+  }) ?? null;
+}
+
+/** Whether a formula can be read to its end. */
+export const formulaParses = (formula: string): boolean => isFormula(formula) && !(parse(formula.slice(1)) instanceof FormulaError);
 
 // Rewriting formulas when a sheet's shape changes, as a spreadsheet does: a reference follows the cells it named.
 
@@ -831,5 +849,16 @@ export function shiftIn(formula: string, change: { here: string; tab: string; ax
     }
     const text = parts.map((p) => `${p.colAbs}${columnName(p.col)}${p.row === null ? "" : `${p.rowAbs}${p.row + 1}`}`).join(":");
     return `${prefix}${text}`;
+  });
+}
+
+/** A formula after its row moved from `from` to `to`, zero-based, as a sort moves it: a reference to cells of that same
+ * row follows it, and one to any other cell, or with a fixed row such as B$2, stays. */
+export function moveRowIn(formula: string, change: { here: string; from: number; to: number }): string {
+  return rewrite(formula, (token) => {
+    if (token.sheet !== null && !sameName(token.sheet, change.here)) return token.s;
+    const ends = token.body.split(":").map((end) => /^(\$?[A-Za-z]{1,3})([0-9]+)$/.exec(end));
+    if (!ends.every((end) => end !== null && Number(end[2]) - 1 === change.from)) return token.s;
+    return token.s.slice(0, token.s.length - token.body.length) + ends.map((end) => `${end![1]}${change.to + 1}`).join(":");
   });
 }

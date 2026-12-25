@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { WhatsAppNumberStatus } from "../../shared/whatsapp-number-status.ts";
+import { receivedFrames } from "../testing/fake-seira-wa-log.ts";
 import { openChatStore } from "./chat-store.ts";
 import type { WhatsAppDriver, WhatsAppDriverEvent } from "./driver.ts";
 import { openMediaCache } from "./media-cache.ts";
@@ -34,13 +35,7 @@ function run(...args: string[]) {
   driver.onStatus((id, status) => states.push([id, status]));
   driver.onEvent((event) => events.push(event));
   /** Every frame except the lists of numbers. */
-  const received = () => {
-    try {
-      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((frame) => frame.type !== "numbers");
-    } catch {
-      return [];
-    }
-  };
+  const received = () => receivedFrames(log).filter((frame) => frame.type !== "numbers");
   return { driver, states, events, received };
 }
 

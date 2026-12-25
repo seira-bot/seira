@@ -4,7 +4,7 @@ import { usePanelLayout } from "@/lib/panel-layout"; import { PanelPaneToolbar }
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { ChevronRight, Monitor, Square, Webhook } from "lucide-react";
+import { ChevronRight, Monitor, Webhook } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
 import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
@@ -59,13 +59,12 @@ import { useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { ToolActivity } from "./ToolActivity";
 import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { PublishedSiteCards } from "./published-apps/PublishedSiteCards";
-import { ThreadRefText } from "./ThreadRefs"; import { WatchScreenButton } from "./WatchScreenButton";
+import { PersonMarkdown } from "./PersonMarkdown"; import { WatchScreenButton } from "./WatchScreenButton";
 import { dockedCardId, optionsCardRow } from "./OptionsCardRow";
 import { MessageBoundary } from "./MessageBoundary";
 import { RichMessageRow, UserLineNote, richRowKind } from "./RichMessageRow"; import { TodoChips, useTodoChips } from "./todo/TodoChips"; import { SetupOffer } from "./SetupOffer"; import { SavedStepsChip } from "./SavedStepsChip";
 import { Composer } from "./Composer"; import { FailedTurnRow } from "./FailedTurnRow";
 import { ChatErrorBanner, ChatNotice } from "./ChatErrorBanner";
-import { ThreadContextWarning } from "./ContextWarning";
 import { UsageAlert } from "./EngineUsage";
 import { ChatFindBar } from "./ChatFindBar";
 import { ReplyQuote } from "./ReplyQuote";
@@ -92,7 +91,6 @@ import { effectivePlace, toolPlace, type EffectivePlace } from "@/lib/place";
 import { cn } from "@/lib/cn";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { formatDateTime } from "@/lib/clock-time";
-import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { groupTranscript, isStatusActivity, liveWorkSteps, turnDurations, workedLabel } from "@/lib/activity-runs";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
 import { TrackingContext } from "@/components/TrackingLine";
@@ -107,7 +105,7 @@ import { webhookMessageView } from "@/lib/webhook-message";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
-import { PagePaneContext } from "./app/PageTools"; import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost"; import { DocumentPaneHost } from "./document/DocumentPaneHost"; import { SheetPaneHost } from "./sheet/SheetPaneHost";
+import { ChatNotices, PageSplit } from "./page/PageSplit";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { NewMessagesDivider } from "./NewMessagesDivider";
@@ -124,7 +122,7 @@ import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { JumpToLatestButton } from "./JumpToLatestButton"; import { TurnRuler, useTurnRuler } from "./TurnRuler";
+import { JumpToLatestButton } from "./JumpToLatestButton"; import { TurnRuler, useTurnRuler } from "./TurnRuler"; import { ReadingPrompt } from "./ReadingPrompt";
 import { BOT_STACKED, BOT_TURN_INDENT, bubbleGroup, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, SIMPLE_USER_MAX, type BubbleJoin } from "./chat-bubble";
 import { BotTurnHead } from "./BotTurnHead"; import { VersionSwitch } from "./VersionSwitch"; import { TeamBlocks } from "./TeamSuggestionCard";
 
@@ -373,7 +371,7 @@ const Bubble = memo(function Bubble({
                   data-citation-owner={botId}
                   data-citation-thread={threadId}
                 >
-                  <ThreadRefText text={visibleText} peers={mentionPeers} />
+                  <PersonMarkdown text={visibleText} peers={mentionPeers} />
                 </div>
               )}
               {cited && <SentCitations
@@ -676,8 +674,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  // An opened page fills the messages area, between the header and the message box, which stays usable.
-  const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const advanced = useAdvancedMode();
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
@@ -858,6 +854,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     <ThreadLinkContext value={threadLink}>
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
       <CallSurface botId={bot.id} />
+      <PageSplit threadId={bot.threadId} canWrite={canWrite !== false} apps messageBox={composerDock.box}
+        notices={<><ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} /><ChatNotice notice={state.notice} /></>}>
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the CallOverlay (z-30). */}
       <GlassBar edge="top" fade={!remoteClient} className="z-[25]">
@@ -943,20 +941,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           data-chathead-controls
           className={cn("flex shrink-0 items-center gap-2", !phone && "@max-[30rem]/chathead:ml-auto @max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:justify-end @min-[30rem]/chathead:col-start-3 @min-[30rem]/chathead:justify-self-end")}
         >{sharedChat && <ThreadPresenceFaces threadId={bot.threadId} />}
-          {!simpleHead && (bot.busy || bot.waitingForTeammates) && (
-            <button
-              onClick={() => dispatch({ type: "interrupt", botId: bot.id, threadId: bot.threadId })}
-              className={cn(
-                "flex h-7 items-center gap-1.5 rounded-full bg-ink/[0.06] px-2.5 text-[12px] font-medium text-ink hover:bg-ink/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                COMPACT_BUBBLE,
-              )}
-              title={t("chat.stopTurn")}
-            >
-              <Square size={10} className="fill-current" />
-              <span className="@max-4xl/chathead:hidden">{t("chat.stop")}</span>
-            </button>
-          )}
-          <ThreadContextWarning bot={bot} messages={messages} compact={phone} />
           {phone && <UsageAlert engine={bot.modelSelection?.instanceId} />}
           {!phoneMenu && !state.config?.macAppStore && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
           <PinnedMessagesMenu
@@ -990,8 +974,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : bot.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
+      <ChatNotices />
 
       </GlassBar>
 
@@ -1005,7 +988,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           ref={transcriptRef}
           data-simple-rows=""
           className="glass-scroller-content chat-column relative flex w-full flex-col gap-4"
-          style={{ paddingBottom: composerDock.pad }}
+          style={{ paddingBottom: composerDock.pad, "--transcript-end": composerDock.pad } as CSSProperties}
           role="log"
           // off: a polite log re-reads every tick and chip while the bot works; TranscriptAnnouncer speaks once when
           // done.
@@ -1021,7 +1004,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {windowedMessages.length === 0 && !bot.busy && !inForkPanel && <EmptyChat bot={bot} />}
-          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TrackingContext value={tracking}><NeedsYouDock value={docked}>
+          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><TrackingContext value={tracking}><NeedsYouDock value={docked}>
             <MessagesList
               messages={windowedMessages}
               transcript={messages}
@@ -1042,7 +1025,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onRegenerate={regenerate}
               onReply={selectReply}
             />
-          </NeedsYouDock></TrackingContext></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
+          </NeedsYouDock></TrackingContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
           {advanced && !bot.busy && laterCount === 0 && showRunCard && showRun(recordedRun) && (
             <VerifyCard
@@ -1090,8 +1073,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         </div>
       </div>
 
-      {ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
-      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} /><WhiteboardPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><DocumentPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} /><SheetPaneHost threadId={bot.threadId} pane={pagePane} canWrite={canWrite !== false} />
+      <ReadingPrompt key={`reading:${bot.threadId}`} botId={bot.id} threadId={bot.threadId} messages={messages} turns={ruler.turns} scrollRef={scrollRef} />{ruler.room.shown && <TurnRuler {...ruler} threadId={bot.threadId} busy={busy} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advanced} showSpeakers={false} />}<TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       {showJumpToLatest && (
@@ -1126,6 +1108,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       )}
       </div>
       </GlassScrollFrame>
+      </PageSplit>
 
     </main>
     </ThreadLinkContext>

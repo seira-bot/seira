@@ -7,7 +7,8 @@ import { availableTools } from "../server/drivers/agents-catalog.ts";
 import { MEETING_TOOL_NAMES } from "../server/drivers/agents-meeting-tools.ts";
 import { CORE_TOOLS } from "../server/drivers/agents-tool-groups.ts";
 import { RELEASE_NOTES } from "../src/lib/release-notes.ts";
-import { APP_FEATURE_DOES_MAX, APP_FEATURES, findAppFeatures, INTERNAL_AGENT_TOOLS } from "./app-features.ts";
+import { APP_FEATURE_DOES_MAX, APP_FEATURES, INTERNAL_AGENT_TOOLS } from "./app-features.ts";
+import { findAppFeatures } from "./app-feature-search.ts";
 import { GITHUB_APP_TOOL_NAMES } from "./github-app.ts";
 import { AUTOMATION_VIEWS } from "./automation-views.ts";
 import { BUILT_IN_SLASH_COMMANDS } from "./skill-command.ts";
@@ -69,6 +70,27 @@ describe("app feature catalog", () => {
       expect(feature.name.trim(), feature.id).not.toBe("");
       expect(feature.place.trim(), feature.id).not.toBe("");
       expect(feature.does.length, `${feature.id}: does is ${feature.does.length} characters`).toBeLessThanOrEqual(APP_FEATURE_DOES_MAX);
+    }
+  });
+
+  it("AC-28: has an entry for each WhatsApp page, tab and action, with the words of the screen", () => {
+    const screen = JSON.parse(readFileSync(new URL("../src/locales/en.json", import.meta.url), "utf8")) as Record<string, string>;
+    for (const [id, keys] of Object.entries({
+      "whatsapp-app": ["link"],
+      "whatsapp-link": ["link"],
+      "whatsapp-numbers": ["numbers", "numbers.private"],
+      "whatsapp-holders": ["numbers.holders"],
+      "whatsapp-rules": ["rules.title", "connection.title"],
+      "whatsapp-keep-private": ["numbers.private"],
+      "whatsapp-activity": ["numbers.tab.activity"],
+      "whatsapp-chats": ["numbers.tab.chats", "chats.filter.waiting"],
+      "whatsapp-older-messages": ["chats.older"],
+      "whatsapp-chat-actions": ["chats.letBotsAnswer", "chats.handTo", "chats.unsend"],
+      "whatsapp-bot-number": [],
+    })) {
+      const entry = APP_FEATURES.find((one) => one.id === id);
+      expect(entry, `${id}. ${FIX}`).toBeDefined();
+      for (const key of keys) expect(`${entry!.place} ${entry!.does}`, `${id}. ${FIX}`).toContain(screen[`apps.whatsapp.${key}`]);
     }
   });
 
@@ -145,7 +167,7 @@ describe("whiteboard feature (AC-47)", () => {
   });
 
   it("names the composer row the menu really has", () => {
-    const menu = readFileSync(new URL("../src/components/ComposerPlusMenu.tsx", import.meta.url), "utf8");
-    expect(menu).toMatch(/key: "whiteboard",\s+ui: ui\("composer\.whiteboard"\)/);
+    const menu = readFileSync(new URL("../src/components/composer-mode-ui.ts", import.meta.url), "utf8");
+    expect(menu).toMatch(/whiteboard: ui\("composer\.whiteboard"\)/);
   });
 });

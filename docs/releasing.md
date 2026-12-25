@@ -988,10 +988,27 @@ To publish a new version:
 
 A person gets the new version with the next app release.
 
+Each release after 0.1.0 has one SBOM for each target, `seira-wa-<target>.cdx.json`,
+in the CycloneDX 1.5 format. It lists the packages that Cargo links into the program
+or uses to build it, with the version, the licence, and the source of each one. It
+does not list packages that only the tests use, the standard library of Rust, or C
+code inside a package, such as SQLite in `libsqlite3-sys`.
+
+The job that builds a target writes its SBOM first, and checks each licence against
+the accepted licences and the exceptions in `seira-wa/deny.toml`. A package without a
+licence, or with a different one, fails the job, so nothing is published. The check
+knows only the licence rules that the file has now. It fails on a new kind of rule,
+for example `clarify`, until `scripts/whatsapp-helper-sbom.mjs` can read it. To make
+an SBOM on your computer:
+
+```sh
+node scripts/whatsapp-helper-sbom.mjs linux-x64 <folder>
+```
+
 To check a build:
 
 - `gh attestation verify seira-wa-linux-x64 --repo seira-bot/seira` shows the
-  workflow run and the commit that made the file.
+  workflow run and the commit that made the file. It works for an SBOM too.
 - On Linux, build the commit again and compare the SHA-256. Use the Ubuntu
   version, the C compiler, and the Rust version of the workflow, because each of
   them changes the bytes:

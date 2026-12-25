@@ -8,6 +8,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
+import type { ErrorCode } from "../shared/error-codes.ts";
+import { packageFailureCode, templateFailureCode, type TemplateFailureKind } from "../shared/import-error-codes.ts";
 import {
   PackageFormatError,
   packageSecretFindings,
@@ -18,6 +20,7 @@ import {
 import type { TemplateAvatar, TemplateCard, TemplateDetails, TemplateScope } from "../shared/share-card.ts";
 import { manifestDetails, packageDetails } from "../shared/share-details.ts";
 import {
+  folderTooLarge,
   isShareFolderPath,
   isSkillFilePath,
   namedFolderFiles,
@@ -25,6 +28,7 @@ import {
   readShareFolder,
   SHARE_FOLDER_MAX_BYTES,
   SHARE_FOLDER_MAX_FILES,
+  tooManyFolderFiles,
   writeShareFolder,
   type ShareFolder,
   type ShareFolderFiles,
@@ -36,14 +40,18 @@ import type { Routine } from "./routines.ts";
 import { COMMUNITY_MAX_BYTES, COMMUNITY_MAX_FILES, type CommunityPublisher } from "./share-publish.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { parseTeamManifest } from "./team-manifest.ts";
-import { PUBLIC_ERROR_MARK, withheld, inheritingPublicDecision } from "./public-error.ts";
+import { PUBLIC_ERROR_MARK, publicErrorBody, withheld, inheritingPublicDecision } from "./public-error.ts";
+
+export const TEMPLATE_DELETED = "This template was deleted.";
 
 export class ShareError extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
   readonly status: number;
-  constructor(message: string, status = 400) {
+  readonly errorCode?: ErrorCode;
+  constructor(message: string, status = 400, kind?: TemplateFailureKind) {
     super(message);
     this.status = status;
+    if (kind) this.errorCode = templateFailureCode(kind);
   }
 }
 
@@ -100,6 +108,9 @@ const firstLine = (text: string | undefined, max: number) => {
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
 
+/** A card holds its error as text, so the code goes in the text. */
+const coded = (text: string, code: ErrorCode | undefined): string => (code ? `${text} (${code})` : text);
+
 /** Inside `root` (both already resolved): the path itself or below it. */
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -114,9 +125,9 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
   try {
     root = realpathSync(resolve(chosen));
   } catch {
-    throw new ShareError("That folder can't be opened.", 404);
+    throw new ShareError("That folder can't be opened.", 404, "folder_unreadable");
   }
-  if (!lstatSync(root).isDirectory()) throw new ShareError("Choose a folder, not a file.");
+  if (!lstatSync(root).isDirectory()) throw new ShareError("Choose a folder, not a file.", 400, "folder_unreadable");
   const files: ShareFolderFiles = {};
   let total = 0, count = 0;
   const take = (rel: string) => {
@@ -129,9 +140,9 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
     }
     if (!stat.isFile()) return;
     if (!inside(root, realpathSync(full))) return;
-    if (++count > SHARE_FOLDER_MAX_FILES) throw new ShareError("This folder has too many files to be a template.");
+    if (++count > SHARE_FOLDER_MAX_FILES) throw tooManyFolderFiles();
     total += stat.size;
-    if (total > SHARE_FOLDER_MAX_BYTES) throw new ShareError("This folder is larger than 4 MB.", 413);
+    if (total > SHARE_FOLDER_MAX_BYTES) throw folderTooLarge();
     const bytes = readFileSync(full);
     files[rel.split(sep).join("/")] = /\.(md|json)$/.test(rel) ? bytes.toString("utf8") : new Uint8Array(bytes);
   };
@@ -194,12 +205,13 @@ function folderPackage(dir: string, scope: TemplateScope): PackageDocument {
   try {
     folder = readShareFolder(readFolderFromDisk(dir));
   } catch (error) {
-    if (error instanceof ShareError) throw new ShareError("This template's folder is gone. Make the template again.", 410);
-    throw withheld(new ShareError(error instanceof Error ? error.message : "This template's folder can't be read."));
+    if (error instanceof ShareError) throw new ShareError("This template's folder is gone. Make the template again.", 410, "folder_gone");
+    if (error instanceof PackageFormatError) throw error;
+    throw withheld(new ShareError(error instanceof Error ? error.message : "This template's folder can't be read.", 400, "folder_unreadable"));
   }
-  if (folder.kind !== "package" || folder.scope !== scope) throw new ShareError(`This template's folder no longer holds its ${scope === "bot" ? "bot.md" : "team.md"}.`);
+  if (folder.kind !== "package" || folder.scope !== scope) throw new ShareError(`This template's folder no longer holds its ${scope === "bot" ? "bot.md" : "team.md"}.`, 400, "folder_gone");
   const secrets = packageSecretFindings(folder.document);
-  if (secrets.length) throw new ShareError(`Something in ${secrets[0]} looks like a key or password. Remove it from the template, then try again.`);
+  if (secrets.length) throw new ShareError(`Something in ${secrets[0]} looks like a key or password. Remove it from the template, then try again.`, 400, "secret");
   return folder.document;
 }
 
@@ -423,7 +435,7 @@ export function createShareHost(deps: ShareHostDeps) {
 
     get(id: string): { card: TemplateCard; details: TemplateDetails } {
       const record = records.get(id);
-      if (!record || record.status === "gone") throw new ShareError("This template was deleted.", 404);
+      if (!record || record.status === "gone") throw new ShareError(TEMPLATE_DELETED, 404, "deleted");
       const document = folderPackage(record.dir, record.scope);
       const card = cardOf(record, document);
       lastCards.set(id, card);
@@ -433,25 +445,26 @@ export function createShareHost(deps: ShareHostDeps) {
     /** The folder's files as they would be published: re-read, re-checked and written out again from what passed. */
     files(id: string): { slug: string; files: Record<string, string | Uint8Array> } {
       const record = records.get(id);
-      if (!record || record.status === "gone") throw new ShareError("This template was deleted.", 404);
+      if (!record || record.status === "gone") throw new ShareError(TEMPLATE_DELETED, 404, "deleted");
       return { slug: record.slug, files: writeShareFolder(folderPackage(record.dir, record.scope), record.scope) };
     },
 
     async publish(id: string): Promise<TemplateCard> {
       const record = records.get(id);
-      if (!record || record.status === "gone") throw new ShareError("This template was deleted.", 404);
+      if (!record || record.status === "gone") throw new ShareError(TEMPLATE_DELETED, 404, "deleted");
       if (record.status === "publishing") return lastCards.get(id) ?? cardOf(record);
       let document: PackageDocument;
       try {
         document = folderPackage(record.dir, record.scope);
       } catch (error) {
-        if (error instanceof ShareError) return update(record, { status: "failed", error: error.message });
+        if (error instanceof PackageFormatError) return update(record, { status: "failed", error: coded(error.message, packageFailureCode(error.code)) });
+        if (error instanceof ShareError) return update(record, { status: "failed", error: coded(publicErrorBody(error, "POST /api/share/:id/publish", "This template's folder can't be read.").error, error.errorCode) });
         throw error;
       }
       const files = writeShareFolder(withoutSkillFiles(document), record.scope);
       const bytes = Object.values(files).reduce((sum, value) => sum + (typeof value === "string" ? Buffer.byteLength(value) : value.byteLength), 0);
-      if (Object.keys(files).length > COMMUNITY_MAX_FILES) return update(record, { status: "failed", error: `A template can have at most ${COMMUNITY_MAX_FILES} files.` }, document);
-      if (bytes > COMMUNITY_MAX_BYTES) return update(record, { status: "failed", error: "This template is bigger than 4 MB. Leave out large pictures or skills, then publish again." }, document);
+      if (Object.keys(files).length > COMMUNITY_MAX_FILES) return update(record, { status: "failed", error: coded(`A template can have at most ${COMMUNITY_MAX_FILES} files.`, packageFailureCode("too_large")) }, document);
+      if (bytes > COMMUNITY_MAX_BYTES) return update(record, { status: "failed", error: coded("This template is bigger than 4 MB. Leave out large pictures or skills, then publish again.", packageFailureCode("too_large")) }, document);
       update(record, { status: "publishing", error: undefined }, document);
       const result = await deps.publisher.submit({
         slug: record.slug,
@@ -469,9 +482,9 @@ export function createShareHost(deps: ShareHostDeps) {
       try {
         parent = realpathSync(target);
       } catch {
-        throw new ShareError("That folder can't be opened.", 404);
+        throw new ShareError("That folder can't be opened.", 404, "folder_unreadable");
       }
-      if (!lstatSync(parent).isDirectory()) throw new ShareError("Choose a folder, not a file.");
+      if (!lstatSync(parent).isDirectory()) throw new ShareError("Choose a folder, not a file.", 400, "folder_unreadable");
       const { slug, files } = this.files(id);
       const dir = join(parent, slug);
       if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) throw new ShareError("A link with the template's name is already in that folder.");
@@ -481,7 +494,7 @@ export function createShareHost(deps: ShareHostDeps) {
 
     delete(id: string): TemplateCard {
       const record = records.get(id);
-      if (!record) throw new ShareError("This template was deleted.", 404);
+      if (!record) throw new ShareError(TEMPLATE_DELETED, 404, "deleted");
       if (ownFolder(record)) rmSync(record.dir, { recursive: true, force: true });
       return update(record, { status: "gone" });
     },

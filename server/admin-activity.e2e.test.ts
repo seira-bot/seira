@@ -259,6 +259,13 @@ posixOnly("admin activity log", () => {
       before: { managedSections: ticked }, after: { managedSections: [...ticked, "Heron research"] } });
   });
 
+  it("names who paused a department, and which one", async () => {
+    expect((await api("POST", "/api/sidebar-sections", { name: "Heron pause", botIds: [] }, BOSS)).status).toBe(200);
+    for (const paused of [true, false]) expect((await api("POST", "/api/sidebar-sections/paused", { name: "Heron pause", paused }, BOSS)).status).toBe(200);
+    const rows = (await activity("?what=bot")).filter((entry) => entry.target?.name === "Heron pause");
+    expect(rows.map((entry) => [entry.who, entry.action, entry.target?.kind])).toEqual([[BOSS, "department.resume", "department"], [BOSS, "department.pause", "department"]]);
+  });
+
   it("records only while the workspace is shared, including the change that ends or starts sharing", async () => {
     expect((await api("PUT", "/api/config", { signIn: { admins: [BOSS], members: [] } }, BOSS)).status).toBe(200);
     expect((await activity("?what=people"))[0]).toMatchObject({ who: BOSS, changed: ["signIn.members"] });

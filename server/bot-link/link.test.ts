@@ -62,7 +62,7 @@ function place(label: string, bots: Bot[], version?: number) {
    * what the store keeps on disk, so they outlive `boot()`. */
   type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; threadRootId?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
-  const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
+  const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [], answered: string[] = [];
   let rooms!: LinkedRooms, lines = 0;
   /** Room threads a routine is running in now. */
   const routineThreads = new Set<string>();
@@ -91,7 +91,8 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: () => link.wanted(),
       window: (threadId, reader, scope) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader, scope),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, threadRootId) => { followed.push(`${speaker.name} at ${hop}: ${text}${threadRootId === undefined ? "" : ` [${threadRootId}]`}`); },
+      answered: (threadId, messageId) => { answered.push(words.get(threadId)!.find((one) => one.id === messageId)!.text!); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
@@ -185,7 +186,7 @@ function place(label: string, bots: Bot[], version?: number) {
     attach: (id: string, name: string, words: string) => { const batch = ledger.get(`${id}:returned`) ?? { from: { botId: "x", name: "x" }, files: [] }; batch.files.push(keep(name, Buffer.from(words))); ledger.set(`${id}:returned`, batch); },
     /** The files still waiting in this place's spool folder. */
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
-    followed, routineThreads, get rooms() { return rooms; },
+    followed, answered, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
     post(groupId: string, line: Omit<Line, "id">) { return roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line).id; },
     /** A room of this place; its members may live in either. */
@@ -450,6 +451,8 @@ describe("the link between a computer and its Cloud", () => {
     await until(() => computer.results.length === 1, "the waiting work ends");
     expect(computer.results[0]).toMatchObject({ status: "failed" });
     expect(computer.results[0]!.result).toContain("turned off");
+    expect(computer.results[0]!.result).toMatch(/may be done or partly done/);
+    expect(computer.results[0]!.result).not.toContain("not delivered");
     expect(computer.link.agents()).toEqual([]);
     const before = cloud.requests.length;
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -593,6 +596,32 @@ describe("the link between a computer and its Cloud", () => {
     await until(() => cloud.link.outgoing(COMPUTER, 0).every((entry) => entry.frame.t !== "result") && cloud.link.online(), "the computer took them all", 15_000);
   }, 60_000);
 
+  it("a requester back from a restart is not told that a linked teammate was cut, when its work ran on without a break", async () => {
+    const { computer, cloud } = await two();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    cloud.engine(async () => { await gate; return { ok: true, text: "42 orders" }; });
+    const { receipts } = await computer.handOff("local-writer", call(["Analyst"], "Count the orders"));
+    await until(() => cloud.runs.length === 1, "the work starts");
+    await computer.restart();
+    computer.dialer.start();
+    await until(() => computer.link.online(), "the computer is back");
+    finish();
+    await until(() => computer.runs.some((run) => run.botId === "local-writer" && run.resumed), "the requester is resumed");
+    expect(computer.coordinator.node(receipts[0]!.requestId!)).toMatchObject({ status: "completed", restarts: 1 });
+    const { requester: text } = computer.runs.find((run) => run.botId === "local-writer" && run.resumed)!;
+    expect(text).toContain("42 orders");
+    expect(text).not.toContain("teammates' turns");
+    expect(cloud.runs).toHaveLength(1);
+  });
+
+  it("knows work that another link sent away: each link wraps the host of the one before it", async () => {
+    const { computer } = await two();
+    const inner = { away: () => false, elsewhere: (node: HandoffView) => node.botId === "on-another-server" } as unknown as CoordinatorHost;
+    const wrapped = computer.link.host(inner), child = (botId: string) => ({ botId, threadId: "t", id: "n", parentId: "p" }) as HandoffView;
+    expect(["on-another-server", onCloud("analyst"), "local-writer"].map((id) => wrapped.elsewhere?.(child(id)))).toEqual([true, true, false]);
+  });
+
   it("a requester cut by two restarts fails the hand-off and stops the work where it runs", async () => {
     const { computer, cloud } = await two();
     let stopped = false;
@@ -634,6 +663,67 @@ describe("the link between a computer and its Cloud", () => {
     expect(cloud.carries(receipts[0]!.requestId!, "returned")).toEqual({ from: "Writer", files: [["draft.md", "# Summary"]] });
     expect(cloud.spooled()).toEqual([]);
     expect(computer.spooled()).toEqual([]);
+  });
+
+  it("a result that waited while the requester restarted arrives once, with its files", async () => {
+    const { computer, cloud } = await two();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    cloud.engine(async (node) => { await gate; cloud.attach(node.id, "totals.csv", "orders,42"); return { ok: true, text: "Counted: see totals.csv" }; });
+    const { receipts } = await computer.handOff("local-writer", call(["Analyst"], "Count the orders"));
+    const id = receipts[0]!.requestId!;
+    await until(() => cloud.runs.length === 1, "the work starts");
+    await computer.restart();
+    release();
+    await until(() => cloud.coordinator.all().some((node) => node.botId === "cloud-analyst" && node.status === "completed"), "the work ends while the two are apart");
+    expect(computer.coordinator.node(id)?.status).toBe("queued");
+    computer.dialer.start();
+    await until(() => computer.runs.some((run) => run.resumed), "the requester is resumed");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(computer.results).toEqual([expect.objectContaining({ status: "completed", result: "Counted: see totals.csv" })]);
+    expect(computer.carries(id, "returned")).toEqual({ from: "Analyst", files: [["totals.csv", "orders,42"]] });
+    expect(computer.runs.filter((run) => run.resumed)).toHaveLength(1);
+    expect(cloud.runs).toHaveLength(1);
+    expect([computer.spooled(), cloud.spooled()]).toEqual([[], []]);
+  });
+
+  it("a Cloud back from a restart takes the files of a result before its hand-off runs again, only from the computer that works on it (security)", async () => {
+    const { computer, cloud, cloudOrigin } = await two();
+    const laptop = place("laptop", [{ id: "typist", name: "Typist" }]).boot(), LAPTOP = peerKey("laptop-environment");
+    places.push(laptop);
+    await laptop.listen();
+    await pair(laptop, cloud, cloudOrigin, { id: "laptop-environment", name: "Sam's laptop" });
+    computer.engine(() => new Promise(() => {}));
+    const { receipts } = await cloud.handOff("cloud-analyst", call(["Writer"], "Draft the summary"));
+    const id = receipts[0]!.requestId!;
+    const wanted = (peer: string, which: string) => [!cloud.link.holds(peer, which, "returned", 0, "draft.md", 9), cloud.link.incoming(peer, which, "returned", 0, "draft.md") !== null];
+    await until(() => computer.runs.length === 1, "the work starts");
+    expect([wanted(COMPUTER, id), wanted(LAPTOP, id), wanted(COMPUTER, "another")]).toEqual([[true, true], [false, false], [false, false]]);
+    await computer.dialer.stop();
+    await laptop.dialer.stop();
+    await cloud.restart();
+    expect(cloud.coordinator.node(id)?.status).toBe("queued");
+    expect([wanted(COMPUTER, id), wanted(LAPTOP, id), wanted(COMPUTER, "another")]).toEqual([[true, true], [false, false], [false, false]]);
+  });
+
+  it("a result kept while its computer went away is taken from the new session, not from the old copy whose files are gone", async () => {
+    const { computer, cloud } = await two();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    computer.engine(async (node) => { await gate; computer.attach(node.id, "draft.md", "# Summary"); return { ok: true, text: "Drafted." }; });
+    const { receipts } = await cloud.handOff("cloud-analyst", call(["Writer"], "Draft the summary"));
+    const id = receipts[0]!.requestId!;
+    await until(() => computer.runs.length === 1, "the work starts");
+    await computer.dialer.stop();
+    await cloud.restart();
+    cloud.link.receive(COMPUTER, [{ t: "result", id, ok: true, text: "Drafted.", files: [{ name: "draft.md", mime: "text/plain", kind: "file", bytes: 9 }] } satisfies Frame]);
+    expect(cloud.link.outgoing(COMPUTER, 0).filter((entry) => entry.frame.t === "done")).toEqual([]);
+    computer.dialer.start();
+    await until(() => cloud.coordinator.node(id)?.status === "running", "the hand-off runs again");
+    release();
+    await until(() => cloud.results.length === 1, "the result is back");
+    expect(cloud.results[0]).toMatchObject({ status: "completed", result: "Drafted." });
+    expect(cloud.carries(id, "returned")).toEqual({ from: "Writer", files: [["draft.md", "# Summary"]] });
   });
 
   it("files wait for a computer that is off, and a file the working side will not take ends the hand-off with the reason", async () => {
@@ -881,6 +971,7 @@ describe("the link between a computer and its Cloud", () => {
       expect.objectContaining({ text: "Orders checked. @Writer confirm.", threadRootId: orders }),
       expect.objectContaining({ text: "Returns checked. @Writer confirm.", threadRootId: returns }),
     ]);
+    expect(computer.answered).toHaveLength(2);
     expect(computer.followed).toEqual([
       `Analyst at 0: Orders checked. @Writer confirm. [${orders}]`,
       `Analyst at 0: Returns checked. @Writer confirm. [${returns}]`,
@@ -1173,5 +1264,20 @@ describe("the link between a computer and its Cloud", () => {
     }
     expect(linkSessionRefusal({}, "GET", "/api/bots")).toBeNull();
     expect(linkSessionRefusal({ userId: "portal:abc" }, "GET", "/api/bots")).toBeNull();
+  });
+
+  it("when the link is off, validate only says not delivered for work that never started", async () => {
+    const computer = place("computer", [{ id: "local-writer", name: "Writer" }]).boot();
+    places.push(computer);
+    const inner: CoordinatorHost = { validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }), report: () => {}, changed: () => {}, names: () => ({ requester: "a", assignee: "b" }), park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false };
+    const wrapped = computer.link.host(inner);
+    const remoteBotId = linkedId(CLOUD, "shared");
+    const unsent = { botId: remoteBotId, threadId: "t", id: "n1", parentId: "p", executions: 0 } as HandoffView;
+    const started = { botId: remoteBotId, threadId: "t", id: "n2", parentId: "p", executions: 1 } as HandoffView;
+    expect(wrapped.validate(unsent)).toContain("not delivered");
+    const startedMessage = wrapped.validate(started);
+    expect(startedMessage).toContain("before the work came back");
+    expect(startedMessage).toContain("may be done or partly done");
+    expect(startedMessage).not.toContain("not delivered");
   });
 });

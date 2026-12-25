@@ -2,7 +2,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
-import type { ApprovalModeSelector } from "./ApprovalModeSelector";
+import type { ComposerSetupProps } from "./ComposerSetup";
 import type { ModelPicker } from "./ModelPicker";
 import { CODEX_USAGE_LIMIT_REACHED, CODEX_USAGE_URL } from "../../shared/codex-usage-limit";
 import { failedTurnTool } from "../../shared/failed-turn";
@@ -13,7 +13,7 @@ const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   return { showThreads: true, advanced: true, menus: [] as { ariaLabel: string; items: { key: string; disabled?: boolean; heading?: string; active?: boolean }[] }[], dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
-    approval: null as ComponentProps<typeof ApprovalModeSelector> | null };
+    setup: null as ComposerSetupProps | null, approval: null as ComposerSetupProps["approval"] | null };
 });
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -51,9 +51,10 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: (props: ComponentProps<typeof Mod
   fixture.model = props;
   return createElement("span", { "data-test-model-control": true });
 } }));
-vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: (props: ComponentProps<typeof ApprovalModeSelector>) => {
-  fixture.approval = props;
-  return createElement("span", { "data-test-approval-control": true });
+vi.mock("./ComposerSetup", async (importOriginal) => ({ ...await importOriginal<typeof import("./ComposerSetup")>(), ComposerSetup: (props: ComposerSetupProps) => {
+  fixture.setup = props;
+  fixture.approval = props.approval ?? null;
+  return createElement("span", { "data-test-setup": true, ...(props.approval && { "data-test-approval-control": true }) });
 } }));
 
 const { ChatView, ErrorRow, FailedTurnRow } = await import("./ChatView");
@@ -126,25 +127,26 @@ describe("the header's right side", () => {
     }
   });
 
-  it("moves Stop out of the Simple header into the composer's round button while a turn runs, Call beside it", () => {
+  it("moves Stop out of the Simple header to the end of the composer's bar while a turn runs, Call beside it", () => {
     fixture.advanced = false;
     try {
       const busy = { ...bot, busy: true, tasks: (bot.tasks ?? []).map((task) => ({ ...task, busy: true })) };
       const { markup, controls } = header(busy);
       expect(controls).not.toContain("Stop this turn");
-      const stop = markup.match(/<button[^>]*data-composer-stop="slot"[^>]*>/)?.[0] ?? "";
-      expect(stop).toContain('aria-label="Stop this turn"');
+      const stop = markup.match(/<button[^>]*data-composer-stop="[^"]*"[^>]*>/)?.[0] ?? "";
+      expect(stop).toContain(`aria-label="Stop ${bot.name}"`);
       expect(markup).toContain('data-call-button="composer"');
       expect(header({ ...busy, waitingForTeammates: true, busy: false, tasks: (bot.tasks ?? []).map((task) => ({ ...task, busy: false, waitingForTeammates: true })) }).markup)
-        .toContain('data-composer-stop="slot"');
+        .toContain("data-composer-stop=");
     } finally {
       fixture.advanced = true;
     }
   });
 
-  it("keeps Stop in the Advanced header while a turn runs", () => {
-    const { controls } = header({ ...bot, busy: true, tasks: (bot.tasks ?? []).map((task) => ({ ...task, busy: true })) });
-    expect(controls).toContain('title="Stop this turn"');
+  it("keeps Stop in the message box in Advanced mode too, and none in the header", () => {
+    const { markup, controls } = header({ ...bot, busy: true, tasks: (bot.tasks ?? []).map((task) => ({ ...task, busy: true })) });
+    expect(controls).not.toContain("Stop");
+    expect(markup).toContain("data-composer-stop=");
   });
 
   it("leaves Advanced mode's model, computer and ⋯ exactly as they were, the inspector unlocked", () => {
@@ -323,7 +325,7 @@ describe("header name", () => {
       expect(pillOf(busyMarkup)).toBe(pillOf(idleMarkup));
       expect(busyMarkup).toMatch(/<span role="status" class="sr-only" data-chathead-status="true">Working…<\/span>/);
       expect(idleMarkup).toMatch(/<span role="status" class="sr-only" data-chathead-status="true"><\/span>/);
-      expect(busyMarkup).toContain(advanced ? 'title="Stop this turn"' : 'aria-label="Stop this turn"');
+      expect(busyMarkup).toContain(`aria-label="Stop ${bot.name}"`);
     }
     fixture.advanced = true;
   });
@@ -774,12 +776,13 @@ describe("thread control placement", () => {
     }
   });
 
-  it.each([true, false])("pins a place per conversation from the composer only in Advanced (advanced: %s)", (advanced) => {
+  it.each([true, false])("pins a place per conversation from the composer in both modes (advanced: %s)", (advanced) => {
     fixture.advanced = advanced;
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     const pill = markup.slice(markup.indexOf('data-tour="composer"'));
-    expect(pill.match(/data-testid="place-chip"/g) ?? []).toHaveLength(advanced ? 1 : 0);
-    expect(markup.includes("Where this conversation works")).toBe(advanced);
+    expect(pill.match(/data-test-setup/g) ?? []).toHaveLength(1);
+    fixture.setup!.onPin!("browser");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateTask", botId: "bot", threadId: "selected", patch: { surface: "browser" } });
     fixture.advanced = true;
   });
 });

@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WHATSAPP_ACTIVITY_LIMIT } from "../../shared/whatsapp-activity.ts";
 import { WHATSAPP_UNSEND_WINDOW_MS } from "../../shared/whatsapp-chats.ts";
 import type { Message } from "../store.ts";
+import { receivedFrames } from "../testing/fake-seira-wa-log.ts";
 import { chatId, type WhatsAppCaller } from "./agent-tools.ts";
 import { openChatStore } from "./chat-store.ts";
 import { WA_HISTORY_WAIT_MS, WA_QUIET_MS } from "./delivery-state.ts";
@@ -126,7 +128,7 @@ function setup({ emit = [], number = {}, args = [], dir, app = seira(), auto = t
       chats.close();
     }
   };
-  const received = () => (existsSync(join(dataDir, "received.jsonl")) ? readFileSync(join(dataDir, "received.jsonl"), "utf8").trim().split("\n").map((row) => JSON.parse(row) as { type: string; event?: string; outcome?: string }) : []);
+  const received = () => receivedFrames(join(dataDir, "received.jsonl"));
   const answered = (id: string) => eventually(() => received().filter((row) => row.type === "stored" && row.event === `e-${id}`).map((row) => row.outcome));
   const push = (...events: unknown[]) => writeFileSync(join(dataDir, "unconfirmed.json"), JSON.stringify(events));
   return { host, programs, received, cut, caller, answer, turns, busy, logged, clock, starts, dataDir, wa, app, end, look, answered, push };
@@ -144,6 +146,9 @@ function seqOf({ wa }: { wa: string }, id: string): number {
 }
 
 const settled = () => new Promise((done) => setTimeout(done, 80));
+/** Waits until the bot answered everything in the chat: how long the program takes to send is not up to the test. */
+const allAnswered = ({ look }: Pick<ReturnType<typeof setup>, "look">) =>
+  eventually(() => look(({ delivery }) => ({ due: delivery.dueChats().length, waiting: delivery.chat("n1", ANN).waiting }))).toEqual({ due: 0, waiting: false });
 
 it("gives the person the chats that come in, and none after a stop or when the server may not have them", async () => {
   let available = true;
@@ -189,9 +194,9 @@ describe("older messages of a chat (AC-45)", () => {
   });
 
   it("start no turn for a bot that has the chat", async () => {
-    const { ask, turns } = await opened([[older("O1", NOW - 30_000)]], { number: {} });
+    const { ask, turns, look } = await opened([[older("O1", NOW - 30_000)]], { number: {} });
     await eventually(() => turns.length).toBeGreaterThan(0);
-    await settled();
+    await allAnswered({ look });
     const had = turns.length;
     expect(await ask()).toBe("loaded");
     await settled();
@@ -304,6 +309,20 @@ describe("start and stop", () => {
     expect(starts.count).toBe(2);
   });
 
+  it("writes down when a number was last connected as it stops", async () => {
+    const { host, clock, answered, look } = setup({ emit: [event("A1")] });
+    host.start();
+    await answered("A1").toEqual(["stored"]);
+    await eventually(() => host.connection("n1")).toMatchObject({ lastSeenAt: NOW });
+    expect(host.connection("n9")).toBe("no_number");
+    clock.now = NOW + 60_000;
+    const stopped = host.stop();
+    clock.now = NOW + 120_000;
+    await stopped;
+    expect(look((chats) => chats.delivery.lastSeen("n1"))).toBe(NOW + 60_000);
+    expect(host.connection("n1")).toBe("not_running");
+  });
+
   it("does not start again after it was closed", async () => {
     const { host, starts, answered } = setup({ emit: [event("A1")] });
     host.start();
@@ -337,6 +356,7 @@ describe("one turn for a new message", () => {
     expect([...app.tasks.values()]).toEqual([{ threadId: "t1", approvalMode: "ask", whatsapp: true, outside: true }]);
     expect(app.lines.get("t1")![0]).toMatchObject({ role: "user", text: "New message in WhatsApp", via: "api" });
     expect(JSON.stringify([...app.lines.values()])).not.toContain("words of");
+    await allAnswered({ look });
     await settled();
     expect(turns).toHaveLength(1);
     expect(look((chats) => chats.delivery.chat("n1", ANN))).toMatchObject({ owner: { bot: "b1", activeAt: NOW }, waiting: false });
@@ -489,6 +509,33 @@ describe("one turn for a new message", () => {
     expect(look((chats) => chats.messages("n1", ANN))).toEqual([]);
     await host.stop();
     expect(host.settings()).toBeUndefined();
+  });
+
+  it("follows a changed order of the rules for the next message, and passes over a bot that may only read", async () => {
+    const both = { holders: ["b1", "b2"].map((id) => ({ id, kind: "bot" as const, role: "answers" as const, scope: "all" as const })), rules: [{ holder: "b1", mentions: ["lamp"] }, { holder: "b2", mentions: ["words"] }] };
+    const chat = (end: string) => ({ chat: `155501000${end}@s.whatsapp.net`, sender: `155501000${end}@s.whatsapp.net`, text: "words about a lamp" });
+    const { host, turns, answered, push, busy } = setup({ number: both, emit: [event("P1", chat("1"))] });
+    const next = async (id: string, end: string) => {
+      await host.stop();
+      push(event(id, chat(end)));
+      host.start();
+      await answered(id).toEqual(["stored"]);
+      await eventually(() => busy.size).toBe(0);
+    };
+    host.start();
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1"]);
+    const [first, second] = host.numbers()!.list()[0]!.rules;
+    expect(host.settings()!.rule("n1", { action: "move", rule: second!.id, before: first!.id })).toBe("saved");
+    await next("P2", "2");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2"]);
+    expect(host.settings()!.holder("n1", { action: "change", kind: "bot", id: "b2", role: "read", scope: "all" })).toBe("saved");
+    expect(host.numbers()!.list()[0]!.rules.map(({ skipped }) => skipped)).toEqual([true, undefined]);
+    await next("P3", "3");
+    await eventually(() => turns.map(({ bot }) => bot)).toEqual(["b1", "b2", "b1"]);
+    expect(host.connection("n1")).toEqual({ lastSeenAt: NOW, storageBytes: expect.any(Number), downloadedBytes: expect.any(Number) });
+    expect(host.connection("n9")).toBe("no_number");
+    await host.stop();
+    expect(host.connection("n1")).toBe("not_running");
   });
 
   it("finds a mention of the number in a group only by the addresses that the program reports", async () => {
@@ -798,7 +845,7 @@ describe("what a bot does with its tools", () => {
     s.host.start();
     await s.answered("A1").toEqual(["stored"]);
     await eventually(() => s.received().filter((row) => row.event === "echo-1").map((row) => row.outcome)).toEqual(["duplicate"]);
-    await settled();
+    await allAnswered(s);
     expect(s.look((chats) => chats.messages("n1", ANN)).filter((message) => message.fromMe)).toMatchObject([{ text: "An answer", by: "b1" }]);
     expect(quiet(s)).toBeUndefined();
     expect(s.look((chats) => chats.delivery.chat("n1", ANN).waiting)).toBe(false);
@@ -1023,6 +1070,68 @@ describe("two chats of one person", () => {
     expect(second.turns).toHaveLength(1);
     expect(second.turns[0]!.prompt).toContain("words of L1");
     expect(second.look((chats) => chats.delivery.dueChats())).toEqual([]);
+  });
+});
+
+describe("files of chats", () => {
+  const bytes = "synthetic picture";
+  const media = { mime: "image/png", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), ref: Buffer.from(bytes).toString("base64url") };
+  const downloads = (received: { type: string }[]) => received.filter(({ type }) => type === "download");
+  const pathOf = (result: Awaited<ReturnType<WhatsAppHost["file"]>>) => (typeof result === "object" && result.ok ? result.path : "");
+
+  async function opened(options: Options = {}) {
+    const app = setup({ emit: [event("A1", { kind: "image", media })], ...options });
+    app.host.start();
+    await app.answered("A1").toEqual(["stored"]);
+    const id = app.host.inbox()!.list("n1", "all", 50)!.chats[0]!.id;
+    return { ...app, id, seq: seqOf(app, "A1") };
+  }
+
+  it("opens a file on demand, keeps it for the second time, and clears the downloaded files", async () => {
+    const { host, id, seq, received } = await opened();
+    expect(downloads(received())).toEqual([]);
+    const first = await host.file("n1", id, seq);
+    expect(pathOf(first) && readFileSync(pathOf(first), "utf8")).toBe(bytes);
+    expect(downloads(received())).toHaveLength(1);
+    expect(downloads(received())[0]).not.toHaveProperty("ref");
+    const path = pathOf(first);
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: bytes.length });
+    const second = await host.file("n1", id, seq);
+    expect(second).toEqual(first);
+    expect(downloads(received())).toHaveLength(1);
+    expect(host.clearMedia("n1")).toBe("cleared");
+    expect(existsSync(path)).toBe(false);
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: 0 });
+    await host.file("n1", id, seq);
+    expect(downloads(received())).toHaveLength(2);
+  });
+
+  it("says when the phone no longer has the file or the number is not linked", async () => {
+    const gone = await opened({ args: ["--download=not_found"] });
+    await expect(gone.host.file("n1", gone.id, gone.seq)).resolves.toEqual({ ok: false, error: "not_found" });
+    await gone.host.stop();
+    const off = await opened({ args: ["--download=not_linked"] });
+    await expect(off.host.file("n1", off.id, off.seq)).resolves.toEqual({ ok: false, error: "not_linked" });
+  });
+
+  it("refuses an unknown chat, an unknown number, or a stopped host", async () => {
+    const { host, id, seq } = await opened();
+    await expect(host.file("n1", "c_00000000000000000000", seq)).resolves.toBe("no_chat");
+    await expect(host.file("n9", id, seq)).resolves.toBe("no_number");
+    expect(host.clearMedia("n9")).toBe("no_number");
+    await host.stop();
+    await expect(host.file("n1", id, seq)).resolves.toBe("not_running");
+    expect(host.clearMedia("n1")).toBe("not_running");
+  });
+
+  it("refuses a file of a chat in Keep private and deletes the downloaded copy", async () => {
+    const { host, id, seq } = await opened();
+    const file = await host.file("n1", id, seq);
+    expect(typeof file === "object" && file.ok).toBe(true);
+    expect(host.settings()!.keepPrivate("n1", id, true)).toBe("saved");
+    expect(existsSync(pathOf(file))).toBe(false);
+    await expect(host.file("n1", id, seq)).resolves.toEqual({ ok: false, error: "not_found" });
+    expect(host.connection("n1")).toMatchObject({ downloadedBytes: 0 });
   });
 });
 

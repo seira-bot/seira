@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { cloudAsleep, onCloudPower } from "@/lib/cloud-power";
 import { t } from "@/lib/i18n";
 import { retryLiveEvents } from "@/lib/live-events";
+import { useServerAnswer } from "@/lib/server-answer";
 import { noteRefusedRequest } from "@/lib/session-ended";
 import { SeiraCharacter } from "./seira-character";
 
@@ -11,6 +12,8 @@ export const CONNECTION_HELP_AFTER_MS = 20_000;
 /** The live stream is down: replies and other people's messages wait until it is back. A blip shorter than a few
  * seconds says nothing; a Cloud asleep has its own strip. */
 export function LiveConnectionStrip({ connected, hydrated }: { connected: boolean; hydrated: boolean }) {
+  // The saved copy has its own banner then, and its own tries.
+  const { down } = useServerAnswer();
   const [late, setLate] = useState(false);
   const [help, setHelp] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
@@ -28,7 +31,7 @@ export function LiveConnectionStrip({ connected, hydrated }: { connected: boolea
   useEffect(() => {
     setLate(false);
     setHelp(false);
-    if (connected || asleep || !online) return;
+    if (connected || asleep || !online || down) return;
     // The stream is a browser EventSource, so a refused handshake looks like any other drop. Ask the session endpoint
     // once it is late: an ended sign-in then shows the pairing page instead of "Connecting…" forever. Neither a sleeping
     // Cloud nor an offline device is woken just to ask.
@@ -36,7 +39,7 @@ export function LiveConnectionStrip({ connected, hydrated }: { connected: boolea
     const timer = setTimeout(() => setLate(true), RECONNECTING_AFTER_MS);
     const helpTimer = setTimeout(() => { setHelp(true); noteRefusedRequest(); }, CONNECTION_HELP_AFTER_MS);
     return () => { clearTimeout(probe); clearTimeout(timer); clearTimeout(helpTimer); };
-  }, [connected, asleep, online]);
+  }, [connected, asleep, online, down]);
   if (asleep) return null;
   const notice = !online ? "offline" : !connected && late && (hydrated || help) ? "reconnecting" : null;
   if (!notice) return null;

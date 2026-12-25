@@ -234,7 +234,7 @@ describe("the WhatsApp card on the install routes", () => {
   it("opens the page with the numbers of the server, and links a signed out one again", async () => {
     view = { phase: "installed" };
     await open();
-    numbers = [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }];
+    numbers = [{ id: "n1", name: "Shop", phone: "+15550100101", status: { state: "signed_out" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 }];
     await click("Numbers");
     expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/api/whatsapp/numbers" });
     const press = (find: string) => act(async () => { [...document.body.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent!.includes(find))!.click(); });
@@ -409,6 +409,33 @@ describe("the WhatsApp card on the install routes", () => {
     expect(document.querySelector("[data-whatsapp-link]")).toBeNull();
     expect(document.querySelector("[role=dialog] [data-whatsapp-import=running]")).not.toBeNull();
     expect(document.querySelectorAll("[data-whatsapp-import]")).toHaveLength(1);
+  });
+
+  it("drops the card of a removed number at once, and Undo brings it back", async () => {
+    view = { phase: "installed" };
+    imports = [{ number: "n7", state: "done", messages: 2, chats: 1 }, { number: "n8", state: "done", messages: 3, chats: 1 }];
+    numbers = ["n7", "n8"].map((id) => ({ id, name: `Shop ${id}`, phone: "+15550100505", status: { state: "connected" }, holders: [], rules: [], groups: "never", privateCount: 0, dailyLimit: 30 }));
+    await open();
+    await click("Numbers");
+    await pass(0);
+    const cards = () => document.querySelectorAll("[data-whatsapp-import]").length;
+    const inPage = (find: (button: HTMLButtonElement) => boolean) => act(async () => { [...document.querySelectorAll("button")].find(find)!.click(); });
+    const remove = async () => {
+      await inPage((button) => button.textContent!.includes("Shop n7"));
+      await inPage((button) => button.getAttribute("aria-label") === "Number options");
+      await inPage((button) => button.textContent === "Remove number");
+    };
+    expect(cards()).toBe(2);
+    const before = importReads();
+    await remove();
+    expect(cards()).toBe(1);
+    expect(importReads()).toBe(before);
+    await inPage((button) => button.textContent === "Undo");
+    expect(cards()).toBe(2);
+    await remove();
+    await pass(11_000);
+    expect(requests.some(({ method, path }) => method === "DELETE" && path === "/api/whatsapp/numbers/n7")).toBe(true);
+    expect(cards()).toBe(1);
   });
 
   it("looks once more when the import is gone for a moment, and not again after that", async () => {

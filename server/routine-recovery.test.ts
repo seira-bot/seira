@@ -7,7 +7,7 @@ import { chatNotice } from "./chat-notices.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
 import {
-  classifyRoutineFailure, dispatchRefusal, nextScheduledRun, retryNote, ROUTINE_BUSY_RECHECK_MS, ROUTINE_BUSY_WAIT_MS, weekRuns, type RoutineAlert,
+  classifyRoutineFailure, engineFacts, dispatchRefusal, nextScheduledRun, retryNote, ROUTINE_BUSY_RECHECK_MS, ROUTINE_BUSY_WAIT_MS, weekRuns, type RoutineAlert,
 } from "./routine-recovery.ts";
 import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 import { claudeLimitError } from "./drivers/claude-limits.ts";
@@ -22,6 +22,7 @@ const SECOND = 1_000;
 const MINUTE = 60_000;
 const ROUTING = "stream error: workspace routing discovery failed: error sending request";
 const STALL = "No activity for 20 minutes — the routine was stopped";
+const NO_PLAN = "This model needs an active OpenCode Go subscription. Subscribe at opencode.ai, or choose a Zen model for this bot.";
 const SIGNED_OUT = "Not logged in · Please run /login";
 const SIGN_IN_ACTION = "This bot's AI is signed out. Sign in again in Settings → AI.";
 const BUSY = "this thread is already working — interrupt it first";
@@ -90,6 +91,11 @@ function harness(extra: Partial<RoutineManagerOptions> = {}) {
 }
 
 describe("classifyRoutineFailure", () => {
+  it("tells the owner about a missing plan from the runtime error itself", () => {
+    const facts = engineFacts({ eventId: "e", createdAt: "", threadId: "t", type: "runtime.error", message: NO_PLAN, setup: true, limit: "model", errorCode: "SEI-ENG-214" } as Parameters<typeof engineFacts>[0]);
+    expect(classifyRoutineFailure(NO_PLAN, { ...facts, stopReason: "auth_required" })).toEqual({ kind: "owner", cause: "setup" });
+  });
+
   it.each<[string, Parameters<typeof classifyRoutineFailure>[1], ReturnType<typeof classifyRoutineFailure>]>([
     // The turn watchdog's stall is never retried; an engine's own stall is.
     [STALL, { cause: "stalled" }, { kind: "final" }],
@@ -107,6 +113,8 @@ describe("classifyRoutineFailure", () => {
     ["This Claude account has reached its 5-hour limit.", { stopReason: "quota", limitResetsAt: START + 3_600_000 }, { kind: "owner", cause: "usage_limit", resetsAt: START + 3_600_000 }],
     ["You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)", {}, { kind: "owner", cause: "usage_limit" }],
     ["Claude Code is too old for this model. Update it.", { setup: true, stopReason: "update_required" }, { kind: "owner", cause: "setup" }],
+    [NO_PLAN, { setup: true, stopReason: "auth_required", limit: "model", errorCode: "SEI-ENG-214" }, { kind: "owner", cause: "setup" }],
+    [NO_PLAN, { setup: true, stopReason: "auth_required", limit: "model", errorCode: "SEI-ENG-214", backupReady: true }, { kind: "owner", cause: "usage_limit" }],
     ["The engine stopped without saying why (stop reason: cancelled).", { stopReason: "cancelled" }, { kind: "final" }],
     ["the turn was interrupted", {}, { kind: "final" }],
     // Any other failure gets one retry...

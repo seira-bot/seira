@@ -15,7 +15,7 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
-import { botOpensTo, openBot, openThread, visibleNotificationThread } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
+import { botOpensTo, openBot, openThread, visibleNotificationThread, visibleRoomThreadRoot } from "./thread-navigation"; import { teamOfConfig } from "./team-chats";
 import { offerTrashUndo } from "@/lib/trash"; import { patchGroupTask } from "./thread-edits"; import { clearedWhenAbsent, unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install";
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
@@ -72,6 +72,7 @@ import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { dataSheetFromResponse, dataTablesFromResponse } from "./data-sheet-response";
 import { openLiveEvents, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events";
+import { noteStreamLost, noteStreamOpen, onServerBack, serverDown } from "@/lib/server-answer";
 import { unlessRefused } from "@/lib/admin-scope";
 import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
 import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
@@ -118,7 +119,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "documentCard" | "sheetCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount" | "tracking" | "subagentGroup"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "taskSuggestions" | "suggestedReplies" | "settingsCard" | "uiPlace" | "themeCard" | "whiteboardCard" | "documentCard" | "sheetCard" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "bugOffer" | "engineCompaction" | "stoppedBy" | "teamAsk" | "teamRequest" | "teamSuggestion" | "teamIntro" | "handoff" | "fromTodo" | "todoBatch" | "threadRootId" | "alsoInRoom" | "replyCount" | "tracking" | "goalDone" | "subagentGroup"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -631,7 +632,7 @@ export type Action =
       replyToId?: string; threadRootId?: string; alsoInRoom?: boolean;
       threadId?: string;
       mode?: "chat" | "goal"; mentions?: string[]; pointed?: import("../../shared/app-frame/point").PointedElement[];
-      onError?: () => void;
+      waitedFor?: ServedFor; onSent?: () => void; onError?: (error: unknown) => void;
     }
   | {
       type: "patchGroup";
@@ -665,12 +666,12 @@ export type Action =
       threadId?: string;
       dataContext?: import("../../shared/data-context").DataContext; pointed?: import("../../shared/app-frame/point").PointedElement[]; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
       /** The person wrote these words in a composer: a button, a card or the app itself did not. */ typed?: true;
-      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; onError?: () => void;
+      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; waitedFor?: ServedFor; onSent?: () => void; onError?: (error: unknown) => void;
     }
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
-  | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
+  | { type: "steerQueued"; botId: string; queueId: string; /** this message alone, not the whole queue */ only?: boolean; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
   | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
@@ -2277,7 +2278,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             .catch(showError);
           break;
         case "steerQueued":
-          void api(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) })
+          void api(`/api/bots/${action.botId}/queue/${action.queueId}/steer`, { method: "POST", body: JSON.stringify({ threadId: action.threadId, only: action.only || undefined }) })
             .then((body) => {
               if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
                 for (const message of body.messages) {
@@ -2339,9 +2340,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
           void flushPendingFresh(action.botId, threadId).then(() => waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId))
             .then(() => sendReconciled(() => api(`/api/bots/${action.botId}/messages`, {
                 method: "POST",
-                body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.typed ? { typed: true } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}) }),
+                body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.typed ? { typed: true } : {}), ...(action.waitedFor ? { waitedFor: action.waitedFor } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}) }),
               }), arrived))
-            .then((sent) => {
+            .then((sent) => { action.onSent?.();
               if (quizBeforeSend) persistCard(action.botId, quizBeforeSend.id, { dismissed: true });
               if (!("body" in sent)) return;
               const body = sent.body;
@@ -2374,7 +2375,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
               }
               if (quizBeforeSend) rawDispatch({ type: "onboardingCardReopened", botId: action.botId, messageId: quizBeforeSend.id });
               showError(error);
-              action.onError?.();
+              action.onError?.(error);
             });
           break;
         }
@@ -2593,10 +2594,10 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat", ...(action.threadRootId ? { threadRootId: action.threadRootId, ...(action.alsoInRoom ? { alsoInRoom: true } : {}) } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
+                mode: action.mode ?? "chat", ...(action.waitedFor ? { waitedFor: action.waitedFor } : {}), ...(action.threadRootId ? { threadRootId: action.threadRootId, ...(action.alsoInRoom ? { alsoInRoom: true } : {}) } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}),
               }),
             }), arrived))
-            .then((sent) => {
+            .then((sent) => { action.onSent?.();
               if (!("body" in sent)) return;
               const body = sent.body;
               if (body?.message && typeof body.threadId === "string") {
@@ -2626,7 +2627,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
                 rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
               }
               showError(error);
-              action.onError?.();
+              action.onError?.(error);
             });
           break;
         }
@@ -2942,7 +2943,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     const bumpPeripheralVersion = (...keys: PeripheralKey[]) => {
       for (const key of keys) refreshState(key).version += 1;
     };
-    const loadAll = async (): Promise<boolean> => {
+    const loadAll = async (current: () => boolean): Promise<boolean> => {
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
@@ -2956,7 +2957,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         .catch(() => {});
       const chat = () =>
         api("/api/bots?messages=1").then((answer) => snapshotArrays(answer, "bots")).then(({ bots, groups, sections, computerControl, botQueuedMessages, servedFor }) => {
-          if (!alive) return; const from = servedForOf(servedFor); if (from) openDraftWorkspace(from.environmentId);
+          if (!alive || !current()) return; const from = servedForOf(servedFor); if (from) openDraftWorkspace(from.environmentId);
           rawDispatch({
             type: "hydrate", bots, groups: groups ?? [], sections: sections ?? [],
             computerControl: computerControl ?? {}, botQueuedMessages, servedFor: from,
@@ -2982,6 +2983,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     let hydrated = false;
     let hydrationPromise: Promise<boolean> | null = null;
     let rehydrateRequested = false;
+    let hydration = 0;
     const pendingFrames: ServerFrame[] = [];
     let handleFrame: (frame: ServerFrame) => void;
     const hydrate = (): Promise<boolean> => {
@@ -2990,22 +2992,31 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         return hydrationPromise;
       }
       hydrated = false;
+      const mine = ++hydration, current = () => mine === hydration;
       hydrationPromise = (async () => {
         let loaded = false;
         do {
           rehydrateRequested = false;
-          loaded = await loadAll();
-        } while (alive && rehydrateRequested);
-        if (!alive || !loaded) return false;
+          loaded = await loadAll(current);
+        } while (alive && current() && rehydrateRequested);
+        if (!alive || !current() || !loaded) return false;
         hydrated = true;
         for (const frame of pendingFrames.splice(0)) store.enqueueFrame(frame);
         store.flushFrames();
         return true;
       })().finally(() => {
-        hydrationPromise = null;
+        if (current()) hydrationPromise = null;
       });
       return hydrationPromise;
     };
+    // A read that the server left hanging would keep the next one waiting. The new one does not wait for the stream,
+    // which may never open.
+    const stopBack = onServerBack(() => {
+      if (!hydrationPromise) return;
+      hydration += 1;
+      hydrationPromise = null;
+      void hydrate().catch(() => {});
+    });
     const hydrationFallback = setTimeout(hydrate, 1_000);
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile
@@ -3089,6 +3100,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
             (target) => openThread(dispatch, target, stateRef.current, showThreadsRef.current),
             stateRef.current.bots.find((bot) => bot.id === frame.notification.botId)?.avatarUrl,
             visibleNotificationThread(stateRef.current, frame.notification.threadId),
+            visibleRoomThreadRoot(stateRef.current),
           );
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;
@@ -3176,8 +3188,9 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
       }
     };
     const stopLive = openLiveEvents({
-      onOpen: () => rawDispatch({ type: "connected", value: true }),
-      onError: () => rawDispatch({ type: "connected", value: false }),
+      onOpen: () => { rawDispatch({ type: "connected", value: true }); noteStreamOpen(); },
+      onError: () => { rawDispatch({ type: "connected", value: false }); noteStreamLost(); },
+      held: serverDown,
       onSnapshotRequired: () => {
         store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
         clearTimeout(hydrationFallback);
@@ -3199,7 +3212,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
       for (const refresh of peripheralRefresh.values()) {
         if (refresh.timer) clearTimeout(refresh.timer);
       }
-      stopLive(); stopFrames();
+      stopLive(); stopFrames(); stopBack();
     };
   }, []);
 

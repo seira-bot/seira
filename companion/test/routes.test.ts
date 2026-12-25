@@ -32,6 +32,7 @@ describe("what the app may do", () => {
     ["GET", "/api/phones/self/workspaces"],
     ["POST", "/api/phones/self/workspaces/switch"],
     ["GET", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef"],
+    ["POST", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef/cancel"],
     ["GET", "/api/phones/self/jobs"],
     ["POST", "/api/phones/self/jobs/j1/result"],
     ["PUT", "/api/push/device"],
@@ -55,6 +56,8 @@ describe("what the app may do", () => {
     ["PUT", "/api/bots/order"],
     ["POST", "/api/sidebar-sections"],
     ["PATCH", "/api/sidebar-sections"],
+    ["GET", "/api/sidebar-sections/paused"],
+    ["POST", "/api/sidebar-sections/paused"],
     ["POST", "/api/bots/bot_123/messages"],
     ["PATCH", "/api/bots/bot_123/cards/msg_2"],
     ["POST", "/api/bots/bot_123/respond"],
@@ -120,6 +123,8 @@ describe("what the app may do", () => {
     ["GET", "/api/board"],
     ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
+    ["POST", "/api/todos"],
+    ["GET", "/api/announcements"],
     ["GET", "/api/whiteboards"],
     ["GET", "/api/whiteboards/board_1"],
     ["GET", "/api/whiteboards/board_1/changes"],
@@ -203,6 +208,30 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
     expect(ask("POST", "/api/board/move/extra")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
+  });
+
+  it("lets a paired phone add a todo, and gives every other todo request no route", () => {
+    expect(ask("POST", "/api/todos", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/todos"], ["PUT", "/api/todos"], ["PATCH", "/api/todos"], ["DELETE", "/api/todos"], ["post", "/api/todos"],
+      ["PATCH", "/api/todos/t1"], ["DELETE", "/api/todos/t1"], ["GET", "/api/todos/t1"], ["POST", "/api/todos/t1"],
+      ["POST", "/api/todos/t1/start"], ["POST", "/api/todos/t1/restore"], ["PUT", "/api/todos/picker"], ["POST", "/api/todos/picker"],
+      ["POST", "/api/todos/"], ["POST", "//api/todos"], ["POST", "/api/todos%2F"], ["POST", "/api/todos/../todos/t1/start"], ["POST", "/api/todos\n"],
+    ] as const) {
+      expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the announcements, and gives every other announcements request no route", () => {
+    expect(ask("GET", "/api/announcements", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/announcements"], ["PUT", "/api/announcements"], ["PATCH", "/api/announcements"], ["DELETE", "/api/announcements"],
+      ["HEAD", "/api/announcements"], ["OPTIONS", "/api/announcements"], ["get", "/api/announcements"],
+      ["POST", "/api/announcements/events"], ["GET", "/api/announcements/events"],
+      ["GET", "/api/announcements/"], ["GET", "/API/announcements"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
+    ] as const) {
+      expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
   });
 
   it.each(["context", "start-fresh"])("allows only a paired POST to a bot's %s route", (action) => {
@@ -489,6 +518,13 @@ describe("what it may not", () => {
     expect(allowed("DELETE", "/api/sidebar-sections")).toBe(false);
     expect(allowed("PATCH", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("POST", "/api/sidebar-sections/extra")).toBe(false);
+    for (const method of ["GET", "POST"]) {
+      expect(ask(method, "/api/sidebar-sections/paused", false)?.status).toBe(401);
+      expect(allowed(method, "/api/sidebar-sections/paused/extra")).toBe(false);
+      expect(allowed(method, "/api/sidebar-sections/paused/")).toBe(false);
+      expect(allowed(method, "/api/paused")).toBe(false);
+    }
+    for (const method of ["PUT", "PATCH", "DELETE"]) expect(allowed(method, "/api/sidebar-sections/paused")).toBe(false);
     expect(allowed("PUT", "/api/config")).toBe(false);
     expect(allowed("GET", "/api/attachments/../config.json")).toBe(false);
     expect(allowed("GET", "/api/files")).toBe(false);
@@ -629,10 +665,10 @@ describe("browser control", () => {
 });
 
 describe("the read of a workspace switch", () => {
-  it("is one GET below the switch route, and nothing else below it", () => {
+  it("is one GET below the switch route, next to its cancel, and nothing else below it", () => {
     const base = "/api/phones/self/workspaces/switch";
     expect(allowed("GET", `${base}/0123456789abcdef0123456789abcdef`)).toBe(true);
-    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`]] as const) {
+    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`], ["GET", `${base}/x/cancel`], ["POST", `${base}/x/y/cancel`], ["POST", `${base}/x/cancel/more`]] as const) {
       expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
     }
     expect(ask("GET", `${base}/x`, false)?.status).toBe(401);

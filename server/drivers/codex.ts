@@ -333,10 +333,19 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       turnId: string;
       asks: Map<string, CodexAsk>;
       pid?: number;
+      botId?: string;
+      /** It was asked to stop, or is over and waits for its process to end. */
+      ending?: () => boolean;
     }
     const active = new Map<string, Turn>();
-    /** Threads whose turn was completed although its process was never seen to stop. */
-    const unstopped = new Map<string, () => Promise<boolean>>();
+    /** Processes of completed turns that were never seen to stop. A thread can have several: its next turn may leave one too. */
+    const unstopped = new Set<{ threadId: string; botId?: string; stop: () => Promise<boolean> }>();
+    const stopLeft = async (which: (left: { threadId: string; botId?: string }) => boolean) =>
+      (await Promise.all([...unstopped].filter(which).map(async (left) => {
+        const stopped = await left.stop();
+        if (stopped) unstopped.delete(left);
+        return stopped;
+      }))).every(Boolean);
 
     const emit = (event: RuntimeEvent) => {
       for (const l of Array.from(listeners)) l(event);
@@ -441,7 +450,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         authBridge?.close();
         const left = active.get(threadId);
         if (left?.turnId === turnId) {
-          if (!(await left.stop())) unstopped.set(threadId, left.stop);
+          if (!(await left.stop())) unstopped.add({ threadId, botId: turn.botId, stop: left.stop });
           if (active.get(threadId) === left) active.delete(threadId);
         } else if (!announced) emit({ ...base(threadId, turnId), type: "turn.started" });
         emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
@@ -703,7 +712,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (await stop()) return;
         emit({ ...base(threadId, turnId), type: "runtime.error", message: "codex did not shut down after termination was requested" });
         const owned = () => active.get(threadId)?.stop === stop;
-        if (!(await keepStopping(terminate, owned)) && owned()) unstopped.set(threadId, terminate);
+        if (!(await keepStopping(terminate, owned)) && owned()) unstopped.add({ threadId, botId: turn.botId, stop: terminate });
         complete();
       };
 
@@ -1219,7 +1228,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         void settle(false, "exit_before_result");
       });
 
-      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid });
+      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid, botId: turn.botId, ending: () => stopRequested || state.settled });
       if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
 
       try {
@@ -1633,13 +1642,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       sendTurn,
       interruptTurn: async (threadId) => {
-        await active.get(threadId)?.stop();
+        if ((await active.get(threadId)?.stop()) === false) return false;
       },
       endSession: async (threadId) => {
-        const left = unstopped.get(threadId);
-        for (const stop of [active.get(threadId)?.stop, left]) if (stop && !(await stop())) return false;
-        if (unstopped.get(threadId) === left) unstopped.delete(threadId);
-        return !active.has(threadId);
+        if ((await active.get(threadId)?.stop()) === false) return false;
+        return await stopLeft((left) => left.threadId === threadId) && !active.has(threadId);
+      },
+      stopLeftovers: async (botId) => {
+        const ending = [...active.values()].filter((turn) => turn.botId === botId && turn.ending?.());
+        return (await Promise.all([stopLeft((left) => left.botId === botId), ...ending.map(({ stop }) => stop())])).every(Boolean);
       },
       steer: async (threadId, text) => {
         const turn = active.get(threadId);

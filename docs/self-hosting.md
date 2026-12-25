@@ -1129,15 +1129,63 @@ the menu bar).
 
 **The saved copy.** When you open a server or a workspace again, the desktop app
 shows its saved copy at once, with a **Syncing…** chip, until the live data
-replaces it. You can read it, but not send or change anything. The copy holds
-the bot list and up to 50 messages of your last chat there, as text. It never
+replaces it. You can read it and type the next message, but not change anything
+else. The copy holds the bot list and up to 50 messages of your last chat there, as text. It never
 holds attachments, pictures, files or settings, and text that is clearly an API
 key or a password is masked. The app keeps the copies of at most five servers
 on this device, each for one server and one sign-in. **Sign out** and **Remove
 from list** delete the copy. When a server ends your session while the app is
 closed, the copy goes the next time you open that server. If you lost access to
 a bot or a room since your last visit, its name and your saved messages from it
-still show until the live list arrives. A browser keeps no copy.
+still show until the live list arrives. A browser keeps no copy, so there you
+type once Seira is connected.
+
+**You can type before Seira connects.** Text only: files, commands and settings
+wait for the live app. A message shows as **Sending…**, goes out in the order
+you typed it once the live data is there, and can be cancelled while it waits.
+If one fails, the rest wait until you choose **Retry** or **Cancel**.
+
+**When the server does not answer**, the chip says **Offline · saved copy**, and
+a banner names the server and says from when the copy is. Seira tries again
+after 5, 10 and 30 seconds, then every minute, and goes on by itself when the
+server is back. **Try again** tries at once. A message that you type meanwhile
+says **Waiting for** and the name of the server.
+
+**A server that you added yourself opens while it is down.** The app also keeps
+its own files (its page, scripts and styles) of that server on this device, so
+the window goes there at once and shows the saved copy. When the server is
+back, the page loads again, with the server's own version. Without a saved
+copy, the app asks first, as before: **Try again**, **Remove from list** or
+**Cancel**. My Cloud, a team's Cloud and this computer keep no such files.
+**Sign out** and **Remove from list** delete them with the copy, also while the
+server is down. The app keeps them once a server runs a version that has this
+feature, and for a server at an `http://` address from the next time you start
+the app.
+
+**Going back to it within five minutes does not wait for the server.** The
+window opens from those files and shows the saved copy at once, and the app
+asks the server meanwhile. This counts for the last server you left, until you
+quit the app, and only while the server's last answer was that you are signed
+in. If the server ended your session since then, the saved copy shows until its
+answer arrives, and then it is deleted.
+
+A message asks **Send now** or **Cancel** first when it waited more than 24
+hours, when it wakes more than five bots of a room, or when it can stop bots or
+let stopped ones answer again. When its chat is gone, it ends as **Not sent** and
+never goes to another chat. You can copy the text of a message that failed.
+
+A message that waited never answers a question, an approval or a sign-in card:
+you typed it before you could see that. Answer those in the live app.
+
+Waiting messages stay on this device as you typed them, nothing masked, with the
+copy they belong to. They never go to another server or sign-in, and they are
+deleted together with that copy.
+
+**Another workspace on this computer.** It starts a server of its own first. When
+you switch to it from a workspace on this computer, the window says **Starting
+<workspace>…** until that server answers. You cannot
+type or click in the old workspace meanwhile. A message that you had not sent
+is still there when you switch back.
 
 **Let your server use this computer.** When the desktop pairs with a code for
 everything (the server's owner), it asks once: **Let <server> use this
@@ -2100,7 +2148,7 @@ picked for it. Nobody is asked.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level
-  can move to without asking (Auto-accept edits stays on an AI that has it).
+  can move to without asking (Edit files freely stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
   around the provider's limit, unless you turned that on (see "Rotate accounts"
   below); a pay-per-use API key on the same AI is fine.
@@ -2324,7 +2372,7 @@ With it on, on macOS or Linux, a command on the list that a grant was about
 to allow is denied instead. The bot is told why, the conversation shows
 `Blocked by the safety floor: …`, and the decision log gets an `auto-denied`
 row with source `safety-floor`. A card you answer yourself is not overridden:
-at "Ask for approval" the request still reaches you, and your Allow stands.
+at "Ask every time" the request still reaches you, and your Allow stands.
 
 A command the floor cannot read is not approved automatically either: one
 with a quote or heredoc that never closes, or longer than 32 KB. The request

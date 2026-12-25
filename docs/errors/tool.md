@@ -32,6 +32,30 @@ You see: The MCP server address changed. Reload the server and try again.
 
 Language key: `serverError.mcp.addressChanged`
 
+### SEI-TOOL-105
+
+You see: The X or research request was refused because of what it asked for. Check the query, handle, post link or parameters.
+
+Failure: `research.bad_input`
+
+### SEI-TOOL-106
+
+You see: The X post, X account or research endpoint was not found. A post may be deleted or private.
+
+Failure: `research.not_found`
+
+### SEI-TOOL-107
+
+You see: The code that was entered to connect GitHub is wrong, too old or already used. Copy it again from GitHub, or connect again to get a new one.
+
+Failure: `github.bad_code`
+
+### SEI-TOOL-108
+
+You see: The WhatsApp agent can write only to the person who made it, and that person has to write first. Send a message to the agent in WhatsApp, then try again.
+
+Failure: `whatsapp.not_creator`
+
 ## 2xx: Setup
 
 The server's owner or admin: a setting, key, sign-in or permission is missing.
@@ -90,6 +114,42 @@ You see: The MCP server wasn't found at its address. Check the address in Apps �
 
 Failure: `mcp.not-found`
 
+### SEI-TOOL-210
+
+You see: The treg key, or the Seira Cloud sign-in used for research, was refused. Check the key in Settings → AI → Other services, or sign in to Seira Cloud again.
+
+Failure: `research.bad_key`
+
+### SEI-TOOL-211
+
+You see: The treg balance is too low for the call, or the Seira Cloud account has no active plan for research. Top up at treg, or check the plan.
+
+Failure: `research.no_credit`
+
+### SEI-TOOL-212
+
+You see: Research is not on for this Seira Cloud account.
+
+Failure: `research.off`
+
+### SEI-TOOL-213
+
+You see: GitHub, or the account that was linked, is no longer connected to Seira. Connect GitHub again in Apps.
+
+Failure: `github.reconnect`
+
+### SEI-TOOL-214
+
+You see: WhatsApp did not accept the agent's key. Make a new key in WhatsApp and paste it in the bot's settings.
+
+Failure: `whatsapp.key_rejected`
+
+### SEI-TOOL-215
+
+You see: Another program already uses the WhatsApp agent's key. Stop that program, or make a new key in WhatsApp and paste it in the bot's settings.
+
+Failure: `whatsapp.used_elsewhere`
+
 ## 3xx: Outside service
 
 Wait or check the service: a provider, download site or network did not answer as expected.
@@ -105,6 +165,54 @@ Failure: `mcp.timeout`
 You see: Seira couldn't connect to the MCP server. Test it in Apps → MCP servers to see why.
 
 Failure: `mcp.cant-connect`
+
+### SEI-TOOL-303
+
+You see: The research service is limiting calls, or the plan's calls for this month are used up. Wait and try again, or add your own treg key.
+
+Failure: `research.rate_limited`
+
+### SEI-TOOL-304
+
+You see: The research service, or the provider behind it, did not give a usable answer. Try again shortly.
+
+Failure: `research.unavailable`
+
+### SEI-TOOL-305
+
+You see: The same research call is still running. Try again in a moment.
+
+Failure: `research.in_progress`
+
+### SEI-TOOL-306
+
+You see: Seira could not reach GitHub through its connection service, or could not use the answer. Try again in a few minutes.
+
+Failure: `github.unreachable`
+
+### SEI-TOOL-307
+
+You see: WhatsApp is limiting how often Seira may ask. Wait a minute, then try again.
+
+Failure: `whatsapp.rate_limited`
+
+### SEI-TOOL-308
+
+You see: Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again.
+
+Failure: `whatsapp.unreachable`
+
+### SEI-TOOL-309
+
+You see: WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again.
+
+Failure: `whatsapp.uncertain`
+
+### SEI-TOOL-310
+
+You see: WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp.
+
+Failure: `whatsapp.bad_request`
 
 ## 4xx: Host
 

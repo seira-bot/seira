@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { documentMarkdown, documentOutline, type DocumentAuthor } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, documentOutline, documentSaveKey, type DocumentAuthor } from "../../shared/document.ts";
 import { openDocumentStore } from "./store.ts";
 
 const BOT: DocumentAuthor = { kind: "bot", id: "mira" };
@@ -80,6 +80,69 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "update", id: one, set: { text: "read first" } }] })).toMatchObject({ ok: true, seen: 4 });
   });
 
+  it("names a save by its key to its own author only, and counts it once", () => {
+    const { store, doc } = fresh();
+    const EVE: DocumentAuthor = { kind: "person", id: "eve" }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor, text: string) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "paragraph", text } }] });
+    const first = save(ADA, "Ada's");
+    expect(first).toMatchObject({ ok: true, added: ["b1"] });
+    // Someone else with the same key gets a save of their own, and changes nothing in Ada's.
+    expect(save(EVE, "Eve's")).toMatchObject({ ok: true, added: ["b2"] });
+    expect(store.get(doc.id, ADA)!.saves).toEqual([{ key, added: ["b1"] }]);
+    expect(store.get(doc.id, EVE)!.saves).toEqual([{ key, added: ["b2"] }]);
+    expect(store.get(doc.id, BOT)!.saves).toEqual([]);
+    expect(store.get(doc.id)).not.toHaveProperty("saves");
+    expect(JSON.stringify(store.get(doc.id))).not.toContain(key);
+
+    expect(save(ADA, "Ada's")).toMatchObject({ ok: true, added: ["b1"], state: { seq: 2 } });
+    expect(store.get(doc.id)!.blocks.map((block) => block.text)).toEqual(["Ada's", "Eve's"]);
+  });
+
+  it("keeps the saves of a person and a bot with the same id apart", () => {
+    const { store, doc } = fresh();
+    const person: DocumentAuthor = { kind: "person", id: BOT.id }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "divider" } }] });
+    save(BOT);
+    expect(store.get(doc.id, person)!.saves).toEqual([]);
+    expect(save(person)).toMatchObject({ ok: true, added: ["b2"] });
+    expect([store.get(doc.id, BOT)!.saves, store.get(doc.id, person)!.saves]).toEqual([[{ key, added: ["b1"] }], [{ key, added: ["b2"] }]]);
+  });
+
+  it("refuses a save that arrives after a later one of the same page, and takes one of another page, person or older app", () => {
+    const { store, doc } = fresh();
+    const pages = ["0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002"] as const;
+    const text = () => store.get(doc.id)!.blocks[0]!.text;
+    const save = (key: string, words: string, author: DocumentAuthor = ADA, base = store.get(doc.id)!.seq) =>
+      store.write(doc.id, { author, base, key, ops: [{ op: "update", id: "b1", set: { text: words } }] });
+    store.write(doc.id, { author: ADA, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    expect(save(documentSaveKey(pages[0], 10), "newer").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 9), "older", ADA, 1)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "late_save" })] });
+    expect([text(), store.get(doc.id)!.seq]).toEqual(["newer", 2]);
+    expect(save(documentSaveKey(pages[0], 10), "again")).toMatchObject({ ok: true, state: { seq: 2 } });
+    expect(save(documentSaveKey(pages[1], 1), "other tab", ADA, 1).ok).toBe(true);
+    expect(save(pages[0], "older app").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 1), "someone else", { kind: "person", id: "grace" }).ok).toBe(true);
+    expect(text()).toBe("someone else");
+    expect(DOCUMENT_SAVE_KEY_PATTERN.test(documentSaveKey(pages[0], 999_999))).toBe(true);
+  });
+
+  it("remembers no key of a save with more new blocks than a page sends at once", () => {
+    const { store, doc } = fresh();
+    const save = (count: number) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-for-${count}-blocks`, ops: Array.from({ length: count }, () => ({ op: "insert", block: { type: "divider" } })) });
+    expect([save(DOCUMENT_LIMITS.opsPerWrite).ok, save(DOCUMENT_LIMITS.opsPerWrite + 1).ok]).toEqual([true, true]);
+    expect(store.get(doc.id, ADA)!.saves!.map((one) => [one.key, one.added.length])).toEqual([["a-key-for-200-blocks", 200]]);
+  });
+
+  it("names no save that was refused, and forgets the oldest ones", () => {
+    const { store, doc } = fresh();
+    const write = (count: number, ops: readonly unknown[]) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-of-the-page-${count}`, ops });
+    expect(write(0, [{ op: "delete", id: "b9" }]).ok).toBe(false);
+    expect(store.get(doc.id, ADA)!.saves).toEqual([]);
+    for (let count = 1; count <= 201; count += 1) write(count, []);
+    const kept = store.get(doc.id, ADA)!.saves!;
+    expect([kept.length, kept[0]!.key, kept.at(-1)!.key]).toEqual([200, "a-key-of-the-page-2", "a-key-of-the-page-201"]);
+  });
+
   it("refuses a base newer than the document, and a rename over someone else's newer title", () => {
     const { store, doc } = fresh();
     expect(store.write(doc.id, { author: BOT, base: 999, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });
@@ -142,5 +205,78 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "x".repeat(20_001) } }] })).toMatchObject({ ok: false });
     store.dropThread("t");
     expect(store.list("t")).toEqual([]);
+  });
+});
+
+describe("pictures in a document", () => {
+  const image = (attachment: string, more: Record<string, unknown> = {}) => ({ op: "insert", block: { type: "image", attachment, ...more } });
+  const all = () => true;
+
+  it("keeps a picture's name, a plain caption and a width, and reads as one outline line and one Markdown image", () => {
+    const { store, doc } = fresh();
+    const wrote = store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: [image("a-1.png", { text: " Sales\n[Q3] ", width: 60, level: 2 }), image("b.webp", { text: "  " })] });
+    expect(wrote.ok && wrote.state.blocks.map(({ id: _id, seq: _seq, by: _by, ...block }) => block)).toEqual([{ type: "image", attachment: "a-1.png", text: "Sales [Q3]", width: 60 }, { type: "image", attachment: "b.webp" }]);
+    const { blocks } = store.get(doc.id)!;
+    expect(documentOutline(blocks)).toBe("b1 image 60%: Sales [Q3]\nb2 image: ");
+    expect(documentMarkdown({ title: "T", blocks })).toBe("# T\n\n![Sales \\[Q3\\]](a-1.png \"This picture is kept in Seira and is not part of this file\")\n\n![Picture](b.webp \"This picture is kept in Seira and is not part of this file\")\n");
+    const own = store.write(doc.id, { author: BOT, base: 1, ops: [{ op: "update", id: "b1", set: { width: null, text: "Sales" } }] });
+    expect(own.ok && own.state.blocks[0]).toMatchObject({ text: "Sales", attachment: "a-1.png" });
+    expect(own.ok && own.state.blocks[0]).not.toHaveProperty("width");
+    const text = store.write(doc.id, { author: BOT, base: 2, ops: [{ op: "update", id: "b1", set: { type: "paragraph" } }] });
+    expect(text.ok && text.state.blocks[0]).not.toHaveProperty("attachment");
+  });
+
+  it("refuses anything but a stored picture's name, a long caption and a width past the page", () => {
+    const { store, doc } = fresh();
+    for (const block of [{}, { attachment: "https://example.com/a.png" }, { attachment: "../a.png" }, { attachment: "/api/attachments/a.png" }, { attachment: "a.svg" }, { attachment: "a.pdf" }, { attachment: 7 },
+      { attachment: "a.png", text: "x".repeat(1_001) }, { attachment: "a.png", width: 0 }, { attachment: "a.png", width: 101 }, { attachment: "a.png", width: "50%" }]) {
+      expect(store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: [{ op: "insert", block: { type: "image", ...block } }] }), JSON.stringify(block).slice(0, 60)).toMatchObject({ ok: false, refused: [{ code: "bad_block" }] });
+    }
+    expect(store.write(doc.id, { author: BOT, base: 0, pictureOk: all, ops: Array.from({ length: 101 }, () => image("a.png")) })).toMatchObject({ ok: false, refused: [{ code: "too_big" }] });
+    expect(store.pictures()).toEqual([]);
+  });
+
+  it("takes only a picture the document keeps or may use, in an insert and in an update", () => {
+    const { store, doc } = fresh();
+    expect(store.write(doc.id, { author: BOT, base: 0, ops: [image("a.png")] })).toMatchObject({ ok: false, refused: [{ code: "picture_not_found" }] });
+    expect(store.addPicture(doc.id, "a.png")).toBe(true);
+    expect(store.write(doc.id, { author: BOT, base: 0, ops: [image("a.png")] }).ok).toBe(true);
+    const swap = { author: BOT, base: 1, ops: [{ op: "update", id: "b1", set: { attachment: "theirs.png" } }] };
+    expect(store.write(doc.id, { ...swap, pictureOk: (name) => name !== "theirs.png" })).toMatchObject({ ok: false, refused: [{ id: "b1", code: "picture_not_found" }] });
+    expect(store.get(doc.id)?.blocks[0]?.attachment).toBe("a.png");
+    expect(store.addPicture("doc_0000000000000000", "a.png")).toBe(false);
+  });
+
+  it("keeps a picture whose block went, for an undo, and gives it up with the last document that has it", () => {
+    let released = 0;
+    const store = openDocumentStore(":memory:", { onReleased: () => { released++; } });
+    const one = store.create({ threadId: "t1", title: "One", creator: ADA })!, two = store.create({ threadId: "t2", title: "Two", creator: ADA })!;
+    for (const doc of [one, two]) store.write(doc.id, { author: ADA, base: 0, pictureOk: all, ops: [image("both.png"), image(`${doc.title}.png`)] });
+    store.write(one.id, { author: ADA, base: 1, ops: [{ op: "delete", id: "b1" }, { op: "delete", id: "b2" }] });
+    expect(store.write(one.id, { author: ADA, base: 2, ops: [image("One.png")] }).ok).toBe(true);
+    expect(store.hasPicture("t1", "both.png")).toBe(true);
+    expect(store.hasPicture("t1", "Two.png")).toBe(false);
+    expect(released).toBe(0);
+    expect(store.remove(one.id)).toBe(true);
+    expect(store.pendingReleases()).toEqual(["One.png"]);
+    expect(store.threadsUsingPicture("One.png")).toEqual(["t1"]);
+    expect(store.threadsUsingPicture("both.png")).toEqual(["t2"]);
+    store.dropThread("t2");
+    expect(store.pendingReleases()).toEqual(["One.png", "Two.png", "both.png"]);
+    expect(released).toBe(2);
+    store.releaseDone("One.png");
+    expect(store.threadsUsingPicture("One.png")).toEqual([]);
+  });
+
+  it("gives up the oldest picture no block shows when a document keeps too many", () => {
+    const { store, doc } = fresh();
+    for (let i = 0; i < DOCUMENT_LIMITS.pictureFiles; i++) store.addPicture(doc.id, `p${i}.png`);
+    store.write(doc.id, { author: ADA, base: 0, ops: [image("p0.png")] });
+    expect(store.pendingReleases()).toEqual([]);
+    store.addPicture(doc.id, "new.png");
+    expect(store.pendingReleases()).toEqual(["p1.png"]);
+    expect(store.pictures()).toHaveLength(DOCUMENT_LIMITS.pictureFiles);
+    expect(store.hasPicture("t1", "p0.png")).toBe(true);
+    expect(store.hasPicture("t1", "new.png")).toBe(true);
   });
 });

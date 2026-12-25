@@ -11,7 +11,7 @@ import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { ensureEngineSessions } from "./message-db-engine-sessions.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
-import { answeredCards, attachmentCarried, attentionSelect, goalRun, workingGoalRuns, type AnsweredCardRow, type GoalRunRow } from "./message-db-attention.ts";
+import { answeredCards, askedIn, attachmentCarried, attentionSelect, goalRun, workingGoalRuns, type AnsweredCardRow, type GoalRunRow, unreadAsks } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
@@ -111,7 +111,7 @@ function open(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS notification_log_at ON notification_log(at);
   `);
   const notificationColumns = db.prepare("PRAGMA table_info(notification_log)").all() as Array<{ name: string }>;
-  for (const added of ["for_person", "read_by", "request_id", "admin_only"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
+  for (const added of ["for_person", "read_by", "request_id", "admin_only", "thread_root_id", "from_person", "asked_in"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
   ensureRecallIndex(db);
   ensureMemoryIndex(db); ensureEngineSessions(db);
   return db;
@@ -216,7 +216,7 @@ export interface FollowupPayload {
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
   queuedAt?: number;
-  rowId?: string; mentions?: string[]; owner?: true; memoryUpkeep?: false;
+  rowId?: string; mentions?: string[]; owner?: true; memoryUpkeep?: false; waited?: true;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {
@@ -277,7 +277,7 @@ const NOTIFICATION_LOG_LIMIT = 500;
 
 const rowToNotificationLogEntry = (row: {
   id: string; at: number; kind: string; bot_id: string; bot_name: string; thread_id: string;
-  group_id: string | null; title: string; body: string; avatar_url: string | null; read: number; for_person: string | null; request_id: string | null; admin_only: string | null;
+  group_id: string | null; title: string; body: string; avatar_url: string | null; read: number; for_person: string | null; request_id: string | null; admin_only: string | null; thread_root_id: string | null; from_person: string | null;
 }): NotificationLogEntry => ({
   id: row.id,
   at: row.at,
@@ -291,14 +291,18 @@ const rowToNotificationLogEntry = (row: {
   ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
   ...(row.for_person ? { forPerson: row.for_person } : {}),
   ...(row.request_id ? { requestId: row.request_id } : {}), ...(row.admin_only ? { adminOnly: true as const } : {}),
+  ...(row.thread_root_id ? { threadRootId: row.thread_root_id } : {}), ...(row.from_person ? { fromPerson: row.from_person } : {}),
   read: row.read !== 0,
 });
 
 export function insertNotificationLog(entry: NotificationLogEntry): void {
   transaction((database) => {
+    if (entry.kind === "thread-reply") database.prepare(
+      "DELETE FROM notification_log WHERE kind = ? AND thread_id = ? AND thread_root_id IS ? AND for_person IS ? AND read = 0 AND coalesce(json_array_length(read_by), 0) = 0",
+    ).run(entry.kind, entry.threadId, entry.threadRootId ?? null, entry.forPerson ?? null);
     database.prepare(
-      "INSERT INTO notification_log(id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, request_id, admin_only, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
-    ).run(entry.id, entry.at, entry.kind, entry.botId, entry.botName, entry.threadId, entry.groupId ?? null, entry.title, entry.body, entry.avatarUrl ?? null, entry.forPerson ?? null, entry.requestId ?? null, entry.adminOnly ? "1" : null);
+      "INSERT INTO notification_log(id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, request_id, admin_only, thread_root_id, from_person, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+    ).run(entry.id, entry.at, entry.kind, entry.botId, entry.botName, entry.threadId, entry.groupId ?? null, entry.title, entry.body, entry.avatarUrl ?? null, entry.forPerson ?? null, entry.requestId ?? null, entry.adminOnly ? "1" : null, entry.threadRootId ?? null, entry.fromPerson ?? null);
     database.prepare(
       "DELETE FROM notification_log WHERE id NOT IN (SELECT id FROM notification_log ORDER BY at DESC, rowid DESC LIMIT ?)",
     ).run(NOTIFICATION_LOG_LIMIT);
@@ -306,10 +310,11 @@ export function insertNotificationLog(entry: NotificationLogEntry): void {
 }
 
 /** A failed write is logged and the entry still returned, so the live frame is never lost to a full disk. */
-export function logNotification(notification: Notification, only: { adminOnly?: true } = {}): NotificationLogEntry {
+export function logNotification(notification: Notification, only: { adminOnly?: true } = {}, asked?: { threadId: string; requestId: string }): NotificationLogEntry {
   const entry: NotificationLogEntry = { ...notification, ...only, id: randomUUID(), at: Date.now(), read: false };
   try {
     insertNotificationLog(entry);
+    if (asked) askedIn(db(), entry.id, asked);
   } catch (error) {
     console.error("[notify] could not save the notification to the feed:", error);
   }
@@ -318,7 +323,7 @@ export function logNotification(notification: Notification, only: { adminOnly?: 
 
 export function recentNotificationLog(limit = NOTIFICATION_LOG_LIMIT, reader?: string): NotificationLogEntry[] {
   const read = reader === undefined ? "read" : "(read = 1 OR EXISTS (SELECT 1 FROM json_each(coalesce(read_by, '[]')) WHERE value = ?)) AS read";
-  const rows = db().prepare(`SELECT id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, request_id, admin_only, ${read} FROM notification_log ORDER BY at DESC, rowid DESC LIMIT ?`)
+  const rows = db().prepare(`SELECT id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, request_id, admin_only, thread_root_id, from_person, ${read} FROM notification_log ORDER BY at DESC, rowid DESC LIMIT ?`)
     .all(...(reader === undefined ? [] : [reader]), limit) as Array<Parameters<typeof rowToNotificationLogEntry>[0]>;
   return rows.map(rowToNotificationLogEntry);
 }
@@ -326,6 +331,7 @@ export function markNotificationLogRead(ids: readonly string[], reader?: string)
   if (reader === undefined) db().prepare("UPDATE notification_log SET read = 1 WHERE read = 0 AND id IN (SELECT value FROM json_each(?))").run(JSON.stringify(ids));
   else db().prepare("UPDATE notification_log SET read_by = json_insert(coalesce(read_by, '[]'), '$[#]', ?1) WHERE id IN (SELECT value FROM json_each(?2)) AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(read_by, '[]')) WHERE value = ?1)").run(reader, JSON.stringify(ids));
 }
+export const unreadAskEntries = () => unreadAsks(db());
 export function forgetNotificationReader(person: string): void { db().prepare("UPDATE notification_log SET read_by = (SELECT json_group_array(value) FROM json_each(read_by) WHERE value <> ?1) WHERE EXISTS (SELECT 1 FROM json_each(coalesce(read_by, '[]')) WHERE value = ?1)").run(person); }
 
 export function saveChatFollowup(followup: Omit<ChatFollowup, "status">): void {

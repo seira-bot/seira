@@ -186,13 +186,14 @@ describe("stopping a turn from the scheduler", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { slow, states } = watch();
     const options = withBoundedStops({ ...base, interruptTurn: () => new Promise<void>(() => {}), interruptGoal: () => new Promise<void>(() => {}) }, slow);
-    let done = 0;
-    void options.interruptTurn!("bot-1", "thread-1").then(() => { done += 1; });
+    let done = 0, ended: unknown;
+    void options.interruptTurn!("bot-1", "thread-1").then((answer) => { done += 1; ended = answer; });
     void options.interruptGoal!("room-1", "thread-2", { status: "stopped", detail: "x" }).then(() => { done += 1; });
     await vi.advanceTimersByTimeAsync(SCHEDULER_STOP_WAIT_MS - 1);
     expect([done, slow.count]).toEqual([0, 0]);
     await vi.advanceTimersByTimeAsync(1);
     expect([done, slow.count]).toEqual([2, 2]);
+    expect(ended).toBe(false);
     expect(states).toEqual([["thread-1", "pending"], ["thread-2", "pending"]]);
     expect([slow.holds("thread-1"), slow.holds("thread-2"), slow.holds("thread-3"), slow.holds(undefined)]).toEqual([true, true, false, false]);
     expect(warn).toHaveBeenCalledTimes(2);

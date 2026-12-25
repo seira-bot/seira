@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { Download, LoaderCircle, Minus, Plus, RotateCcw } from "lucide-react";
 import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } from "../AttachmentPreview";
 import { readPreviewBytes } from "../TableFilePreview";
@@ -47,7 +47,8 @@ export default function PdfFileContent({ path, name, message, onClose }: { path:
   const showPage = useCallback((next: { number: number; total: number } | null) =>
     setPage((now) => now?.number === next?.number && now?.total === next?.total ? now : next), []);
   const shown = page !== null;
-  useEffect(() => {
+  // A layout effect, so that the first key after the page number shows is not lost.
+  useLayoutEffect(() => {
     if (!shown) return;
     const press = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || !["+", "=", "-", "0"].includes(event.key)) return;

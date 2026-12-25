@@ -63,6 +63,14 @@ ipcRenderer.on("app:open-settings", (_event, section) => {
   for (const listener of appSettingsListeners) listener(fixedSection);
 });
 
+// The local workspace that is starting, held for a page that is not listening yet.
+let startingWorkspace = null;
+const startingWorkspaceListeners = new Set();
+ipcRenderer.on("environments:starting", (_event, place) => {
+  startingWorkspace = place ?? null;
+  for (const listener of startingWorkspaceListeners) listener(startingWorkspace);
+});
+
 // The full bridge goes only to the local server's UI; a remote page gets the safe subset, and main enforces the same rule.
 const localOrigin = process.argv.find((arg) => arg.startsWith("--seira-local-origin="))?.slice("--seira-local-origin=".length) ?? null;
 const isLocalPage = !localOrigin || location.origin === localOrigin;
@@ -92,7 +100,7 @@ function railKeepsItsSize() {
 if (typeof window !== "undefined") {
   for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, () => { leaveRailRoom(); railKeepsItsSize(); });
 }
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "glance", "deskStrip", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "textSize", "softwareRendering", "appUpdate", "openSignInPage", "openCleanSignInPage"]);
+const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "glance", "deskStrip", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "textSize", "softwareRendering", "appUpdate", "openSignInPage", "openCleanSignInPage", "appFiles", "htmlToPdf"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["remoteOnly", "home", "onChatLink", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
 function updaterOffered() {
@@ -192,6 +200,9 @@ const bridge = {
   softwareRendering: process.argv.includes("--seira-software-rendering=1"),
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
   app: { version: appVersion, ownPage: isLocalPage },
+  // The page of a server connected by hand: whether it may keep its app files here, and that it now opens without its server.
+  appFiles: { allowed: () => ipcRenderer.invoke("app-files:allowed"), ready: (ready) => ipcRenderer.invoke("app-files:ready", ready === true),
+    answered: (person) => ipcRenderer.invoke("app-files:answered", person === true), cameBack: () => ipcRenderer.invoke("app-files:came-back") },
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
@@ -226,6 +237,8 @@ const bridge = {
     // Make a server of the person's own their bots' home, from a click on the rail's own page (main refuses any other page).
     makeHome: (id) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
+    // Opens the app's own window that copies signed-in sites to a server the window's rail lists (main refuses any page but the rail's).
+    ...(isLocalPage ? { copySites: (id) => ipcRenderer.invoke("workspaces:copy-sites", String(id)) } : {}),
     // The ids of the servers main offers Make … my home for now (this computer's own page and the rail's only).
     homeOffers: () => ipcRenderer.invoke("workspaces:home-offers"),
     onChanged: (cb) => {
@@ -507,6 +520,8 @@ const bridge = {
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),
+  // electron/pdf-window.mjs: the page goes in as text and the PDF's bytes come back. Nothing is saved or opened.
+  htmlToPdf: (html) => invokeWithPlainError("desktop:html-to-pdf", html),
   // This app's own logs folder (server.log, desktop-crashes.log, updater.log); the page names no path.
   openLogsFolder: () => ipcRenderer.invoke("desktop:open-logs"),
   // Install on my server (electron/vps-install.mjs): the page sends each secret once and keeps none; events carry none.
@@ -597,6 +612,12 @@ const bridge = {
       const handler = () => cb();
       ipcRenderer.on("environments:status-changed", handler);
       return () => ipcRenderer.removeListener("environments:status-changed", handler);
+    },
+    onStarting: (cb) => {
+      const listener = (place) => cb(place);
+      startingWorkspaceListeners.add(listener);
+      listener(startingWorkspace);
+      return () => startingWorkspaceListeners.delete(listener);
     },
     onOpenSettings: (cb) => {
       const handler = (_event, computerId) => cb(computerId);

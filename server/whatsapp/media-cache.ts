@@ -30,10 +30,11 @@ export type MediaCacheOptions = {
  *   download, and when WhatsApp no longer has the file.
  * - `no_media`: the message has no file that can be downloaded.
  * - `wrong_hash`: the bytes are not the file of the message.
+ * - `cleared`: the downloaded files were cleared while this download ran. Ask again to download it fresh.
  * - `closed`: the cache was closed.
  * - Every other error is the one of the engine.
  */
-export type MediaCacheError = WhatsAppRequestError | "no_media" | "wrong_hash" | "closed";
+export type MediaCacheError = WhatsAppRequestError | "no_media" | "wrong_hash" | "cleared" | "closed";
 
 export type MediaCacheResult =
   | { ok: true; path: string; mime: string; name: string | null }
@@ -45,6 +46,13 @@ export interface MediaCache {
    * message. The file can be deleted at any time after this, so read it at once and do not keep the path.
    */
   file(message: MessageKey): Promise<MediaCacheResult>;
+  /** The bytes of the files in the cache now. */
+  downloadedBytes(): number;
+  /**
+   * Deletes the downloaded files. A download that runs finishes without being kept. Returns false when a file could
+   * not be deleted.
+   */
+  clear(): boolean;
   /** Ends every download and deletes what it wrote. */
   close(): void;
 }
@@ -71,11 +79,13 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
   const log = options.log ?? ((line: string) => console.warn(`whatsapp media: ${line}`));
 
   /** The running download of each file, by its hash. */
-  const running = new Map<string, { message: MessageKey; ref: string; done: Promise<Fetched> }>();
+  const running = new Map<string, { message: MessageKey; ref: string; generation: number; done: Promise<Fetched> }>();
   const unfinished = new Set<string>();
   const waiting: (() => void)[] = [];
   let free = MAX_DOWNLOADS;
   let closed = false;
+  /** Changes when the person clears the cache, so a download that runs does not bring its file back. */
+  let generation = 0;
 
   function attempt(deletion: () => void): boolean {
     try {
@@ -118,19 +128,23 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
   const current = (message: MessageKey, sha256: string) => store.media(message)?.sha256 === sha256;
 
   async function download(message: MessageKey, sha256: string, ref: string): Promise<Fetched> {
+    const at = generation;
     const end = await turn();
     const path = join(mediaDir, `${randomBytes(16).toString("hex")}.part`);
     try {
       if (closed) return "closed";
+      if (generation !== at) return "cleared";
       if (!current(message, sha256)) return "not_found";
       // The engine writes only to a file that exists. So after `remove` a late download cannot bring the file back.
       closeSync(openSync(path, "wx", 0o600));
       unfinished.add(path);
       const answer = await driver.request({ type: "download", number: message.numberId, ref, path });
       if (closed) return "closed";
+      if (generation !== at) return "cleared";
       if (!answer.ok) return answer.error;
       const check = await checkFile(path, sha256, maxFileBytes);
       if (closed) return "closed";
+      if (generation !== at) return "cleared";
       if (check !== "ok") return check === "missing" ? "failed" : check;
       // Nothing may wait between this check and the new name: a deletion after it finds the file.
       if (!current(message, sha256)) return "not_found";
@@ -140,7 +154,7 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
       trim(sha256);
       return "ok";
     } catch {
-      return "failed";
+      return generation !== at ? "cleared" : "failed";
     } finally {
       if (unfinished.delete(path)) remove(path);
       end();
@@ -149,13 +163,18 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
 
   /** Requests for one file share a download. When it fails for another message, this one can still have a file. */
   async function fetch(message: MessageKey, sha256: string, ref: string): Promise<Fetched> {
-    for (let other = running.get(sha256); other; other = running.get(sha256)) {
+    for (;;) {
+      const other = running.get(sha256);
+      if (!other) break;
       const result = await other.done;
+      // A download from before a clear is asked for again, so a click right after Clear gets a fresh one.
+      if (other.generation !== generation) continue;
       if (result === "ok" || closed) return result;
       if (isSame(other.message, message) || (other.ref === ref && result !== "not_found")) return result;
     }
+    const at = generation;
     const done = download(message, sha256, ref).finally(() => running.delete(sha256));
-    running.set(sha256, { message, ref, done });
+    running.set(sha256, { message, ref, generation: at, done });
     return done;
   }
 
@@ -195,6 +214,19 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
 
   return {
     file,
+    downloadedBytes() {
+      try {
+        return listMediaFiles(mediaDir).reduce((sum, file) => sum + file.size, 0);
+      } catch {
+        return 0;
+      }
+    },
+    clear() {
+      generation += 1;
+      const files = attempt(() => deleteMediaFiles(mediaDir, listMediaFiles(mediaDir).map(({ sha256 }) => sha256)));
+      const parts = attempt(() => deleteUnfinishedDownloads(mediaDir));
+      return files && parts;
+    },
     close() {
       closed = true;
       for (const path of unfinished) remove(path);

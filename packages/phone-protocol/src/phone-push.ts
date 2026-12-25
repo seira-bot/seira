@@ -36,9 +36,10 @@ export const PUSH_ID = /^[\w-]{1,120}$/;
 export const PUSH_NAME_MAX = 80;
 export const PUSH_TITLE_MAX = 200;
 
-/** The kinds a closed app is woken for: a bot waits on the person (approval, question, sign-in), or a reply is ready.
+/** The kinds a closed app is woken for: a bot waits on the person (approval, question, sign-in), a reply is ready, or
+ * someone replied in a thread of theirs.
  * Everything else reaches the phone only while it is connected. */
-export const PUSH_KINDS = ["approval", "question", "sign-in", "done"] as const;
+export const PUSH_KINDS = ["approval", "question", "sign-in", "done", "thread-reply"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
 /** `PUT /api/push/device`, from the phone. */

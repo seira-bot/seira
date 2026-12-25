@@ -236,7 +236,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
     ? pkg.agents.map((agent) => ({ member: memberFromAgent(agent), agent }))
     : (source as { manifest: ParsedTeamManifest }).manifest.team.members.map((member) => ({ member, agent: undefined }));
   if (deps.maxBots !== undefined && store.bots.length + members.length > deps.maxBots) {
-    throw new PackageImportError("too_many_bots", `This adds ${members.length} bots, and this workspace is limited to ${deps.maxBots} bots.`, 409);
+    throw new PackageImportError("too_many_bots", `This adds ${members.length === 1 ? "1 bot" : `${members.length} bots`}, and this workspace is limited to ${deps.maxBots} bots.`, 409);
   }
 
   const importedBots: BotRecord[] = [];

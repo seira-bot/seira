@@ -119,6 +119,7 @@ beforeAll(async () => {
       HOME: home,
       USERPROFILE: home,
       SEIRA_PORT: String(HARNESS_PORT),
+      SEIRA_DISABLE_ANNOUNCEMENTS: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -184,7 +185,12 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(local.status).toBe(403);
   });
 
-  it.each(["fixed", "chunked"])("withholds the %s department rename when a phone loses access during the upload", async (framing) => {
+  it.each([
+    ["fixed", "PATCH", "/api/sidebar-sections?section=Sales", { name: "Revenue" }],
+    ["chunked", "PATCH", "/api/sidebar-sections?section=Sales", { name: "Revenue" }],
+    ["fixed", "POST", "/api/sidebar-sections/paused", { name: "Sales", paused: true }],
+    ["chunked", "POST", "/api/sidebar-sections/paused", { name: "Sales", paused: true }],
+  ])("withholds the %s department change (%s %s) when a phone loses access during the upload", async (framing, method, path, change) => {
     let paired = true;
     let writes = 0;
     const upstream = createServer((_req, res) => {
@@ -203,10 +209,10 @@ describe("the sidecar in front of an unmodified harness", () => {
     try {
       relay.listen(0, "127.0.0.1");
       await once(relay, "listening");
-      const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}/api/sidebar-sections?section=Sales`;
-      const body = JSON.stringify({ name: "Revenue" });
+      const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}${path}`;
+      const body = JSON.stringify(change);
       const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
-      const client = request(url, { method: "PATCH", headers, signal: AbortSignal.timeout(5000) });
+      const client = request(url, { method, headers, signal: AbortSignal.timeout(5000) });
       const response = once(client, "response") as Promise<[IncomingMessage]>;
       if (framing === "fixed") client.setHeader("content-length", Buffer.byteLength(body));
       relay.once("request", (req) => req.once("data", () => {
@@ -220,7 +226,8 @@ describe("the sidecar in front of an unmodified harness", () => {
       expect(denied.statusCode).toBe(401);
       expect(writes).toBe(0);
       paired = true;
-      const accepted = await fetch(url, { method: "PATCH", headers, body, signal: AbortSignal.timeout(5000) });
+      const whole = { method, headers, body, signal: AbortSignal.timeout(5000) };
+      const accepted = await fetch(url, whole);
       expect(accepted.status).toBe(200);
       expect(await accepted.json()).toEqual({});
       expect(writes).toBe(1);
@@ -316,6 +323,45 @@ describe("the sidecar in front of an unmodified harness", () => {
     const botId = body.bots[0].id;
     expect((await device("PATCH", `/api/bots/${botId}`, { body: { autoApprove: true } })).status).toBe(403);
     expect((await device("PATCH", `/api/groups/not-a-room`, { body: { unread: false } })).status).toBe(404);
+  });
+
+  it("lets a device add one plain todo, and reaches no other todo route", async () => {
+    const botId = (await device("GET", "/api/bots")).body.bots[0].id as string;
+    const todos = async () => ((await (await fetch(`${HARNESS}/api/todos`)).json()) as { todos: Array<{ id: string; title: string }> }).todos;
+    const tomorrow = Date.now() + 86_400_000;
+    const plain = { title: "Buy stamps", note: "Ten of them", botId };
+    expect((await device("POST", "/api/todos", { token: null, body: { todos: [plain] } })).status).toBe(401);
+    for (const draft of [
+      { ...plain, repeat: { time: "09:00", weekdays: [] } }, { ...plain, start: { kind: "at", at: tomorrow } },
+      { ...plain, source: { threadId: "t" } }, { ...plain, surprise: true }, { ...plain, botId: "nobody" },
+    ]) {
+      expect((await device("POST", "/api/todos?from=phone", { body: { todos: [draft] } })).status, JSON.stringify(draft)).toBe(400);
+    }
+    expect((await device("POST", "/api/todos", { body: { todos: [plain, plain] } })).status).toBe(400);
+    expect(await todos()).toEqual([]);
+
+    const added = await device("POST", "/api/todos", { body: { todos: [plain] } });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    const id = added.body.todos[0].id as string;
+    expect(await todos()).toHaveLength(1);
+    const { cards } = (await device("GET", "/api/board")).body as { cards: Array<{ id: string }> };
+    expect(cards.find((card) => card.id === `todo:${id}`)).toMatchObject({ kind: "todo", title: "Buy stamps", botId });
+
+    for (const [method, path, body] of [
+      ["GET", "/api/todos", undefined], ["PATCH", `/api/todos/${id}`, { title: "Other" }], ["DELETE", `/api/todos/${id}`, undefined],
+      ["POST", `/api/todos/${id}/start`, {}], ["POST", `/api/todos/${id}/restore`, {}], ["PUT", "/api/todos/picker", { botId }],
+    ] as const) {
+      expect(await device(method, path, { body }), `${method} ${path}`).toMatchObject({ status: 404, body: { error: `no route: ${method} ${path}` } });
+    }
+    expect((await todos()).map((todo) => todo.title)).toEqual(["Buy stamps"]);
+    expect((await fetch(`${HARNESS}/api/todos/${id}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("lets a device read the announcements, and never count a card", async () => {
+    expect(await device("GET", "/api/announcements")).toMatchObject({ status: 200, body: { cards: [], disabled: true } });
+    expect((await device("GET", "/api/announcements", { token: null })).status).toBe(401);
+    const path = "/api/announcements/events";
+    expect(await device("POST", path, { body: { id: "any-card", action: "shown" } })).toMatchObject({ status: 404, body: { error: `no route: POST ${path}` } });
   });
 
   it("lets a device answer an approval, and manage its own chats", async () => {

@@ -146,6 +146,48 @@ You see: Only the person who saved this, or an admin, can remove it.
 
 Language key: `serverError.teamMemory.notYours`
 
+### SEI-TEAM-124
+
+You see: The template was deleted, or it is not one that you can open. Make it again, or choose another one.
+
+Failure: `template.deleted`
+
+### SEI-TEAM-125
+
+You see: The template's folder, or the bot.md or team.md in it, is gone. Make the template again.
+
+Failure: `template.folder_gone`
+
+### SEI-TEAM-126
+
+You see: Seira could not open the folder, or it is a file. Choose another folder, or let Seira read this one.
+
+Failure: `template.folder_unreadable`
+
+### SEI-TEAM-127
+
+You see: Something in the template looks like a key or password, and the message says where. Remove it from the template, then try again.
+
+Failure: `template.secret`
+
+### SEI-TEAM-128
+
+You see: The team's library has no room for another template. Remove one first.
+
+Failure: `template.library_full`
+
+### SEI-TEAM-129
+
+You see: The link is not one to a template on GitHub that Seira can read. Paste the https link of a repository, a template folder, a bot.md or a team.md.
+
+Failure: `template.bad_link`
+
+### SEI-TEAM-130
+
+You see: No template was found at the GitHub address. Check the address, and connect GitHub in Apps if the repository is private.
+
+Failure: `template.not_found`
+
 ## 2xx: Setup
 
 The server's owner or admin: a setting, key, sign-in or permission is missing.
@@ -155,3 +197,19 @@ The server's owner or admin: a setting, key, sign-in or permission is missing.
 You see: Your own apps can't be connected on {team} yet. Ask an admin to add the team's Composio key.
 
 Language key: `serverError.team.ownAppsNeedKey`
+
+### SEI-TEAM-202
+
+You see: The GitHub connection may not change the repository or its branch. Get write access, or publish with a pull request.
+
+Failure: `template.github_no_write`
+
+## 3xx: Outside service
+
+Wait or check the service: a provider, download site or network did not answer as expected.
+
+### SEI-TEAM-301
+
+You see: GitHub could not be reached, or did not give a usable answer. Try again in a few minutes.
+
+Failure: `template.github_unreachable`

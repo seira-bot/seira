@@ -44,9 +44,9 @@ export function RichMessageRow({ botId, botName, threadId, message, room }: { bo
         : message.whiteboardCard
         ? <WhiteboardCard threadId={threadId} message={message} viewOnly={room} />
         : message.documentCard
-        ? <DocumentCard threadId={threadId} message={message} />
+        ? <DocumentCard threadId={threadId} message={message} viewOnly={room} />
         : message.sheetCard
-        ? <SheetCard threadId={threadId} message={message} />
+        ? <SheetCard threadId={threadId} message={message} viewOnly={room} />
         : message.subagentGroup
         ? <HelperTasksCard threadId={threadId} message={message} />
         : message.setupSuggestion

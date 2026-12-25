@@ -3,7 +3,7 @@
  * `root`: work that this link did not start uses its id. `limit`: the policy did not admit it. */
 export type LinkRefusal = "bot" | "unavailable" | "root" | "limit" | "files" | "error";
 /** One crossing of a guest link, for the activity record: who, and which hand-off, never its words. `bot` is the bot of
- * this server, `far` the peer's. A restart sends a hand-off again, so `sent` can come twice for one `id`. */
+ * this server, `far` the peer's. `sent` comes once for one `id`, although a restart sends the hand-off again. */
 export type LinkEvent = { peer: string; bot: string; far: string; farName?: string; id: string } & ({ kind: "sent" | "received" } | { kind: "refused"; reason: LinkRefusal }
   | { kind: "result-sent" | "result-received"; ok: boolean; outcome?: string });
 

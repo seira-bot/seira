@@ -164,7 +164,7 @@ it("with only a Cloud plan, calls go through the relay with the plan's token, an
   expect(await f.status()).toEqual({ using: "included", ownKey: false, included: true, usage: USAGE });
   expect(f.seen.at(-1)).toMatchObject({ method: "GET", path: `${RELAY_PATH}/usage`, authorization: `Bearer ${PLAN_TOKEN}`, tregToken: undefined });
   const usedUp = await f.turn(on, [{ tool: "x_search", arguments: { query: "used up" } }], { failing: true });
-  expect(usedUp.results).toEqual([`${USED_UP} Add your own treg key to keep going.`]);
+  expect(usedUp.results).toEqual([`${USED_UP} Add your own treg key to keep going. (SEI-TOOL-303)`]);
 }, { plan: true, ownKey: false }), 90_000);
 
 it("with both a treg key and a Cloud plan, the person's own key wins and the card says so; removing it falls back to the plan", async () => withFixture(async (f) => {

@@ -19,6 +19,7 @@ export interface PaletteFacts {
   remoteClient: boolean;
   canAddBots: boolean;
   canChangeTeamSettings: boolean;
+  canPublishPages: boolean;
   inbox: boolean;
   sharedFiles: boolean;
   teamPeople: number;
@@ -27,6 +28,8 @@ export interface PaletteFacts {
   learn: boolean;
   threadsInSidebar: boolean;
   chat: PaletteChat | null;
+  /** the open chat has a bot at work */
+  working: boolean;
   settings: SettingsContext;
   placeName: string;
 }
@@ -37,6 +40,7 @@ export const ONLY_PREDICATES: Readonly<Record<string, (facts: PaletteFacts) => b
   "not on a phone, where it is under More": (facts) => !facts.phone,
   "where the person may add bots": (facts) => facts.canAddBots,
   "a desktop or web window where the person may change team settings": (facts) => !facts.remoteClient && facts.canChangeTeamSettings,
+  "where the person may put pages online": (facts) => facts.canPublishPages,
   "where the app has an inbox": (facts) => facts.inbox,
   "where shared files are on": (facts) => facts.sharedFiles,
   "a team or shared server with at least two people": (facts) => facts.teamPeople >= 2 || facts.teamInvite,
@@ -46,6 +50,9 @@ export const ONLY_PREDICATES: Readonly<Record<string, (facts: PaletteFacts) => b
   "not in a one-on-one chat with a person": (facts) => !(facts.chat?.kind === "group" && facts.chat.dm),
   "where the message box offers /learn": (facts) => facts.learn,
   "a bot with a voice or Live call set up": (facts) => facts.chat?.kind === "bot",
+  "while a bot works in the open chat": (facts) => facts.working,
+  "a chat with one bot": (facts) => facts.chat?.kind === "bot",
+  "a chat with one bot, while it works": (facts) => facts.working && facts.chat?.kind === "bot",
   "where workflows are available": (facts) => facts.workflows,
 };
 

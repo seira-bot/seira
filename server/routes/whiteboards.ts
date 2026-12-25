@@ -6,6 +6,7 @@ import { WHITEBOARD_BRAND_KEYS, WHITEBOARD_ID_PATTERN, WHITEBOARD_LIMITS, type W
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { WhiteboardHost } from "../host/whiteboard-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { readBytes } from "./read-bytes.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const L = WHITEBOARD_LIMITS;
@@ -102,7 +103,7 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
         deps.undone?.({ writeId: writeId!, threadId: summary.threadId, restored: outcome.restored, skipped: outcome.skipped });
         return json(res, 200, { restored: outcome.restored, skipped: outcome.skipped, seq: outcome.seq });
       }
-      return json(res, outcome.code === "whiteboard_not_found" ? 404 : 409, { error: outcome.message, code: outcome.code });
+      return json(res, outcome.code === "whiteboard_not_found" ? 404 : 409, { error: outcome.message, code: outcome.undone ? "already_undone" : outcome.code });
     }
 
     if (!boardId) {
@@ -196,22 +197,7 @@ export function createWhiteboardRoutes(deps: WhiteboardRoutesDeps): RouteHandler
       const mime = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       if (!deps.saveImage || !IMAGE_MIME.test(mime)) return json(res, 400, { error: "Use a PNG, JPEG, GIF or WebP picture.", code: "whiteboard_image_type" });
       const uploadId = url.searchParams.get("uploadId") ?? undefined;
-      const declared = Number(req.headers["content-length"] ?? 0);
-      if (declared > IMAGE_BYTES) {
-        req.resume();
-        return json(res, 413, { error: "This picture is larger than 10 MB.", code: "whiteboard_image_too_big" });
-      }
-      const chunks: Buffer[] = [];
-      let received = 0;
-      const bytes = await new Promise<Buffer | null>((resolve, reject) => {
-        req.on("data", (chunk: Buffer) => {
-          received += chunk.byteLength;
-          if (received > IMAGE_BYTES) return resolve(null);
-          chunks.push(chunk);
-        });
-        req.on("end", () => resolve(Buffer.concat(chunks)));
-        req.on("error", reject);
-      });
+      const bytes = await readBytes(req, IMAGE_BYTES);
       if (bytes === null) return json(res, 413, { error: "This picture is larger than 10 MB.", code: "whiteboard_image_too_big" });
       let attachment: string;
       try {

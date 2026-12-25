@@ -38,7 +38,8 @@ export interface LocalProfiles {
   /** `hurryTurn`: the `turn` of the wait the caller means to hurry; false, and no turn changes, unless that wait is the active switch's. */
   open(id: string, cause?: object, hurryTurn?: number): Promise<boolean | null>;
   computer(cause?: object, hurryTurn?: number): Promise<boolean | null>;
-  cancel(cause?: object): void;
+  /** `of`: the cause of the only switch to end; false, and no turn changes, unless that switch waits now. */
+  cancel(cause?: object, of?: object): boolean;
   /** What took the turn of `cause`: undefined while nothing has, null when the rail did, else that request's cause. */
   takenBy(cause: object): object | null | undefined;
   create(input: { name: unknown; color?: unknown }): { outcome: "made"; id: string } | { outcome: "name" | "taken" | "full" | "unavailable" };

@@ -5,8 +5,8 @@ import type { InstanceConfigMap } from "../contracts.ts";
 import type { DataContext } from "../data-context.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { keepSendOutOfUpkeep, takeKeptOut } from "../memory-chat-turn.ts";
 import { createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
+import { markSend, takeSendMarks } from "../send-marks.ts";
 import type { BotRecord, Message } from "../store.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
@@ -44,10 +44,10 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
     busy: threadBusy,
     request: threadId => directRequestOwners.get(threadId),
     resend: (botId, threadId, message, replyTo, spoken, recoveryTried) => {
-      const sendId = message.memoryUpkeep === false ? randomUUID() : undefined;
-      if (sendId) keepSendOutOfUpkeep(threadId, sendId);
+      const sendId = message.memoryUpkeep === false || message.waited ? randomUUID() : undefined;
+      if (sendId) markSend(threadId, sendId, message);
       return startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, sendId, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, undefined, undefined, recoveryTried)
-        .finally(() => takeKeptOut(threadId, sendId));
+        .finally(() => takeSendMarks(threadId, sendId));
     },
   });
 

@@ -135,6 +135,9 @@ const __APP_VERSION__: string;
       /** This app's own version, and whether this page is this app's own: false on a server added in the Server menu,
        * whose page carries that server's version. Absent in desktop builds before it. */
       app?: { version: string; ownPage: boolean };
+      /** Whether this page's server was connected by hand, so its app files may be kept on this device, and whether they now are,
+       * with a saved copy. Absent in desktop builds before it. */
+      appFiles?: { allowed(): Promise<boolean>; ready(ready: boolean): Promise<void>; answered?(person: boolean): Promise<void>; cameBack?(): Promise<boolean> };
       organization?: import("../../electron/managed-desktop.mjs").ManagedDesktopBridge;
       cloudAccount?: import("../../electron/cloud-account.mjs").CloudAccountBridge;
       accounts?: import("../../electron/cloud-account.mjs").AccountsBridge;
@@ -250,6 +253,9 @@ const __APP_VERSION__: string;
         icon?: (id: string, key: import("../../electron/rail-arrange.mjs").PlaceIcon | null) => Promise<{ outcome: "saved" | "failed" | "unsupported" }>;
         /** Make a server of the person's own, which the rail lists with `makeHome`, their bots' home: the move starts. */
         makeHome?: (id: string) => Promise<{ started: true }>;
+        /** Opens the app's own window that copies signed-in sites from this computer to a server the rail lists with
+         * `copySites`. Only this app's own pages have it, and only the rail's may use it. Absent on an older app. */
+        copySites?: (id: string) => Promise<true>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
         homeOffers?: () => Promise<string[]>;
         /** Main's word that the places or the sign-in changed: read them again. */
@@ -322,6 +328,8 @@ const __APP_VERSION__: string;
         forget: (id: string, purge?: boolean) => Promise<{ ok: boolean; error?: string } | void>;
         /** `panel` "copy": that server's Copy this computer here panel; otherwise its Computer access. */
         onOpenSettings?: (callback: (computerId?: string | null) => void) => () => void;
+        /** The local workspace whose server is starting, null once that is over. A null name is This computer. Absent on an older app. */
+        onStarting?: (callback: (place: { name: string | null } | null) => void) => () => void;
         /** How each server saved by hand is doing (checks start on the first ask). Absent on an older app. */
         status?: () => Promise<import("../../electron/server-status.mjs").ServerStatus[]>;
         /** Look again now: one server (Try now, after Pair again), or every one with a passing problem. */
@@ -522,6 +530,8 @@ const __APP_VERSION__: string;
       saveFile?(filePath: string): Promise<string | null>;
       /** Desktop only: opens HTML this page already showed in the default browser, from a temp copy main writes. */
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
+      /** The PDF of a page that this app wrote, drawn without scripts or a network. Absent on an older app. */
+      htmlToPdf?(html: string): Promise<Uint8Array<ArrayBuffer>>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;

@@ -66,6 +66,9 @@ export function omittedAsTeamPrivate(path: string, privacy: TeamPrivacy): boolea
   // No record says which member a WhatsApp chat is for, and the people in it never joined the team. So all of it stays
   // out: the chats, and the file of the numbers, which names the people that a rule or Keep private is about.
   if (/^wa(?:\/|$)/.test(path)) return true;
+  // Whole copies of a file, with the parts that the export leaves out: what a save that was cut short leaves behind
+  // (atomic.ts), and content set aside because it could not be read (unreadable-bots.ts, unreadable-aside.ts).
+  if (/^[^/]+\.(?:\d+\.[0-9a-f-]+\.tmp|(?:damaged|unreadable)-[0-9a-f]+)$/.test(path)) return true;
   const attachment = /^attachments\/([^/]+)$/.exec(path)?.[1];
   if (attachment && privacy.attachments.has(attachment)) return true;
   return path.split("/").some((part) => {
@@ -80,6 +83,18 @@ export function withoutTeamPrivate(bots: unknown, privacy: TeamPrivacy): unknown
   return bots.filter((bot) => !(record(bot) && typeof bot.id === "string" && privacy.bots.has(bot.id))).map((bot) => (record(bot) && Array.isArray(bot.tasks)
     ? { ...bot, tasks: bot.tasks.filter((task) => !(record(task) && typeof task.threadId === "string" && privacy.threads.has(task.threadId))) }
     : bot));
+}
+
+/** published-pages.json without the pages of members' own bots and private chats: a record holds a page's title and its
+ * link. A page shown in a shared chat too stays, without its private cards. */
+export function pagesWithoutTeamPrivate(value: unknown, privacy: TeamPrivacy): unknown {
+  const isPrivate = (id: unknown) => typeof id === "string" && (privacy.threads.has(id) || privacy.bots.has(id));
+  const pages = rows(record(value) ? value.pages : null).flatMap((page) => {
+    const cards = rows(page.cards), shared = cards.filter((card) => !isPrivate(card.threadId));
+    const own = isPrivate(page.botId) || (record(page.copyOf) && isPrivate(page.copyOf.threadId)) || String(page.source).split(/[\\/:]/).some(isPrivate);
+    return own || (cards.length > 0 && shared.length === 0) ? [] : [{ ...page, cards: shared }];
+  });
+  return { version: 1, pages };
 }
 
 /** routines.json without the routines that live in a member's private chat (routine-home.ts) and without any run that
@@ -151,7 +166,7 @@ function uploadedByMembers(root: string): string[] {
 }
 
 /** A member's file stays only if something the team keeps uses it: a line left in the snapshot, or a bot's or room's picture. */
-export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy, whiteboards?: string): ReadonlySet<string> {
+export function teamPrivateAttachments(root: string, messages: string, privacy: TeamPrivacy, whiteboards?: string, documents?: string): ReadonlySet<string> {
   const candidates = new Set(uploadedByMembers(root));
   const kept = new Set<string>();
   for (const file of ["bots.json", "groups.json"]) {
@@ -179,6 +194,19 @@ export function teamPrivateAttachments(root: string, messages: string, privacy: 
       if (hasTable(db, "elements")) for (const row of db.prepare("SELECT board_id, attachment FROM elements WHERE attachment IS NOT NULL").all()) note(row.board_id, row.attachment);
     } finally { db.close(); }
   }
+  if (documents && existsSync(documents)) {
+    const db = new DatabaseSync(documents, { readOnly: true });
+    try {
+      if (hasTable(db, "document_pictures")) {
+        for (const row of db.prepare("SELECT p.name AS name, d.thread_id AS thread FROM document_pictures p JOIN documents d ON d.id = p.document_id").all()) {
+          (privacy.threads.has(String(row.thread)) ? candidates : kept).add(String(row.name));
+        }
+      }
+      if (hasTable(db, "document_pending_pictures")) {
+        for (const row of db.prepare("SELECT name, thread_id AS thread FROM document_pending_pictures").all()) if (privacy.threads.has(String(row.thread))) candidates.add(String(row.name));
+      }
+    } finally { db.close(); }
+  }
   return new Set([...candidates].filter((name) => !kept.has(name)));
 }
 
@@ -188,6 +216,8 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
   const threads = [...privacy.threads];
   strip(snapshot.messages, (db) => {
     for (const table of ["messages", "thread_state", "chat_followups", "notification_log"]) deleteWhereIn(db, table, "thread_id", threads);
+    // A notification of a shared conversation can name a request of a private one.
+    if (db.prepare("SELECT 1 FROM pragma_table_info('notification_log') WHERE name = 'asked_in'").get()) db.exec("UPDATE notification_log SET asked_in = NULL");
     // A tool's saved answer, kept only so a retried call repeats it: nothing says whose chat it came from.
     if (hasTable(db, "command_receipts")) db.exec("DELETE FROM command_receipts");
     if (!hasTable(db, "memory_files")) return;
@@ -211,7 +241,12 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
     for (const table of ["elements", "board_attachments", "tombstones", "writes"]) deleteWhereIn(db, table, "board_id", boards);
     deleteWhereIn(db, "boards", "id", boards);
   });
-  if (snapshot.documents) strip(snapshot.documents, (db) => { deleteWhereIn(db, "documents", "thread_id", threads); deleteWhereIn(db, "sheets", "thread_id", threads); });
+  if (snapshot.documents) strip(snapshot.documents, (db) => {
+    deleteWhereIn(db, "document_writes", "document_id", selectWhereIn(db, "documents", "id", "thread_id", threads));
+    deleteWhereIn(db, "sheet_writes", "sheet_id", selectWhereIn(db, "sheets", "id", "thread_id", threads));
+    if (hasTable(db, "document_pictures")) deleteWhereIn(db, "document_pictures", "document_id", selectWhereIn(db, "documents", "id", "thread_id", threads));
+    for (const table of ["documents", "document_pending_pictures", "sheets"]) deleteWhereIn(db, table, "thread_id", threads);
+  });
   const removed = new Set<string>();
   if (snapshot.workflows) strip(snapshot.workflows, (db) => { for (const id of stripWorkflows(db, privacy)) removed.add(id); });
   return removed;

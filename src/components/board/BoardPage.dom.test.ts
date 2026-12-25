@@ -13,9 +13,11 @@ const server = vi.hoisted(() => ({
   loadFails: false,
   taskFails: false,
   closeFails: false,
+  boardWait: null as Promise<void> | null,
   todos: [] as unknown[],
   picker: "cleo" as string | null,
   todoFails: false,
+  todoWait: null as Promise<void> | null,
 }));
 const toasts = vi.hoisted(() => ({ list: [] as Array<{ text: string; actions?: Array<{ label: string; run: () => void }> }> }));
 vi.mock("@/lib/power", async (importOriginal) => ({
@@ -27,11 +29,11 @@ vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
 vi.mock("@/state/api", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
-    if (path === "/api/board?goals=1") { if (server.loadFails) throw new Error("down"); return { cards: server.cards, ...server.strip }; }
+    if (path === "/api/board?goals=1") { if (server.loadFails) throw new Error("down"); await server.boardWait; return { cards: server.cards, ...server.strip }; }
     if (path === "/api/board/close") { if (server.closeFails) throw new Error("down"); return { ok: true }; }
     if (path === "/api/auth/session") return {};
     if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
-    if (path === "/api/todos" && init?.method === "POST") { if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
+    if (path === "/api/todos" && init?.method === "POST") { await server.todoWait; if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
     if (path === "/api/todos/picker") return { ok: true };
     if (path.startsWith("/api/todos/") && init?.method === "PATCH") return { todo: server.todos.find((one) => (one as { id: string }).id === path.split("/").pop()) ?? {} };
     if (path.startsWith("/api/todos/")) return { ok: true };
@@ -97,7 +99,7 @@ const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEven
 
 beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
+  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
   inboxFixture.view = () => inboxView([questionRow]);
   dispatch.mockClear();
   resetBoardForTest();
@@ -283,14 +285,6 @@ describe("the Board page", () => {
       expect($("[data-board-card='goal:g']")).toBeNull();
     });
 
-    it("counts every question under one goal in the Needs you number", async () => {
-      media(true);
-      await show([goal("needs-you", 0, 2), part("a", asks), part("b", { ...asks, botId: "cleo" }), part("w")]);
-      expect(summary()).toBe("0 of 2 done · 2 need you");
-      expect($("#board-tab-needs-you")!.textContent).toBe("Needs you2");
-      expect($("#board-tab-working")!.textContent).toBe("Working0");
-    });
-
     it("folds the rows after four, and keeps the open part on screen", async () => {
       await show([goal("working", 0, 6), ...["a", "b", "c", "d", "e", "f"].map((id, at) => part(id, { updatedAt: 100 - at }))]);
       expect(rows()).toEqual(["a", "b", "c", "d"].map((id) => `handoff:${id}`));
@@ -352,14 +346,180 @@ describe("the Board page", () => {
       expect(box().contains(document.activeElement)).toBe(true);
     });
 
-    it("stays unfolded after a part was open on a narrow screen", async () => {
-      media(true);
-      await show([goal("needs-you", 0, 6), ...["a", "b", "c", "d", "e", "f"].map((id) => part(id, asks))]);
-      await click(fold());
-      await click($("[data-board-card='handoff:f']"));
-      expect($("[data-board-goal]")).toBeNull();
-      await key($("[data-board-panel]")!, "Escape");
-      expect(rows()).toHaveLength(6);
+    describe("on a narrow window", () => {
+      const step = (move: "back" | "forward") => act(async () => {
+        const moved = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        window.history[move]();
+        await moved;
+      });
+      const drain = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+      const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+      const screen = () => $("[data-board-goal-screen]");
+      const link = () => $("[data-board-goal-open]")!;
+      const list = () => $("[data-board-list]")!;
+      const six = ["a", "b", "c", "d", "e", "f"];
+      const scrollTo = (box: HTMLElement, top: number) => act(async () => { box.scrollTop = top; box.dispatchEvent(new Event("scroll")); });
+      let before: string;
+
+      beforeEach(async () => {
+        media(true);
+        window.history.replaceState({ place: "board" }, "", "/");
+        before = JSON.stringify(window.history.state);
+        await show([goal("needs-you", 0, 6), ...six.map((id) => part(id, asks)), card("thread:alone")]);
+      });
+      afterEach(drain);
+
+      it("shows only its header in the list, and opens a screen with every part as a row", async () => {
+        expect(link().textContent).toBe("Launch the page0 of 6 done · 6 need you");
+        expect(rows()).toEqual([]);
+        await click(link());
+        expect(list()).toBeNull();
+        expect(screen()!.querySelector("h2")!.textContent).toBe("Launch the page");
+        expect(screen()!.getAttribute("aria-labelledby")).toBe(screen()!.querySelector("h2")!.id);
+        expect(rows()).toHaveLength(6);
+        expect(fold()).toBeNull();
+        expect(buttonNamed("New todo")).toBeNull();
+        expect(document.activeElement).toBe(buttonNamed("Back to the Board"));
+      });
+
+      it.each([
+        ["its Back button", () => click(buttonNamed("Back to the Board"))],
+        ["the browser's Back", () => step("back")],
+      ])("returns with %s to the same place in the list and to its card", async (_name, back) => {
+        await scrollTo(list(), 240);
+        link().focus();
+        await click(link());
+        await back(); await frame(); await drain();
+        expect(screen()).toBeNull();
+        expect(list().scrollTop).toBe(240);
+        expect(document.activeElement).toBe(link());
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("opens a part in the same panel, and Back closes the part before the goal", async () => {
+        await click(link());
+        await scrollTo(screen()!.querySelector<HTMLElement>(".overflow-y-auto")!, 90);
+        await click($("[data-board-card='handoff:f']"));
+        expect($("[data-board-panel]")!.textContent).toContain("Which price?");
+        expect(screen()).toBeNull();
+        await step("back"); await frame();
+        expect($("[data-board-panel]")).toBeNull();
+        expect(rows()).toHaveLength(6);
+        expect(screen()!.querySelector<HTMLElement>(".overflow-y-auto")!.scrollTop).toBe(90);
+        expect(document.activeElement).toBe($("[data-board-card='handoff:f']"));
+        await step("back");
+        expect(screen()).toBeNull();
+        expect(list()).not.toBeNull();
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("keeps the goal open when the panel of a part closes with its button", async () => {
+        await click(link());
+        await click($("[data-board-card='handoff:b']"));
+        await click(buttonNamed("Close")); await frame(); await drain();
+        expect(document.activeElement).toBe($("[data-board-card='handoff:b']"));
+        await step("back");
+        expect(screen()).toBeNull();
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("drops the history entries of the goal and its part when the Board closes under them", async () => {
+        await click(link());
+        await click($("[data-board-card='handoff:b']"));
+        await act(async () => { root.render(null); }); await drain();
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("goes back to the list when the goal leaves the Board", async () => {
+        await click(link());
+        server.cards = [card("thread:alone")];
+        await act(async () => { await loadBoard(); }); await frame(); await drain();
+        expect(screen()).toBeNull();
+        expect($("[data-board-card='thread:alone']")).not.toBeNull();
+        expect(document.activeElement).toBe(buttonNamed("New todo"));
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("opens the new todo form in the list with N", async () => {
+        await click(link());
+        await key(document.body, "n");
+        expect(screen()).toBeNull();
+        expect($("[data-board-list-group=todo] [data-board-new-todo]")).not.toBeNull();
+      });
+
+      it("keeps a new todo that is half written, without its focus, until N asks for it", async () => {
+        const title = () => $("[data-board-new-todo] input[type=text]") as HTMLInputElement;
+        await click(buttonNamed("New todo"));
+        expect(document.activeElement).toBe(title());
+        await type(title(), "Write the brief");
+        link().focus();
+        await click(link());
+        await click(buttonNamed("Back to the Board")); await frame(); await drain();
+        expect(document.activeElement).toBe(link());
+        expect(title().value).toBe("Write the brief");
+        await click(link());
+        await key(document.body, "n"); await frame();
+        expect(screen()).toBeNull();
+        expect(title().value).toBe("Write the brief");
+        expect(document.activeElement).toBe(title());
+        await click(buttonNamed("Cancel"));
+        await click(buttonNamed("New todo"));
+        expect(title().value).toBe("");
+      });
+
+      it("goes to the columns when the window grows wide, with the focus on the goal", async () => {
+        await click(link());
+        media(false);
+        await mount(); await frame(); await drain();
+        expect(screen()).toBeNull();
+        expect(document.querySelectorAll("[data-board-column]")).toHaveLength(4);
+        expect(box().contains(document.activeElement)).toBe(true);
+        expect(JSON.stringify(window.history.state)).toBe(before);
+        media(true);
+        await mount();
+        expect(list()).not.toBeNull();
+      });
+
+      it("opens a card that another page asked for, and returns to the goal only for its part", async () => {
+        await click(link());
+        await act(async () => { requestBoardCard("handoff:c"); });
+        expect($("[data-board-panel]")).not.toBeNull();
+        await click(buttonNamed("Close"));
+        expect(screen()).not.toBeNull();
+        await act(async () => { requestBoardCard("thread:alone"); }); await drain();
+        expect($("[data-board-panel]")!.textContent).toContain("Title thread:alone");
+        expect(JSON.stringify(window.history.state)).toBe(before);
+        await click(buttonNamed("Close"));
+        expect(list()).not.toBeNull();
+      });
+
+      it("opens the next goal at its top", async () => {
+        server.cards = [...(server.cards as BoardCard[]), card("goal:h", { kind: "goal", title: "Second" }), card("handoff:z", { kind: "handoff", parentCardId: "goal:h" })];
+        await act(async () => { await loadBoard(); });
+        const rowsBox = () => screen()!.querySelector<HTMLElement>(".overflow-y-auto")!;
+        await click(link());
+        await scrollTo(rowsBox(), 90);
+        await click(buttonNamed("Back to the Board"));
+        await click($("[data-board-goal='goal:h'] button"));
+        expect(screen()!.querySelector("h2")!.textContent).toBe("Second");
+        expect(rowsBox().scrollTop).toBe(0);
+      });
+
+      it("adds no history entry for a card outside a goal", async () => {
+        await click($("[data-board-card='thread:alone']"));
+        expect($("[data-board-panel]")).not.toBeNull();
+        expect(JSON.stringify(window.history.state)).toBe(before);
+      });
+
+      it("hides Coming up on the screen of a goal", async () => {
+        server.strip = { comingUp: [], comingUpMore: 0, runsNow: [] };
+        await act(async () => { await loadBoard(); });
+        expect($("[data-board-coming-up]")).not.toBeNull();
+        await click(link());
+        expect($("[data-board-coming-up]")).toBeNull();
+        await click(buttonNamed("Back to the Board"));
+        expect($("[data-board-coming-up]")).not.toBeNull();
+      });
     });
 
     it("says that it still works when the bots go on after the parts so far", async () => {
@@ -409,6 +569,164 @@ describe("the Board page", () => {
       expect($("[data-board-card='goal:g']")).toBeNull();
       expect($("[data-board-bot-row=scout] [data-board-card='handoff:a']")).not.toBeNull();
       expect($("[data-board-bot-row=cleo] [data-board-card='handoff:b']")).not.toBeNull();
+    });
+
+    describe("that waits for other parts", () => {
+      const next = { column: "todo", state: "queued", group: "next" } as const;
+      const failed = { column: "needs-you", state: "failed", error: "No access" } as const;
+      const blocked = { column: "needs-you", state: "needs-input", question: "Not started, because earlier work was not done.", brief: "Write it up" } as const;
+      const rowText = (id: string) => $(`[data-board-card='handoff:${id}']`)!.textContent;
+      const panel = () => $("[data-board-panel]")!;
+      const openPart = (id: string) => click($(`[data-board-card='handoff:${id}']`));
+      const posts = () => server.calls.filter((call) => call.body && call.path.startsWith("/api/board/"));
+      const showBlocked = () => show([goal("needs-you", 0, 2), part("a", { ...failed, title: "Research" }), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: ["handoff:a"], notDone: ["Research"] })]);
+
+      it("names the one it waits for, and says it is next once that is done", async () => {
+        const waiting = part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a"] });
+        await show([goal("working", 0, 2), part("a", { title: "Research" }), waiting]);
+        expect(rowText("b")).toBe("CleoWaits for: ResearchWrite");
+        await openPart("b");
+        expect(panel().textContent).toContain("Waits forResearch");
+        expect(buttonNamed("Start it anyway")).toBeNull();
+        server.cards = [goal("todo", 1, 2), part("a", { ...done, title: "Research" }), waiting];
+        await act(async () => { await loadBoard({ background: true }); });
+        expect(rowText("b")).toBe("CleoUp nextWrite");
+        server.cards = [goal("todo", 1, 2), part("a", { ...done, title: "Research" }), { ...waiting, waitsFor: [] }];
+        await act(async () => { await loadBoard({ background: true }); });
+        expect(rowText("b")).toBe("CleoUp nextWrite");
+        expect(panel().textContent).not.toContain("Waits for");
+      });
+
+      it("names the first of several and counts the rest, without one that is not on the Board", async () => {
+        await show([goal("working", 0, 4), part("a", { title: "Research" }), part("c", { title: "Prices" }), part("d", { title: "" }),
+          part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a", "handoff:c", "handoff:d", "handoff:gone"] })]);
+        expect(rowText("b")).toBe("CleoWaits for: Research and 2 moreWrite");
+        expect(document.body.textContent).not.toContain("handoff:gone");
+        await openPart("b");
+        expect([...panel().querySelectorAll("section p")].map((one) => one.textContent)).toContain("Research\nPrices\nNew conversation");
+      });
+
+      it("names a part of another bot when the Board shows one bot, also by bot", async () => {
+        server.cards = [part("a", { title: "Research", parentCardId: undefined }), part("b", { ...next, title: "Write", botId: "cleo", waitsFor: ["handoff:a"], parentCardId: undefined })];
+        setBoardFilter("cleo");
+        await mount(); await settle();
+        expect($("[data-board-card='handoff:a']")).toBeNull();
+        expect(rowText("b")).toContain("Waits for: Research");
+        await click(buttonNamed("By bot"));
+        expect(rowText("b")).toContain("Waits for: Research");
+      });
+
+      it("says which one was not done and starts it anyway", async () => {
+        await showBlocked();
+        expect(rowText("b")).toBe("CleoNot startedNot done: Research");
+        await openPart("b");
+        expect(panel().textContent).toContain("This wasn't doneResearch");
+        expect(panel().textContent).toContain("Write it up");
+        expect(buttonNamed("Move to Done")).toBeNull();
+        const start = buttonNamed("Start it anyway")!;
+        expect(start.tagName).toBe("BUTTON");
+        start.focus();
+        server.cards = [goal("working", 0, 2), part("a", { ...failed, title: "Research" }), part("b", { title: "Write", botId: "cleo" })];
+        let answered = () => {};
+        server.boardWait = new Promise<void>((resolve) => { answered = resolve; });
+        await act(async () => { start.click(); start.click(); });
+        await settle();
+        await click(start);
+        server.boardWait = null;
+        await act(async () => { answered(); });
+        await settle();
+        expect(posts()).toEqual([{ path: "/api/board/move", body: { cardId: "handoff:b", column: "working" } }]);
+        expect($("p[role=status]")!.textContent).toBe("Started.");
+        expect(buttonNamed("Start it anyway")).toBeNull();
+        expect(document.activeElement).toBe(panel().querySelector("header button"));
+        await key(document.activeElement as HTMLElement, "Escape");
+        expect(document.activeElement).toBe($("[data-board-card='handoff:b']"));
+      });
+
+      it("closes it, and the focus stays on the goal", async () => {
+        await showBlocked();
+        $("[data-board-card='handoff:b']")!.focus();
+        await openPart("b");
+        buttonNamed("Close it")!.focus();
+        server.cards = [goal("needs-you", 0, 1), part("a", { ...failed, title: "Research" })];
+        await click(buttonNamed("Close it"));
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+        expect(posts()).toEqual([{ path: "/api/board/close", body: { cardId: "handoff:b" } }]);
+        expect($("p[role=status]")!.textContent).toBe("Closed.");
+        expect($("[data-board-panel]")).toBeNull();
+        expect(document.activeElement).toBe($("[data-board-card='handoff:a']"));
+      });
+
+      it("keeps both choices when the change fails", async () => {
+        server.closeFails = true;
+        await showBlocked();
+        await openPart("b");
+        await click(buttonNamed("Close it"));
+        expect($("[role=alert]")!.textContent).toBe("Couldn't move this card. Try again.");
+        expect(buttonNamed("Start it anyway")).not.toBeNull();
+        server.closeFails = false;
+        await click(buttonNamed("Close it"));
+        expect(posts()).toHaveLength(2);
+        expect($("[role=alert]")).toBeNull();
+      });
+
+      it("changes another card while the Board is still read after the first change", async () => {
+        await show([goal("needs-you", 0, 2), ...["b", "c"].map((id) => part(id, { ...blocked, waitsFor: [] }))]);
+        let answered = () => {};
+        server.boardWait = new Promise<void>((resolve) => { answered = resolve; });
+        for (const id of ["b", "c"]) {
+          await openPart(id);
+          await click(buttonNamed("Start it anyway"));
+        }
+        expect(posts().map((call) => call.body!.cardId)).toEqual(["handoff:b", "handoff:c"]);
+        server.boardWait = null;
+        await act(async () => { answered(); });
+      });
+
+      it("offers no choice to someone who only views the bot", async () => {
+        const scout = BOTS[1] as { yourAccess?: string };
+        scout.yourAccess = "view";
+        try {
+          await showBlocked();
+          await openPart("b");
+          expect(panel().textContent).toContain("Not started");
+          expect(buttonNamed("Start it anyway")).toBeNull();
+          expect(buttonNamed("Close it")).toBeNull();
+        } finally {
+          delete scout.yourAccess;
+        }
+      });
+
+      it("shows the choice once when the Inbox has its question too", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, botId: "cleo", threadId: "scout-main", waitsFor: [] })]);
+        await openPart("b");
+        await settle();
+        expect($("[data-inbox-answer-kind]")).toBeNull();
+      });
+
+      it("moves the focus to New todo when the goal goes with its last part", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, botId: "cleo", waitsFor: [] }), card("thread:w1")]);
+        await openPart("b");
+        buttonNamed("Close it")!.focus();
+        server.cards = [card("thread:w1")];
+        await click(buttonNamed("Close it"));
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+        expect(document.activeElement).toBe(buttonNamed("New todo"));
+      });
+
+      it("names stopped work that has no card, and counts the rest", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: ["handoff:x", "handoff:y"], notDone: ["Research", ""] })]);
+        expect(rowText("b")).toBe("CleoNot startedNot done: Research and 1 more");
+        await openPart("b");
+        expect(panel().textContent).toContain("This wasn't doneResearch\nNew conversation");
+      });
+
+      it("shows the question when the server names no work", async () => {
+        await show([goal("needs-you", 0, 1), part("b", { ...blocked, title: "Write", botId: "cleo", waitsFor: [], notDone: [] })]);
+        expect(rowText("b")).toBe("CleoNot startedNot started, because earlier work was not done.");
+        await openPart("b");
+        expect(panel().textContent).toContain("Not started, because earlier work was not done.");
+      });
     });
 
     it("shows a part as a card of its own when its goal is not there", async () => {
@@ -461,10 +779,16 @@ describe("the Board page", () => {
       expect(note()).toBe("Nothing needs you.");
     });
 
-    it("shows it on the first tab of a narrow window", async () => {
-      media(true);
-      await show([done("a")]);
+    it("does not count a conversation that only rested, and says when its last message was", async () => {
+      const rested = done("r", { rested: true, updatedAt: Date.now() - 1_000 });
+      await show([done("a"), rested]);
       expect(note()).toBe("Nothing needs you. 1 thing finished today.");
+      expect($("[data-board-card='thread:r']")!.textContent).toContain("Nothing running · last message 3 days ago");
+      server.cards = [rested];
+      await act(async () => { await loadBoard(); });
+      expect(note()).toBe("Nothing needs you.");
+      await click(buttonNamed("By bot"));
+      expect($("[data-board-done-today]")).toBeNull();
     });
 
     it("does not say so while work is open, a need has no card, or the needs are not known", async () => {
@@ -500,6 +824,14 @@ describe("the Board page", () => {
     await click(buttonNamed("Show work for"));
     await click([...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((one) => one.textContent === "Cleo")!);
     expect([...document.querySelectorAll("[data-board-card]")].map((one) => (one as HTMLElement).dataset.boardCard).sort()).toEqual(["thread:w2"]);
+  });
+
+  it("says that the chosen bot has no work when only other bots have some", async () => {
+    server.cards = [card("thread:w1")];
+    await mount(); await settle();
+    await act(async () => { setBoardFilter("cleo"); });
+    expect($("[data-board-empty]")!.textContent).toContain("Cleo has no work on the Board now.");
+    expect($("[data-board-empty]")!.textContent).not.toContain("When a bot starts work for you");
   });
 
   it("offers a retry when the Board cannot load", async () => {
@@ -579,11 +911,12 @@ describe("Coming up on the Board", () => {
     clearPageRequests();
   });
 
-  it("stays above the tabs of a narrow window and above the By bot view", async () => {
+  it("stays above the list of a narrow window and above the By bot view, and scrolls sideways", async () => {
     media(true);
     server.strip = { comingUp, comingUpMore: 0, runsNow: [] };
     await mount(); await settle();
-    expect(strip()!.compareDocumentPosition($("[role=tablist]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip()!.compareDocumentPosition($("[data-board-list]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip()!.querySelector("ul")!.className).toContain("overflow-x-auto");
     await click(buttonNamed("By bot"));
     expect(strip()).not.toBeNull();
   });
@@ -614,34 +947,82 @@ describe("Coming up on the Board", () => {
 });
 
 describe("the Board on a narrow window", () => {
-  it("shows one column at a time behind tabs with counts that arrow keys move through", async () => {
+  const groups = () => [...document.querySelectorAll<HTMLElement>("[data-board-list-group]")];
+  const headings = () => groups().map((group) => group.querySelector("h2")!.textContent);
+  const day = 24 * 3_600_000;
+  const cardIds = (box: Element) => [...box.querySelectorAll<HTMLElement>("[data-board-card], [data-board-goal]")]
+    .filter((one) => !one.parentElement!.closest("[data-board-goal]")).map((one) => one.dataset.boardCard ?? one.dataset.boardGoal);
+
+  it("shows one list, grouped, with what needs the person first", async () => {
     media(true);
+    server.cards = [...CARDS, card("thread:old", { column: "done", state: "completed", updatedAt: Date.now() - 2 * day }),
+      card("thread:rested", { column: "done", state: "completed", rested: true })];
     await mount(); await settle();
-    const tabs = [...document.querySelectorAll<HTMLElement>("[role=tab]")];
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["To do1", "Working3", "Needs you1", "Done1"]);
-    expect($("[role=tablist]")).not.toBeNull();
-    expect(document.querySelectorAll("[data-board-column]")).toHaveLength(1);
-    expect($("[role=tab][aria-selected=true]")!.id).toBe("board-tab-needs-you");
-    await key($("[role=tab][aria-selected=true]")!, "ArrowRight");
-    expect($("[role=tab][aria-selected=true]")!.id).toBe("board-tab-done");
-    await key($("[role=tab][aria-selected=true]")!, "ArrowLeft");
-    await key($("[role=tab][aria-selected=true]")!, "ArrowLeft");
-    expect($("[role=tab][aria-selected=true]")!.id).toBe("board-tab-working");
-    expect($("[data-board-column=working]")!.querySelectorAll("[data-board-card]")).toHaveLength(3);
+    expect(headings()).toEqual(["Needs you", "Working", "To do", "Done today", "Done earlier"]);
+    expect(groups().map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent)).toEqual(headings());
+    expect($("[role=tablist], [role=tab], [role=tabpanel]")).toBeNull();
+    expect(cardIds(groups()[4]!)).toEqual(["thread:old", "thread:rested"]);
   });
 
-  it("counts on Needs you what needs the person, not its cards, and for one bot only that bot's", async () => {
+  it("leaves out a group without cards, and shows To do for a new todo", async () => {
+    media(true);
+    server.cards = [card("thread:w"), card("thread:n", { column: "needs-you", state: "needs-input" })];
+    await mount(); await settle();
+    expect(headings()).toEqual(["Needs you", "Working"]);
+    await click(buttonNamed("New todo"));
+    expect(headings()).toEqual(["Needs you", "Working", "To do"]);
+    expect($("[data-board-list-group=todo] [data-board-new-todo]")).not.toBeNull();
+  });
+
+  it("says at the top of the list that nothing needs the person", async () => {
+    media(true);
+    act(() => setNeedsYou([]));
+    server.cards = [card("thread:d", { column: "done", state: "completed" })];
+    await mount(); await settle();
+    expect($("[data-board-list]")!.firstElementChild!.textContent).toBe("Nothing needs you. 1 thing finished today.");
+    expect(headings()).toEqual(["Done today"]);
+  });
+
+  it("has the same cards in the same order as the columns of a wide window", async () => {
+    server.todos = TODOS;
+    server.cards = [...CARDS, ...TODO_CARDS, card("thread:old", { column: "done", state: "completed", updatedAt: Date.now() - 2 * day }),
+      card("goal:g", { kind: "goal", column: "working", children: { done: 0, total: 1 } }), card("handoff:p", { kind: "handoff", parentCardId: "goal:g" })];
+    await mount(); await settle();
+    const wide = Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-board-column]")].map((column) => [column.dataset.boardColumn, cardIds(column)]));
+    const summary = $("[data-board-goal-summary]")!.textContent;
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
     media(true);
     await mount(); await settle();
-    const base = { at: 1, text: "Which?", threadId: "scout-main" };
-    act(() => setNeedsYou([{ kind: "question", id: "a", ...base, botId: "scout" }, { kind: "question", id: "b", ...base, botId: "scout" },
-      { kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["scout", "cleo"] }, { kind: "message", id: "m", ...base, botId: "scout", from: "Scout" }]));
-    expect($("#board-tab-needs-you")!.textContent).toBe("Needs you3");
-    act(() => setBoardFilter("cleo"));
-    expect($("#board-tab-needs-you")!.textContent).toBe("Needs you1");
+    const ids = (...names: string[]) => names.flatMap((name) => cardIds($(`[data-board-list-group=${name}]`)!));
+    expect({ todo: ids("todo"), working: ids("working"), "needs-you": ids("needs-you"), done: ids("done-today", "done-earlier") }).toEqual(wide);
+    expect(wide.todo).toHaveLength(4);
+    expect(wide.working).toHaveLength(4);
+    expect(wide.done).toHaveLength(2);
+    expect($("[data-board-goal-summary]")!.textContent).toBe(summary);
+  });
+
+  it("keeps its place in the list while a card is open", async () => {
+    media(true);
+    await mount(); await settle();
+    const list = $("[data-board-list]")!;
+    await act(async () => { list.scrollTop = 120; list.dispatchEvent(new Event("scroll")); });
+    await click($("[data-board-card='handoff:h']"));
+    expect($("[data-board-list]")).toBeNull();
+    await click(buttonNamed("Close"));
+    expect($("[data-board-list]")!.scrollTop).toBe(120);
+  });
+
+  it("keeps the By bot view", async () => {
+    media(true);
+    server.cards = [...CARDS, card("goal:g", { kind: "goal" }), card("handoff:p", { kind: "handoff", parentCardId: "goal:g" })];
+    await mount(); await settle();
+    await click($("[data-board-view=bybot]"));
+    expect($("[data-board-list], [data-board-goal]")).toBeNull();
+    expect($("[data-board-bot-row=scout] [data-board-card='handoff:p']")).not.toBeNull();
+    expect($("[data-board-bot-row=cleo] [data-board-card='thread:w2']")).not.toBeNull();
   });
 });
-
 
 describe("the Board with todos", () => {
   beforeEach(() => { server.todos = TODOS; server.cards = [...CARDS, ...TODO_CARDS]; });
@@ -730,6 +1111,52 @@ describe("the Board with todos", () => {
       await pressN(field);
       expect($("[data-board-new-todo]")).toBeNull();
     });
+  });
+
+  it("cannot send a todo twice when the form leaves the screen while the todo is on its way", async () => {
+    let arrive = () => {};
+    server.todoWait = new Promise((resolve) => { arrive = resolve; });
+    media(true);
+    await mount(); await settle();
+    await click(buttonNamed("New todo"));
+    await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Write the brief");
+    await click(buttonNamed("Add todo"));
+    await click($("[data-board-card='handoff:h']"));
+    expect($("[data-board-new-todo]")).toBeNull();
+    await key($("[data-board-panel]")!, "Escape");
+    expect(($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value).toBe("Write the brief");
+    await click($("[data-board-new-todo] button[type=submit]"));
+    await act(async () => arrive()); await settle();
+    expect(server.calls.filter((call) => call.path === "/api/todos" && call.body)).toHaveLength(1);
+    expect($("[data-board-new-todo]")).toBeNull();
+  });
+
+  it.each([false, true])("leaves the next form alone when the todo of a cancelled form arrives late (fails: %s)", async (fails) => {
+    let arrive = () => {};
+    server.todoWait = new Promise((resolve) => { arrive = resolve; });
+    server.todoFails = fails;
+    await mount(); await settle();
+    const title = () => $("[data-board-new-todo] input[type=text]") as HTMLInputElement;
+    await click(buttonNamed("New todo"));
+    await type(title(), "Write the brief");
+    await click(buttonNamed("Add todo"));
+    await click(buttonNamed("Cancel"));
+    await click(buttonNamed("New todo"));
+    await type(title(), "Plan the week");
+    await act(async () => arrive()); await settle();
+    expect(title().value).toBe("Plan the week");
+    expect($("[data-board-new-todo] [role=alert]")!.textContent).toBe("");
+  });
+
+  it("starts a follow-up in place of a half-typed todo", async () => {
+    server.todos = [todo("d", { status: "done" })];
+    server.cards = [todoCard("d", { column: "done", state: "completed", group: undefined, place: undefined })];
+    await mount(); await settle();
+    await click(buttonNamed("New todo"));
+    await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Half typed");
+    await click($("[data-board-card='todo:d']"));
+    await click(buttonNamed("Make a follow-up todo"));
+    expect(($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value).toContain("Todo d");
   });
 
   it("keeps the text and offers a retry when adding fails", async () => {

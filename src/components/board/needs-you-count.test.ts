@@ -83,7 +83,7 @@ function place() {
     const [{ items }, view, { count }, { cards }] = await Promise.all([
       get<{ items: NeedsYouItem[] }>("/api/needs-you"), get<InboxView>("/api/inbox"), get<{ count: number }>("/api/inbox/count"), get<BoardView>("/api/board"),
     ]);
-    return { inbox: waitingCount(items, view), board: needsYouTotal(items, null), dot: count, items, cards, news: view.rows.filter((row) => row.tab === "info" && row.unread).length };
+    return { inbox: waitingCount(items, view), board: needsYouTotal(items), dot: count, items, cards, news: view.rows.filter((row) => row.tab === "info" && row.unread).length };
   };
   const answer = () => {
     store.patchMessage(atlas.threadId, asked.id, { card: { ...asked.card!, answered: "answer", answeredText: "A" } });

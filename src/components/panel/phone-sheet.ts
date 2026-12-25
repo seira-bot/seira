@@ -1,26 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 
 let pendingBack: ReturnType<typeof setTimeout> | undefined;
+let depthAfterClose = 0;
+
+const sheetDepth = (): number => (window.history.state?.seiraSheet ? window.history.state.seiraSheetDepth ?? 1 : 0);
 
 /** The sheet's own history entry: Back closes the sheet first. A remount in the same tick keeps the entry. While its
- * sheet closes the entry is marked "closing", so a step opened by that same tap takes the entry's place. */
-export function useSheetHistory(onClose: () => void) {
+ * sheet closes the entry is marked "closing", so a step opened by that same tap takes the entry's place.
+ * `level` is 2 for a sheet over another one: Back closes the upper one first, and both can close at once. A sheet that
+ * opens on a deeper entry, which a reload or Forward left without its sheet, goes back to the entry of its own level. */
+export function useSheetHistory(onClose: () => void, level = 1) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
     clearTimeout(pendingBack);
-    const mark = (value: true | "closing", push: boolean) =>
-      window.history[push ? "pushState" : "replaceState"]({ ...window.history.state, seiraSheet: value }, "");
-    mark(true, !window.history.state?.seiraSheet);
-    const onPop = () => { if (!window.history.state?.seiraSheet) close.current(); };
+    if (sheetDepth() < level) window.history.pushState({ ...window.history.state, seiraSheet: true, seiraSheetDepth: level }, "");
+    else window.history.replaceState({ ...window.history.state, seiraSheet: true }, "");
+    if (sheetDepth() > level) pendingBack = setTimeout(() => window.history.go(level - sheetDepth()), 0);
+    const onPop = () => { if (sheetDepth() < level) close.current(); };
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
-      if (!window.history.state?.seiraSheet) return;
-      mark("closing", false);
-      pendingBack = setTimeout(() => { if (window.history.state?.seiraSheet === "closing") window.history.back(); }, 0);
+      if (sheetDepth() < level) return;
+      const closing = window.history.state.seiraSheet === "closing";
+      depthAfterClose = closing ? Math.min(depthAfterClose, level - 1) : level - 1;
+      window.history.replaceState({ ...window.history.state, seiraSheet: "closing" }, "");
+      clearTimeout(pendingBack);
+      pendingBack = setTimeout(() => { if (window.history.state?.seiraSheet === "closing") window.history.go(depthAfterClose - sheetDepth()); }, 0);
     };
-  }, []);
+  }, [level]);
 }
 
 /** The element a sheet is portaled into, a child of <body> so that the rest of the page can be inert. */

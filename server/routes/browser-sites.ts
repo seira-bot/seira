@@ -1,4 +1,5 @@
 // GET /api/browser-sites/import/profiles lists the computer's own browser profiles; POST /api/browser-sites/import/sites {profile | bot, source} lists one profile's sites and answers a single-use ticket; POST /api/browser-sites/import {profile | bot, ticket, sites} copies those sites' sign-ins into the bot browser. Only the computer's owner.
+// POST /api/browser-sites/copy/ticket and /copy take sign-ins sealed on the owner's other computer (site-copy.ts).
 // GET ?profile=<id> or ?bot=<id>; POST /api/browser-sites/sign-out {profile | bot, site?} signs out of one site, or every site without `site`.
 // On a Team Cloud `threadId` names the conversation whose browser is meant (a member's, a group chat's); none is the team's.
 import type { BrowserSitesTarget, ImportCookie, SignedInSites } from "../browser-sites.ts";
@@ -20,9 +21,11 @@ export interface BrowserSitesRouteDeps {
     service: ChromeImportService;
     write(target: BrowserSitesTarget): (cookies: ImportCookie[]) => Promise<SignedInSites>;
   };
+  siteCopy?: RouteHandler;
 }
 
 const IMPORT_PATHS = new Set(["/api/browser-sites/import/profiles", "/api/browser-sites/import/sites", "/api/browser-sites/import"]);
+const SITE_COPY_PATHS = new Set(["/api/browser-sites/copy/ticket", "/api/browser-sites/copy"]);
 const TEXT_LIMIT = 256;
 const SITE_LIMIT = 500;
 
@@ -30,7 +33,7 @@ const ID = /^[\w.-]{1,128}$/u;
 const SITE = /^[a-z0-9.:[\]-]{1,253}$/u;
 const threadOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
-function ref(value: { profile?: unknown; bot?: unknown }): BrowserSitesRef | null {
+export function browserSitesRef(value: { profile?: unknown; bot?: unknown }): BrowserSitesRef | null {
   if (typeof value.profile === "string" && ID.test(value.profile) && value.bot === undefined) return { profile: value.profile };
   if (typeof value.bot === "string" && ID.test(value.bot) && value.profile === undefined) return { bot: value.bot };
   return null;
@@ -41,7 +44,9 @@ function failure(error: unknown): string {
 }
 
 export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandler {
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  return async (ctx) => {
+    const { req, res, url, path, method, auth, json, readBody } = ctx;
+    if (SITE_COPY_PATHS.has(path)) return deps.siteCopy ? deps.siteCopy(ctx) : PASS;
     if (IMPORT_PATHS.has(path)) {
       const gate = deps.chromeImport;
       const allowed = (path === "/api/browser-sites/import/profiles" ? method === "GET" : method === "POST");
@@ -59,7 +64,7 @@ export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandl
       const mediaType = String(req.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
       if (mediaType !== "application/json") return json(res, 415, { error: "content-type must be application/json" });
       const body = await readBody(req, 16384);
-      const which = body && typeof body === "object" ? ref(body) : null;
+      const which = body && typeof body === "object" ? browserSitesRef(body) : null;
       if (!which) return json(res, 400, { error: "Name one browser profile or one bot." });
       const target = await deps.target(which, threadOf(body.threadId));
       if ("error" in target) return json(res, target.status, { error: target.error });
@@ -76,7 +81,7 @@ export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandl
       } catch (error) { return refused(error); }
     }
     if (path === "/api/browser-sites" && method === "GET") {
-      const which = ref({ profile: url.searchParams.get("profile") ?? undefined, bot: url.searchParams.get("bot") ?? undefined });
+      const which = browserSitesRef({ profile: url.searchParams.get("profile") ?? undefined, bot: url.searchParams.get("bot") ?? undefined });
       if (!which) return json(res, 400, { error: "Name one browser profile or one bot." });
       const target = await deps.target(which, threadOf(url.searchParams.get("threadId")));
       if ("error" in target) return json(res, target.status, { error: target.error });
@@ -89,7 +94,7 @@ export function createBrowserSiteRoutes(deps: BrowserSitesRouteDeps): RouteHandl
     const mediaType = String(req.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
     if (mediaType !== "application/json") return json(res, 415, { error: "content-type must be application/json" });
     const body = await readBody(req, 4096);
-    const which = body && typeof body === "object" ? ref(body) : null;
+    const which = body && typeof body === "object" ? browserSitesRef(body) : null;
     if (!which) return json(res, 400, { error: "Name one browser profile or one bot." });
     if (body.site !== undefined && (typeof body.site !== "string" || !SITE.test(body.site))) return json(res, 400, { error: "site must be a listed site" });
     const target = await deps.target(which, threadOf(body.threadId));

@@ -1,7 +1,7 @@
 import { CircleDashed } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { BoardCard } from "../../../shared/board";
+import { BOARD_IDLE_DONE_MS, type BoardCard } from "../../../shared/board";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
@@ -13,8 +13,8 @@ import type { TodoLine } from "./todo-line";
 export function stateLine(card: BoardCard, bot: Bot | undefined, closer?: string): string {
   if (closer) return t("board.state.closedBy", { name: closer });
   if (waitsUntracked(card)) return t("board.state.untracked");
-  const time = localizedRelativeTime(card.updatedAt, activeLocale());
-  if (card.idle) return t("board.state.idle", { time });
+  const time = localizedRelativeTime(card.rested ? card.updatedAt - BOARD_IDLE_DONE_MS : card.updatedAt, activeLocale());
+  if (card.idle || card.rested) return t("board.state.idle", { time });
   return t(STATE_LABELS[card.state], { bot: bot?.name ?? "", time });
 }
 

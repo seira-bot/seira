@@ -330,6 +330,27 @@ async function keeperAtWork(headInvites: boolean) {
   return { head, branch, ids, kept, clerk: clerk!, signals };
 }
 
+describe("when the server that asked restarts", () => {
+  it("gets the result of work that ended just before the link came back, once", async () => {
+    const head = await server("head", [WRITER]), branch = await server("branch", [SCOUT]);
+    const [writer] = await expose(head, branch, await link(head, branch), ["writer"]);
+    const release = hold(head, ["writer"]);
+    const asked = branch.begin(SCOUT, "Draft the launch post");
+    expect((await branch.coordinate(SCOUT, asked, [writer!], "Draft the launch post")).status).toBe(200);
+    branch.coordinator!.endTurn(asked.generation, { ok: true, text: "Handed on." });
+    await until(() => head.runs.length === 1, "the writer works");
+    branch.restart();
+    release();
+    const resumed = () => branch.runs.filter((node) => node.botId === "scout").length;
+    await until(() => resumed() === 1, "Scout is resumed");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(resumed()).toBe(1);
+    expect(head.runs).toHaveLength(1);
+    expect(branch.messages.filter(({ message }) => (message.roomRequest as { phase?: string } | undefined)?.phase === "result")).toEqual([
+      expect.objectContaining({ threadId: "scout-chat", message: expect.objectContaining({ tool: expect.objectContaining({ ok: true }) }) })]);
+  }, 60_000);
+});
+
 describe("when a link ends", () => {
   const ends = [
     { how: "an admin here removes it", headInvites: true, end: (head: Server, _branch: Server, ids: { head: string; branch: string }) => head.linked.remove(ids.head, ADMIN) },

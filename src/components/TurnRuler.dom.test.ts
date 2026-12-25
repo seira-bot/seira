@@ -70,6 +70,22 @@ describe("TurnRuler", () => {
     expect(ticks()[1]!.dataset.state).toBe("failed");
   });
 
+  it("hears the chat scroll, and brightens while it does", () => {
+    vi.useFakeTimers();
+    try {
+      const scroller = document.createElement("div");
+      const nav = mount({ advanced: false, scrollRef: { current: scroller } });
+      const drawn = () => nav.querySelector("[data-turn-tick]")!.closest("nav")!.outerHTML;
+      const quiet = drawn();
+      act(() => { scroller.dispatchEvent(new Event("scroll")); });
+      expect(drawn()).not.toBe(quiet);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(drawn()).toBe(quiet);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is one tab stop that arrow keys move through", () => {
     mount();
     expect(ticks().map((tick) => tick.tabIndex)).toEqual([-1, -1, -1, 0]);

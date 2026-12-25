@@ -175,7 +175,7 @@ it("S1 assigns a teammate under the envelope and resumes the Chief once with the
   expect(f.eventsOf(child.id).map((event: any) => event.kind)).toEqual(expect.arrayContaining(["enqueued", "started", "settled", "reported"]));
 }), hostTimeout(60_000));
 
-/** A question reaches the person on "Ask for approval"; at Full access, the default, the Chief answers it instead. */
+/** A question reaches the person on "Ask every time"; at Full access, the default, the Chief answers it instead. */
 const askMeFirst = async (f: any) => {
   for (const id of [f.clive.id, f.mira.id]) expect((await f.api("PATCH", `/api/bots/${id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
 };
@@ -224,6 +224,36 @@ it("S2 parks a teammate on NEEDS INPUT, passes her question to the Chief once, c
   expect(f.eventsOf(parked.id).map((event: any) => event.kind)).toEqual(expect.arrayContaining(["parked", "answered", "settled", "reported"]));
   expect((await f.messages(job)).filter((message: any) => message.tool?.name === "Mira replied")).toHaveLength(1);
 }), hostTimeout(60_000));
+
+it("S2c a message that waited on a device does not answer the question; the person's next one does", () => scenario(async (f) => {
+  await askMeFirst(f);
+  f.script(f.clive.id,
+    { key: "C0", match: ["S2C-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "S2C-BRIEF: tag the release in the repository and report the tag." } }], reply: "C0: Mira is tagging it." },
+    { key: "C-ASKED", match: ["stopped on a question for", "which repository?"], reply: "C-ASKED: Mira needs the repository." },
+    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "S2C-FINAL: the release is tagged." });
+  f.script(f.mira.id,
+    { key: "M2", match: ["S2C-BRIEF", "The person answered"], reply: "S2C-RESULT: tagged v1.2.0 in the main repository." },
+    { key: "M-EARLIER", match: ["S2C-EARLIER"], reply: "Noted." },
+    { key: "M1", match: ["S2C-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+  const job = f.clive.activeTaskId;
+  await f.say(f.clive.id, job, "S2C-JOB: have Mira tag the release and own the result.");
+  await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");
+  const work = f.children()[0].assignee.destination.threadId as string;
+  await expect.poll(async () => await f.said(job, "C-ASKED: Mira needs the repository.") === 1 && f.roots()[0]?.status === "waiting", { timeout: 30_000 }).toBe(true);
+
+  const { servedFor } = (await f.api("GET", "/api/bots?messages=0")).body;
+  const sent = await f.api("POST", `/api/bots/${f.mira.id}/messages`, { text: "S2C-EARLIER: the old one", threadId: work, sendId: "waited-send-0001-abcd", waitedFor: servedFor });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+  await expect.poll(() => f.turns(f.mira.id).map((record: any) => record.planKey), { timeout: 30_000 }).toEqual(["M1", "M-EARLIER"]);
+  await f.settle(500);
+  expect(f.children()[0]).toMatchObject({ status: "needs_input", question: expect.stringContaining("which repository?") });
+  expect(f.eventsOf(f.children()[0].id).map((event: any) => event.kind)).not.toContain("answered");
+
+  await f.say(f.mira.id, work, "the main one");
+  await expect.poll(() => f.turns(f.mira.id).map((record: any) => record.planKey), { timeout: 30_000 }).toEqual(["M1", "M-EARLIER", "M2"]);
+  expect(f.own(f.turn("M2"))).toContain('The person answered: "the main one"');
+  await f.final(job, "S2C-FINAL", 45_000);
+}), hostTimeout(90_000));
 
 it("S2b resumes the Chief once with a parked question, keeps one question chip across a restart and names the parked thread as waiting on the person", () => scenario(async (f) => {
   await askMeFirst(f);

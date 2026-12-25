@@ -85,7 +85,7 @@ export async function startGithubBrokerFake(options: { token?: string } = {}): P
     const failure = failures.get(route);
     if (failure !== undefined) {
       failures.delete(route);
-      return send(failure, { error: "failed" });
+      return send(failure, { error: `failed for ${token}`, installations: fake.installations.map((one) => one.account.login) });
     }
     if (route === "connect" && req.method === "POST") {
       const body = await readJson(req);

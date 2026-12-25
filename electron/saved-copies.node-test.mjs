@@ -167,3 +167,37 @@ test("the app tells it about every page, every change of the list and every end 
   assert.match(main, /createLocalProfiles\(\{[^\n]*savedCopies\(\)\.listChanged\(\)/);
   assert.equal(main.match(/desktopRemoteAccess = null; await savedCopies\(\)\.unpaired\(\);/g)?.length, 2);
 });
+
+test("a server opens without its answer only while it is in the list and its page said so", async () => {
+  const servers = ["a", "b", "c", "d", "e", "f"].map(server), f = fixture(servers), a = "https://a.example.test", page = `${a}/`;
+  f.copies.opensAlone(a, true);
+  assert.equal(f.copies.opens(a), false, "never opened");
+  const ready = async () => { await f.copies.navigated(page); f.copies.opensAlone(a, true); assert.equal(f.copies.opens(a), true); };
+  await ready();
+  await f.copies.navigated("https://b.example.test/");
+  assert.equal(f.copies.opens("https://b.example.test"), false);
+  await f.copies.navigated(page);
+  assert.equal(f.copies.opens(a), true, "opened again: still so");
+  assert.equal(fixture(servers, f.state.kept).copies.opens(a), true, "after a restart too");
+  f.copies.opensAlone(a, false);
+  assert.equal(f.copies.opens(a), false, "signed out");
+
+  await ready();
+  for (const one of servers.slice(1)) await f.copies.navigated(`${one.origin}/`);
+  assert.equal(f.copies.opens(a), false, "the sixth server took its place");
+
+  await ready();
+  f.state.fails = true;
+  f.state.environments = servers.slice(1);
+  await f.copies.listChanged();
+  f.state.environments = servers;
+  assert.equal(f.copies.opens(a), false, "removed, and the clear is still owed");
+  assert.equal(fixture(servers, f.state.kept).copies.opens(a), false);
+  await f.copies.navigated(page);
+  assert.equal(f.copies.opens(a), false, "the list again, but not its word");
+});
+
+test("a clear takes the kept app files and their worker too", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(main, /createSavedCopies\(\{[^\n]*storages: \["indexdb", "cachestorage", "serviceworkers"\]/);
+});

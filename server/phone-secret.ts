@@ -1,14 +1,13 @@
 import { createECDH, createHash, type webcrypto } from "node:crypto";
 
 import { isCredentialTargetId, isProviderCredentialTarget } from "../shared/credential-request.ts";
-import type { CipherSuite } from "@hpke/core";
 
 import { PHONE_SECRET_INFO, PHONE_SECRET_MAX_BYTES, PHONE_SECRET_PROTOCOL_VERSION } from "../shared/phone-secret-envelope.ts";
+import { decodeBase64URL, hpkeSuite } from "./hpke.ts";
 import { PUBLIC_ERROR_MARK } from "./public-error.ts";
 
 export { PHONE_SECRET_INFO, PHONE_SECRET_MAX_BYTES, PHONE_SECRET_PROTOCOL_VERSION };
 
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const ROUTE_ID = /^[\w-]{1,128}$/;
 const TARGET_ID = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
@@ -57,29 +56,7 @@ export class PhoneSecretError extends Error {
   }
 }
 
-let hpkeSuite: Promise<CipherSuite> | undefined;
-const suite = () => hpkeSuite ??= import("@hpke/core").then(({ Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 }) => new CipherSuite({
-  kem: new DhkemP256HkdfSha256(),
-  kdf: new HkdfSha256(),
-  aead: new Aes256Gcm(),
-}));
 const INFO = new TextEncoder().encode(PHONE_SECRET_INFO);
-
-const decodeBase64URL = (value: unknown, expectedBytes?: number): Uint8Array | null => {
-  if (typeof value !== "string" || !BASE64URL.test(value)) return null;
-  try {
-    const decoded = Buffer.from(value, "base64url");
-    if (
-      (expectedBytes !== undefined && decoded.length !== expectedBytes) ||
-      decoded.toString("base64url") !== value
-    ) {
-      return null;
-    }
-    return decoded;
-  } catch {
-    return null;
-  }
-};
 
 export function phoneSecretKeyIdFromJwk(jwk: webcrypto.JsonWebKey): string | null {
   const x = decodeBase64URL(jwk.x, 32);
@@ -286,7 +263,7 @@ async function importIdentity(message: Record<string, unknown>): Promise<PhoneSe
   } catch {
     throw new PhoneSecretError("The desktop credential key is invalid", 503);
   }
-  const imported = await (await suite()).kem.importKey("jwk", {
+  const imported = await (await hpkeSuite()).kem.importKey("jwk", {
     kty: "EC",
     crv: "P-256",
     x: privateKey.x,
@@ -419,7 +396,7 @@ export class PhoneSecretBridge {
 
     let opened: ArrayBuffer;
     try {
-      opened = await (await suite()).open(
+      opened = await (await hpkeSuite()).open(
         { recipientKey: identity.privateKey, enc: encapsulatedKey, info: INFO },
         ciphertext,
         phoneSecretAAD(context),

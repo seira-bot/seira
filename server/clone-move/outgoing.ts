@@ -34,7 +34,7 @@ const TEXT = {
   file: "This server can't read the copy that it made of its data. Confirm the clone again, or undo it.",
 } as const;
 
-export type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string; status: number } | { got: "nothing"; said?: string };
+export type Answer = { got: "answer"; body: unknown } | { got: "refusal"; said: string; status: number } | { got: "nothing"; said?: string; odd?: true };
 
 export interface OutgoingCopyDeps {
   move: Pick<CloneMove, "source">;

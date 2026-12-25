@@ -129,7 +129,7 @@ export function createOwnEstates(options: { dir: string; address: OwnEstatesAddr
       if (input.files.length > PAGE_MAX_FILES) return fail("refused", `A page can have at most ${PAGE_MAX_FILES} files.`);
       if (input.files.reduce((sum, file) => sum + file.data.byteLength, 0) > PAGE_MAX_BYTES) return fail("refused", `A page can be at most ${PAGE_MAX_BYTES} bytes.`);
       if (input.pageId && (!records.get(input.pageId) || !existsSync(fileOf(input.pageId)))) return fail("gone", GONE);
-      const own = records.list().filter((record) => record.audience);
+      const own = records.list().filter((record) => record.audience && record.pageId !== input.replaces);
       if (!input.pageId && own.length >= MAX_OWN_ESTATES) return fail("refused", `This server already holds ${MAX_OWN_ESTATES} Estates, the most it can. Take one down first.`);
       const body = pack(input.files);
       if (body.readUInt32BE() > MAX_INDEX_BYTES) return fail("refused", "The page's file names are too long.");

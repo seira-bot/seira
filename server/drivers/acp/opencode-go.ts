@@ -22,8 +22,12 @@ import {
   type OpenCodeModelSources,
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
+import { configureOpenCode1, configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
+import { parseJsonc } from "./opencode-jsonc.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
+import { OpenCodeProgram } from "./opencode-version.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
+import { engineFailureKind } from "../engine-errors.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
 import { userHome } from "../../env-path.ts";
@@ -494,35 +498,6 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
 }
 
-/** JSON with comments and trailing commas, as OpenCode reads its config. */
-function parseJsonc(text: string): unknown {
-  let plain = "";
-  let inString = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]!;
-    if (inString) {
-      plain += character;
-      if (character === "\\") plain += text[++index] ?? "";
-      else if (character === '"') inString = false;
-    } else if (character === '"') {
-      inString = true;
-      plain += character;
-    } else if (character === "/" && text[index + 1] === "/") {
-      while (index < text.length && text[index] !== "\n") index += 1;
-      plain += "\n";
-    } else if (character === "/" && text[index + 1] === "*") {
-      index += 2;
-      while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
-      index += 1;
-    } else plain += character;
-  }
-  try {
-    return JSON.parse(plain.replace(/,(\s*[}\]])/gu, "$1"));
-  } catch {
-    return undefined;
-  }
-}
-
 function readText(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8");
@@ -617,10 +592,9 @@ function applyFolderGrants(env: Record<string, string | undefined>, folders: Tur
   if (env.OPENCODE_PERMISSION) {
     try {
       const parsed = JSON.parse(env.OPENCODE_PERMISSION) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      permission = parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) permission = parsed as Record<string, unknown>;
     } catch {
-      return;
+      // The folder rules still apply without the value that cannot be read.
     }
   }
   const objectRules = (existing: unknown): Record<string, unknown> | undefined =>
@@ -642,18 +616,18 @@ function applyFolderGrants(env: Record<string, string | undefined>, folders: Tur
     rules[join(directory, "*")] = "allow";
   }
   permission.external_directory = rules;
-  const readOnly = folders.grants.filter((grant) => !grant.write).map((grant) => grant.path);
-  if (readOnly.length) {
-    const edit = objectRules(permission.edit) ?? {};
-    for (const directory of readOnly) {
-      for (const base of [directory, relative(resolvePath(cwd), directory), directory.replace(/^[\\/]+/u, "")]) {
-        edit[join(base, "**")] = "deny";
-        edit[base] = "deny";
-      }
-    }
-    permission.edit = edit;
-  }
+  const readOnly = readOnlyPatterns(folders, cwd);
+  if (readOnly.length) permission.edit = { ...objectRules(permission.edit), ...Object.fromEntries(readOnly.map((pattern) => [pattern, "deny"])) };
   env.OPENCODE_PERMISSION = JSON.stringify(permission);
+}
+
+/** The provider behind a model id, by the name the person knows it. */
+function refusingProvider(model?: string): { provider: string; zen: boolean; go: boolean; name: string } {
+  const provider = model && model.includes("/") ? model.slice(0, model.indexOf("/")) : "";
+  const zen = provider === "opencode";
+  const go = provider === "opencode-go";
+  const label = providerLabel(provider);
+  return { provider, zen, go, name: zen ? "OpenCode Zen" : go ? "OpenCode Go" : provider ? (label.length > 24 ? provider.slice(0, 24) : label) : "OpenCode" };
 }
 
 export function describeOpenCodeAccountError(
@@ -661,11 +635,7 @@ export function describeOpenCodeAccountError(
   model?: string,
   where: { cloudHome: boolean } = { cloudHome: cloudHomeConfigured() },
 ): string {
-  const provider = model && model.includes("/") ? model.slice(0, model.indexOf("/")) : "";
-  const zen = provider === "opencode";
-  const go = provider === "opencode-go";
-  const label = providerLabel(provider);
-  const name = zen ? "OpenCode Zen" : go ? "OpenCode Go" : provider ? (label.length > 24 ? provider.slice(0, 24) : label) : "OpenCode";
+  const { provider, zen, go, name } = refusingProvider(model);
   switch (code) {
     case "invalid_credentials":
       return zen || go || !provider
@@ -703,6 +673,7 @@ const support = (
   loadCatalog: OpenCodeCatalogLoader,
   ownAccess = new Map<string, boolean>(),
   sources: OpenCodeModelSources = {},
+  program = new OpenCodeProgram("opencode"),
 ): AcpSupport => {
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
@@ -757,21 +728,24 @@ const support = (
       declareLiveOpenCodeModels(env, sources.liveLists);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
     },
-    spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
-    applyTurnEnv: (env, { fullAuto, botId, cwd, folders }) => {
-      if (seiraOwnsWorkingFolder(cwd)) env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
-      if (!fullAuto) {
-        allowOwnedDirectories(env, botId, cwd);
-        applyFolderGrants(env, folders, botId, cwd);
-        return;
-      }
+    spawnFingerprint: (env, config) => `${openCodeSpawnFingerprint(env, config.cli)}#${program.madeFor1(env) ? 1 : 2}`,
+    acceptAgent: (initializeResult, env) => program.accept(initializeResult, env),
+    processStarted: (child) => program.watch(child),
+    applyTurnEnv: async (env, { fullAuto, botId, cwd, folders }) => {
+      const openCode1 = await program.startsOpenCode1(env);
+      const ownFolder = seiraOwnsWorkingFolder(cwd);
+      if (ownFolder || limitsFolders(folders)) withoutProjectConfig(env);
+      if (fullAuto) {
         // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
-      env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
-        "*", "external_directory", "read", "edit", "bash", "glob", "grep",
-        "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
-        "todoread", "todowrite", "doom_loop",
-      ].map((permission) => [permission, "allow"])));
+        env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
+          "*", "external_directory", "read", "edit", "bash", "glob", "grep",
+          "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
+          "todoread", "todowrite", "doom_loop",
+        ].map((permission) => [permission, "allow"])));
+      } else allowOwnedDirectories(env, botId, cwd);
       applyFolderGrants(env, folders, botId, cwd);
+      if (openCode1) configureOpenCode1(env, { folders, cwd, ownFolder });
+      else configureOpenCodeFolders(env, { folders, cwd, fullAuto, globalDir: opencodeConfigDir(env), ownFolder });
     },
     pickAuthMethod: () => null,
     authFailure: "continue",
@@ -783,8 +757,12 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
-    limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
+    limitFacts: (text, model, error) => ({ ...openCodeLimitFacts(text, model, priceCatalog, errorNameOf(error)), ...openCodeLimitReset(error) }),
+    namesLimit: (error) => LIMIT_ERROR_NAMES.has(errorNameOf(error)) || errorNameOf(error) === GO_ACCESS,
     describeAccountError: describeOpenCodeAccountError,
+    accountErrorText: (code, model) => code === "quota_or_region_restriction"
+      ? { key: "chat.notice.usageLimit", params: { provider: refusingProvider(model).name, detail: "" } }
+      : undefined,
     resolveModels: async (environment, config, instanceId, fresh, allowEnv) => {
       priceCatalog = undefined;
       generation++;
@@ -804,10 +782,12 @@ const support = (
   };
 };
 
+const OUT_OF_CREDIT = /insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|no credits? (?:left|remaining)|payment required|\b402\b/iu;
+
 /** OpenCode 1.18 reports a provider's account refusal as a JSON-RPC internal error wrapping an APIError:
  * `{code: -32603, message: "Internal error: Invalid API key.", data: {service: "session", errorName: "APIError"}}`. */
 const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
-  [/insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|no credits? (?:left|remaining)|payment required|\b402\b/iu, "insufficient_funds"],
+  [OUT_OF_CREDIT, "insufficient_funds"],
   // Not plain "rate limit exceeded": a transient 429 that OpenCode retries itself.
   [/\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|(?:hourly|daily|weekly|monthly|5-hour) limit/iu, "quota_or_region_restriction"],
   [/\bsubscription\b/iu, "inactive_subscription"],
@@ -815,14 +795,47 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
   [/invalid api key|api key (?:is )?(?:invalid|missing|revoked|expired)|incorrect api key|unauthori[sz]ed|\b401\b|authentication (?:failed|required)|(?:^|internal error: )user not found\b/iu, "invalid_credentials"],
 ];
 
+/** OpenCode 2's names for a limit that waiting or paying lifts. 2.5.1 sends them all as -32603; 2.6.7 sends
+ * `provider.quota` as -32003. A provider's HTTP 402 is `provider.quota` too, so its status and text decide first.
+ * `go-active` is the free allowance on a login that has Go; the `budget` names are spend limits set in OpenCode Console;
+ * the `chatgpt` names are a ChatGPT sign-in's own limits. */
+const LIMIT_ERROR_NAMES: ReadonlySet<unknown> = new Set([
+  "provider.quota", "provider.free-limit", "provider.go-active", "provider.go-limit", "provider.budget-limit",
+  "provider.model-budget-limit", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit",
+]);
+
+/** OpenCode Go ended, is paused, waits for its renewal, or was never bought. */
+const GO_ACCESS = "provider.go-access";
+
+const errorNameOf = (error: unknown): unknown =>
+  (error as { data?: { errorName?: unknown } } | null | undefined)?.data?.errorName;
+
+/** OpenCode 2 passes on the wait that the provider's Retry-After header names. */
+export function openCodeLimitReset(error: unknown, now = Date.now()): { limitResetsAt?: number } {
+  const wait = (error as { data?: { retryAfterMs?: unknown } } | null | undefined)?.data?.retryAfterMs;
+  return typeof wait === "number" && wait > 0 && wait <= LONGEST_LIMIT_WAIT_MS ? { limitResetsAt: now + wait } : {};
+}
+const LONGEST_LIMIT_WAIT_MS = 35 * 24 * 60 * 60_000;
+
+const ZEN_MODEL_PREFIX = "opencode/";
+
 /** A usage limit that only OpenCode's free models met: the paid Go and Zen models on the same login still work, so the
  * refusal holds that login's free models and leaves the account available. */
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
 
-/** OpenCode reports a shared free allowance, a Go or Z.ai plan limit, or an account limit. */
-export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
+/** OpenCode reports a shared free allowance, a Go or Z.ai plan limit, a spend limit, or an account limit. OpenCode 2
+ * names which one in `errorName`. */
+export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog, errorName?: unknown): { limit: "engine" | "model"; limitModels?: string[] } {
+  if (errorName === "provider.model-budget-limit") return { limit: "model" };
+  // The workspace's spend limit pauses Zen's paid models; its free models and Go still answer.
+  if (errorName === "provider.budget-limit" && model?.startsWith(ZEN_MODEL_PREFIX)) {
+    const paid = (catalog?.options ?? []).map((option) => option.id)
+      .filter((id) => id.startsWith(ZEN_MODEL_PREFIX) && !isFreeOpenCodeModel(id, catalog));
+    return { limit: "model", limitModels: [...new Set([model, ...paid])] };
+  }
+  const freeAllowance = errorName === "provider.free-limit" || errorName === "provider.go-active" || FREE_MODEL_LIMIT.test(text);
   const codingPlan = zaiPlanModel(model);
-  if (codingPlan || !FREE_MODEL_LIMIT.test(text)) {
+  if (codingPlan || !freeAllowance) {
     const prefix = codingPlan ? ZAI_CODING_PLAN_PREFIX : OPENCODE_GO_MODEL_PREFIX;
     const current = codingPlan ?? model;
     if (!current?.startsWith(prefix)) return { limit: "engine" };
@@ -850,9 +863,11 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
   const data = value.data && typeof value.data === "object" && !Array.isArray(value.data)
     ? value.data as Record<string, unknown>
     : {};
-  if (code === -32603 && data.errorName === "APIError") {
-    const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
-    return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  const text = [value.message, data.message, data.details].filter((part) => typeof part === "string").join(" ");
+  if (code === -32603 && data.errorName === "APIError") return ACCOUNT_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  if (code === -32603 && data.errorName === GO_ACCESS) return "inactive_subscription";
+  if (code === -32003 || (code === -32603 && LIMIT_ERROR_NAMES.has(data.errorName))) {
+    return data.status === 402 || engineFailureKind(text) === "credits" ? "insufficient_funds" : "quota_or_region_restriction";
   }
   return undefined;
 }
@@ -878,7 +893,7 @@ export function createOpenCodeDriver(
         if (disposed) throw new Error("OpenCode instance is disposed");
         return catalog;
       };
-      const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
+      const instance = await createAcpDriver(support(discover, ownAccess, schedule, new OpenCodeProgram(input.config.cli))).create(input);
       const dispose = instance.dispose.bind(instance);
       instance.dispose = async () => { disposed = true; await dispose(); };
       keepOpenCodeModelsFresh(instance, input.instanceId, schedule);

@@ -36,8 +36,17 @@ describe("hand-off cards", () => {
     const viewer = { ...everyone, thread: (id: string) => id !== "t-secret" };
     const cards = board({ handoffs: rows }, viewer);
     expect(cards.find((card) => card.id === "handoff:b")!.waitsFor).toEqual(["handoff:a"]);
-    expect(cards.find((card) => card.id === "handoff:c")).toMatchObject({ column: "needs-you", waitsFor: [] });
+    expect(cards.find((card) => card.id === "handoff:c")).toMatchObject({ column: "needs-you", waitsFor: [], notDone: [] });
     expect(cards.find((card) => card.id === "handoff:a")).not.toHaveProperty("waitsFor");
+  });
+
+  it("names the work that was not done to a hand-off that waits for the person, never one the viewer may not see", () => {
+    const rows = [handoff({ id: "failed", status: "failed", text: "Research" }), handoff({ id: "stopped", status: "cancelled", text: "Prices" }), handoff({ id: "done", status: "completed", text: "Header" }),
+      handoff({ id: "open", text: "Draft" }), handoff({ id: "secret", status: "failed", text: "Salaries" }),
+      handoff({ id: "b", status: "waiting", question: "Start it?", waitsFor: ["failed", "stopped", "done", "open", "secret", "gone"] }), handoff({ id: "c", status: "queued", waitsFor: ["failed"] })];
+    const cards = board({ handoffs: rows }, { ...everyone, thread: (id: string) => id !== "t-secret" });
+    expect(cards.find((card) => card.id === "handoff:b")!.notDone).toEqual(["Research", "Prices"]);
+    expect(cards.find((card) => card.id === "handoff:c")).not.toHaveProperty("notDone");
   });
 
   it("puts a running or resumed hand-off in Working", () => {
@@ -133,7 +142,7 @@ describe("conversation cards", () => {
     expect(at(NOW - BOARD_STUCK_MS + 1)).toMatchObject({ column: "working", idle: true });
     expect(at(NOW - BOARD_IDLE_DONE_MS + 1)).toMatchObject({ column: "needs-you", stuck: true });
     const done = at(NOW - BOARD_IDLE_DONE_MS);
-    expect(done).toMatchObject({ column: "done", state: "completed", updatedAt: NOW });
+    expect(done).toMatchObject({ column: "done", state: "completed", rested: true, updatedAt: NOW });
     expect(done).not.toHaveProperty("idle");
     expect(done).not.toHaveProperty("stuck");
     expect(at(NOW - BOARD_IDLE_DONE_MS, { waitingForTeammates: true })).toMatchObject({ column: "needs-you", stuck: true });

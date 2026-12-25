@@ -18,6 +18,7 @@ vi.mock("@/lib/connector-oauth", () => ({ reserveConnectionPage: () => ({ open: 
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 import { completeGithub, resetGithubApp } from "@/lib/github-app";
+import { ApiError } from "@/state/api";
 import { GithubCard } from "./GithubCard";
 import { GithubGrantPrompt } from "./GithubGrantPrompt";
 
@@ -98,6 +99,52 @@ describe("the GitHub tile in Apps", () => {
     expect(text()).not.toContain("Disconnect");
     expect(host.querySelector("[data-github-readonly]")?.textContent).toContain("Rama");
     expect(host.querySelector("[data-app-bots=github_app]")?.textContent).toContain("View");
+  });
+});
+
+describe("a GitHub action that fails", () => {
+  const refused = (errorCode?: string) => new ApiError("Upstream words", 502, { error: "Upstream words", errorCode });
+  const press = async (button: HTMLButtonElement | null | undefined) => {
+    expect(button).toBeTruthy();
+    await act(async () => { button!.click(); });
+    await flush();
+  };
+  const alert = () => host.querySelector("[data-app-tile=github] [role=alert]")?.textContent;
+
+  it("shows the code after the text when Connect fails, and only a Seira code", async () => {
+    fixture.api.mockResolvedValue(status({ connected: false, accounts: [], bots: {} }));
+    await render(createElement(GithubCard, { onChange: () => {} }));
+    const connect = () => press(host.querySelector<HTMLButtonElement>("button[aria-label='Connect GitHub']"));
+    fixture.api.mockRejectedValueOnce(refused("SEI-TOOL-306"));
+    await connect();
+    expect(alert()).toBe("Something went wrong with GitHub. Try again. (SEI-TOOL-306)");
+    fixture.api.mockRejectedValueOnce(refused("ghs_secret"));
+    await connect();
+    expect(alert()).toBe("Something went wrong with GitHub. Try again.");
+  });
+
+  it("shows the code when Disconnect fails", async () => {
+    fixture.api.mockResolvedValue(status());
+    await render(createElement(GithubCard, { onChange: () => {} }));
+    await press(host.querySelector<HTMLButtonElement>("[data-github-account=acme] button"));
+    fixture.api.mockRejectedValueOnce(refused("SEI-TOOL-213"));
+    await press(Array.from(document.body.querySelectorAll("button")).filter((item) => item.textContent === "Disconnect").at(-1));
+    expect(alert()).toBe("Something went wrong with GitHub. Try again. (SEI-TOOL-213)");
+  });
+
+  it("shows the code when the code from GitHub is refused", async () => {
+    fixture.api.mockResolvedValue(status({ connected: false, accounts: [], bots: {} }));
+    await render(createElement(GithubCard, { onChange: () => {} }));
+    fixture.api.mockResolvedValueOnce({ url: "https://github.com/apps/seira/installations/new", codeEntry: true });
+    await press(host.querySelector<HTMLButtonElement>("button[aria-label='Connect GitHub']"));
+    const field = host.querySelector<HTMLInputElement>("[data-github-code] input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "abcde-12345");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    fixture.api.mockRejectedValueOnce(refused("SEI-TOOL-107"));
+    await press(host.querySelector<HTMLButtonElement>("[data-github-code] button"));
+    expect(alert()).toBe("Something went wrong with GitHub. Try again. (SEI-TOOL-107)");
   });
 });
 

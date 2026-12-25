@@ -13,7 +13,7 @@ const ASKED_REPLY = "I asked you to sign in to example.com; I will continue once
 const SIGNED_IN_REPLY = "You are signed in, so I opened the dashboard.";
 
 /** A server whose bot asks for a sign-in on its first turn and reports the dashboard on its second. */
-async function signInFixture() {
+async function signInFixture(gateFile?: string) {
   const tools = mkdtempSync(join(tmpdir(), "seira-sign-in-e2e-"));
   const binaryPath = join(tools, "agent-browser");
   // Answers the saved-login check the mount makes; every other command succeeds silently.
@@ -41,7 +41,7 @@ async function signInFixture() {
     expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "browser" })).status).toBe(200);
     writeFileSync(planPath, JSON.stringify({ [bot.id]: { turns: [
       { steps: [{ tool: "request_sign_in", arguments: { site: "https://www.example.com/dashboard", reason: "The dashboard is behind a login." } }],
-        reply: ASKED_REPLY },
+        reply: ASKED_REPLY, ...(gateFile ? { gateFile } : {}) },
       { reply: SIGNED_IN_REPLY },
     ] } }));
     const messages = async () => (await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages as any[];
@@ -115,5 +115,29 @@ it.skipIf(process.platform === "win32")("a reply in the chat answers the sign-in
     expect(evidence()).toHaveLength(2);
   } finally {
     await close();
+  }
+}, 90_000);
+
+it.skipIf(process.platform === "win32").each(["a running turn", "a new turn"])("a message that waited on a device settles no sign-in card, sent into %s", async (into) => {
+  const scratch = mkdtempSync(join(tmpdir(), "seira-sign-in-gate-")), gate = join(scratch, "gate");
+  if (into === "a new turn") writeFileSync(gate, "open");
+  const { bot, api, evidence, messages, send, wait, close } = await signInFixture(gate);
+  const card = async () => (await messages()).find((message) => message.kind === "signin");
+  try {
+    await send("Check my example.com dashboard.");
+    await expect.poll(card, { timeout: 20_000 }).toBeDefined();
+    if (into === "a new turn") expect(await wait()).toBe("needs-user");
+    const { servedFor } = (await api("GET", "/api/bots?messages=0")).body;
+    const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: "And the weather?", threadId: bot.threadId, sendId: "waited-send-0002-abcd", waitedFor: servedFor });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(sent.body.steered === true).toBe(into === "a running turn");
+    writeFileSync(gate, "open");
+    await expect.poll(async () => (await messages()).some((message) => message.text === ASKED_REPLY), { timeout: 20_000 }).toBe(true);
+    if (into === "a new turn") await expect.poll(() => evidence().length, { timeout: 20_000 }).toBe(2);
+    expect((await card()).signIn).not.toHaveProperty("answeredInChat");
+    expect(await api("POST", `/api/bots/${bot.id}/sign-in-cards/${(await card()).id}/done`, { threadId: bot.threadId })).toMatchObject({ status: 200, body: { done: true } });
+  } finally {
+    await close();
+    await removeTempDir(scratch);
   }
 }, 90_000);

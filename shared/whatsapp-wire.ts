@@ -265,12 +265,11 @@ const pairCode = z.strictObject({
 /** How a number is connected. `paused` is a pause from WhatsApp; `until` says when it ends, when known. */
 export const WA_STATUS_STATES = ["pairing", "connecting", "connected", "disconnected", "logged_out", "paused"] as const;
 
-/** The state of one number. `phone_offline_days` is how long the phone has not been online, when the child knows. */
+/** The state of one number. WhatsApp does not tell how long its phone has been offline. */
 const status = z.strictObject({
   type: z.literal("status"),
   number: opaqueId,
   state: z.enum(WA_STATUS_STATES),
-  phone_offline_days: z.number().int().min(0).max(365).optional(),
   until: time.optional(),
 });
 

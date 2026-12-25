@@ -19,8 +19,8 @@ import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
-import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED, ASK_PRIMARY_BUTTON } from "../AskCard";
-import { cloudSells } from "@/lib/cloud-sale";
+import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED } from "../AskCard";
+import { PublishRefusal } from "./PublishRefusal";
 
 /** A page starts at this height in the chat and grows to its content up to the cap, then scrolls inside. */
 export const PAGE_HEIGHT = { start: 520, cap: 560 } as const;
@@ -272,7 +272,6 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
 /** Under the toolbar: the public link with Copy, Update link and Unpublish once shared, or why sharing failed; the Point
  * hint. */
 export function PageNotes({ version, point, share, save, room, className }: Pick<PageToolsProps, "version" | "point" | "share" | "save" | "room"> & { className?: string }) {
-  const { dispatch } = useStore();
   const { state: copied, copy } = useCopyFeedback(share.url ?? "");
   const state = share.share;
   const rows: ReactNode[] = [];
@@ -299,19 +298,7 @@ export function PageNotes({ version, point, share, save, room, className }: Pick
   }
   if (share.unpublished && !share.url) rows.push(<p key="gone" className="px-1 text-[13px] text-ink-secondary">{t("chat.page.unpublished")}</p>);
   if (state.kind === "unpublish-failed") rows.push(<p key="stuck" role="alert" className="px-1 text-[13px] text-danger">{t("chat.page.unpublishFailed")}</p>);
-  if (state.kind === "refused") {
-    rows.push(
-      <div key="refused" role="alert" className="flex items-center gap-2 rounded-2xl bg-inset px-3 py-2 text-[13px] text-ink-secondary">
-        <span dir="auto" className="min-w-0 flex-1">{state.text}</span>
-        {state.card?.upgrade && cloudSells() && window.ogb?.cloudAccount && !window.ogb.remoteClient?.active && (
-          <button type="button" className={ASK_PRIMARY_BUTTON} onClick={() => dispatch({ type: "openCloudAdd", source: "app_pages" })}>{t("chat.page.morePages")}</button>
-        )}
-        {state.signIn && window.ogb?.cloudAccount && !window.ogb.remoteClient?.active && (
-          <button type="button" className={ASK_PRIMARY_BUTTON} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "account" })}>{t("accounts.signIn")}</button>
-        )}
-      </div>,
-    );
-  }
+  if (state.kind === "refused") rows.push(<PublishRefusal key="refused" text={state.text} signIn={state.signIn} upgrade={state.card?.upgrade} />);
   if (save.reason) rows.push(<p key="save" role="alert" dir="auto" className="px-1 text-[13px] text-danger">{save.reason}</p>);
   if (point.pointing) rows.push(<div key="hint" role="status" className="rounded-2xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t("chat.preview.pointHint")}</div>);
   return rows.length ? <div className={cn("flex flex-col gap-2", className)}>{rows}</div> : null;
@@ -323,7 +310,7 @@ function fullScreenLabel({ open, pane }: PageToolsProps["fullScreen"]): string {
   return open ? t("chat.preview.exitFullScreen") : t("chat.preview.fullScreen");
 }
 
-/** The chat's page pane: the messages area, above the transcript and below the message box. null outside a bot chat. */
+/** Where a page of the chat opens: beside the chat, or over its messages where both don't fit. null outside a bot chat. */
 export const PagePaneContext = createContext<HTMLElement | null>(null);
 
 /** How tall the preview on a page's compact card is, at most. */
@@ -363,7 +350,7 @@ export function PageFullScreen(props: PageToolsProps & {
   return createPortal(
     <div {...(pane ? { role: "region", "data-page-pane": props.doc.messageId } : { role: "dialog", "aria-modal": true })}
       aria-label={props.title} data-page-fullscreen={props.doc.messageId}
-      className={cn(pane ? "absolute inset-x-0 top-0 z-[1] bottom-[var(--page-pane-bottom,0px)] pt-[var(--glass-top,0px)]" : "fixed inset-y-0 right-0 left-[var(--rail-beside,0px)] z-50",
+      className={cn(pane ? "absolute inset-0" : "fixed inset-y-0 right-0 left-[var(--rail-beside,0px)] z-50",
         "flex flex-col bg-panel")}>
       <div ref={closer} className="flex flex-col gap-2 border-b border-hairline/40 px-4 pb-3 pt-3">
         <div className="truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>

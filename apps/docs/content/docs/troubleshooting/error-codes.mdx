@@ -11,6 +11,9 @@ In a terminal, `seira explain SEI-AUTH-111` prints the same explanation, with no
 When a turn fails because of its engine or AI provider, the chat shows a code such as `SEI-ENG-305` after the sentence.
 When a step fails because its MCP server does, the step's line ends with a code such as `SEI-TOOL-302`.
 When a bot package or an export from another AI app can't be imported, the reason ends with a code such as `SEI-BOT-147`.
+When OpenAI can't read a reply aloud, or an X or research call fails, the message ends with a code such as `SEI-VOICE-204` or `SEI-TOOL-304`.
+When GitHub or a bot's WhatsApp agent can't be connected, the message ends with a code such as `SEI-TOOL-306`.
+When a template can't be shared, or read from GitHub or the team's library, the message ends with a code such as `SEI-TEAM-124`.
 
 `SEI-<AREA>-<NNN>`: `AREA` is the part of Seira that refused, and the first digit of `NNN` says who can fix it.
 
@@ -355,7 +358,7 @@ Setup. You see: \{name\} is signed out.
 
 ### SEI-ENG-207
 
-Setup. You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask for approval or Approve for me for this bot, or run Seira as a normal user.
+Setup. You see: Claude can't use Full access while Seira runs as the administrator account. Choose Ask every time or Ask when it matters for this bot, or run Seira as a normal user.
 
 ### SEI-ENG-208
 
@@ -831,6 +834,22 @@ Input or refusal. You see: Send the MCP server address as text.
 
 Input or refusal. You see: The MCP server address changed. Reload the server and try again.
 
+### SEI-TOOL-105
+
+Input or refusal. You see: The X or research request was refused because of what it asked for. Check the query, handle, post link or parameters.
+
+### SEI-TOOL-106
+
+Input or refusal. You see: The X post, X account or research endpoint was not found. A post may be deleted or private.
+
+### SEI-TOOL-107
+
+Input or refusal. You see: The code that was entered to connect GitHub is wrong, too old or already used. Copy it again from GitHub, or connect again to get a new one.
+
+### SEI-TOOL-108
+
+Input or refusal. You see: The WhatsApp agent can write only to the person who made it, and that person has to write first. Send a message to the agent in WhatsApp, then try again.
+
 ### SEI-TOOL-201
 
 Setup. You see: Only the Seira app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.
@@ -867,6 +886,30 @@ Setup. You see: The MCP server refused its sign-in or key. Open Apps → MCP ser
 
 Setup. You see: The MCP server wasn't found at its address. Check the address in Apps → MCP servers.
 
+### SEI-TOOL-210
+
+Setup. You see: The treg key, or the Seira Cloud sign-in used for research, was refused. Check the key in Settings → AI → Other services, or sign in to Seira Cloud again.
+
+### SEI-TOOL-211
+
+Setup. You see: The treg balance is too low for the call, or the Seira Cloud account has no active plan for research. Top up at treg, or check the plan.
+
+### SEI-TOOL-212
+
+Setup. You see: Research is not on for this Seira Cloud account.
+
+### SEI-TOOL-213
+
+Setup. You see: GitHub, or the account that was linked, is no longer connected to Seira. Connect GitHub again in Apps.
+
+### SEI-TOOL-214
+
+Setup. You see: WhatsApp did not accept the agent's key. Make a new key in WhatsApp and paste it in the bot's settings.
+
+### SEI-TOOL-215
+
+Setup. You see: Another program already uses the WhatsApp agent's key. Stop that program, or make a new key in WhatsApp and paste it in the bot's settings.
+
 ### SEI-TOOL-301
 
 Outside service. You see: The MCP server didn't answer in time. Try again in a moment, and if it keeps happening, test it in Apps → MCP servers.
@@ -874,6 +917,38 @@ Outside service. You see: The MCP server didn't answer in time. Try again in a m
 ### SEI-TOOL-302
 
 Outside service. You see: Seira couldn't connect to the MCP server. Test it in Apps → MCP servers to see why.
+
+### SEI-TOOL-303
+
+Outside service. You see: The research service is limiting calls, or the plan's calls for this month are used up. Wait and try again, or add your own treg key.
+
+### SEI-TOOL-304
+
+Outside service. You see: The research service, or the provider behind it, did not give a usable answer. Try again shortly.
+
+### SEI-TOOL-305
+
+Outside service. You see: The same research call is still running. Try again in a moment.
+
+### SEI-TOOL-306
+
+Outside service. You see: Seira could not reach GitHub through its connection service, or could not use the answer. Try again in a few minutes.
+
+### SEI-TOOL-307
+
+Outside service. You see: WhatsApp is limiting how often Seira may ask. Wait a minute, then try again.
+
+### SEI-TOOL-308
+
+Outside service. You see: Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again.
+
+### SEI-TOOL-309
+
+Outside service. You see: WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again.
+
+### SEI-TOOL-310
+
+Outside service. You see: WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp.
 
 ### SEI-TOOL-401
 
@@ -1199,9 +1274,45 @@ Input or refusal. You see: Write what to save first.
 
 Input or refusal. You see: Only the person who saved this, or an admin, can remove it.
 
+### SEI-TEAM-124
+
+Input or refusal. You see: The template was deleted, or it is not one that you can open. Make it again, or choose another one.
+
+### SEI-TEAM-125
+
+Input or refusal. You see: The template's folder, or the bot.md or team.md in it, is gone. Make the template again.
+
+### SEI-TEAM-126
+
+Input or refusal. You see: Seira could not open the folder, or it is a file. Choose another folder, or let Seira read this one.
+
+### SEI-TEAM-127
+
+Input or refusal. You see: Something in the template looks like a key or password, and the message says where. Remove it from the template, then try again.
+
+### SEI-TEAM-128
+
+Input or refusal. You see: The team's library has no room for another template. Remove one first.
+
+### SEI-TEAM-129
+
+Input or refusal. You see: The link is not one to a template on GitHub that Seira can read. Paste the https link of a repository, a template folder, a bot.md or a team.md.
+
+### SEI-TEAM-130
+
+Input or refusal. You see: No template was found at the GitHub address. Check the address, and connect GitHub in Apps if the repository is private.
+
 ### SEI-TEAM-201
 
 Setup. You see: Your own apps can't be connected on \{team\} yet. Ask an admin to add the team's Composio key.
+
+### SEI-TEAM-202
+
+Setup. You see: The GitHub connection may not change the repository or its branch. Get write access, or publish with a pull request.
+
+### SEI-TEAM-301
+
+Outside service. You see: GitHub could not be reached, or did not give a usable answer. Try again in a few minutes.
 
 ## PHONE: The phone app and paired phones
 
@@ -1223,6 +1334,14 @@ Input or refusal. You see: Only the owner or an admin can remove phones.
 
 Input or refusal. You see: voice utterances are limited to 500 characters
 
+### SEI-VOICE-102
+
+Input or refusal. You see: The speech OpenAI made for one part of the text is larger than 8 MiB. Read a shorter text aloud.
+
+### SEI-VOICE-103
+
+Input or refusal. You see: Reading aloud with OpenAI was cancelled before the audio was ready. Start it again if you still want it.
+
 ### SEI-VOICE-201
 
 Setup. You see: To use DeepSeek voice, search for DeepSeek API key in Settings and add your key.
@@ -1231,6 +1350,18 @@ Setup. You see: To use DeepSeek voice, search for DeepSeek API key in Settings a
 
 Setup. You see: Add a Fish Audio or ElevenLabs key in Settings → AI → Other services to talk to your bots here.
 
+### SEI-VOICE-203
+
+Setup. You see: There is no OpenAI API key to read replies aloud with. Add one in Settings → AI.
+
+### SEI-VOICE-204
+
+Setup. You see: OpenAI rejected the API key, or the key may not use the Realtime API. Check the key and its project permissions.
+
+### SEI-VOICE-205
+
+Setup. You see: No OpenAI voice is chosen, or OpenAI does not have the chosen one. Choose an OpenAI voice before reading replies aloud.
+
 ### SEI-VOICE-301
 
 Outside service. You see: Couldn't reach Fish Audio to hear you — check your connection.
@@ -1238,6 +1369,30 @@ Outside service. You see: Couldn't reach Fish Audio to hear you — check your c
 ### SEI-VOICE-302
 
 Outside service. You see: Couldn't reach ElevenLabs to hear you — check your connection.
+
+### SEI-VOICE-303
+
+Outside service. You see: OpenAI speech is rate limited or out of API credits. Check the API usage with OpenAI, then try again.
+
+### SEI-VOICE-304
+
+Outside service. You see: OpenAI did not finish the speech in time, so nothing was played for that part. Try again.
+
+### SEI-VOICE-305
+
+Outside service. You see: The connection to OpenAI speech failed or was cut off. Check the server's connection and proxy settings.
+
+### SEI-VOICE-306
+
+Outside service. You see: OpenAI finished without any speech audio. Try again.
+
+### SEI-VOICE-307
+
+Outside service. You see: OpenAI sent a speech answer that Seira could not read. Try again.
+
+### SEI-VOICE-308
+
+Outside service. You see: OpenAI could not make the speech. Check the API access and usage with OpenAI, then try again.
 
 ## PLAN: Premium keys, Seira Cloud and plan limits
 

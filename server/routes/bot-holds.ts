@@ -4,6 +4,7 @@ import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 
 import type { BotHolds, PauseKind } from "../host/bot-holds.ts";
+import type { PauseStopResult } from "../host/pause-stop.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -11,10 +12,22 @@ export interface BotHoldRouteDeps {
   holds: BotHolds;
   /** The bot's or department's name when it exists here; null when it does not. */
   named(kind: "bot" | "department", id: string): string | null;
-  /** Stops every running turn, routine run and hand-off of these bots; how many conversations it stopped. */
-  stop(botIds: readonly string[]): Promise<number>;
+  /** Stops every running turn, routine run and hand-off of these bots. */
+  stop(botIds: readonly string[]): Promise<PauseStopResult>;
   /** Records the change in the admin activity log. */
   audit(entry: { kind: PauseKind; id: string; name: string; paused: boolean }, auth: RequestAuth, req: IncomingMessage): void;
+}
+
+/** Pauses or resumes, records it, then stops the work that a pause covers. */
+export async function applyPause(
+  deps: Pick<BotHoldRouteDeps, "holds" | "stop" | "audit">,
+  entry: { kind: PauseKind; id: string; name: string; paused: boolean },
+  auth: RequestAuth,
+  req: IncomingMessage,
+): Promise<PauseStopResult> {
+  const { covered } = deps.holds.set(entry.kind, entry.id, entry.paused);
+  deps.audit(entry, auth, req);
+  return covered.length ? deps.stop(covered) : { stopped: 0, mayStillRun: 0 };
 }
 
 const body = z.union([
@@ -35,9 +48,7 @@ export function createBotHoldRoutes(deps: BotHoldRouteDeps): RouteHandler {
     const id = parsed.data.kind === "all" ? ALL.id : parsed.data.id;
     const name = parsed.data.kind === "all" ? ALL.name : deps.named(parsed.data.kind, id);
     if (name === null) return void json(res, 404, { error: kind === "bot" ? "No such bot." : "No such department." });
-    const { state, newlyHeld } = deps.holds.set(kind, id, paused);
-    const stopped = paused && newlyHeld.length ? await deps.stop(newlyHeld) : 0;
-    deps.audit({ kind, id, name, paused }, auth, req);
-    json(res, 200, { ...state, heldBots: deps.holds.heldBots(), stopped });
+    const { stopped, mayStillRun } = await applyPause(deps, { kind, id, name, paused }, auth, req);
+    json(res, 200, { ...deps.holds.state(), heldBots: deps.holds.heldBots(), stopped, mayStillRun });
   };
 }

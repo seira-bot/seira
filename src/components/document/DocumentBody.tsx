@@ -1,260 +1,256 @@
-import { ArrowDown, ArrowUp, Check, MoreHorizontal, Plus, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Selection, TextSelection, type Command } from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
+import { EditorView } from "prosemirror-view";
 
-import { DOCUMENT_LIMITS, type DocumentBlock, type DocumentBlockContent, type DocumentState } from "../../../shared/document";
+import type { DocumentState } from "../../../shared/document";
 import { t } from "@/lib/i18n";
-import { cn } from "@/lib/cn";
+import { shortcutLetter } from "@/lib/keyboard-shortcuts";
 import { ChatMarkdown } from "../ChatMarkdown";
-import { InlineMenu, type InlineMenuItem } from "./InlineMenu";
-import { isList, isText, listNumbers, shortcut, splitOps } from "./document-keys";
+import { useAskAboutPage } from "../page/use-page-ask";
+import { clipboardSerializer, copiedText, pastedHtml, pastedBlocks, pastedText } from "./document-clipboard";
+import { blockAt, insertBlock, instead, linkAt, selectedBlocks, setLink, slashKey } from "./document-commands";
+import { Floating, type Spot } from "./document-floating";
+import { insertItems, type InsertItem } from "./document-insert";
+import { N, isBlank, isLine, isPlain } from "./document-schema";
+import type { DocumentSession } from "./document-session";
+import { cellAt } from "./document-tables";
+import { documentDecorations, nodeViews, type RawPiece } from "./document-view";
+import { DocumentHandles } from "./DocumentHandles";
+import { DocumentInsertMenu, insertRowId } from "./DocumentInsertMenu";
+import { DocumentLink, linkAddress } from "./DocumentLink";
+import { DocumentStart } from "./DocumentStart";
+import { DocumentTableTools } from "./DocumentTableTools";
+import { DocumentFormatBar, DocumentTools } from "./DocumentTools";
 import type { DocumentEditor } from "./use-document-editor";
+import "./document-editor.css";
 
-type Focus = { id: string; caret: number | "end" };
-
-type TypeKey = "paragraph" | "heading1" | "heading2" | "heading3" | "bullet" | "numbered" | "todo" | "quote" | "code" | "divider" | "table";
-const TEXT_STYLE: Partial<Record<TypeKey, string>> = {
-  heading1: "text-[24px] leading-8 font-semibold",
-  heading2: "text-[19px] leading-7 font-semibold",
-  heading3: "text-[16px] leading-6 font-semibold",
-  paragraph: "text-[15px] leading-6",
-  bullet: "text-[15px] leading-6",
-  numbered: "text-[15px] leading-6",
-  todo: "text-[15px] leading-6",
-  quote: "text-[15px] leading-6 italic text-ink-secondary",
-  code: "font-mono text-[13px] leading-5",
-};
-const styleKey = (block: DocumentBlockContent): TypeKey => (block.type === "heading" ? `heading${block.level ?? 1}` : block.type);
-
-const TURN_INTO: { key: TypeKey; set: DocumentBlockContent }[] = [
-  { key: "paragraph", set: { type: "paragraph" } },
-  { key: "heading1", set: { type: "heading", level: 1 } },
-  { key: "heading2", set: { type: "heading", level: 2 } },
-  { key: "heading3", set: { type: "heading", level: 3 } },
-  { key: "bullet", set: { type: "bullet" } },
-  { key: "numbered", set: { type: "numbered" } },
-  { key: "todo", set: { type: "todo", checked: false } },
-  { key: "quote", set: { type: "quote" } },
-  { key: "code", set: { type: "code" } },
-];
-const ADD: { key: TypeKey; block: DocumentBlockContent }[] = [
-  ...TURN_INTO.map(({ key, set }) => ({ key, block: { ...set, text: "" } })),
-  { key: "divider", block: { type: "divider" } },
-  { key: "table", block: { type: "table", rows: [["", ""], ["", ""]] } },
-];
-
-/** The blocks of a document. A person who may write edits one block at a time in place; the rest show as Markdown. */
-export function DocumentBody({ doc, editor, canWrite }: { doc: DocumentState; editor: DocumentEditor; canWrite: boolean }) {
-  const [focus, setFocus] = useState<Focus | null>(null);
-  const numbers = listNumbers(doc.blocks);
-  const blocks = doc.blocks;
-  const textual = blocks.filter((block) => isText(block.type));
-
-  const goTo = (id: string | undefined, caret: Focus["caret"]) => { if (id) setFocus({ id, caret }); };
-  const neighbour = (id: string, step: -1 | 1) => textual[textual.findIndex((block) => block.id === id) + step]?.id;
-
-  const insert = (after: string | null | undefined, block: DocumentBlockContent) => {
-    void editor.change([{ op: "insert", ...(after === undefined ? {} : { after }), block }]).then((added) => {
-      if (added?.[0] && isText(block.type)) setFocus({ id: added[0], caret: 0 });
-    });
-  };
-
-  const onKey = (block: DocumentBlock, event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    const field = event.currentTarget, text = field.value;
-    const collapsed = field.selectionStart === field.selectionEnd, at = field.selectionStart;
-    if (event.key === "Enter" && !event.shiftKey && block.type !== "code") {
-      event.preventDefault();
-      const split = splitOps(block, text, at);
-      void editor.change(split.ops).then((added) => { if (added?.[0]) setFocus({ id: added[0], caret: 0 }); });
-      return;
-    }
-    if (event.key === "Backspace" && collapsed && at === 0) {
-      if (block.type !== "paragraph") {
-        event.preventDefault();
-        void editor.change([{ op: "update", id: block.id, set: { type: "paragraph" } }]);
-        return;
-      }
-      const previous = blocks[blocks.findIndex((one) => one.id === block.id) - 1];
-      if (!previous) return;
-      event.preventDefault();
-      if (isText(previous.type)) {
-        const joined = editor.text(previous);
-        void editor.change([{ op: "update", id: previous.id, set: { text: joined + text } }, { op: "delete", id: block.id }]).then((added) => {
-          if (added) setFocus({ id: previous.id, caret: joined.length });
-        });
-      } else if (text === "") {
-        void editor.change([{ op: "delete", id: block.id }]).then(() => goTo(neighbour(block.id, -1), "end"));
-      }
-      return;
-    }
-    if (event.key === "Tab" && isList(block.type)) {
-      event.preventDefault();
-      const indent = Math.max(0, Math.min(4, (block.indent ?? 0) + (event.shiftKey ? -1 : 1)));
-      if (indent !== (block.indent ?? 0)) void editor.change([{ op: "update", id: block.id, set: { indent } }]);
-      return;
-    }
-    if (event.key === "ArrowUp" && collapsed && !text.slice(0, at).includes("\n")) {
-      const up = neighbour(block.id, -1);
-      if (up) { event.preventDefault(); goTo(up, "end"); }
-      return;
-    }
-    if (event.key === "ArrowDown" && collapsed && !text.slice(at).includes("\n")) {
-      const down = neighbour(block.id, 1);
-      if (down) { event.preventDefault(); goTo(down, 0); }
-    }
-  };
-
-  const onType = (block: DocumentBlock, value: string) => {
-    const turned = block.type === "paragraph" ? shortcut(value) : null;
-    if (!turned) return editor.type(block.id, value.slice(0, DOCUMENT_LIMITS.text));
-    void editor.change([{ op: "update", id: block.id, set: { ...turned.set, text: turned.rest } }]).then(() => setFocus({ id: block.id, caret: 0 }));
-  };
-
-  const menu = (block: DocumentBlock, index: number): InlineMenuItem[] => [
-    ...(isText(block.type) ? [{
-      key: "turn", label: t("document.block.turnInto"),
-      submenu: TURN_INTO.map(({ key, set }) => ({
-        key, label: t(`document.type.${key}`), checked: styleKey(block) === key,
-        onSelect: () => void editor.change([{ op: "update", id: block.id, set }]),
-      })),
-    }] : []),
-    { key: "up", label: t("document.block.moveUp"), icon: <ArrowUp size={16} />, disabled: index === 0,
-      onSelect: () => void editor.change([{ op: "move", id: block.id, after: index > 1 ? blocks[index - 2]!.id : null }]) },
-    { key: "down", label: t("document.block.moveDown"), icon: <ArrowDown size={16} />, disabled: index === blocks.length - 1,
-      onSelect: () => void editor.change([{ op: "move", id: block.id, after: blocks[index + 1]!.id }]) },
-    { key: "delete", label: t("document.block.delete"), icon: <Trash2 size={16} />, danger: true, separatorBefore: true,
-      onSelect: () => void editor.change([{ op: "delete", id: block.id }]) },
-  ];
-
-  return (
-    <div data-document-body className="mx-auto flex w-full max-w-[720px] flex-col gap-1 px-6 pt-2 pb-16 sm:px-10">
-      {blocks.map((block, index) => (
-        <div key={block.id} data-document-block={block.id} data-block-type={block.type}
-          className="group relative flex items-start gap-1" style={{ paddingInlineStart: `${(block.indent ?? 0) * 24}px` }}>
-          {canWrite && (
-            <div className="-ms-8 flex w-7 shrink-0 justify-center pt-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 touch:opacity-100">
-              <InlineMenu items={menu(block, index)} label={t("document.block.menu")} trigger={<span className="ui-icon-button h-6 w-6"><MoreHorizontal size={16} aria-hidden /></span>} />
-            </div>
-          )}
-          <BlockMark block={block} number={numbers.get(block.id) ?? 1} canWrite={canWrite}
-            onCheck={(checked) => void editor.change([{ op: "update", id: block.id, set: { checked } }])} />
-          <div className="min-w-0 flex-1">
-            {block.type === "divider" && <hr className="my-3 border-hairline/60" />}
-            {block.type === "table" && <TableBlock block={block} canWrite={canWrite} editor={editor} />}
-            {isText(block.type) && (
-              focus?.id === block.id && canWrite
-                ? <BlockField block={block} value={editor.text(block)} caret={focus.caret} onChange={(value) => onType(block, value)} onKey={(event) => onKey(block, event)}
-                    onBlur={() => setFocus((was) => (was?.id === block.id ? null : was))} />
-                : <BlockText block={block} text={editor.text(block)} onEdit={canWrite ? () => setFocus({ id: block.id, caret: "end" }) : undefined} />
-            )}
-          </div>
-        </div>
-      ))}
-      {canWrite && (
-        <div className="mt-2 flex">
-          <InlineMenu label={t("document.addBlock")} items={ADD.map(({ key, block }) => ({ key, label: t(`document.type.${key}`), onSelect: () => insert(blocks.at(-1)?.id, block) }))}
-            trigger={<span className="ui-button ui-button-sm text-ink-secondary"><Plus size={16} aria-hidden />{t("document.addBlock")}</span>} />
-        </div>
-      )}
-      {!blocks.length && !canWrite && <p className="text-[14px] text-ink-secondary">{t("document.empty")}</p>}
-    </div>
-  );
+interface DocumentBodyProps {
+  doc: DocumentState;
+  editor: DocumentEditor;
+  canWrite: boolean;
+  /** Marks the blocks a bot changed after this change of the document. */
+  since?: number;
+  /** The saved blocks the selected text touches, each time that changes. None while there is only a cursor. */
+  onSelection?(blockIds: string[]): void;
 }
 
-function BlockMark({ block, number, canWrite, onCheck }: { block: DocumentBlock; number: number; canWrite: boolean; onCheck(checked: boolean): void }) {
-  if (block.type === "bullet") return <span aria-hidden className="w-5 shrink-0 select-none pt-0.5 text-center text-[15px] leading-6 text-ink-secondary">•</span>;
-  if (block.type === "numbered") return <span aria-hidden className="min-w-5 shrink-0 select-none pt-0.5 text-end text-[15px] leading-6 text-ink-secondary tabular-nums">{number}.</span>;
-  if (block.type !== "todo") return null;
-  return (
-    <button type="button" role="checkbox" aria-checked={!!block.checked} aria-label={t("document.todo.done")} disabled={!canWrite} onClick={() => onCheck(!block.checked)}
-      className={cn("mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border", block.checked ? "border-accent bg-accent text-on-accent" : "border-hairline bg-panel")}>
-      {block.checked && <Check size={12} aria-hidden />}
-    </button>
-  );
+/** The page of a document: one text to read, or to write in with its tools around it. An empty one first asks what it should say. */
+export function DocumentBody({ editor, ...props }: DocumentBodyProps) {
+  const [begun, setBegun] = useState<string | null>(null);
+  const { doc, canWrite } = props;
+  if (canWrite && doc.blocks.length === 0 && begun !== doc.id && editor.session && isBlank(editor.session.state.doc)) return <DocumentStart doc={doc} onBlank={() => setBegun(doc.id)} />;
+  return editor.session ? <Page key={editor.session.documentId} session={editor.session} {...props} /> : null;
 }
 
-function BlockText({ block, text, onEdit }: { block: DocumentBlock; text: string; onEdit: (() => void) | undefined }) {
-  const style = TEXT_STYLE[styleKey(block)] ?? TEXT_STYLE.paragraph;
-  const done = block.type === "todo" && block.checked ? "text-ink-secondary line-through" : "";
-  const body = block.type === "code"
-    ? <pre className="overflow-x-auto whitespace-pre-wrap break-words">{text || " "}</pre>
-    : text ? <div className="[&_p]:m-0"><ChatMarkdown text={text} /></div> : <span className="text-ink-tertiary">{onEdit ? t("document.block.placeholder") : " "}</span>;
-  const frame = block.type === "code" ? "rounded-lg bg-inset px-3 py-2" : block.type === "quote" ? "border-s-2 border-hairline ps-3" : "";
-  return (
-    <div dir="auto" data-block-text className={cn(style, done, frame, "min-h-6 py-0.5 text-ink", onEdit && "cursor-text")}
-      onClick={(event) => { if (onEdit && !(event.target instanceof HTMLElement && event.target.closest("a"))) onEdit(); }}>
-      {body}
-    </div>
-  );
-}
+const PICTURE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const pictureFiles = (data: DataTransfer | null) => [...data?.files ?? []].filter((file) => PICTURE_TYPES.includes(file.type));
 
-function BlockField({ block, value, caret, onChange, onKey, onBlur }: {
-  block: DocumentBlock; value: string; caret: Focus["caret"];
-  onChange(value: string): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void; onBlur(): void;
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+type InsertAt = { from: "button"; spot: Spot; pos: number | null } | null;
+type LinkAt = { from: number; to: number; href: string } | null;
+
+function Page({ session, canWrite, since, onSelection }: Omit<DocumentBodyProps, "editor"> & { session: DocumentSession }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<EditorView | null>(null);
+  const [pieces, setPieces] = useState<readonly RawPiece[]>([]);
+  const [insert, setInsert] = useState<InsertAt>(null);
+  const [active, setActive] = useState(0);
+  const [link, setLinkAt] = useState<LinkAt>(null);
+  const [focused, setFocused] = useState(false);
+  const [pressing, setPressing] = useState(false);
+  const { state } = session;
+  const ask = useAskAboutPage();
+
+  const slash = canWrite && focused ? slashKey.getState(state) ?? null : null;
+  const query = insert ? "" : slash?.query ?? "";
+  const items = useMemo(() => (insert || slash ? insertItems(query) : []), [insert !== null || slash !== null, query]);
+  const row = Math.min(active, Math.max(0, items.length - 1));
+  useEffect(() => setActive(0), [query, slash?.from, insert]);
+
+  const run = (command: Command) => { session.run(command); view?.focus(); };
+  const files = useRef<HTMLInputElement>(null), pictureAt = useRef("");
+  const pick = (item: InsertItem) => {
+    const { doc, selection } = session.state;
+    if (item.key === "image") {
+      if (!insert && slash) run(instead(slash.from, selection.from, (now, dispatch) => { dispatch?.(now.tr); return true; }));
+      pictureAt.current = (blockAt(session.state, insert?.pos === null || !insert ? undefined : insert.pos + 1)?.node.attrs.id as string | undefined) ?? "";
+      setInsert(null);
+      return void files.current?.click();
+    }
+    if (insert) {
+      const pos = insert.pos;
+      const at = pos === null ? selection.to : pos + 1;
+      const node = pos === null ? null : doc.nodeAt(pos);
+      const there: Command = (now, dispatch) => {
+        const tr = now.tr.setSelection(node && !node.isTextblock ? Selection.near(now.doc.resolve(pos! + node.nodeSize), -1) : TextSelection.near(now.doc.resolve(at)));
+        return insertBlock(item.block)(now.apply(tr), dispatch);
+      };
+      setInsert(null);
+      run(there);
+    } else if (slash) run(instead(slash.from, selection.from, insertBlock(item.block)));
+  };
+  const openLink = () => {
+    const { from, to, $from } = session.state.selection;
+    if (!$from.parent.inlineContent || isPlain($from.parent)) return;
+    setLinkAt(linkAt(session.state) ?? { from, to, href: "" });
+  };
+
+  const onKeyDown = (event: KeyboardEvent): boolean => {
+    if (event.isComposing) return false;
+    if (canWrite && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && shortcutLetter(event) === "k") {
+      event.stopPropagation();
+      openLink();
+      return true;
+    }
+    if (!items.length) return false;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") { setActive((row + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length); return true; }
+    if (event.key === "Enter" || event.key === "Tab") { pick(items[row]!); return true; }
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      if (insert) setInsert(null);
+      else session.dispatch(session.state.tr.setMeta(slashKey, "close"));
+      return true;
+    }
+    if (insert && event.key.length === 1) setInsert(null);
+    return false;
+  };
+  const keys = useRef(onKeyDown);
+  keys.current = onKeyDown;
+
+  const changed = useMemo(() => (since === undefined ? new Set<string>() : session.changedByBots(since)), [since, state.doc]);
+  const shown = useRef({ canWrite, changed });
+  shown.current = { canWrite, changed };
+
   useLayoutEffect(() => {
-    const field = ref.current;
-    if (!field) return;
-    field.focus({ preventScroll: false });
-    const at = caret === "end" ? field.value.length : Math.min(caret, field.value.length);
-    field.setSelectionRange(at, at);
-    // Only when the caret is asked to move, not on every keystroke.
-  }, [caret]);
-  const style = TEXT_STYLE[styleKey(block)] ?? TEXT_STYLE.paragraph;
-  const frame = block.type === "code" ? "rounded-lg bg-inset px-3 py-2" : block.type === "quote" ? "border-s-2 border-hairline ps-3" : "";
-  return (
-    <textarea ref={ref} dir="auto" rows={1} value={value} spellCheck={block.type !== "code"} aria-label={t(`document.type.${styleKey(block)}`)}
-      placeholder={block.type === "paragraph" ? t("document.block.placeholder") : ""}
-      onChange={(event) => onChange(event.target.value)} onKeyDown={onKey} onBlur={onBlur}
-      className={cn(style, frame, "block min-h-6 w-full resize-none bg-transparent py-0.5 text-ink outline-none [field-sizing:content] placeholder:text-ink-tertiary")} />
-  );
-}
+    const raw = {
+      add: (piece: RawPiece) => setPieces((all) => [...all, piece]),
+      remove: (piece: RawPiece) => setPieces((all) => all.filter((one) => one !== piece)),
+    };
+    const made = new EditorView(host.current!, {
+      state: session.state,
+      dispatchTransaction: session.dispatch,
+      editable: () => shown.current.canWrite,
+      attributes: { class: "doc-surface", "aria-label": t("document.text"), "aria-multiline": "true", role: "textbox" },
+      nodeViews: nodeViews(raw),
+      decorations: (now) => documentDecorations(now, shown.current),
+      handleKeyDown: (_view, event) => keys.current(event),
+      handleDOMEvents: {
+        focus: () => { setFocused(true); return false; },
+        blur: () => { setFocused(false); return false; },
+        compositionend: () => { setTimeout(session.composed); return false; },
+      },
+      handleClick: (now, _pos, event) => {
+        const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+        if (!anchor || !(event.metaKey || event.ctrlKey || !now.editable)) return false;
+        window.open(anchor.href, "_blank", "noopener,noreferrer");
+        return true;
+      },
+      handleDrop: (now, event, _slice, moved) => {
+        const pictures = moved || !now.editable ? [] : pictureFiles(event.dataTransfer);
+        const at = now.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!pictures.length || !at) return false;
+        event.preventDefault();
+        void session.addPictures(pictures, blockAt(now.state, at.pos)?.node.attrs.id as string);
+        return true;
+      },
+      handlePaste: (now, event) => {
+        // Word and Excel put a picture of the copied text beside the text itself.
+        const pictures = event.clipboardData?.getData("text/plain") ? [] : pictureFiles(event.clipboardData);
+        if (pictures.length) { void session.addPictures(pictures, blockAt(now.state)?.node.attrs.id as string); return true; }
+        const { from, to, empty, $from, $to } = now.state.selection;
+        const address = empty || !$from.sameParent($to) || isPlain($from.parent) ? null : linkAddress(event.clipboardData?.getData("text/plain") ?? "");
+        return address?.startsWith("http") ? setLink({ from, to }, address)(now.state, now.dispatch) : false;
+      },
+      clipboardSerializer,
+      clipboardTextSerializer: copiedText,
+      clipboardTextParser: (text, $context, plain) => pastedText(text, $context, plain),
+      transformPastedHTML: pastedHtml,
+      transformPasted: (slice) => pastedBlocks(slice, session.hasPicture),
+    });
+    const detach = session.attach({ show: (next) => made.updateState(next), composing: () => made.composing });
+    setView(made);
+    const busy = document.activeElement;
+    if (shown.current.canWrite && isBlank(session.state.doc) && (!busy || busy === document.body || busy.tagName === "BUTTON")) made.focus();
+    return () => { detach(); made.destroy(); setPieces([]); setView(null); };
+  }, [session]);
 
-function TableBlock({ block, canWrite, editor }: { block: DocumentBlock; canWrite: boolean; editor: DocumentEditor }) {
-  const [rows, setRows] = useState(block.rows ?? []);
-  // The table's seq when the person began to change it: a save says it saw that, so a newer change is not written over.
-  const [from, setFrom] = useState<number | null>(null);
-  useEffect(() => { if (from === null) setRows(block.rows ?? []); }, [block.rows, from]);
-  const save = (next: string[][]) => {
-    const seen = from ?? block.seq;
-    setFrom(null);
-    void editor.change([{ op: "update", id: block.id, seen, set: { rows: next } }]);
+  useEffect(() => { view?.setProps({ editable: () => shown.current.canWrite, decorations: (now) => documentDecorations(now, shown.current) }); }, [view, canWrite, changed]);
+
+  useEffect(() => {
+    if (!view) return;
+    const down = () => setPressing(true), up = () => setPressing(false);
+    view.dom.addEventListener("pointerdown", down);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => { view.dom.removeEventListener("pointerdown", down); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+  }, [view]);
+
+  useEffect(() => {
+    if (!insert) return;
+    const away = (event: PointerEvent) => { if (!(event.target instanceof Element && event.target.closest("[data-document-insert]"))) setInsert(null); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [insert]);
+
+  const menuRow = items.length ? insertRowId(items[row]!.key) : null;
+  useEffect(() => {
+    if (!view) return;
+    for (const [name, value] of [["aria-activedescendant", menuRow], ["aria-controls", menuRow && "document-insert"]] as const) {
+      if (value) view.dom.setAttribute(name, value);
+      else view.dom.removeAttribute(name);
+    }
+  }, [view, menuRow]);
+
+  const selected = onSelection && !state.selection.empty ? session.savedIds(selectedBlocks(state).map(({ node }) => node.attrs.id as string)).join() : "";
+  const tell = useRef(onSelection);
+  tell.current = onSelection;
+  useEffect(() => { tell.current?.(selected ? selected.split(",") : []); }, [selected]);
+
+  const spotOf = (from: number, to = from): Spot => {
+    const start = view!.coordsAtPos(from, 1), end = view!.coordsAtPos(to, -1);
+    return { left: start.top === end.top ? (start.left + end.left) / 2 : start.left, top: Math.min(start.top, end.top), bottom: Math.max(start.bottom, end.bottom) };
   };
-  const columns = rows[0]?.length ?? 0;
-  const L = DOCUMENT_LIMITS;
+  const spotUnder = (button: HTMLElement): Spot => { const box = button.getBoundingClientRect(); return { left: box.left, top: box.top, bottom: box.bottom }; };
+  const { selection } = state;
+  const inText = selection.$from.parent.inlineContent && !isPlain(selection.$from.parent);
+  const inLink = focused && selection.empty && !link ? linkAt(state) : null;
+  const picked = focused && !pressing && !link && !selection.empty && inText && (selection instanceof TextSelection || selection instanceof CellSelection);
+  const cell = canWrite && !pressing ? cellAt(state) : null;
+  const current = view?.state === state ? view : null;
+
   return (
-    <div className="my-1 flex flex-col gap-1">
-      <div className="overflow-x-auto rounded-lg border border-hairline/60">
-        <table className="w-full border-collapse text-[14px] leading-5">
-          <tbody>
-            {rows.map((row, r) => (
-              <tr key={r} className={r === 0 ? "bg-raised font-semibold" : "border-t border-hairline/40"}>
-                {row.map((cell, c) => (
-                  <td key={c} className="min-w-[96px] border-s border-hairline/40 p-0 first:border-s-0">
-                    {canWrite
-                      ? <input value={cell} dir="auto" maxLength={L.cell} aria-label={t("document.table.cell", { row: r + 1, column: c + 1 })}
-                          onChange={(event) => { setFrom((was) => was ?? block.seq); setRows(rows.map((one, i) => (i === r ? one.map((value, j) => (j === c ? event.target.value : value)) : one))); }}
-                          onBlur={() => { if (from !== null) save(rows); }}
-                          className="w-full bg-transparent px-2.5 py-1.5 text-ink outline-none focus:bg-ink/[0.04]" />
-                      : <div dir="auto" className="px-2.5 py-1.5 text-ink">{cell}</div>}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div className="@container relative min-h-full">
+      {canWrite && view && <DocumentTools uploading={session.uploading > 0} state={state} run={run} onLink={openLink} onInsert={(button) => { view.focus(); setInsert({ from: "button", spot: spotUnder(button), pos: null }); }} />}
+      <div data-document-body className="relative mx-auto w-full max-w-[760px] px-6 pt-4 pb-24 @min-[480px]:px-14"
+        onMouseDown={(event) => {
+          if (!view || !canWrite || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (event.clientY > view.dom.getBoundingClientRect().bottom) {
+            const { doc } = session.state;
+            if (!isLine(doc.lastChild!)) run((now, dispatch) => { const tr = now.tr.insert(now.doc.content.size, N.paragraph!.create()); dispatch?.(tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView()); return true; });
+            else run((now, dispatch) => { dispatch?.(now.tr.setSelection(Selection.atEnd(now.doc)).scrollIntoView()); return true; });
+          } else view.focus();
+        }}>
+        {canWrite && <input ref={files} type="file" accept={PICTURE_TYPES.join()} multiple hidden data-document-picture-file tabIndex={-1}
+          onChange={(event) => { const list = [...event.target.files ?? []]; event.target.value = ""; view?.focus(); if (list.length) void session.addPictures(list, pictureAt.current); }} />}
+        {!canWrite && isBlank(state.doc) && <p className="text-[14px] leading-5 text-ink-secondary">{t("document.empty")}</p>}
+        <div ref={host} className="contents" />
+        {pieces.map((piece, index) => createPortal(<ChatMarkdown text={piece.source} />, piece.dom, `${index}`))}
+        {current && canWrite && <DocumentHandles view={current} state={state} run={run} onInsert={(pos, button) => { current.focus(); setInsert({ from: "button", spot: spotUnder(button), pos }); }} />}
+        {current && cell && <DocumentTableTools view={current} cell={cell} run={run} />}
+        {current && canWrite && items.length > 0 && (
+          <Floating spot={insert?.spot ?? spotOf(slash!.from)} side="below"><DocumentInsertMenu items={items} active={row} onActive={setActive} onPick={pick} /></Floating>
+        )}
+        {current && canWrite && picked && <Floating spot={spotOf(selection.from, selection.to)} side="above" center><DocumentFormatBar state={state} run={run} onLink={openLink} onAsk={ask} /></Floating>}
+        {current && canWrite && (link ?? inLink) && (
+          <Floating spot={spotOf((link ?? inLink)!.from, (link ?? inLink)!.to)} side="below">
+            <DocumentLink key={`${(link ?? inLink)!.from}-${link !== null}`} href={(link ?? inLink)!.href} editing={link !== null} onEdit={openLink}
+              onClose={() => { setLinkAt(null); current.focus(); }}
+              onSave={(href) => { const at = link ?? inLink!; setLinkAt(null); run(setLink(at, href)); }} />
+          </Floating>
+        )}
       </div>
-      {canWrite && (
-        <div className="flex gap-1">
-          <button type="button" className="ui-chip" disabled={rows.length >= L.tableRows} onClick={() => save([...rows, Array.from({ length: columns }, () => "")])}>
-            <Plus size={14} aria-hidden />{t("document.table.addRow")}
-          </button>
-          <button type="button" className="ui-chip" disabled={columns >= L.tableColumns} onClick={() => save(rows.map((row) => [...row, ""]))}>
-            <Plus size={14} aria-hidden />{t("document.table.addColumn")}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

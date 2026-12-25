@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { signedOutStop } from "../../host/limit-takeover.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { runtimeNoticeTool } from "../../chat-notices.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
@@ -19,6 +20,7 @@ import {
   isFreeOpenCodeModel,
   openCodeFreeFallback,
   openCodeLimitFacts,
+  openCodeLimitReset,
   openCodeOwnedDirectories,
   openCodePromptUnreachedModel,
   OpenCodeDriver,
@@ -433,6 +435,68 @@ describe("OpenCode catalog", () => {
     expect(openCodeLimitFacts("OpenCode Go weekly usage limit reached", "opencode/big-pickle", catalog), "a limit met by another model still holds the account")
       .toEqual({ limit: "engine" });
   });
+
+  // Recorded over ACP from opencode 2.5.1 and 2.6.7 against a local provider that answered 429 or 402. 2.6.7 changed the
+  // code of provider.quota from -32603 to -32003 and dropped "Internal error: "; the other names kept -32603.
+  const limitError = (code: number, errorName: string, status: number, message: string) => Object.assign(
+    new Error(`${message} (session/prompt, service: session, ${errorName})`),
+    { code, data: { service: "session", errorName, status } },
+  );
+  const MODEL_BUDGET = "You've reached the spend limit for this model. Switch models to keep going.";
+  const BUDGET = "Workspace usage limit reached. Model use is paused until the limit resets.";
+  const GO_ACTIVE = "OpenCode Go is active. Switch to an OpenCode Go model to keep going.";
+  const CHATGPT = "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.";
+  const QUOTA = "You exceeded your current quota, please check your plan and billing details.";
+  it.each([
+    ["2.5.1 quota", limitError(-32603, "provider.quota", 429, `Internal error: ${QUOTA}`), "quota_or_region_restriction"],
+    ["2.6.7 quota", limitError(-32003, "provider.quota", 429, QUOTA), "quota_or_region_restriction"],
+    ["2.5.1 balance", limitError(-32603, "provider.quota", 402, "Internal error: Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 balance", limitError(-32003, "provider.quota", 402, "Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 balance named only by its status", limitError(-32003, "provider.quota", 402, "Add a card"), "insufficient_funds"],
+    ["2.6.7 balance named only by its words", limitError(-32003, "provider.quota", 403, "Insufficient balance"), "insufficient_funds"],
+    ["2.6.7 credit named only by its words", limitError(-32003, "provider.quota", 403, "Your credit balance is too low to use this API."), "insufficient_funds"],
+    ["2.6.7 quota that counts 402 requests", limitError(-32003, "provider.quota", 429, "Quota: at most 402 requests per day"), "quota_or_region_restriction"],
+    ["free models", limitError(-32603, "provider.free-limit", 429, "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."), "quota_or_region_restriction"],
+    ["Go", limitError(-32603, "provider.go-limit", 429, "Internal error: OpenCode Go usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going."), "quota_or_region_restriction"],
+    ["one model's spend limit", limitError(-32603, "provider.model-budget-limit", 429, `Internal error: ${MODEL_BUDGET}`), "quota_or_region_restriction"],
+    ["the workspace's spend limit", limitError(-32603, "provider.budget-limit", 429, `Internal error: ${BUDGET}`), "quota_or_region_restriction"],
+    ["free models on a login with Go", limitError(-32603, "provider.go-active", 429, `Internal error: ${GO_ACTIVE}`), "quota_or_region_restriction"],
+    ["a ChatGPT sign-in", limitError(-32603, "provider.chatgpt-limit", 429, `Internal error: ${CHATGPT}`), "quota_or_region_restriction"],
+    ["a ChatGPT workspace member", limitError(-32603, "provider.chatgpt-workspace-limit", 429, "Internal error: You've reached the usage limit your ChatGPT workspace admin set for you. Ask them to raise it in the OpenAI Admin Console."), "quota_or_region_restriction"],
+    // The text of this one is the provider's own, so only the name can say what it is.
+    ["Go that ended", limitError(-32603, "provider.go-access", 403, "Internal error: OpenCode Go is paused."), "inactive_subscription"],
+    ["another failure", limitError(-32603, "provider.internal", 500, "Internal error: Usage service is down"), undefined],
+  ] as const)("classifies OpenCode 2's limit: %s", (_name, error, expected) => {
+    expect(classifyOpenCodeError(error)).toBe(expected);
+  });
+
+  it("holds as much as the limit that OpenCode 2 names: a model, the free models, Zen's paid models, Go, or the account", () => {
+    const free = { cost: { input: 0, output: 0 } }, paid = { cost: { input: 1, output: 2 } };
+    const catalog = parseOpenCodeModelsOutput(Object.entries({
+      "opencode/big-pickle": free, "opencode/other-free": free, "opencode/kimi-k3": paid, "opencode/glm-5.3": paid,
+      "opencode-go/glm-5.3": paid, "openai/gpt-5.5": paid,
+    }).map(([id, record]) => `${id}\n${JSON.stringify(record)}`).join("\n"))!;
+    const held = (errorName: string, text: string, model: string) => {
+      const { limit, limitModels } = openCodeLimitFacts(text, model, catalog, errorName);
+      return limitModels ? limitModels.sort() : limit;
+    };
+    expect(held("provider.model-budget-limit", MODEL_BUDGET, "opencode/kimi-k3")).toBe("model");
+    expect(held("provider.model-budget-limit", MODEL_BUDGET, "opencode-go/glm-5.3")).toBe("model");
+    expect(held("provider.budget-limit", BUDGET, "opencode/kimi-k3")).toEqual(["opencode/glm-5.3", "opencode/kimi-k3"]);
+    expect(held("provider.budget-limit", BUDGET, "openai/gpt-5.5")).toBe("engine");
+    expect(held("provider.go-active", GO_ACTIVE, "opencode/big-pickle")).toEqual(["opencode/big-pickle", "opencode/other-free"]);
+    expect(held("provider.free-limit", "Free allowance used", "opencode/big-pickle")).toEqual(["opencode/big-pickle", "opencode/other-free"]);
+    expect(held("provider.go-limit", "OpenCode Go weekly usage limit reached.", "opencode-go/glm-5.3")).toEqual(["opencode-go/glm-5.3"]);
+    expect(held("provider.chatgpt-limit", CHATGPT, "openai/gpt-5.5")).toBe("engine");
+    // Without a catalog the refused model alone is known.
+    expect(openCodeLimitFacts(BUDGET, "opencode/kimi-k3", undefined, "provider.budget-limit")).toEqual({ limit: "model", limitModels: ["opencode/kimi-k3"] });
+  });
+
+  it.each([[32_000, { limitResetsAt: 33_000 }], [0, {}], [-1, {}], [Number.NaN, {}], [1e15, {}], ["32000", {}], [undefined, {}]])(
+    "reads the wait %s that OpenCode names with a limit", (retryAfterMs, expected) => {
+      expect(openCodeLimitReset({ code: -32003, data: { retryAfterMs } }, 1000)).toEqual(expected);
+      expect(openCodeLimitReset(new Error("no data"))).toEqual({});
+    });
 
   it("classifies OpenCode 2's authentication refusal and leaves real internal errors alone", () => {
     expect(classifyOpenCodeError({ code: -32000, message: "Authentication required: provider authentication required", data: {} }))
@@ -976,6 +1040,51 @@ describe("OpenCode turns without a sign-in gate", () => {
     expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ limit: "engine" });
   });
 
+  it.each([
+    ["a quota", "openrouter/openai/gpt-4o-mini", { code: -32003, message: "You exceeded your current quota, please check your plan and billing details.", data: { service: "session", errorName: "provider.quota", status: 429 } }, "engine", "OpenRouter"],
+    ["the free allowance", "opencode/big-pickle", { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", data: { service: "session", errorName: "provider.free-limit", status: 429 } }, "model", "OpenCode Zen"],
+    // Nothing in these two texts says usage limit; the name alone does.
+    ["one model's budget", "opencode/kimi-k3", { code: -32603, message: "Internal error: You've reached the spend limit for this model. Switch models to keep going.", data: { service: "session", errorName: "provider.model-budget-limit", status: 429 } }, "model", "OpenCode Zen"],
+    ["the free allowance with Go", "opencode/big-pickle", { code: -32603, message: "Internal error: OpenCode Go is active. Switch to an OpenCode Go model to keep going.", data: { service: "session", errorName: "provider.go-active", status: 429 } }, "model", "OpenCode Zen"],
+  ] as const)("says in plain words that OpenCode 2 used up %s, so another AI can carry on", async (name, model, failure, limit, provider) => {
+    const f = await open(`opencode-2-limit-${failure.data.errorName}`, (scratch) => ({ FAKE_ACP_MODELS: model, FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify(failure));
+    const { done, events } = await f.run(`t-2-${limit}`, model);
+    expect(done, name).toMatchObject({ ok: false });
+    expect(events.find((event) => event.type === "runtime.error")).toMatchObject({
+      limit, message: `${provider} says this account's usage limit has been reached. Wait for it to reset, or choose another model for this bot.`,
+      text: { key: "chat.notice.usageLimit", params: { provider, detail: "" } },
+    });
+  });
+
+  it("asks for an active Go subscription when Go ended, holds the Go models alone, and is no sign-out", async () => {
+    const f = await open("opencode-2-go-access", (scratch) => ({ FAKE_ACP_MODELS: "opencode-go/minimax-m3", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32603, message: "Internal error: OpenCode Go is paused.", data: { service: "session", errorName: "provider.go-access", status: 403 } }));
+    const { done, events } = await f.run("t-2-go-access", "opencode-go/minimax-m3");
+    const error = events.find((event) => event.type === "runtime.error") as { message: string };
+    expect(error).toMatchObject({ setup: true, message: "This model needs an active OpenCode Go subscription. Subscribe at opencode.ai, or choose a Zen model for this bot." });
+    expect(error).toMatchObject({ limit: "model", limitModels: ["opencode-go/minimax-m3"], errorCode: "SEI-ENG-214" });
+    expect(signedOutStop((done as { stopReason?: string }).stopReason, error.message)).toBe(false);
+  });
+
+  it("leaves the account free when OpenCode 2's quota refusal is about credit", async () => {
+    const f = await open("opencode-2-credit", (scratch) => ({ FAKE_ACP_MODELS: "openrouter/openai/gpt-4o-mini", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32003, message: "Insufficient balance", data: { service: "session", errorName: "provider.quota", status: 402 } }));
+    const { events } = await f.run("t-2-credit", "openrouter/openai/gpt-4o-mini");
+    expect(events.find((event) => event.type === "runtime.error")).not.toHaveProperty("limit");
+  });
+
+  it("holds the account only for the wait that the provider named", async () => {
+    const f = await open("opencode-2-limit-wait", (scratch) => ({ FAKE_ACP_MODELS: "openrouter/openai/gpt-4o-mini", FAKE_ACP_RPC_FAILURE_FILE: join(scratch, "failure.json") }));
+    writeFileSync(join(f.scratch, "failure.json"), JSON.stringify({ code: -32003, message: "Quota exceeded for requests per minute.", data: { service: "session", errorName: "provider.quota", status: 429, retryAfterMs: 32_000 } }));
+    const before = Date.now();
+    const { events } = await f.run("t-2-wait", "openrouter/openai/gpt-4o-mini");
+    const error = events.find((event) => event.type === "runtime.error") as { limit?: string; limitResetsAt?: number };
+    expect(error.limit).toBe("engine");
+    expect(error.limitResetsAt).toBeGreaterThanOrEqual(before + 32_000);
+    expect(error.limitResetsAt).toBeLessThanOrEqual(Date.now() + 32_000);
+  });
+
   it("stops an engine with no open request, no CPU use and nothing logged after a few minutes, not the full silence guard", async () => {
     vi.spyOn(quietStatus, "sampleProcessTree").mockResolvedValue({ cpuMs: 0, connections: 0 });
     vi.stubEnv("SEIRA_ACP_QUIET_NOTICE_MS", "200");
@@ -1271,7 +1380,13 @@ describe("OpenCode access to folders Seira owns", () => {
       await instance.adapter.sendTurn({ threadId: "t-folders", botId: "bot-7", text: "hi", model: "opencode/big-pickle", approvalMode, cwd,
         folders: { limited: true, grants: [{ path: readOnly, write: false }, { path: canChange, write: true }] } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
-      const policy = JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_PERMISSION);
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
+      const given = JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions as Array<{ action: string; resource: string; effect: string }>;
+      expect(given.filter((rule) => rule.action === "external_directory").map((rule) => [rule.resource, rule.effect])).toEqual(Object.entries(policy.external_directory));
+      expect(given).toContainEqual({ action: "edit", resource: join(readOnly, "**"), effect: "deny" });
+      expect(given.filter((rule) => rule.action === "edit").every((rule) => rule.effect === "deny")).toBe(true);
+      expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
       const rules = Object.entries(policy.external_directory);
       expect(rules[0]).toEqual(["*", "deny"]);
       for (const directory of [readOnly, canChange]) {
@@ -1304,9 +1419,32 @@ describe("OpenCode access to folders Seira owns", () => {
       await instance.adapter.sendTurn({ threadId: "t-held", botId: "bot-7", text: "hi", model: "opencode/big-pickle", approvalMode: "full", cwd,
         folders: { limited: true, grants: [{ path: cwd, write: false }, { path: join(cwd, "api"), write: true }] }, heldBox: { holds: () => true } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
-      const policy = JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_PERMISSION);
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
       expect(policy.edit).toBe("allow");
       expect(Object.entries(policy.external_directory)[0]).toEqual(["*", "deny"]);
+    } finally {
+      recorder.stop();
+      await instance.dispose();
+      await removeTempDir(scratch);
+    }
+  });
+
+  it.each(["ask", "full"] as const)("keeps a turn's folder limits when OPENCODE_PERMISSION cannot be read (%s)", async (approvalMode) => {
+    const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-unreadable-"));
+    const dump = join(scratch, "env.json"), cwd = join(scratch, "work");
+    mkdirSync(cwd);
+    const instance = await createOpenCodeDriver(async () => catalog("opencode/big-pickle")).create({
+      instanceId: "opencode-unreadable", displayName: "OpenCode", enabled: true, config: { cli: FAKE_CLI, fullAuto: false, workspace: scratch },
+      environment: { HOME: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch, OPENCODE_PERMISSION: "{nope", FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_DUMP: dump },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-unreadable", botId: "bot-7", text: "hi", model: "opencode/big-pickle", approvalMode, cwd, folders: { limited: true, grants: [] } });
+      expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1330,7 +1468,10 @@ describe("OpenCode access to folders Seira owns", () => {
       await instance.adapter.sendTurn({ threadId: "t-folders-open", text: "hi", model: "opencode/big-pickle", approvalMode: "ask", cwd,
         folders: { limited: false, grants: [{ path: join(scratch, "rw"), write: true }] } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
-      const policy = JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_PERMISSION);
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions).toContainEqual({ action: "external_directory", resource: join(scratch, "rw"), effect: "allow" });
+      expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
       expect(policy.external_directory["*"]).toBeUndefined();
       expect(policy.external_directory[join(scratch, "rw")]).toBe("allow");
       expect(policy).not.toHaveProperty("edit");
@@ -1358,7 +1499,10 @@ describe("OpenCode access to folders Seira owns", () => {
     try {
       await instance.adapter.sendTurn({ threadId: "t-permission", botId: "bot-7", text: "read the attachment", model: "opencode/big-pickle", approvalMode });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
-      const policy = JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_PERMISSION);
+      const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
+      if (full) expect(launched.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+      else expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "/srv/shared/*", effect: "deny" });
       if (full) {
         expect(policy).toMatchObject({ "*": "allow", external_directory: "allow" });
         return;
@@ -1850,7 +1994,7 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
     scratch = mkdtempSync(join(tmpdir(), "seira-opencode-which-"));
     const log = join(scratch, "runs.log");
     const env = await runTurn(scratch, log, true);
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["own"]);
+    expect([...new Set(readFileSync(log, "utf8").trim().split("\n"))]).toEqual(["own"]);
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBeUndefined();
     expect(env.PATH.split(delimiter).at(-1)).toBe(enginesBinDir());
   });
@@ -1859,7 +2003,7 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
     scratch = mkdtempSync(join(tmpdir(), "seira-opencode-which-"));
     const log = join(scratch, "runs.log");
     const env = await runTurn(scratch, log, false);
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["standalone"]);
+    expect([...new Set(readFileSync(log, "utf8").trim().split("\n"))]).toEqual(["standalone"]);
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
   });
 });

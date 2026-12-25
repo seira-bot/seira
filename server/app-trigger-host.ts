@@ -67,6 +67,7 @@ export interface InternalTriggerContext {
   startShown?: (start: { botId: string; workflowId?: string; prompt: string }) => boolean;
   /** Whether this turn may know of a run of a webhook or app trigger: judged by the bots and chats the run used. */
   runShown?: (run: RoutineRun) => boolean;
+  threadShown?: (threadId: string) => boolean;
 }
 
 const GUEST_REFUSAL = "Only the Cloud's owner can make a bot watch their connected apps. Tell the person to ask from their own conversation.";
@@ -241,7 +242,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     const ownerId = target.forBot?.botId ?? context.from.id;
     const listing = listTriggers({
       botId: ownerId, triggerId: url.searchParams.get("triggerId") ?? undefined, routines: deps.routines().listRoutines().filter((routine) => context.routineShown?.(routine) ?? true),
-      webhooks: deps.webhooks.list().filter((webhook) => context.startShown?.(webhook) ?? true), appTriggers: manager.list().filter((trigger) => context.startShown?.(trigger) ?? true), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(), workflowName: deps.workflowName, ...(context.runShown ? { runShown: context.runShown } : {}),
+      webhooks: deps.webhooks.list().filter((webhook) => context.startShown?.(webhook) ?? true), appTriggers: manager.list().filter((trigger) => context.startShown?.(trigger) ?? true), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(), workflowName: deps.workflowName, ...(context.runShown ? { runShown: context.runShown } : {}), ...(context.threadShown ? { threadShown: context.threadShown } : {}),
     });
     const shown = listing.trigger;
     if (url.searchParams.get("includeAddress") !== "1" || !shown) return json(res, 200, listing);

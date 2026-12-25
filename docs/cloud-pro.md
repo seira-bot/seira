@@ -385,7 +385,7 @@ runtime). The person's own computer is reached only while it lends itself to
 the Cloud (see "This computer works for your Clouds"), through the
 shared-computer tools.
 
-- Neither place is listed in the Computer panel, the composer's place chip, a
+- Neither place is listed in the Computer panel, the composer's setup panel, a
   bot's Works on setting or Settings → Desktops & browser → Desktops (the config answers
   `"cloudHome": true`), nor in `select_computer`, which also drops `vm_exec`.
   Auto never lands on either.
@@ -631,7 +631,7 @@ The grant (`automaticGrant`) is the same for every Cloud of the person's own:
 - **Never the terminal**: no command runs on this computer for a Cloud, and a
   bot that asks is told not to run it another way.
 
-Nothing asks for a confirmation: each bot's own approval level (Ask for approval
+Nothing asks for a confirmation: each bot's own approval level (Ask every time
 or Full access) governs what it does with this computer, as with any tool. The move
 to My Cloud lends each moved bot's own project folder with editing on top
 (`lendProjects`); while lending is paused, or before My Cloud is signed in, the
@@ -1484,12 +1484,14 @@ on the Admin, which checks the subscription and the monthly caps on every reques
   `server/extractor/fixtures/extract-relay.json`.
 
   Any decision job added later uses only a key of the person's own (Jev,
-  Workers AI or OpenRouter) until the relay accepts it too. For decisions the
-  relay speaks Jev's API only: included decisions are Jev's. The provider
+  Workers AI, OpenRouter or a Gemini key saved for speech or images) until the
+  relay accepts it too. For decisions the relay speaks Jev's API only: included
+  decisions are Jev's. The provider
   picked in **Settings › AI › Routing and extraction** decides first when its
   key is usable; **Included with your Cloud plan** is one of the choices.
   Without a usable pick, an own Jev or Workers AI key comes before the
-  included decisions, and an OpenRouter key comes after them.
+  included decisions, and an OpenRouter key and then a saved Gemini key come
+  after them.
 - **Included decisions are on until switched off.** While the decision model
   runs on the included token, its master switch counts as on unless the person
   switched it off in **Settings › AI › Routing and extraction**; an explicit off

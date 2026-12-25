@@ -157,6 +157,32 @@ describe("same_conversation in the trigger tool", () => {
   });
 });
 
+describe("results_to in the trigger tool", () => {
+  const schedule = { type: "daily", time: "09:00" };
+
+  it("sends where a schedule reports, new or changed, and refuses it elsewhere before anything is sent", async () => {
+    const { calls, context: ctx } = context();
+    await callTool("trigger", { action: "create", when: "schedule", name: "A", instructions: "B", schedule, results_to: " own " }, ctx);
+    expect(calls[0]!.body).toMatchObject({ action: "create", kind: "schedule", routine: { resultsTo: "own" } });
+    await callTool("trigger", { action: "update", trigger_id: "t-1", results_to: "thread-9" }, ctx);
+    expect(calls[1]!.body).toEqual({ fromBotId: "scout", fromThreadId: "thread-1", action: "update", triggerId: "t-1", changes: { resultsTo: "thread-9" } });
+    const refused = context();
+    const text = async (args: Record<string, unknown>) => (await callTool("trigger", { action: "create", name: "A", instructions: "B", results_to: "own", ...args }, refused.context)).text;
+    expect(await text({ when: "webhook" })).toContain("results_to");
+    expect(await text({ when: "app_event", app: "gmail", event: "X" })).toContain("results_to");
+    expect(await text({ when: "limit_reset" })).toBe("A limit-reset trigger runs when the engine's limit resets, so it takes no results_to.");
+    for (const results_to of [7, " "]) expect(await text({ when: "schedule", schedule, results_to })).toBe("results_to must be main, own, here, or a thread_id from list_threads.");
+    expect(refused.calls).toEqual([]);
+  });
+
+  it("has the bot name the place it chose, and this chat when it chose none", async () => {
+    const answered = () => context({ response: { ok: true, status: 201, body: { result: { resultId: "r-1" }, nextRunAt: Date.now() + 86_400_000, timeZone: "UTC" } } }).context;
+    const create = async (args: Record<string, unknown>) => (await callTool("create_trigger", { when: "schedule", name: "A", instructions: "B", schedule, ...args }, answered())).text;
+    expect(await create({ results_to: "own" })).toContain("where its results will appear (the place results_to named)");
+    expect(await create({})).toContain("where its results will appear (here in this chat)");
+  });
+});
+
 describe("workflows in the trigger tools", () => {
   it("lists the workflows that include this bot through trigger_info", async () => {
     const { calls, context: ctx } = context({ api: { workflows: [{ id: "wf1", name: "Morning round", stepCount: 2, steps: [{ kind: "bot", bot: "Scout", yours: true, instruction: "Collect" }], routines: [] }] } });

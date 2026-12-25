@@ -115,8 +115,13 @@ import { parseThreadRefUrl, threadLinkFromSearch } from "@/lib/thread-refs";
 import { LastThreadRecorder } from "@/state/last-thread-recorder";
 import { SidebarAccountRow } from "@/components/SidebarFooter";
 import { SavedCopyKeeper } from "@/state/saved-copy-keeper";
+import { useSavedDraftChat } from "@/state/saved-draft-chat";
+import { SavedQueueSender } from "@/state/saved-queue-sender";
+import { SavedServerWatch } from "@/state/saved-server-watch";
+import { SavedQueueStrip } from "@/components/SavedQueue";
 import { SavedServerView } from "@/components/SavedServerView";
 import { useSavedCopy } from "@/lib/saved-copy-page";
+import { useTourPane, type TourPane } from "@/lib/tour-pane";
 import { openThread } from "@/state/thread-navigation";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
@@ -243,6 +248,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { threadOwner } = threadHistory;
   const pane = narrowOwner ? threadHistory.pane : null;
   const sidePaneOwner = panelOwner ?? (pane === "chat" ? narrowOwner : undefined);
+  const { openChat, openOwners } = threadHistory;
+  useTourPane(useCallback((next: TourPane) => {
+    if (next === "list") { openOwners(); openDrawer(); } else { openChat(); hideDrawer(); }
+  }, [openOwners, openDrawer, openChat, hideDrawer]));
   const ownersOpen = pane === "owners" || (!pane && drawerOpen);
   usePanelStepFocus(pane, narrowOwner, (step) => {
     if (step === "chat") menuButtonRef.current?.focus();
@@ -372,6 +381,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   const framed = windowFramed(capabilities);
   const savedCopy = useSavedCopy();
+  useSavedDraftChat(state, dispatch, showThreads);
   const saved = !state.hydrated && state.activeView === "chat" && !firstRun && !teamWelcomeOn ? savedCopy : null;
   const strips = <>
     <UpdateBanner sidebarIndicator={framed || (!calendarFocus && (sidebarInline || drawerOpen))} />
@@ -379,6 +389,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
     <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
     <HomeLine />
+    <SavedQueueStrip />
     <AppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
   </>;
   return (
@@ -568,6 +579,8 @@ function Application() {
         <NewBotNameHost />
         <LastThreadRecorder />
         <SavedCopyKeeper />
+        <SavedQueueSender />
+        <SavedServerWatch />
         <PlaceLookHost />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />

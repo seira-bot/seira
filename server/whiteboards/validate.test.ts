@@ -428,3 +428,13 @@ describe("refusals", () => {
     expect(refusedOf(check).map((one) => one.index)).toEqual([1, 2]);
   });
 });
+
+describe("sizes and shapes", () => {
+  it("takes a text size on a sticky and a triangle, and refuses an unknown size or kind", () => {
+    const add = (element: Record<string, unknown>) => run([{ op: "add", element: { x: 0, y: 0, w: 100, h: 80, text: "hi", ...element } }]).ok;
+    expect(add({ type: "sticky", size: "l" })).toBe(true);
+    expect(add({ type: "shape", kind: "triangle" })).toBe(true);
+    expect(add({ type: "sticky", size: "huge" })).toBe(false);
+    expect(add({ type: "shape", kind: "star" })).toBe(false);
+  });
+});

@@ -122,8 +122,9 @@ export async function runControlSeira(
   });
 }
 
-/** Beside the data folder, as on a desktop: bubblewrap alone in `bin` for the child's sealed PATH, and its temporary
- * folder, as the box hides what a command line names inside the data folder. */
+/** Beside the data folder, as on a desktop: bubblewrap and Git alone in `bin` for the child's sealed PATH, its temporary
+ * folder, as the box hides what a command line names inside the data folder, and its cache, which holds the copies that
+ * helper tasks work in. */
 function boxFixtureFolder(parentEnv: NodeJS.ProcessEnv, dataDir: string): string {
   const bwrap = process.platform === "linux" ? whichOnPath("bwrap", parentEnv) : null;
   if (!bwrap) throw new ControlSeiraError("SEIRA_VERIFY_BOT_BOX=1 needs Linux with bubblewrap on PATH");
@@ -131,6 +132,8 @@ function boxFixtureFolder(parentEnv: NodeJS.ProcessEnv, dataDir: string): string
   mkdirSync(join(folder, "bin"), { recursive: true });
   mkdirSync(join(folder, "tmp"));
   symlinkSync(bwrap, join(folder, "bin", "bwrap"));
+  const git = whichOnPath("git", parentEnv);
+  if (git) symlinkSync(git, join(folder, "bin", "git"));
   return folder;
 }
 
@@ -430,6 +433,7 @@ export async function launchVerificationServer(
   if (boxFolder) {
     childEnv.PATH = [childEnv.PATH, join(boxFolder, "bin")].join(delimiter);
     childEnv.TMPDIR = childEnv.TMP = childEnv.TEMP = join(boxFolder, "tmp");
+    childEnv.XDG_CACHE_HOME = join(boxFolder, "cache");
   }
   const removeFolders = async () => {
     await removeTempDir(dataDir);

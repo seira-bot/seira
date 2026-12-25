@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { SheetState, SheetSummary } from "../../shared/sheet";
+import type { SheetOp, SheetState, SheetSummary } from "../../shared/sheet";
 import type { ServerFrame } from "../../shared/wire";
 import { openSheet } from "@/lib/sheet-open";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -17,6 +17,20 @@ export async function createAndOpenSheet(threadId: string, title?: string): Prom
   return sheet;
 }
 
+/** Why a file can't be opened as a sheet. */
+export type SheetFileProblem = "file_unreadable" | "file_too_big" | "file_old_or_locked" | "sheet_not_empty" | "failed";
+
+/** Fills an empty sheet with an Excel or CSV file. Answers what is wrong, or null when it worked. */
+export async function openFileInSheet(sheetId: string, file: File): Promise<SheetFileProblem | null> {
+  try {
+    await api(`/api/sheets/${encodeURIComponent(sheetId)}/import?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    return null;
+  } catch (error) {
+    const code = error instanceof ApiError ? error.body?.code : undefined;
+    return code === "file_unreadable" || code === "file_too_big" || code === "file_old_or_locked" || code === "sheet_not_empty" ? code : "failed";
+  }
+}
+
 export function listSheets(threadId: string): Promise<SheetSummary[]> {
   return api<{ sheets: SheetSummary[] }>(`/api/sheets?threadId=${encodeURIComponent(threadId)}`).then((body) => body.sheets ?? []);
 }
@@ -27,21 +41,27 @@ export function recentSheets(): Promise<SheetSummary[]> {
 
 /** Saves a batch of ops. A refusal because someone else changed a cell answers with the newer sheet instead. */
 export type SheetSaved =
-  | { sheet: SheetState; refused: null }
+  /** `undo`: the ops that take this save back, or null when it can't be taken back. */
+  | { sheet: SheetState; refused: null; undo: SheetOp[] | null }
   | { sheet: SheetState; refused: { id?: string; code: string }[] };
 
 export async function writeSheet(sheetId: string, seq: number, ops: readonly unknown[], title?: string): Promise<SheetSaved> {
   try {
-    const { addedTabs: _added, ...sheet } = await api<SheetState & { addedTabs?: string[] }>(`/api/sheets/${encodeURIComponent(sheetId)}/write`, {
-      method: "POST", body: JSON.stringify({ seq, ops, ...(title !== undefined ? { title } : {}) }),
+    const { addedTabs: _added, undo, ...sheet } = await api<SheetState & { addedTabs?: string[]; undo?: SheetOp[] | null }>(`/api/sheets/${encodeURIComponent(sheetId)}/write`, {
+      method: "POST", body: JSON.stringify({ seq, ops, undo: true, ...(title !== undefined ? { title } : {}) }),
     });
-    return { sheet, refused: null };
+    return { sheet, refused: null, undo: undo ?? null };
   } catch (error) {
     const body = error instanceof ApiError && error.status === 409 ? error.body : undefined;
     const newer = body?.sheet as SheetState | undefined;
     if (newer) return { sheet: newer, refused: Array.isArray(body?.refused) ? (body.refused as { id?: string; code: string }[]) : [] };
     throw error;
   }
+}
+
+/** Takes a bot's change back. What someone changed since stays, and is counted in `skipped`. */
+export function undoSheetWrite(writeId: string): Promise<{ restored: number; skipped: number }> {
+  return api(`/api/sheets/writes/${encodeURIComponent(writeId)}/undo`, { method: "POST" });
 }
 
 const concerns = (frame: ServerFrame, sheetId: string) => (frame.kind === "sheet.changed" || frame.kind === "sheet.deleted") && frame.sheetId === sheetId;

@@ -83,6 +83,25 @@ describe("the chat card a bot-made automation leaves", () => {
     expect(html).not.toMatch(/TRIGGER ON|Trigger on|Open in Triggers|Confirm/);
   });
 
+  it("names where the reports go now when the bot was asked to set it, and says nothing about it otherwise", () => {
+    expect(render(scheduleCard)).not.toContain("data-trigger-destination");
+    const request = scheduleCard.card!.routineRequest!;
+    const made = card({ tool: "schedule_routine", routineRequest: { ...request, operation: { action: "create", routine: { ...(request.operation as { routine: object }).routine, resultsTo: "own" } } as never } });
+    const moved = card({ tool: "schedule_routine", routineRequest: { ...request, operation: { action: "update", routineId: "routine-1", expectedUpdatedAt: now,
+      changes: { resultsTo: { threadId: "thread-9", title: "Finance" } }, before: {} } as never } });
+    fixture.state.bots = [{ ...bot, tasks: [{ threadId: "thread-9", title: "Money" }] }];
+    fixture.state.routines = [{ ...routine, resultsThreadId: "thread-9" }];
+    for (const shown of [made, moved]) expect(render(shown)).toMatch(/data-trigger-destination[^>]*title="Money">Post results to: Money</);
+    expect(render({ ...moved, card: { ...moved.card!, undone: true } })).not.toContain("data-trigger-destination");
+    // Moved back in the editor since.
+    fixture.state.routines = [routine];
+    expect(render(moved)).toMatch(/data-trigger-destination[^>]*>Post results to: [^<]*main/i);
+    // Its thread is gone.
+    fixture.state.routines = [{ ...routine, resultsThreadId: "gone" }];
+    expect(render(moved)).toContain("data-trigger-destination");
+    expect(render(moved)).not.toContain("Finance");
+  });
+
   it("updates as runs come in: last ran, its one-line result and the next run, on one line", () => {
     fixture.state.routineRuns = [
       { id: "run-2", routineId: "routine-1", botId: "bot-1", status: "completed", scheduledFor: now - 60_000, startedAt: now - 60_000, createdAt: now - 60_000, threadId: "exec-2", output: "Three priorities: invoices, hiring, launch.\nMore detail." },

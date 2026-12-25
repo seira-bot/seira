@@ -7,7 +7,7 @@
 import { randomBytes } from "node:crypto";
 
 import { decodeBase64 } from "../shared/package-format.ts";
-import { MANIFEST_NAMES, namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, SHARE_FOLDER_MAX_FILES, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
+import { MANIFEST_NAMES, namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, SHARE_FOLDER_MAX_FILES, templateTooLarge, tooManyFolderFiles, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
 import type { TemplateRepoPublish } from "../shared/share-card.ts";
 import { toolData } from "./connected-reads.ts";
 import { parseMcpResponse } from "./connector-tools-list.ts";
@@ -157,12 +157,12 @@ async function fileBytes(session: Session, at: RepoFolder & { ref: string }, pat
   if (data === session.missing) return null;
   if (Array.isArray(data) || field(data, "type") === "dir") throw new GithubTemplateError(`${path} is a folder in that repository, not a file.`);
   const size = field(data, "size");
-  if (typeof size === "number" && size > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
+  if (typeof size === "number" && size > maxBytes) throw templateTooLarge();
   const content = field(data, "content");
   if (typeof content !== "string") throw new GithubTemplateError(`GitHub's answer for ${path} had no content. A file over 1 MB can't be read this way.`, 502);
   const bytes = field(data, "encoding") === "base64" ? decodeBase64(content.replace(/\s+/g, "")) : new TextEncoder().encode(content);
   if (!bytes) throw new GithubTemplateError(`GitHub's answer for ${path} couldn't be read.`, 502);
-  if (bytes.byteLength > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
+  if (bytes.byteLength > maxBytes) throw templateTooLarge();
   return bytes;
 }
 
@@ -178,7 +178,7 @@ export async function readRepoFolder(connection: Extract<GithubConnection, { ok:
     const files: ShareFolderFiles = { [name]: manifestText };
     let total = manifest.byteLength;
     const named = namedFolderFiles(manifestText);
-    if (named.length + 1 > SHARE_FOLDER_MAX_FILES) throw new GithubTemplateError("This folder has too many files to be a template.");
+    if (named.length + 1 > SHARE_FOLDER_MAX_FILES) throw tooManyFolderFiles();
     for (const path of named) {
       const body = await fileBytes(session, where, path, SHARE_FOLDER_MAX_BYTES - total);
       if (!body) continue;

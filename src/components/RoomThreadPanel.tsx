@@ -11,6 +11,7 @@ import { useReactor } from "@/lib/cloud-guest";
 import { formatTime, useStore, type Action, type Bot, type Group, type Message } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
+import { useThreadRepliesRead, useThreadRootLoaded } from "@/hooks/use-room-thread";
 import { groupActivityRuns } from "@/lib/activity-runs";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -36,7 +37,8 @@ import { MentionTextarea } from "./MentionTextarea";
 import { RoomActivityRow } from "./RoomToolChip";
 import { sidePanelCls } from "./bot-panel/side-panel";
 import { useGroupTagConfirm } from "./GroupTagConfirm";
-import { ThreadRefText, useThreadRefs } from "./ThreadRefs";
+import { PersonMarkdown } from "./PersonMarkdown";
+import { useThreadRefs } from "./ThreadRefs";
 import { useComposerFiles } from "./use-composer-files";
 import { useMentionPicker } from "./use-mention-picker";
 
@@ -65,6 +67,8 @@ export function replyInThread(dispatch: (action: Action) => void, threadId: stri
 
 export function RoomThreadPanel({ group, members, rootId, focusRequest, dispatch }: { group: Group; members: Bot[]; rootId: string; focusRequest?: number; dispatch: (action: Action) => void }) {
   const { root, replies, rows } = useMemo(() => roomThreadLines(group.messages, rootId), [group.messages, rootId]);
+  const looking = useThreadRootLoaded(group, rootId, root !== undefined, dispatch);
+  useThreadRepliesRead(group.threadId, rootId, dispatch);
   const draftId = `room-thread:${group.threadId}:${rootId}`;
   const [draft, setDraft, attachments, setAttachments] = useComposerDraft(draftId);
   const [caret, setCaret] = useState(0);
@@ -132,7 +136,7 @@ export function RoomThreadPanel({ group, members, rootId, focusRequest, dispatch
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {root ? <ThreadLine group={group} message={root} tagged={tagged} pinned /> : <p className="text-[13px] text-ink-secondary">{t("room.thread.missing")}</p>}
+        {root ? <ThreadLine group={group} message={root} tagged={tagged} pinned /> : <p className="text-[13px] text-ink-secondary">{t(looking ? "history.loading" : "room.thread.missing")}</p>}
         <div className="my-3 flex items-center gap-2 text-[12px] text-ink-tertiary" role="separator">
           <span>{t(replies.length === 1 ? "room.threadReplies.one" : "room.threadReplies.many", { count: replies.length })}</span>
           <span className="h-px flex-1 bg-hairline" />
@@ -226,7 +230,7 @@ function PersonLine({ group, message, tagged }: { group: Group; message: Message
   return (
     <>
       {images.length + files.length > 0 && <AttachmentGallery images={images} files={files} message={{ threadId: group.threadId, messageId: message.id }} className={display ? undefined : "mb-0"} />}
-      {display && <p className="whitespace-pre-wrap"><ThreadRefText text={display} {...tagged} /></p>}
+      {display && <div className="whitespace-pre-wrap"><PersonMarkdown text={display} {...tagged} /></div>}
       {message.bugOffer ? <BugOfferLine message={message} /> : message.bugReport && <BugReportNote report={message.bugReport} />}
     </>
   );

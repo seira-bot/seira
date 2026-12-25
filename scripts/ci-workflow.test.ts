@@ -2289,6 +2289,17 @@ describe("WhatsApp helper workflows", () => {
     expect(run.indexOf(compare)).toBeLessThan(run.indexOf("tar -xzf"));
   });
 
+  it("check the licences of every target and keep its SBOM with the build", () => {
+    const steps = stepsOf(build);
+    const list = steps.findIndex((step) => step.run?.includes("whatsapp-helper-sbom.mjs"));
+    expect(steps[list]).toEqual({ name: "List the parts of the program and check their licences", env: { TARGET: "${{ matrix.target }}" }, run: 'node scripts/whatsapp-helper-sbom.mjs "$TARGET" whatsapp-build' });
+    expect(steps.findIndex((step) => step.name === "Install Rust")).toBeLessThan(list);
+    const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    expect(upload).toBeGreaterThan(list);
+    expect(steps[upload]!.with).toMatchObject({ name: "seira-wa-${{ matrix.target }}", path: "whatsapp-build/", "if-no-files-found": "error" });
+    expect((release.on.pull_request as { paths: string[] }).paths).toEqual(expect.arrayContaining(["scripts/whatsapp-helper-sbom.mjs", "seira-wa/deny.toml"]));
+  });
+
   it("publish only from a manual start, after every build was installed", () => {
     const evaluate = (change: Record<string, unknown>, github = {}) => {
       const needs = { build: { result: "success" }, install: { result: "success" }, gate: { result: "success", outputs: { pass: "true" } }, approval: { result: "skipped", outputs: {} }, ...change };
@@ -2435,6 +2446,8 @@ describe("CI skips jobs only when it may", () => {
     // `seira-wa` never skips: the gate accepts only success for it.
     "seira-wa": { result: "success" },
     "reset-smoke": { result },
+    // `phone-fixtures` skips by scope only, never because of a draft.
+    "phone-fixtures": { result: "success" },
   });
   const run = (extra: Record<string, string>, jobs: Needs) => {
     const command = runs(gate).find((line) => line.includes("node --input-type=module")) as string;
@@ -2502,6 +2515,19 @@ describe("CI skips jobs only when it may", () => {
     expect(check.stderr).toContain("reset-smoke");
   });
 
+  it("passes when the phone fixtures job was skipped because its files are not in scope", () => {
+    expect(run({ PHONE_FIXTURES: "false" }, skipped("phone-fixtures")).status).toBe(0);
+  });
+
+  it("fails when the phone fixtures job was skipped while its files are in scope, on a draft too", () => {
+    expect(workflow.jobs["phone-fixtures"].if).toBe("${{ needs.checks.outputs.phone_fixtures == 'true' }}");
+    for (const DRAFT of ["", "true"]) {
+      const check = run({ DRAFT, PHONE_FIXTURES: "true" }, skipped("phone-fixtures"));
+      expect(check.status).toBe(1);
+      expect(check.stderr).toContain("phone-fixtures");
+    }
+  });
+
   it("fails when the native job was skipped while its files are in scope", () => {
     const check = run({ NATIVE: "true" }, skipped("native"));
     expect(check.status).toBe(1);
@@ -2528,7 +2554,7 @@ describe("CI skips jobs only when it may", () => {
   });
 
   it.each(["failure", "cancelled"])("fails when any job ends as %s, even when it could be skipped", (result) => {
-    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "seira-wa"]) {
+    for (const id of ["build", "vitest", "workers", "server-image", "native", "reset-smoke", "seira-wa", "phone-fixtures"]) {
       expect(run({ DRAFT: "true" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
       expect(run({ HEAVY: "false", WORKERS: NONE, NATIVE: "false", RESET: "false" }, { ...needs("skipped"), [id]: { result } }).status, id).toBe(1);
     }

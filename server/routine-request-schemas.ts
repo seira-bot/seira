@@ -53,6 +53,8 @@ export const routineToolDefinitionSchema = z.object({
   overlap: z.enum(["skip", "queue"]).optional(),
   runOnStartup: z.boolean().optional(),
   workflowId: z.string().min(1).max(128).optional(),
+  /** main, own, here or a thread id: routine-destination.ts reads it. */
+  resultsTo: z.string().trim().min(1).max(128).optional(),
 }).strict();
 
 export const routineToolChangesSchema = routineToolDefinitionSchema
@@ -172,6 +174,10 @@ export const storedScheduleChangesSchema = z.discriminatedUnion("type", [
     });
   }
 });
+export const storedResultsToSchema = z.union([
+  z.enum(["main", "own"]),
+  z.object({ threadId: z.string().min(1).max(128), title: z.string().max(200) }).strict(),
+]);
 export const storedDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(20_000),
@@ -184,6 +190,7 @@ export const storedDefinitionSchema = z.object({
   overlap: z.enum(["skip", "queue"]).optional(),
   runOnStartup: z.boolean().optional(),
   workflowId: z.string().min(1).max(128).optional(),
+  resultsTo: storedResultsToSchema.optional(),
 }).strict();
 export const storedChangesSchema = storedDefinitionSchema
   .omit({ schedule: true, timeoutMinutes: true, workflowId: true })
@@ -216,6 +223,8 @@ export const storedSnapshotSchema = storedDefinitionSchema.extend({
   target: z.literal("room-goal").optional(),
   groupId: z.string().min(1).max(128).optional(),
   resultsThreadId: z.string().min(1).max(128).optional(),
+  /** `resultsThreadId` is the thread that was opened for its reports. */
+  ownThread: z.literal(true).optional(),
 }).strict();
 export const storedUndoSchema = z.object({
   name: z.string().max(200),

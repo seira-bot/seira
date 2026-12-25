@@ -47,6 +47,16 @@ export function useCloudPower(cloudHome: boolean): { sleeps: boolean | null; wak
   return { sleeps: plan ? sleeps : null, waking };
 }
 
+type Place = { local: boolean; name: string; localPath?: string; origin?: string; color?: string; home?: boolean; profileName?: string };
+
+const placeName = (place: Place) => place.profileName ?? (place.local && !place.localPath ? t("place.local") : place.name);
+
+/** What the app on this device calls the place this page shows; null in a browser, and until the app has said it. */
+export function useWorkspaceName(): string | null {
+  const { current } = useWorkspacePlace({});
+  return current ? placeName(current) : null;
+}
+
 export type WorkspacePlace = ReturnType<typeof useWorkspacePlace>;
 
 /**
@@ -55,7 +65,7 @@ export type WorkspacePlace = ReturnType<typeof useWorkspacePlace>;
  */
 export function useWorkspacePlace({ cloudHome = false, howTo = false, onMenuClosed }: { cloudHome?: boolean; howTo?: boolean; onMenuClosed?: () => void }) {
   const bridge = window.ogb?.workspaces;
-  const [current, setCurrent] = useState<{ local: boolean; name: string; localPath?: string; origin?: string; color?: string; home?: boolean; profileName?: string } | null>(null);
+  const [current, setCurrent] = useState<Place | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -117,7 +127,7 @@ function Switcher({ compact = false, inline = false, pill = false, rail = false,
       </div>
     </div>;
   }
-  const name = current?.profileName ?? (current?.local && !current.localPath ? t("place.local") : current?.name) ?? (cloudHome ? cloudName : t("sidebar.servers"));
+  const name = (current ? placeName(current) : undefined) ?? (cloudHome ? cloudName : t("sidebar.servers"));
   const Icon = current?.local === false || (cloudHome && !current) ? Cloud : Laptop;
   const shown = cloudHome ? withPower(name) : name;
   const label = t("sidebar.switchServer", { name: shown });

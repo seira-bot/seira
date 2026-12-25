@@ -7,7 +7,7 @@
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ServerText } from "../shared/server-text.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
-import { contextOverflow, engineFailureKind } from "./drivers/engine-errors.ts";
+import { contextOverflow, engineFailureKind, providerErrorCode } from "./drivers/engine-errors.ts";
 import { classifyError } from "./drivers/retry.ts";
 import { hostFaultOf, retryCannotFix } from "./host-fault.ts";
 import { memoryWaitGaveUp, outOfProcesses } from "./process-shortage.ts";
@@ -31,6 +31,8 @@ export interface RoutineFailureFacts {
   limitResetsAt?: number;
   /** A usage limit refused it (the runtime error's `limit`). */
   limit?: "engine" | "model" | "credits";
+  /** The code of the runtime error that ended it. */
+  errorCode?: string;
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
@@ -110,6 +112,8 @@ export function classifyRoutineFailure(failure: string, facts: RoutineFailureFac
   const engine = engineFailureKind(failure);
   const { reason, transient } = classifyError({ text: failure });
   if (facts.trialCredit || (engine === "credits" && !facts.limit)) return { kind: "owner", cause: "credits" };
+  // No reset and no sign-in brings a plan back: with no backup, the failure's own words tell the owner what to do.
+  if (facts.errorCode === providerErrorCode("inactive_subscription") && !facts.backupReady) return { kind: "owner", cause: "setup" };
   if (facts.limit || facts.limitResetsAt || facts.stopReason === "quota" || engine === "usage_limit") {
     return { kind: "owner", cause: "usage_limit", ...(facts.limitResetsAt ? { resetsAt: facts.limitResetsAt } : {}) };
   }
@@ -136,8 +140,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, errorCode, partial, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, errorCode, partial, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */

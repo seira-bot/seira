@@ -14,6 +14,10 @@ Right away, for every bot it pauses:
 - every conversation that is working stops, as Stop does, including the work it handed to other bots and its turn in a room;
 - a routine run in progress is cancelled.
 
+If some work can't be stopped, the pause stays, every other bot is still stopped, and the app says "Paused. Some work
+may still be running." **Try again** tries once more to stop what still runs. The message goes away when the bot, the
+department or every bot is resumed, here or in another window.
+
 Until it is resumed, a paused bot takes no new work:
 
 - a message to it is refused with a line saying it is paused and how to resume it;
@@ -44,5 +48,17 @@ resumed for each in its own place.
 - `GET /api/paused`: `{ bots, departments, heldBots }`, what is paused and every bot that is held because of it;
   `all: true` is there while every bot is paused.
 - `POST /api/paused` with `{ "kind": "bot" | "department", "id": "<bot id or department name>", "paused": true | false }`:
-  answers with the new state and `stopped`, how many conversations it stopped.
+  answers with the new state, `stopped`, how many conversations it stopped, and `mayStillRun`, how many bots may still
+  be working because a stop failed. `0` does not prove that nothing runs: the number leaves out work handed to other
+  bots, helper groups, and an engine that does not report a failed stop. Pausing again what is already paused tries
+  again to stop the work that still runs, and to end a Codex process that outlived its turn: its bot counts until that
+  process ends.
+  Resuming stops nothing.
 - `POST /api/paused` with `{ "kind": "all", "paused": true | false }` pauses or resumes every bot, with the same answer.
+- `GET /api/sidebar-sections/paused`: `{ departments, bots, heldBots, all }`, the same state for a phone: only the bots
+  that the caller sees, and `all` is always there.
+- `POST /api/sidebar-sections/paused` with `{ "name": "<department name>", "paused": true | false }` pauses or resumes one
+  department and nothing else. It answers with that state, `stopped` and `mayStillRun`. A paired phone reaches these two
+  and not `/api/paused` through its computer. It must see every bot, manager and group of the department: if it does not,
+  the department is left out of the `GET`, and the `POST` answers 404, as for a department that does not exist.
+  An archived bot in the department counts as one that the phone does not see.

@@ -47,7 +47,7 @@ function copiedFolders({ folderAccess }: BotRecord): Pick<BotRecord, "folderAcce
 }
 
 /** The copy asks unless its source runs at a level a copy may start at: Custom belongs to one reviewed grant, and
- * Approve for me on this computer needs a warning that only the bot's Settings shows. Full access is left to the
+ * Ask when it matters on this computer needs a warning that only the bot's Settings shows. Full access is left to the
  * workspace's own default, which is never above it. */
 function copiedApproval(source: BotRecord): Pick<BotRecord, "approvalMode" | "autoApprove"> {
   const level = approvalModeFor(source);

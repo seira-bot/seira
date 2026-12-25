@@ -342,7 +342,8 @@ export interface ProviderAdapter {
     askTool?: ToolIdentity;
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
-  interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
+  /** `false` when the turn's process did not end and may still be working; each engine keeps trying on its own. */
+  interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void | false>;
   /** Never throws for a vanished ask: `unavailable` means nobody could take the answer, and the caller treats it as a deny. */
   respondToRequest(
     threadId: ThreadId,
@@ -365,6 +366,10 @@ export interface ProviderAdapter {
    * still run: call it again. A process that other threads share goes on for them. A driver whose guestTurns is "confined"
    * has it, unless no process outlives a turn there. A driver without it runs no task that changes files. */
   endSession?(threadId: ThreadId): Promise<boolean>;
+  /** Tries again to end each process that a turn of this bot left behind because it was never seen to stop, also while
+   * the driver still retries that by itself. False while one may still run. It leaves turns that nobody stopped alone.
+   * A driver without it completes no turn before its process ended, or cannot tell. */
+  stopLeftovers?(botId: string): Promise<boolean>;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */
   enginePid?(threadId: ThreadId): number | undefined;
   stopAll(): Promise<void>;
@@ -767,6 +772,9 @@ export interface ProviderDriver<Config = unknown> {
 }
 
 export type AnyProviderDriver = ProviderDriver<any>;
+
+/** What is said of a turn whose interrupt answered `false`. */
+export const TURN_NOT_ENDED = "The turn's process did not end and may still be working";
 
 let eventCounter = 0;
 export const newEventId = () => `ev-${Date.now().toString(36)}-${(eventCounter++).toString(36)}`;

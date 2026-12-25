@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { PUSH_KINDS, phonePushCollapseId } from "../shared/phone-push.ts";
 import {
@@ -137,6 +138,31 @@ describe("registering a phone", () => {
     const file = join(dataDir, PHONE_PUSH_FILE);
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(new PhonePush({ dataDir, access: () => ACCESS, enabled: () => true, live: () => false, room: () => undefined, fetchImpl: relay.fetchImpl, log: () => {} }).answer(PHONE).device?.environment).toBe("sandbox");
+  });
+
+  it("writes a file that v0.1.236 reads, and reads back every kind a phone asked for", async () => {
+    const olderFile = z.object({ version: z.literal(1), devices: z.array(z.object({
+      key: z.string().regex(/^(companion|session):[\w-]{1,128}$/),
+      platform: z.enum(["apns", "fcm"]),
+      token: z.string(),
+      environment: z.enum(["production", "sandbox"]),
+      pairing: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+      kinds: z.array(z.enum(["approval", "question", "sign-in", "done"])).max(4),
+      createdAt: z.number(),
+      updatedAt: z.number(),
+    })).max(50) });
+    const { push } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    await push.register(OTHER, { platform: "fcm", token: FCM, kinds: ["thread-reply"] });
+    await push.register("session:few", { platform: "apns", token: APNS_2, kinds: ["approval"] });
+    const saved = JSON.parse(readFileSync(join(dataDir, PHONE_PUSH_FILE), "utf8"));
+    expect(olderFile.parse(saved).devices.map((device) => device.kinds)).toEqual([["approval", "question", "sign-in", "done"], [], ["approval"]]);
+    const kindsRead = () => { const { push: again } = harness(); return [PHONE, OTHER, "session:few"].map((key) => again.answer(key).device?.kinds); };
+    expect(kindsRead()).toEqual([[...PUSH_KINDS], ["thread-reply"], ["approval"]]);
+
+    saved.devices[0] = { ...saved.devices[0], kinds: [...PUSH_KINDS], laterKinds: ["thread-reply", "a-kind-of-a-newer-server"] };
+    writeFileSync(join(dataDir, PHONE_PUSH_FILE), JSON.stringify(saved));
+    expect(kindsRead()).toEqual([[...PUSH_KINDS], ["thread-reply"], ["approval"]]);
   });
 
   it("registers an FCM token with no environment, and says when there is no account to push with", async () => {
@@ -294,6 +320,42 @@ describe("offering a notify frame", () => {
     for (let seq = 0; seq < PUSH_DEVICE_WINDOW_MAX + 5; seq += 1) push.offer({ notification: notification({ threadId: `th_${seq}` }), seq }, everyone);
     await push.flush();
     expect(relay.sends()).toHaveLength(PUSH_DEVICE_WINDOW_MAX);
+  });
+});
+
+describe("a reply in a person's thread", () => {
+  const reply = (overrides: Record<string, unknown> = {}) => notification({ kind: "thread-reply", groupId: "grp_1", threadRootId: "root-1", fromPerson: "Ada", forPerson: "p_ben", ...overrides });
+  const room = () => ({ id: "grp_1", name: "Launch" });
+
+  it("says who and where, with no words, person key or thread root", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => (call.body.notification))).toEqual([
+      { kind: "thread-reply", title: "Ada replied in a thread in Launch", botId: "bot_1", botName: "Scout", threadId: "th_1", roomId: "grp_1", roomName: "Launch" },
+    ]);
+    expect(phonePushNotification(reply({ fromPerson: undefined }) as never, room())?.title).toBe("Scout replied in a thread in Launch");
+    expect(phonePushNotification(reply() as never)).toBeNull();
+  });
+
+  it("wakes a phone once for a burst in one thread, and again for another thread", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    push.offer({ notification: reply(), seq: 8 }, everyone);
+    push.offer({ notification: reply({ threadRootId: "root-2" }), seq: 9 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toHaveLength(2);
+  });
+
+  it("does not wake a phone that chose its kinds without this one", async () => {
+    const { push, relay } = harness({ room });
+    await push.register(PHONE, { platform: "fcm", token: FCM, kinds: ["approval", "question", "sign-in", "done"] });
+    push.offer({ notification: reply(), seq: 7 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toEqual([]);
   });
 });
 

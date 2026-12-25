@@ -71,7 +71,8 @@ describe("UI map search", () => {
   it("says when only Advanced mode shows a control, and gives the Simple path when it has one", () => {
     expect(findUiPlaces("find in conversation")[0]).toContain("Shown in Advanced mode only; in Simple mode: Click the bot's name at the top left of the chat, then Details, then Find in conversation.");
     expect(findUiPlaces("all threads")[0]).toContain("Shown in Advanced mode only; app_settings set appearance.advanced true turns it on.");
-    expect(findUiPlaces("attach files")[0]).toContain("In Advanced mode: Click the + button at the left end of the message box.");
+    expect(findUiPlaces("shared folders")[0]).toContain("In Advanced mode: Click Files under Tools, at the bottom of the sidebar.");
+    expect(findUiPlaces("attach files")[0]).not.toContain("Advanced");
     expect(findUiPlaces("search apps")[0]).not.toContain("Advanced");
   });
 

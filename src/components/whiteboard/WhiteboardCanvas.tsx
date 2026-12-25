@@ -9,9 +9,12 @@ import type { WhiteboardArrow, WhiteboardBox, WhiteboardBrand, WhiteboardClaim, 
 import { t } from "@/lib/i18n";
 import { zoomAt } from "@/lib/team-canvas";
 import { WhiteboardDropNotices } from "./WhiteboardDropNotices";
-import { WhiteboardElementView } from "./WhiteboardElement";
+import { midpoint, WhiteboardElementView } from "./WhiteboardElement";
 import { WhiteboardOverlay } from "./WhiteboardOverlay";
 import { WhiteboardTextEditor, type TextEdit } from "./WhiteboardTextEditor";
+import { WhiteboardStyleBar } from "./WhiteboardStyleBar";
+import { WhiteboardToolbar } from "./WhiteboardToolbar";
+import { useWhiteboardFresh } from "./use-whiteboard-fresh";
 import { useWhiteboardDrop } from "./use-whiteboard-drop";
 import { useWhiteboardInput } from "./use-whiteboard-input";
 import { OVERVIEW_ELEMENTS, useWhiteboardSnapshot } from "./use-whiteboard-snapshot";
@@ -20,9 +23,9 @@ import type { WhiteboardEditor } from "./use-whiteboard-undo";
 import { clampScale, FALLBACK_SIZE, fitView, saveCamera, savedCamera, worldBox, ZOOM_STEP } from "./whiteboard-camera";
 import type { View } from "./whiteboard-camera";
 import {
-  boxContains, buildGrid, byZ, elementBoxes, mountedIds, textField, textOfElement, unionBox,
+  boxContains, buildGrid, DEFAULT_OPTIONS, byZ, elementBoxes, mountedIds, textField, textOfElement, unionBox,
 } from "./whiteboard-model";
-import type { ElementMap, ToolId } from "./whiteboard-model";
+import type { ElementMap, ToolId, ToolOptions } from "./whiteboard-model";
 
 class Shown extends Map<string, WhiteboardElement> {
   private readonly base: ElementMap;
@@ -49,14 +52,22 @@ const PINNED_MAX = 50;
 /** A zoom change this large (a factor of about 1.4) draws the elements again, so zooming in lets go of what left the view. */
 const MOUNT_ZOOM_STEP = 0.35;
 
+const BAR_GAP = 14;
+const BAR_EDGE = 8;
+/** The room the tools take at the bottom and the zoom buttons at the top, which the style bar keeps clear of. */
+const TOOLS_HEIGHT = 84;
+const TOP_HEIGHT = 56;
+
 const CURSORS: Partial<Record<ToolId, string>> = { hand: "grab", sticky: "crosshair", shape: "crosshair", text: "text", pen: "crosshair", frame: "crosshair", arrow: "crosshair", eraser: "cell" };
 
 export function WhiteboardCanvas({
-  boardId, page, seq, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, announce,
+  boardId, page, seq, since, status, elements, brand, claims, marks, tool, readOnly, selected, onSelect, editing, onEdit, onTool, editor, avatar, botName, askName, announce,
 }: {
   boardId: string;
   page: string;
   seq: number;
+  /** Marks the elements a bot changed after this change number. */
+  since?: number;
   status: string;
   elements: ElementMap;
   brand?: WhiteboardBrand;
@@ -72,6 +83,8 @@ export function WhiteboardCanvas({
   editor: WhiteboardEditor;
   avatar: (botId: string, size: number) => ReactNode;
   botName: (botId: string) => string;
+  /** The bot of this chat, to ask about the selected items. A room has none. */
+  askName?: string;
   announce: (text: string) => void;
 }) {
   const hintId = useId();
@@ -90,6 +103,10 @@ export function WhiteboardCanvas({
   const snapshot = useWhiteboardSnapshot(boardId, page, seq, elements.size);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const [options, setOptions] = useState<ToolOptions>(DEFAULT_OPTIONS);
+  const fresh = useWhiteboardFresh(boardId, since, seq);
+  const styleBar = useRef<HTMLDivElement>(null);
+  const styledBox = useRef<WhiteboardBox | null>(null);
   const nextView = useRef<View | null>(null);
   const frame = useRef<number | undefined>(undefined);
 
@@ -135,6 +152,29 @@ export function WhiteboardCanvas({
     setOverview(want);
   }, []);
 
+  const placeStyleBar = useCallback(() => {
+    const bar = styleBar.current;
+    if (!bar) return;
+    const box = styledBox.current;
+    const { x, y, scale } = viewRef.current;
+    const { w, h } = sizeRef.current;
+    const left = box ? box.x * scale + x : 0;
+    const top = box ? box.y * scale + y : 0;
+    const right = box ? left + box.w * scale : 0;
+    const bottom = box ? top + box.h * scale : 0;
+    if (!box || right < 0 || left > w || bottom < 0 || top > h) {
+      bar.style.visibility = "hidden";
+      return;
+    }
+    const { offsetWidth: barW, offsetHeight: barH } = bar;
+    const lowest = h - TOOLS_HEIGHT - barH;
+    const above = top - BAR_GAP - barH;
+    const at = bottom + BAR_GAP <= lowest ? bottom + BAR_GAP : above >= TOP_HEIGHT ? above : lowest;
+    const middle = (left + right - barW) / 2;
+    bar.style.transform = `translate(${Math.round(Math.max(BAR_EDGE, Math.min(middle, w - barW - BAR_EDGE)))}px, ${Math.round(Math.max(BAR_EDGE, at))}px)`;
+    bar.style.visibility = "visible";
+  }, []);
+
   const applyView = useCallback((next: View) => {
     if (frame.current !== undefined) { cancelAnimationFrame(frame.current); frame.current = undefined; }
     nextView.current = null;
@@ -150,10 +190,11 @@ export function WhiteboardCanvas({
       area.style.backgroundPosition = `${next.x}px ${next.y}px`;
     }
     if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(next.scale * 100)}%`;
+    placeStyleBar();
     saveCamera(keyRef.current, next);
     judgeOverview();
     checkRegion();
-  }, [checkRegion, judgeOverview]);
+  }, [checkRegion, judgeOverview, placeStyleBar]);
 
   const scheduleView = useCallback((next: View) => {
     nextView.current = next;
@@ -179,8 +220,18 @@ export function WhiteboardCanvas({
     if (status !== "ready" || fitted.current === cameraKey) return;
     fitted.current = cameraKey;
     const { w, h } = measure();
-    applyView(savedCamera(cameraKey) ?? fitView(unionBox([...boxes.values()]), w, h));
+    applyView(savedCamera(cameraKey) ?? fitView(unionBox([...boxes.values()]), w, h - TOOLS_HEIGHT));
   }, [status, cameraKey, measure, applyView, boxes]);
+
+  // A first drawing of several items, from a template or a bot, comes into view as a whole.
+  const drawnBefore = useRef({ key: cameraKey, count: boxes.size });
+  useLayoutEffect(() => {
+    const before = drawnBefore.current;
+    drawnBefore.current = { key: cameraKey, count: boxes.size };
+    if (status !== "ready" || before.key !== cameraKey || before.count > 0 || boxes.size < 2) return;
+    const { w, h } = measure();
+    applyView(fitView(unionBox([...boxes.values()]), w, h - TOOLS_HEIGHT));
+  }, [status, cameraKey, boxes, measure, applyView]);
 
   useEffect(() => {
     const area = viewport.current;
@@ -207,7 +258,7 @@ export function WhiteboardCanvas({
   }, [scheduleView, measure]);
 
   const input = useWhiteboardInput({
-    tool, readOnly, viewport, camera: { get: () => viewRef.current, set: (next) => scheduleView(next) }, elements, boxes, grid, selected, select: onSelect,
+    tool, options, readOnly, viewport, camera: { get: () => viewRef.current, set: (next) => scheduleView(next) }, elements, boxes, grid, selected, select: onSelect,
     editor, startEdit: onEdit, setTool: onTool,
   });
   const { live } = input;
@@ -247,11 +298,11 @@ export function WhiteboardCanvas({
 
   const fit = () => {
     const { w, h } = measure();
-    applyView(fitView(unionBox([...boxes.values()]), w, h));
+    applyView(fitView(unionBox([...boxes.values()]), w, h - TOOLS_HEIGHT));
   };
 
   const keys = useWhiteboardKeys({
-    tool, readOnly, elements, boxes,
+    tool, options, readOnly, elements, boxes,
     order: () => readingOrder([...elements.values()].map((el) => ({ el, box: boxes.get(el.id)! }))).map((item) => item.el.id),
     selected, select: onSelect, editor, startEdit: onEdit,
     center: () => {
@@ -291,9 +342,15 @@ export function WhiteboardCanvas({
     return found;
   }, [drawn, shown, obstacles]);
 
+  const styled = readOnly || tool !== "select" || live || keys.connectFrom !== null ? [] : selected.flatMap((id) => elements.get(id) ?? []);
+  styledBox.current = unionBox(styled.flatMap((el) => boxes.get(el.id) ?? []));
+  useLayoutEffect(placeStyleBar);
+
+  const editedLine = editing ? lines.get(editing)?.line : undefined;
   const edited = editing ? shown.get(editing) : undefined;
   const finishEdit = (el: WhiteboardElement, edit: TextEdit | null) => {
     onEdit(null);
+    if (viewport.current?.contains(document.activeElement)) viewport.current.focus({ preventScroll: true });
     if (!edit) return;
     const field = textField(el);
     if (field === null) return;
@@ -304,7 +361,7 @@ export function WhiteboardCanvas({
       return;
     }
     if (edit.value === textOfElement(el) && edit.height === undefined) return;
-    editor.patch([{ id: el.id, set: { [field]: edit.value, ...(edit.height === undefined ? {} : { h: edit.height }) } }]);
+    editor.patch([{ id: el.id, set: { [field]: field === "label" && edit.value === "" ? null : edit.value, ...(edit.height === undefined ? {} : { h: edit.height }) } }]);
   };
 
   const view = viewRef.current;
@@ -323,8 +380,9 @@ export function WhiteboardCanvas({
 
   return (
     <div ref={viewport} role="region" aria-label={t("whiteboard.canvas")} aria-describedby={hintId} tabIndex={0} data-wb-canvas data-wb-tool={tool}
-      className="relative min-h-0 flex-1 touch-none overflow-clip outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" style={style}
-      {...input.handlers} {...drop.handlers} onKeyDown={keys.onKeyDown}>
+      className="relative min-h-0 flex-1 touch-none select-none overflow-clip outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" style={style}
+      {...input.handlers} {...drop.handlers} onKeyDown={keys.onKeyDown}
+      onDragStart={(event) => { if (!(event.target instanceof HTMLTextAreaElement)) event.preventDefault(); }}>
       <span id={hintId} className="sr-only">{t("whiteboard.canvasHint")}</span>
       <div ref={world} data-wb-world className="absolute left-0 top-0 origin-top-left"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ["--wb-inv" as string]: String(1 / view.scale), ...(overview && snapshot !== null ? { willChange: "transform" } : {}) }}>
@@ -337,14 +395,17 @@ export function WhiteboardCanvas({
           return <WhiteboardElementView key={el.id} el={el} editing={el.id === editing} {...(brand ? { brand } : {})} {...(arrow ? { line: arrow.line, lineKey: arrow.key } : {})} />;
         })}
         <WhiteboardOverlay elements={shown} bounds={(el) => elementBounds(el, shown as Map<string, WhiteboardElement>)} selected={selected} resizable={!readOnly && tool === "select"}
-          live={live} claims={claims} marks={marks} page={page} connectFrom={keys.connectFrom} avatar={avatar} botName={botName} />
+          live={live} claims={claims} marks={marks} page={page} connectFrom={keys.connectFrom} fresh={fresh} avatar={avatar} botName={botName} />
         {edited && !readOnly && (
-          <WhiteboardTextEditor key={edited.id} el={edited} {...(brand ? { brand } : {})} onDone={(edit) => finishEdit(edited, edit)} onType={() => editor.typing(edited.id)} />
+          <WhiteboardTextEditor key={edited.id} el={edited} {...(editedLine?.length ? { at: midpoint(editedLine) } : {})} {...(brand ? { brand } : {})} onDone={(edit) => finishEdit(edited, edit)} onType={() => editor.typing(edited.id)} />
         )}
       </div>
       <WhiteboardDropNotices notices={drop.notices} dismiss={drop.dismiss} inputRef={drop.inputRef} onPicked={drop.onPicked} />
-      <div data-wb-ui className="pointer-events-none absolute bottom-4 right-4 flex">
-        <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-hairline/60 bg-panel p-1">
+      {styled.length > 0 && <WhiteboardStyleBar ref={styleBar} elements={styled} editing={editing !== null} {...(askName ? { askName } : {})} editor={editor} onSelect={onSelect} />}
+      <WhiteboardToolbar tool={tool} readOnly={readOnly} options={options} onTool={onTool}
+        onOptions={(patch) => { setOptions((now) => ({ ...now, ...patch })); viewport.current?.focus({ preventScroll: true }); }} />
+      <div data-wb-ui className="pointer-events-none absolute right-3 top-3 flex cursor-default">
+        <div className="popover-surface pointer-events-auto flex items-center gap-0.5 rounded-xl p-1">
           <button type="button" aria-label={t("canvas.zoomOut")} onClick={() => zoom(1 / ZOOM_STEP)} className={button}><Minus size={16} aria-hidden /></button>
           <button ref={zoomLabel} type="button" aria-label={t("whiteboard.fit")} title={t("whiteboard.fit")} onClick={fit}
             className="min-w-12 rounded-md px-1 py-2 text-[11px] tabular-nums text-ink-secondary hover:bg-control focus-visible:outline-2 focus-visible:outline-accent">{Math.round(view.scale * 100)}%</button>

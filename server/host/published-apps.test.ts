@@ -193,6 +193,17 @@ describe("the list on a Team Cloud", () => {
     expect(pagesSeen.some((app) => !app.canDelete)).toBe(true);
   });
 
+  it("shows a shared copy to those who can read its document's conversation, and names the document while it is there", async () => {
+    pages = [{ ...page(PAGE_ADA, "mira", "ada-chat", 300), cards: [], copyOf: { kind: "document", id: "doc_0123456789abcdef", threadId: "ada-chat", seq: 4 } }];
+    const copies = async (auth: RequestAuth, there = true) => (await apps({ hasOriginal: () => there }).list(visibleFor(auth, true), auth)).filter((app) => app.source === "page");
+    expect(await copies(session(ADA))).toEqual([expect.objectContaining({ threadId: "ada-chat", copyOf: { kind: "document", id: "doc_0123456789abcdef" } })]);
+    expect(await copies(session(BEN))).toEqual([]);
+    expect(await copies(session(OLIVE, true))).toEqual([]);
+    const [orphan] = await copies(session(ADA), false);
+    expect(orphan).toMatchObject({ threadId: "ada-chat" });
+    expect(orphan).not.toHaveProperty("copyOf");
+  });
+
   it("names the conversation the viewer can read, so the card opens it", async () => {
     const seen = await apps().list(visibleFor(session(ADA), true), session(ADA));
     expect(Object.fromEntries(seen.map((app) => [app.title, app.threadId]))).toEqual({

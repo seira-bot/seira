@@ -1,10 +1,9 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
-import type { DocumentBlock } from "../../../shared/document";
-import { listNumbers, shortcut, splitOps } from "./document-keys";
-
-const by = { kind: "person", id: "p" } as const;
-const block = (id: string, rest: Partial<DocumentBlock>): DocumentBlock => ({ id, seq: 1, by, type: "paragraph", ...rest });
+import { shortcut } from "./document-keys";
+import { blockNode, documentSchema } from "./document-schema";
+import { listNumbers } from "./document-view";
 
 describe("typing in a document", () => {
   it("turns Markdown marks at the start of a paragraph into a block type", () => {
@@ -19,18 +18,9 @@ describe("typing in a document", () => {
     expect(shortcut("plain - text")).toBeNull();
   });
 
-  it("splits a block at the caret, goes on with the same list, and ends an empty list item", () => {
-    const item = block("b1", { type: "todo", text: "call Ada", checked: true, indent: 1 });
-    expect(splitOps(item, "call Ada", 4)).toEqual({ caretInNew: true, ops: [{ op: "update", id: "b1", set: { text: "call" } }, { op: "insert", after: "b1", block: { type: "todo", text: " Ada", indent: 1, checked: false } }] });
-    expect(splitOps(block("b2", { type: "heading", level: 1 }), "Title", 5).ops[1]).toMatchObject({ block: { type: "paragraph", text: "" } });
-    expect(splitOps(block("b3", { type: "bullet" }), "", 0)).toEqual({ caretInNew: false, ops: [{ op: "update", id: "b3", set: { type: "paragraph" } }] });
-  });
-
   it("numbers a numbered list per depth and starts again after other blocks", () => {
-    const numbers = listNumbers([
-      block("a", { type: "numbered" }), block("b", { type: "numbered" }), block("c", { type: "numbered", indent: 1 }), block("d", { type: "numbered" }),
-      block("e", { type: "paragraph" }), block("f", { type: "numbered" }),
-    ]);
-    expect([...numbers.values()]).toEqual([1, 2, 1, 3, 1]);
+    const kinds = [["numbered", 0], ["numbered", 0], ["numbered", 1], ["numbered", 0], ["bullet", 0], ["numbered", 1], ["paragraph", 0], ["numbered", 0]] as const;
+    const doc = documentSchema.node("doc", null, kinds.map(([type, indent]) => blockNode({ type, indent, text: "" }, null)));
+    expect([...listNumbers(doc).values()]).toEqual([1, 2, 1, 3, 1, 1]);
   });
 });

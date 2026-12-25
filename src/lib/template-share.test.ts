@@ -33,7 +33,7 @@ describe("a folder chosen in a browser", () => {
   });
 
   it("refuses a folder over 4 MB before reading it", async () => {
-    await expect(folderFiles([new File([new Uint8Array(TEMPLATE_FOLDER_MAX_BYTES + 1)], "team.md")])).rejects.toThrow("larger than 4 MB");
+    await expect(folderFiles([new File([new Uint8Array(TEMPLATE_FOLDER_MAX_BYTES + 1)], "team.md")])).rejects.toThrow(/larger than 4 MB.*\(SEI-BOT-149\)$/);
   });
 });
 

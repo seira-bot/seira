@@ -10,7 +10,7 @@ import { shareLearnedSkill } from "./skill-share.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend, typedWords } from "./typed-sends.ts";
 import { workspaceDir } from "./workspace.ts";
-import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
+import { blankCode, BUILT_IN_SLASH_COMMANDS, builtInSlashCommands, offersSkillCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
 
 const SKILL = (name: string) =>
   `---\nname: ${name}\ndescription: Writes the weekly standup note.\n---\n\n# Standup\n\nSummarize {input} as three bullets.\n`;
@@ -58,6 +58,15 @@ describe("parseSkillCommand", () => {
       expect(offersSkillCommand(name)).toBe(false);
     }
     expect(offersSkillCommand("standup")).toBe(true);
+  });
+
+  it("leaves /whiteboard to a skill of that name where the bot can't make one", () => {
+    const builtIns = builtInSlashCommands(false);
+    expect(offersSkillCommand("whiteboard", builtIns)).toBe(true);
+    expect(parseSkillCommand("/whiteboard our flow", ["whiteboard"], builtIns)).toEqual({ name: "whiteboard", request: "our flow" });
+    expect(skillCalls("/whiteboard our flow", "/whiteboard our flow", true, builtIns)).toEqual(["whiteboard"]);
+    expect(skillCalls("/whiteboard our flow", "/whiteboard our flow", true)).toEqual([]);
+    expect(offersSkillCommand("learn", builtIns)).toBe(false);
   });
 });
 

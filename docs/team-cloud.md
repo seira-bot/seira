@@ -1054,7 +1054,7 @@ an account of theirs; work a webhook or another outside event started still asks
 private chat, whose question's words stay there): the bot that handed the work on answers it, and with no answer from it the bot goes on with the default it
 named and says so; its card in the bot's conversation shows who picked what, waits on nobody, and still takes the
 person's own answer. What only the person can do is asked for exactly, once, while the rest of the work moves on. On
-"Ask for approval" work handed on that needs the person asks them with a card: a decision with a few set answers through the
+"Ask every time" work handed on that needs the person asks them with a card: a decision with a few set answers through the
 bot's question tool, the bot's own choices as buttons, and anything else as a card with a reply field in place of its
 `NEEDS INPUT:` line (docs/runtime-contract.md). It waits however long they take. Its copy reaches their inbox with the
 same buttons, and the conversation that handed the work on gets no chip about it when that conversation is the inbox
@@ -1125,6 +1125,11 @@ with), that `message_person` reaches their inbox, and that a tag already did. Ne
 person has not opened and that still wait (`kind: "message"`); the app opens the inbox on the person's first arrival of
 the day when something waits there. The state is ids, names and short excerpts, in `person-inbox.json`; a member who
 leaves takes their inbox with them.
+
+**Replies in a group chat's thread.** Whoever wrote the thread's first message or a reply in it gets a `thread-reply`
+notification for each new reply, a person's or a bot's final answer, with `forPerson` set, so it reaches nobody else, an
+Admin included (`server/host/thread-replies.ts`). Who may see the group chat is asked as it is sent and again when the
+feed is read. A person the reply tags gets the tag alone. It files no inbox line and sends no email.
 
 On a My Cloud and on a desktop there are no team people: the @ list shows bots, `@you` and the profile name tag the one
 person as before, and `message_person` and the inbox do not exist.

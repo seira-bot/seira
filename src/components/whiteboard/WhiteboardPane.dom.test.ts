@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   listeners: new Set<{ onFrame: (frame: unknown) => void; onMissedFrames?: () => void }>(),
   shapeCalls: new Map<number, number>(),
   simplified: [] as number[][],
+  dispatch: vi.fn(),
 }));
 vi.mock("@/state/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/api")>(),
@@ -22,7 +23,9 @@ vi.mock("@/lib/live-events", () => ({
     return () => { fixture.listeners.delete(listener); };
   },
 }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [] }, dispatch: () => {} }) }));
+const crew = { bots: [{ id: "archy", name: "Archy", threadId: "t1" }], groups: [] };
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: crew, dispatch: fixture.dispatch }) }));
+vi.mock("@/state/store-ref", async (importOriginal) => ({ ...await importOriginal<typeof import("@/state/store-ref")>(), useStoreRef: () => ({ state: () => crew, dispatch: fixture.dispatch }) }));
 vi.mock("../../../shared/whiteboard-shape", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../../shared/whiteboard-shape")>();
   return { ...real, shapeGeometry: (...args: Parameters<typeof real.shapeGeometry>) => { fixture.shapeCalls.set(args[1].w, (fixture.shapeCalls.get(args[1].w) ?? 0) + 1); return real.shapeGeometry(...args); } };
@@ -54,12 +57,14 @@ function serve(elements: WhiteboardElement[], claims: WhiteboardClaim[] = []) {
     if (url.startsWith("/api/whiteboards/wb1/write")) {
       const ops = (JSON.parse((init as RequestInit).body as string) as { ops: Array<{ op: string; id?: string; element?: { id: string } }> }).ops;
       const next: Record<string, number> = {};
+      const removed = ops.flatMap((op) => op.op === "delete" ? [op.id!] : []);
       for (const op of ops) {
+        if (op.op === "delete") continue;
         const id = op.op === "add" ? op.element!.id : op.id!;
         next[id] = (revs.get(id) ?? 0) + 1;
         revs.set(id, next[id]!);
       }
-      return { writeId: "w", seq: whiteboardView("wb1").seq + 1, revs: next, added: [], changed: [], removed: [], issues: [], moreIssues: 0 };
+      return { writeId: "w", seq: whiteboardView("wb1").seq + 1, revs: next, added: [], changed: [], removed, issues: [], moreIssues: 0 };
     }
     if (url.startsWith("/api/whiteboards/wb1/typing")) return { ok: true };
     if (url.startsWith("/api/whiteboards/wb1")) {
@@ -75,7 +80,7 @@ function serve(elements: WhiteboardElement[], claims: WhiteboardClaim[] = []) {
 async function mount(elements: WhiteboardElement[], options: { canWrite?: boolean; claims?: WhiteboardClaim[] } = {}) {
   serve(elements, options.claims);
   await act(async () => root.render(createElement(WhiteboardPane, { threadId: THREAD, boardId: "wb1", canWrite: options.canWrite ?? true, onClose: () => {} })));
-  await vi.waitFor(() => expect(host.querySelector("[data-wb-canvas]")).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector("[data-wb-canvas], [data-wb-start]")).not.toBeNull());
 }
 
 const canvas = () => host.querySelector<HTMLElement>("[data-wb-canvas]")!;
@@ -100,6 +105,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   fixture.api.mockReset();
+  fixture.dispatch.mockReset();
   fixture.listeners.clear();
   fixture.shapeCalls.clear();
   fixture.simplified.length = 0;
@@ -125,18 +131,84 @@ describe("whiteboard pane", () => {
     expect(host.innerHTML).not.toContain("alert(1)");
   });
 
-  it("shows one line, one action and one character on an empty page, and the action adds a note (AC-37)", async () => {
+  it("asks what to draw on an empty page, and sends the words to the bot with the page attached", async () => {
     await mount([]);
-    const empty = host.querySelector("[data-wb-empty]")!;
-    expect(empty.textContent).toContain(en["whiteboard.empty"]);
-    expect(empty.querySelectorAll("button")).toHaveLength(1);
-    expect(empty.querySelectorAll("p")).toHaveLength(1);
-    expect(empty.querySelectorAll("svg, img, canvas").length).toBeLessThanOrEqual(3);
-    await act(async () => empty.querySelector("button")!.click());
+    const start = host.querySelector("[data-wb-start]")!;
+    expect(start.textContent).toContain(en["whiteboard.start.title"]);
+    expect(start.textContent).toContain("Archy draws the first version");
+    expect(host.querySelector("[data-wb-canvas]")).toBeNull();
+    const field = start.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "How we answer a refund");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(field, "Enter");
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "send", botId: "archy", threadId: THREAD, text: "Draw this on the whiteboard: How we answer a refund", openPage: expect.objectContaining({ whiteboard: expect.objectContaining({ boardId: "wb1" }) }),
+    }));
+    expect(host.querySelector("[data-wb-start]")).toBeNull();
+    expect(canvas()).not.toBeNull();
+  });
+
+  it.each(["flow", "ideas", "plan"])("starts a page from the %s template as one change", async (template) => {
+    await mount([]);
+    const label = en[`whiteboard.template.${template}` as keyof typeof en];
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("[data-wb-start] button")].find((one) => one.textContent!.startsWith(label))!.click());
     await settle();
     expect(writes()).toHaveLength(1);
-    expect(writes()[0]![0]).toMatchObject({ op: "add", element: { type: "sticky" } });
-    expect(host.querySelector("textarea[data-wb-editor]")).not.toBeNull();
+    expect(host.querySelector("[data-wb-start]")).toBeNull();
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-wb-id]").length).toBe(writes()[0]!.length));
+  });
+
+  it("opens the canvas for a blank start, and does not ask again after the page is cleared", async () => {
+    await mount([]);
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("[data-wb-start] button")].at(-1)!.click());
+    expect(writes()).toEqual([]);
+    await act(async () => tool("sticky").click());
+    await key(canvas(), "Enter");
+    expect(writes()).toHaveLength(1);
+    await key(host.querySelector("[data-wb-editor]")!, "Escape");
+    await key(canvas(), "Escape");
+    await key(canvas(), "a", { ctrlKey: true });
+    await key(canvas(), "Delete");
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-wb-id]")).toHaveLength(0));
+    expect(host.querySelector("[data-wb-start]")).toBeNull();
+  });
+
+  it("shows one line on an empty page to a person who can only look", async () => {
+    await mount([], { canWrite: false });
+    expect(host.querySelector("[data-wb-start]")).toBeNull();
+    const empty = host.querySelector("[data-wb-empty]")!;
+    expect(empty.textContent).toContain(en["whiteboard.empty"]);
+    expect(empty.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("types a label on an arrow, and clearing it takes the label away", async () => {
+    const line = { id: "ab", page: "p1", z: "z", rev: 1, by, updatedAt: 1, type: "arrow", from: { id: "a" }, to: { id: "b" } } as WhiteboardElement;
+    await mount([sticky("a", 0), sticky("b", 400), line]);
+    const write = async (value: string) => {
+      await pointer(element("ab").querySelector("polyline")!, "pointerdown", 300, 80);
+      await pointer(element("ab").querySelector("polyline")!, "pointerup", 300, 80);
+      await key(canvas(), "Enter");
+      const field = host.querySelector<HTMLTextAreaElement>("[data-wb-editor]")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await key(field, "Enter");
+    };
+    await write("Yes");
+    expect(writes().at(-1)).toMatchObject([{ op: "update", id: "ab", set: { label: "Yes" } }]);
+    expect(element("ab").textContent).toBe("Yes");
+    await write("");
+    expect(writes().at(-1)).toMatchObject([{ op: "update", id: "ab", set: { label: null } }]);
+  });
+
+  it("offers to ask the chat's bot about the selected item", async () => {
+    await mount([sticky("a", 0)]);
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    expect(host.querySelector("[data-wb-ask]")!.textContent).toBe("Ask Archy");
   });
 
   it("shows the tools disabled and refuses every change for a person who can only look (AC-08)", async () => {
@@ -197,7 +269,7 @@ describe("whiteboard pane", () => {
 
   it("lists the elements of the page as text in reading order in the Outline view (AC-40)", async () => {
     await mount([sticky("c", 600), sticky("a", 0), sticky("b", 300, { text: "", hint: "Maybe this" })]);
-    const toggle = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes(en["whiteboard.outline"]))!;
+    const toggle = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === en["whiteboard.outline"])!;
     await act(async () => toggle.click());
     const items = [...host.querySelectorAll<HTMLElement>("[data-wb-outline-item]")];
     expect(items.map((item) => item.dataset.wbOutlineItem)).toEqual(["a", "b", "c"]);
@@ -213,7 +285,7 @@ describe("whiteboard pane", () => {
     await mount([sticky("a", 0), sticky("b", 300)]);
     await key(canvas(), "Tab");
     expect(host.querySelector('[data-wb-selected="a"]')).not.toBeNull();
-    expect(host.querySelector('[role="status"]')?.textContent).toContain(en["whiteboard.kind.sticky"]);
+    expect(host.querySelector('[role="status"].sr-only')?.textContent).toContain(en["whiteboard.kind.sticky"]);
 
     await key(canvas(), "ArrowRight");
     expect(writes().at(-1)).toEqual([{ op: "update", id: "a", set: { x: 8, y: 0 }, ifRev: 1 }]);
@@ -363,5 +435,77 @@ describe("whiteboard pane", () => {
     await act(async () => root.render(null));
     expect(openPageFor(THREAD)).toBeUndefined();
     expect(fixture.listeners.size).toBe(0);
+  });
+
+  it("changes the color and the text size of the selected note from the bar under it, and copies it", async () => {
+    await mount([sticky("a", 0, { text: "one two three four five six seven eight nine ten eleven twelve thirteen fourteen" })]);
+    expect(host.querySelector("[data-wb-style]")).toBeNull();
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    const bar = host.querySelector("[data-wb-style]")!;
+    const named = (name: string) => bar.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    expect(named(en["whiteboard.fill.yellow"]).getAttribute("aria-pressed")).toBe("true");
+    expect(named(en["whiteboard.fill.white"])).toBeNull();
+    await act(async () => named(en["whiteboard.fill.blue"]).click());
+    await settle();
+    expect(writes().at(-1)).toMatchObject([{ op: "update", id: "a", set: { color: "blue" } }]);
+    await act(async () => named(en["whiteboard.duplicate"]).click());
+    await settle();
+    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "sticky", x: 20, y: 20, color: "blue" } }]);
+    expect(host.querySelectorAll("[data-wb-selected]")).toHaveLength(1);
+    expect(host.querySelector("[data-wb-selected]")!.getAttribute("data-wb-selected")).not.toBe("a");
+  });
+
+  it("shows no style bar to a person who can only look", async () => {
+    await mount([sticky("a", 0)], { canWrite: false });
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    expect(host.querySelector("[data-wb-selected]")).not.toBeNull();
+    expect(host.querySelector("[data-wb-style]")).toBeNull();
+  });
+
+  it("draws the shape the person picked, and Enter on a button of the tools does not touch the board", async () => {
+    await mount([sticky("a", 600)]);
+    await act(async () => tool("shape").click());
+    await key(tool("shape"), "Enter");
+    expect(writes()).toEqual([]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-wb-shape="triangle"]')!.click());
+    expect(document.activeElement).toBe(canvas());
+    await key(canvas(), "Enter");
+    expect(writes().at(-1)).toMatchObject([{ op: "add", element: { type: "shape", kind: "triangle" } }]);
+  });
+
+  it("keeps the keys on the board after Escape ends typing, and never starts a text drag of the browser", async () => {
+    await mount([sticky("a", 0)]);
+    await pointer(element("a"), "pointerdown", 10, 10);
+    await pointer(element("a"), "pointerup", 10, 10);
+    await key(canvas(), "Enter");
+    await key(host.querySelector("[data-wb-editor]")!, "Escape");
+    expect(document.activeElement).toBe(canvas());
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    element("a").firstElementChild!.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+  });
+
+  it("takes a change back and puts it again from the bar at the top", async () => {
+    await mount([sticky("a", 0)]);
+    const bar = (label: "page.undo" | "page.redo") => host.querySelector<HTMLButtonElement>(`button[aria-label="${en[label]}"]`)!;
+    expect(bar("page.undo").disabled).toBe(true);
+    await key(canvas(), "Tab");
+    await key(canvas(), "ArrowRight");
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    const moved = element("a").style.left;
+    expect(moved).not.toBe("0px");
+    await act(async () => bar("page.undo").click());
+    await settle();
+    expect(element("a").style.left).toBe("0px");
+    await act(async () => bar("page.redo").click());
+    await settle();
+    expect(element("a").style.left).toBe(moved);
+  });
+
+  it("has no undo and no redo at the top for a person who can only look", async () => {
+    await mount([sticky("a", 0)], { canWrite: false });
+    expect(host.querySelector(`button[aria-label="${en["page.undo"]}"]`)).toBeNull();
   });
 });

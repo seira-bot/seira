@@ -89,7 +89,13 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
         body: part ? new Uint8Array(part.bytes) : JSON.stringify(body),
       });
       if (response.status === 507) return { got: "nothing", said: TEXT.notSaved };
-      const read: unknown = JSON.parse(await textOf(response));
+      const text = await textOf(response);
+      let read: unknown;
+      try {
+        read = JSON.parse(text);
+      } catch {
+        return response.status < 500 ? { got: "nothing", odd: true } : { got: "nothing" };
+      }
       if (response.status === 200) return { got: "answer", body: read };
       const said = errorBody.safeParse(read);
       // A proxy in front of a server that is down answers for it.
@@ -99,7 +105,7 @@ export function createCloneSource({ move, host, version, data, problem, whileIdl
     }
   };
   const outgoing = createOutgoingCopy({ move, call, ...data, ...(pause ? { pause } : {}) });
-  const why = (answer: Answer) => answer.got === "nothing" ? answer.said ?? TEXT.unreachable : answer.got === "refusal" ? `The new server refused: ${answer.said}` : undefined;
+  const why = (answer: Answer) => answer.got === "nothing" ? answer.said ?? (answer.odd ? TEXT.odd : TEXT.unreachable) : answer.got === "refusal" ? `The new server refused: ${answer.said}` : undefined;
   /** The answer in its one right shape; every other one is a sentence for the person. */
   function wanted<T>(answer: Answer, shape: z.ZodType<T>): T {
     if (answer.got !== "answer") throw new PublicError(why(answer)!, answer.got === "nothing" ? 502 : 409);

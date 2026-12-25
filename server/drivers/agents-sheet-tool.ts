@@ -13,10 +13,11 @@ export const SHEET_TOOL_DEFINITION = {
     + "read: one line per row, `row| A: value | B: =formula → value`. write: one batch, all or nothing, up to "
     + `${L.opsPerWrite} ops: {op:"set",tab,at:"A1",values:[[row],[row]]} (a value starting with = is a formula; "" clears), {op:"clear",tab,range}, `
     + `{op:"add_tab",name}, {op:"rename_tab",tab,name}, {op:"delete_tab",tab}, {op:"insert_rows"|"delete_rows",tab,at:row number,count}, {op:"insert_columns"|"delete_columns",tab,at:"C",count}, `
-    + `{op:"format",tab,columns:"B:C",format:{kind:text|number|currency|percent|date,decimals?,currency?}}. tab is a tab id such as t1. `
-    + `Formulas: + - * / ^ & comparisons, A1, A1:B9, B:B, 'Tab name'!A1, and ${FORMULA_FUNCTIONS.length} functions such as SUM, AVERAGE, IF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, TEXTJOIN, DATE. `
+    + `{op:"format",tab,columns:"B:C",format:{kind:text|number|currency|percent|date,decimals?,currency?}}, {op:"style",tab,range:"A1:F1",style:{bold?,fill?:gray|yellow|orange|pink|green|blue|purple,align?:left|center|right}} (null takes a part away), {op:"sort",tab,range:"A2:F40" (no header or total row),by:"C",order:asc|desc}, {op:"freeze",tab,rows:1,columns:0} (keeps them in view). tab is a tab id such as t1. `
+    + `Formulas: + - * / ^ & comparisons, A1, A1:B9, B:B, 'Tab name'!A1, and ${FORMULA_FUNCTIONS.length} functions such as SUM, AVERAGE, IF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, TEXTJOIN, DATE. A read shows a formula's error after →, such as #REF! or #DIV/0!: fix it. `
     + "Send seq from your last create, write or whole read; a cell the person changed after it is refused, so read again. A part read (tab, range, or a big sheet) has no seq: put the newest @seq you read as seen on each op. "
-    + "Don't paste the sheet into your reply.",
+    + "Make it easy to read: a bold gray header row that stays in view, a format on each column of money, percents or dates, formulas for totals, and fill only where a color means something. "
+    + "A person opens an Excel or CSV file from a new, empty sheet. The person can undo your change from its card, so read again when they say it is gone. Don't paste the sheet into your reply.",
   inputSchema: {
     type: "object",
     additionalProperties: false,

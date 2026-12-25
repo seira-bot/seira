@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CheckCheck, Loader2, Pause, Play, Share2, SlidersHorizontal, SquarePen, Trash2, UserPlus, Users } from "lucide-react";
-import { isPausedHere, setPaused } from "@/lib/bot-pause";
+import { isPausedHere } from "@/lib/bot-pause";
+import { savePause } from "@/lib/power";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { cn } from "@/lib/cn";
 import { departmentUnread, markDepartmentRead } from "@/lib/folder-read";
@@ -37,13 +38,15 @@ function PauseDepartment({ name, className, onDone }: { name: string; className:
   const [saving, setSaving] = useState(false);
   if (useOwnerOrAdmin() !== true) return null;
   const paused = isPausedHere(state.config, "department", name);
+  const failed = (error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+  const save = (pause: boolean): Promise<void> => savePause({ kind: "department", id: name }, pause, { tryAgain: () => { void save(true).catch(failed); } });
   const toggle = async () => {
     setSaving(true);
     try {
-      await setPaused("department", name, !paused);
+      await save(!paused);
       onDone();
     } catch (error) {
-      dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      failed(error);
     } finally {
       setSaving(false);
     }

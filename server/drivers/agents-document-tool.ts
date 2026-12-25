@@ -8,10 +8,10 @@ const L = DOCUMENT_LIMITS;
 export const DOCUMENT_TOOL_DEFINITION = {
   name: "document",
   description:
-    "A document of this chat that you and the person write together; they edit it beside the chat. Use it for a report, plan, brief or other long text to keep, instead of a long reply. "
+    "A document of this chat that you and the person edit together, beside the chat. Use it for a report, plan or other long text to keep, instead of a long reply. "
     + "read: one line per block (id, type, start of text, a table's first row); read a block by ids before you replace a cut text or a table's rows. write: one batch, all or nothing; "
     + `put the whole draft in ONE write, up to ${L.opsPerWrite} ops: {op:"insert",after?,block}, {op:"update",id,set}, {op:"delete",id}, {op:"move",id,after?}; after is a block id, null for the start, absent for the end. `
-    + `block: {type: ${DOCUMENT_BLOCK_TYPES.join("|")}, text} with inline Markdown; heading has level 1-3; lists and todo have indent 0-4; todo has checked; code has language; table has rows (first the header), no text. `
+    + `block: {type: ${DOCUMENT_BLOCK_TYPES.join("|")}, text} with inline Markdown (~~strike~~ too), one paragraph a block; heading: level 1-3; lists and todo: indent 0-4; todo: checked; code: language; table: rows (first the header), no text; image: path (a PNG, JPEG, GIF or WebP file, or chat:1 for this chat's newest picture, chat:2 the one before), text as caption, width 1-100. `
     + "Send seq from your last create, write or whole read; a block the person changed after it is refused, so read again. A part read (ids, or one page of many) has no seq: put each block's @seq as seen on its update, delete or move. "
     + "Don't paste the document into your reply.",
   inputSchema: {
@@ -20,11 +20,11 @@ export const DOCUMENT_TOOL_DEFINITION = {
     properties: {
       action: { type: "string", enum: ["list", "create", "read", "write"] },
       document_id: { type: "string", description: "read, write: from list or create." },
-      title: { type: "string", maxLength: L.title, description: "create: its title. write: a new title." },
-      seq: { type: "integer", minimum: 0, description: "write: the document's change from your last create, write or whole read." },
+      title: { type: "string", maxLength: L.title, description: "create, write: its title." },
+      seq: { type: "integer", minimum: 0, description: "write: the seq it is based on." },
       ids: { type: "array", maxItems: L.readBlocks, items: { type: "string" }, description: "read: full blocks of these ids." },
-      cursor: { type: "integer", minimum: 0, description: "read: from the last result, for the next part." },
-      ops: { type: "array", maxItems: L.opsPerWrite, items: { type: "object", additionalProperties: true }, description: "write: the changes. An update, delete or move may carry seen: the block's seq from a part read." },
+      cursor: { type: "integer", minimum: 0, description: "read: the next part." },
+      ops: { type: "array", maxItems: L.opsPerWrite, items: { type: "object", additionalProperties: true }, description: "write: the changes." },
     },
     required: ["action"],
   },

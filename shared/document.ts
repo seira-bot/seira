@@ -5,6 +5,7 @@ export type { DocumentCardData, DocumentFrame, DocumentMessageFields } from "../
 
 export const DOCUMENT_ID_PATTERN = /^doc_[0-9a-z]{16}$/;
 export const DOCUMENT_BLOCK_ID_PATTERN = /^b[0-9a-z]{1,10}$/;
+export const DOCUMENT_SAVE_KEY_PATTERN = /^[\w-]{16,64}$/;
 
 export const DOCUMENT_LIMITS = {
   title: 120,
@@ -15,23 +16,41 @@ export const DOCUMENT_LIMITS = {
   /** The whole document, as JSON. */
   bytes: 1_000_000,
   opsPerWrite: 200,
+  /** Writes remembered per document: who wrote, and the key of a save. */
+  keptWriters: 200,
   /** Blocks one read shows in full. */
   readBlocks: 400,
+  /** A bot's change can be taken back until the document has changed this many times since. */
+  keptChanges: 5_000,
+  /** What the bots' changes to one document may keep for that, the oldest dropped first. */
+  keptBytes: 8_000_000,
   /** Documents in one conversation. */
   perThread: 100,
   tableRows: 200,
   tableColumns: 20,
   cell: 2_000,
   language: 30,
+  /** Characters of a picture's caption. */
+  caption: 1_000,
+  /** Pictures shown in one document. */
+  pictures: 100,
+  /** Picture files one document keeps, those its blocks no longer show included. */
+  pictureFiles: 200,
+  pictureBytes: 10 * 1024 * 1024,
+  /** Width times height. A small file can hold a picture that takes gigabytes of memory to show. */
+  picturePixels: 100_000_000,
+  /** Picture files one write of a bot may bring in. */
+  picturesPerWrite: 20,
 } as const;
 
-export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table"] as const;
+export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;
 export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
 
 /** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
 export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
 
-/** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead. */
+/** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead, and
+ * an image an `attachment`, its `text` a plain caption that is also its alt text. */
 export interface DocumentBlockContent {
   type: DocumentBlockType;
   text?: string;
@@ -45,6 +64,10 @@ export interface DocumentBlockContent {
   language?: string;
   /** A table's cells, the first row its header. */
   rows?: string[][];
+  /** An image's stored picture: a file name in the attachment store, served at `/api/attachments/<name>`. Never a URL or a path. */
+  attachment?: string;
+  /** An image's width, 1 to 100 percent of the text's width. Absent: the picture's own size, at most the text's width. */
+  width?: number;
 }
 
 export interface DocumentBlock extends DocumentBlockContent {
@@ -68,7 +91,48 @@ export interface DocumentSummary {
 
 export interface DocumentState extends DocumentSummary {
   blocks: DocumentBlock[];
+  /** Only in a person's read: their own newest saves that the server took and that came with a key. */
+  saves?: DocumentSave[];
 }
+
+/** A save the server took whole. `key` is the page's own random name for it, `added` its new blocks in the order of its ops. */
+export interface DocumentSave { key: string; added: string[] }
+
+/** The key of a page's save. A page sends one save at a time, so its keys tell the server which save is the newer one. */
+export const documentSaveKey = (page: string, count: number): string => `${page}_${count}`;
+
+/** Whether both keys come from one page and `key` is of a later save than `than`. */
+export function laterSave(key: string, than: string): boolean {
+  const [page, count] = splitKey(key), [otherPage, otherCount] = splitKey(than);
+  return page !== "" && page === otherPage && count > otherCount;
+}
+function splitKey(key: string): [page: string, count: number] {
+  const at = key.lastIndexOf("_"), count = key.slice(at + 1);
+  return at > 0 && /^\d{1,15}$/.test(count) ? [key.slice(0, at), Number(count)] : ["", 0];
+}
+
+/** What a Word file held that its new document does not, as counts. */
+export interface DocumentImportDropped {
+  pictures: number;
+  textBoxes: number;
+  /** Charts, diagrams and embedded files. */
+  objects: number;
+  equations: number;
+  /** References to footnotes and endnotes. */
+  notes: number;
+  comments: number;
+  /** Tracked deletions. */
+  deletedText: number;
+  hiddenText: number;
+  /** Links to anything but a web or mail address. Their text is kept. */
+  links: number;
+  tablesOfContents: number;
+  /** Tables too wide or with too much text in a cell. Their text is kept as blocks. */
+  tableGrids: number;
+}
+
+/** The answer of an import: the new document, and what was left out. */
+export interface DocumentImported extends DocumentState { dropped: DocumentImportDropped }
 
 /** One change. `after` names the block a new or moved block follows; null puts it first, absent puts it last. `seen` is
  * the block's own seq as the writer read it, checked in place of the write's base. */
@@ -103,6 +167,8 @@ export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
       const [head, ...body] = rows;
       return [TABLE_LINE(head!), TABLE_LINE(head!.map(() => "---")), ...body.map(TABLE_LINE)].join("\n");
     }
+    // The title says that the file is not beside the Markdown.
+    case "image": return `![${(text || "Picture").replace(/[\\[\]]/g, "\\$&")}](${block.attachment ?? ""} "This picture is kept in Seira and is not part of this file")`;
     default: return text;
   }
 }
@@ -130,7 +196,8 @@ export function documentOutline(blocks: readonly DocumentBlock[], options: { seq
     const kind = block.type === "heading" ? `h${block.level ?? 1}` : block.type === "todo" ? `todo${block.checked ? "[x]" : "[ ]"}` : block.type;
     const depth = block.indent ? ` indent ${block.indent}` : "";
     const body = block.type === "table" ? `${(block.rows ?? []).length} rows: ${(block.rows?.[0] ?? []).join(" | ")}` : (block.text ?? "");
+    const wide = block.width ? ` ${block.width}%` : "";
     const short = body.replace(/\s+/g, " ").trim();
-    return `${block.id} ${kind}${depth}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
+    return `${block.id} ${kind}${depth}${wide}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
   }).join("\n");
 }

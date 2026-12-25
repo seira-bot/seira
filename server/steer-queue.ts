@@ -4,7 +4,7 @@ import { newId } from "./contracts.ts";
 import { chatFollowups, saveChatFollowup, settleChatFollowups } from "./message-db.ts";
 import { drainCoalesceHead } from "./admission.ts";
 import { spokenLineFields } from "./live-call-record.ts";
-import { keptOutField, takeKeptOut } from "./memory-chat-turn.ts";
+import { sendMarks, takeSendMarks } from "./send-marks.ts";
 import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
 import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { BotRecord, Message } from "./store.ts";
@@ -48,7 +48,11 @@ interface QueueEntry {
     /** The proven owner sent it from a source that may teach the rhythm. */
     owner?: true;
     memoryUpkeep?: false;
+    waited?: true;
   }>;
+  /** Messages on their way into the running turn on their own. They keep their place, nobody sees or cancels them, and
+   * nothing here drains until each is restored or settled. */
+  lifted?: Set<string>;
 }
 
 export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions"> & { recoveryTried?: readonly string[]; /** How many rows of the drained group are the proven owner's. */ owners?: number };
@@ -62,6 +66,10 @@ export interface HeldSteerQueue {
   botId: string;
   threadId: string;
   items: QueueEntry["items"];
+  /** One message lifted from a queue that stays. */
+  only?: true;
+  /** Who waited where when the queue was held, so messages on two separate ways come back in this order. */
+  order?: readonly string[];
 }
 
 export function restoreSteeredMessages(): void {
@@ -98,7 +106,7 @@ export function queuedSteerSnapshot(ownsThread: (botId: string, threadId: string
   shownSender: (threadId: string, sender: ResolvedSender) => ResolvedSender | undefined = () => undefined): BotQueuedMessages {
   return Object.fromEntries([...queues]
     .filter(([threadId, entry]) => ownsThread(entry.botId, threadId))
-    .map(([threadId, entry]) => [threadId, entry.items.filter((item) => !item.rowId).map((item) => ({
+    .map(([threadId, entry]) => [threadId, entry.items.filter((item) => !item.rowId && !entry.lifted?.has(item.messageId)).map((item) => ({
       queueId: item.messageId, text: item.text, ...(item.reason ? { reason: item.reason, why: whyHeld(threadId, item.reason) } : {}),
       ...(item.sender && shownSender(threadId, item.sender) ? { sender: shownSender(threadId, item.sender) } : {}),
     }))]));
@@ -117,7 +125,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; owner?: boolean; memoryUpkeep?: false; aheadOfOthers?: string; recoveryTried?: readonly string[] } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; owner?: boolean; memoryUpkeep?: false; waited?: true; aheadOfOthers?: string; recoveryTried?: readonly string[] } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -143,8 +151,8 @@ export function queueSteeredMessage(
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.owner ? { owner: true as const } : {}),
-    ...keptOutField(options),
-    ...takeKeptOut(threadId, options.sendId),
+    ...sendMarks(options),
+    ...takeSendMarks(threadId, options.sendId),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload: item });
   if (options.recoveryTried) recoveryTried.set(id, options.recoveryTried);
@@ -211,7 +219,7 @@ export function drainSteeredMessages(
       changed();
       continue;
     }
-    if (bot.busy || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
+    if (bot.busy || entry.lifted?.size || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
     const group = drainCoalesceHead(entry.items, coalesceIdentity, (item) => item.queuedAt);
@@ -242,7 +250,7 @@ export function drainSteeredMessages(
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
           ...(item.relay ? { relay: item.relay } : {}),
           ...(item.reaction ? { reaction: item.reaction } : {}),
-          ...keptOutField(item),
+          ...sendMarks(item),
         }),
       );
     }
@@ -273,13 +281,13 @@ export function drainSteeredMessages(
 }
 
 /** Who sent it, provenance included: a bot's own work never merges with a person's texts, nor a spoken line with a typed one,
- * nor a line kept out of memory upkeep with one it reads. */
+ * nor a line kept out of memory upkeep with one it reads, nor one that waited in a saved copy with one typed live. */
 function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (recoveryTried.has(item.messageId)) return `recovery:${item.messageId}`; // a resend keeps its own count, so it runs alone
   if (item.peerAsk?.incident) return "incident";
   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
   if (item.unattended === true) return "unattended";
-  const person = `${item.memoryUpkeep === false ? "kept-out:" : ""}${item.owner ? "owner:" : ""}${item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local"}`;
+  const person = `${item.memoryUpkeep === false ? "kept-out:" : ""}${item.waited ? "waited:" : ""}${item.owner ? "owner:" : ""}${item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local"}`;
   return item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person;
 }
 
@@ -304,38 +312,57 @@ export function queuedSteerSender(botId: string, threadId: string, queueId: stri
 export function cancelSteeredMessage(botId: string, messageId: string, expectedThreadId?: string): boolean {
   for (const [threadId, entry] of queues) {
     if (entry.botId !== botId || (expectedThreadId !== undefined && threadId !== expectedThreadId)) continue;
+    if (entry.lifted?.has(messageId)) return false;
     const items = entry.items.filter((item) => item.messageId !== messageId);
     if (items.length === entry.items.length) continue;
     settleChatFollowups([messageId], "cancelled");
     recoveryTried.delete(messageId);
     if (items.length === 0) queues.delete(threadId);
-    else queues.set(threadId, { botId: entry.botId, items });
+    else queues.set(threadId, { ...entry, items });
     changed();
     return true;
   }
   return false;
 }
 
-/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it. */
-export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
+/** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it.
+ * `only` lifts that one message and leaves the others waiting. */
+export function holdSteeredQueue(botId: string, threadId: string, queueId: string, only = false): HeldSteerQueue | null {
   const entry = queues.get(threadId);
-  if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
-  queues.delete(threadId);
+  const item = entry?.botId === botId && !entry.lifted?.has(queueId) ? entry.items.find((one) => one.messageId === queueId) : undefined;
+  if (!entry || !item) return null;
+  if (only) {
+    (entry.lifted ??= new Set()).add(queueId);
+    changed();
+    return { botId, threadId, items: [item], only };
+  }
+  const lifted = entry.items.filter((one) => entry.lifted?.has(one.messageId));
+  if (lifted.length) queues.set(threadId, { ...entry, items: lifted });
+  else queues.delete(threadId);
   changed();
-  return { botId, threadId, items: entry.items };
+  return { botId, threadId, items: entry.items.filter((one) => !lifted.includes(one)), order: entry.items.map((one) => one.messageId) };
 }
 
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
-  queues.set(held.threadId, {
-    botId: held.botId,
-    items: existing ? [...held.items, ...existing.items] : held.items,
-  });
+  if (held.only) for (const item of held.items) existing?.lifted?.delete(item.messageId);
+  else {
+    const place = (id: string) => { const at = held.order?.indexOf(id) ?? -1; return at < 0 ? Number.MAX_SAFE_INTEGER : at; };
+    const items = [...held.items, ...(existing?.items ?? [])].sort((a, b) => place(a.messageId) - place(b.messageId));
+    queues.set(held.threadId, { ...existing, botId: held.botId, items });
+  }
   changed();
 }
 
 export function settleHeldSteeredQueue(held: HeldSteerQueue): void {
+  const existing = queues.get(held.threadId);
+  if (held.only && existing?.botId === held.botId) {
+    existing.items = existing.items.filter((item) => !held.items.includes(item));
+    for (const item of held.items) existing.lifted?.delete(item.messageId);
+    if (!existing.items.length) queues.delete(held.threadId);
+    changed();
+  }
   for (const item of held.items) recoveryTried.delete(item.messageId);
   settleChatFollowups(held.items.map((item) => item.messageId), null);
 }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { SKIN_MODE } from "@/lib/skins";
-import { contrastRatio, WHITEBOARD_FILLS, WHITEBOARD_INKS, WHITEBOARD_PALETTE } from "../../../shared/whiteboard-palette";
+import { contrastRatio, hintOnFill, textOnFill, WHITEBOARD_FILLS, WHITEBOARD_INKS, WHITEBOARD_PALETTE } from "../../../shared/whiteboard-palette";
 
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 
@@ -23,6 +23,7 @@ function expected(mode: "light" | "dark") {
   return {
     ...Object.fromEntries(WHITEBOARD_FILLS.map((fill) => [`--wb-fill-${fill}`, palette.fills[fill]])),
     ...Object.fromEntries(WHITEBOARD_INKS.map((ink) => [`--wb-ink-${ink}`, palette.inks[ink]])),
+    "--wb-on-fill": palette.onFill,
     "--wb-muted": palette.muted,
     "--wb-bg": palette.background,
   };
@@ -45,13 +46,12 @@ describe("whiteboard colour tokens (AC-34)", () => {
   });
 
   it("keeps text at 4.5:1 or more on every fill and the page background, on every skin", () => {
-    for (const tokens of [dark.tokens, light.tokens]) {
+    for (const [mode, tokens] of [["dark", dark.tokens], ["light", light.tokens]] as const) {
       const bg = value(tokens, "--wb-bg");
       for (const fill of WHITEBOARD_FILLS) {
         const surface = value(tokens, `--wb-fill-${fill}`);
-        expect(contrastRatio(value(tokens, "--wb-ink-ink"), surface), `ink on ${fill}`).toBeGreaterThanOrEqual(4.5);
-        const mixed = (a: string, b: string) => `#${[1, 3, 5].map((i) => Math.round(Number.parseInt(a.slice(i, i + 2), 16) * 0.75 + Number.parseInt(b.slice(i, i + 2), 16) * 0.25).toString(16).padStart(2, "0")).join("")}`;
-        expect(contrastRatio(mixed(value(tokens, "--wb-ink-ink"), surface), surface), `hint on ${fill}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(textOnFill(fill, mode), surface), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(hintOnFill(fill, mode), surface), `hint on ${fill}`).toBeGreaterThanOrEqual(4.5);
       }
       for (const ink of WHITEBOARD_INKS) expect(contrastRatio(value(tokens, `--wb-ink-${ink}`), bg), `${ink} on page`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(value(tokens, "--wb-muted"), bg)).toBeGreaterThanOrEqual(4.5);
@@ -59,7 +59,7 @@ describe("whiteboard colour tokens (AC-34)", () => {
   });
 
   it("reads colours from tokens only, never from a raw value", () => {
-    for (const file of ["WhiteboardElement.tsx", "WhiteboardOverlay.tsx", "WhiteboardCanvas.tsx", "WhiteboardTextEditor.tsx", "WhiteboardToolbar.tsx", "WhiteboardEmpty.tsx", "WhiteboardOutline.tsx", "WhiteboardPane.tsx"]) {
+    for (const file of ["WhiteboardElement.tsx", "WhiteboardOverlay.tsx", "WhiteboardCanvas.tsx", "WhiteboardTextEditor.tsx", "WhiteboardToolbar.tsx", "WhiteboardStyleBar.tsx", "WhiteboardSwatch.tsx", "WhiteboardEmpty.tsx", "WhiteboardStart.tsx", "WhiteboardOutline.tsx", "WhiteboardPane.tsx"]) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
       expect(source, file).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
     }

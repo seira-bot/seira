@@ -26,7 +26,7 @@ async function openNumber(index: number) {
   await click([...body().querySelectorAll("li button")][index]);
 }
 
-const NO_ACTIONS = { letBotsAnswer: async () => null, handTo: async () => null, unsend: async () => null };
+const NO_ACTIONS = { letBotsAnswer: async () => null, handTo: async () => null, unsend: async () => null, openFile: async () => null };
 const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControls => ({
   numbers: WHATSAPP_NUMBERS_FIXTURE,
   removed: null,
@@ -41,6 +41,7 @@ const controls = (over: Partial<WhatsAppPageControls> = {}): WhatsAppPageControl
   undoRemove: () => {},
   change: async () => true,
   setHolder: async () => null,
+  setRule: async () => null,
   ...over,
 });
 
@@ -92,7 +93,7 @@ describe("the WhatsApp numbers page", () => {
     expect(body().querySelector("#whatsapp-numbers-title")?.textContent).toBe("WhatsApp");
     expect(text()).toContain("Shop support");
     expect(text()).toContain("Customer service, Rhea, Seira");
-    expect(text()).toContain("Phone offline for 11 days");
+    expect(text()).toContain("Paused by WhatsApp");
     expect(text()).toContain("Signed out");
   });
 
@@ -193,7 +194,7 @@ describe("the WhatsApp numbers page", () => {
       [{ state: "reconnecting" }, "Reconnecting"],
       [{ state: "updating" }, "Updating"],
       [{ state: "signed_out" }, "Signed out"],
-      [{ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }, "Phone offline for 11 days"],
+      [{ state: "paused" }, "Paused by WhatsApp"],
     ] as const;
     for (const [status, words] of statuses) {
       await show(controls({ numbers: [{ ...WHATSAPP_NUMBERS_FIXTURE[0]!, status }] }));
@@ -761,6 +762,25 @@ describe("the Who handles it tab of a number", () => {
     await click(boxes[1]);
     await click(buttonWith("Save"));
     expect(setHolder.mock.calls).toEqual([["n1", { action: "change", kind: "bot", id: "h2", role: "answers", scope: "chosen", chats: ["c_9", "c_2"] }]]);
+  });
+
+  it("drops a chosen chat that is not there any more after the server refused it, and lets the person save", async () => {
+    let listed = ["c_1", "c_2"];
+    vi.stubGlobal("fetch", async () => Response.json({ chats: listed.map((id) => ({ id, kind: "group", title: id, at: 1, unread: 0, waiting: false, private: false })), more: false }));
+    const setHolder = vi.fn<WhatsAppPageControls["setHolder"]>(async () => "no_chat");
+    const [first, ...others] = WHATSAPP_NUMBERS_FIXTURE;
+    const holders = first!.holders.map((holder) => (holder.id === "h2" ? { ...holder, chosenCount: 1, chosen: ["c_9"] } : holder));
+    await openTab({ setHolder, numbers: [{ ...first!, holders }, ...others] });
+    await click(holderRow("bot:h2"));
+    await vi.waitFor(() => expect(body().querySelectorAll("input[type=checkbox]")).toHaveLength(2));
+    for (const box of body().querySelectorAll("input[type=checkbox]")) await click(box);
+    listed = ["c_2"];
+    await click(buttonWith("Save"));
+    await vi.waitFor(() => expect(text()).toContain("Chosen chats · 2"));
+    setHolder.mockResolvedValue(null);
+    await click(buttonWith("Save"));
+    expect(setHolder.mock.calls.map(([, change]) => "chats" in change && change.chats)).toEqual([["c_9", "c_1", "c_2"], ["c_9", "c_2"]]);
+    expect(sheet()).toBeNull();
   });
 
   it("does not save chosen chats without a chat, and says when the chats cannot be shown", async () => {

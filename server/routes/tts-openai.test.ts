@@ -29,7 +29,7 @@ describe("OpenAI speech HTTP boundary", () => {
     cfg = { live: { key: "never-use-live-key" }, tts: { provider: "openai" } };
     const response = await post();
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ error: new openai.OpenAiVoiceError("key").message, errorKey: "voice.openai.error.key" });
+    expect(await response.json()).toEqual({ error: new openai.OpenAiVoiceError("key").message, errorKey: "voice.openai.error.key", errorCode: "SEI-VOICE-203" });
   });
   it("returns a safe translated error without remote details or the credential", async () => {
     cfg = { openai: { key: "fixture-key" }, tts: { provider: "openai" } };

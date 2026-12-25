@@ -175,6 +175,14 @@ describe("whiteboard state", () => {
     expect(whiteboardView("wb1").elements.get("a")!.rev).toBe(2);
   });
 
+  it("counts an element a bot made as the person's own once their change is saved", async () => {
+    serve({ "/api/whiteboards/wb1/write": () => ({ writeId: "w", seq: 4, revs: { a: 2 }, added: [], changed: ["a"], removed: [], issues: [], moreIssues: 0 }), "/api/whiteboards/wb1": () => board(3, [sticky("a", { by: { kind: "bot", id: "rai" } })]) });
+    acquireWhiteboard("wb1");
+    await vi.waitFor(() => expect(whiteboardView("wb1").status).toBe("ready"));
+    await writeWhiteboard("wb1", [{ op: "update", id: "a", set: { x: 9 } }]);
+    expect(whiteboardView("wb1").elements.get("a")).toMatchObject({ x: 9, rev: 2, by: { kind: "person" } });
+  });
+
   it("shows the server state again, shows one note and asks for the changes when the server refuses a write", async () => {
     const stored = sticky("a", { text: "bot's" }, 4);
     serve({

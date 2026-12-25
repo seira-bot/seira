@@ -213,7 +213,7 @@ export interface AcpSupport extends AcpDriverHooks, AcpFailureSupport {
   applyTurnEnv?(
     env: Record<string, string | undefined>,
     ctx: { model?: string; requestedModel?: string; fullAuto: boolean; botId?: string; cwd: string; folders?: SendTurnInput["folders"]; toolScope?: SendTurnInput["toolScope"]; threadId: string; mcpServers: AcpMcpServer[] },
-  ): void;
+  ): void | Promise<void>;
   /** The authenticate methodId from initialize's authMethods; null skips authenticate. */
   pickAuthMethod(authMethods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null;
   /** "fail": abort if auth is missing/errors (subscription CLIs).
@@ -980,10 +980,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const toolLimitKey = JSON.stringify([instanceId, resolvedModel ?? null]);
         const { servers: mcpServers, notes: mcpNotes } = turnMcpCommands(acpMcpServers(turn, { http: loopbackUnproxied(env, support.ownMcpOverHttp === true || acpOwnMcpOverHttp(instanceId, support.mcpServersFromLaunch === true)), engine: support.driverKind,
           toolBudget: mcpToolBudget(learnedToolCountLimit(toolLimitKey), support.engineTools ?? 32) }), support.absoluteMcpCommands ? { view: programViewFor(turnConfig.cli, { cwd, env, allowEnv: instanceEnvNames(input.environment, env) }), engine: support.displayName } : undefined);
-        support.applyTurnEnv?.(env, {
+        const applying = support.applyTurnEnv?.(env, {
           model: resolvedModel, requestedModel: turn.model, fullAuto: turnConfig.fullAuto === true, botId: turn.botId, cwd, folders: turn.heldBox ? FOLDERS_HELD_BY_BOX : turn.folders, toolScope: turn.toolScope,
           threadId, mcpServers,
-        });
+        }); if (applying) { await applying; if (taken()) throw new Error("a turn is already running on this thread"); }
         let cliTurn =
           resolvedModel !== undefined && resolvedModel !== turn.model
             ? { ...turn, model: resolvedModel }
@@ -1163,7 +1163,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     },
                   },
                   INIT_TIMEOUT,
-                )); noteAcpMcpHttp(instanceId, session.initResult);
+                ).then((answer) => { support.acceptAgent?.(answer, spawnEnv); return answer; })); noteAcpMcpHttp(instanceId, session.initResult);
               }
               if (!skipSubscriptionAuthForLocalInject(turn.model) && !session.authenticated) {
                 const methods: Array<{ id?: string }> = Array.isArray(session.initResult?.authMethods)
@@ -1492,9 +1492,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               // After the person's Stop, a request the stop cut short is not an error.
               if (!state.stopped) emit({
                 ...base(threadId, turnId), type: "runtime.error",
-                ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code) } : undefined, code),
+                ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code, cliTurn.model) } : undefined, code),
                 ...(needsAuth ? { setup: true } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
-                ...((e as any)?.acpUsageLimit === true || (code === "quota_or_region_restriction" && LIMIT_WORDS.test(message)) ? support.limitFacts?.(message, cliTurn.model) ?? { limit: "engine" as const } : {}), // waited out, or the engine gave up: another AI can carry on
+                ...((e as any)?.acpUsageLimit === true || (code !== "insufficient_funds" && support.namesLimit?.(e)) || (code === "quota_or_region_restriction" && LIMIT_WORDS.test(message)) ? support.limitFacts?.(message, cliTurn.model, e) ?? { limit: "engine" as const } : {}), // waited out, or the engine gave up: another AI can carry on
               });
               // Never replay an accepted prompt (it may have run tools); evict before listeners start the next turn.
               if (signIn.is(e)) closeSession(threadId, "sign-in-required"); else if (!needsAuth && !accountError && ((e as any)?.acpPromptStall === true || (e as any)?.acpUsageLimit === true || (e as any)?.acpSessionFailure === true
@@ -1556,7 +1556,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const cwd = mkdtempSync(join(await support.oneShotFolder?.() ?? tmpdir(), "seira-acp-memory-"));
         try {
           const turn = { threadId: `memory-text-${newId()}`, text: prompt, approvalMode: "ask", cwd } as SendTurnInput;
-          support.applyTurnEnv?.(env, { fullAuto: false, cwd, threadId: turn.threadId, mcpServers: [] });
+          await support.applyTurnEnv?.(env, { fullAuto: false, cwd, threadId: turn.threadId, mcpServers: [] });
           const launch: AcpLaunch = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId, { ...turn, background: { conversations: options.conversations } }) : { command: turnConfig.cli }; launch.confirm?.();
           const spawnEnv = launch.env ?? env;
           return await runAcpOneShot({

@@ -4,15 +4,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODE_BY_CHECK } from "../shared/error-codes.ts";
-import { writeFileAtomic, writeFileDurably } from "./atomic.ts";
+import { retryWhileLocked, writeFileDurably } from "./atomic.ts";
 import { withLogCode } from "./log-code.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
+ *
+ * Format 2: a whiteboard can hold a triangle and a note with a text `size`.
  */
-export const DATA_FORMAT = { writes: 1, reads: 1 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 const DATA_FORMAT_CODE = ERROR_CODE_BY_CHECK["data.data-format"].code;
@@ -48,7 +50,7 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
   if (!existsSync(file)) return null;
   try {
     // A byte-order mark is what some editors put in front of JSON; the format behind it is still readable.
-    const marker = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
+    const marker = JSON.parse(retryWhileLocked(() => readFileSync(file, "utf8")).replace(/^\uFEFF/, "")) as Partial<DataFormatMarker & { dataFormat: number }> | null;
     const held = marker?.format === HELD_FORMAT;
     // A hold that lost the real number stays a hold, in a format nothing reads.
     const format = held && !Number.isInteger(marker.dataFormat) ? HELD_FORMAT : held ? marker.dataFormat : marker?.format;
@@ -74,8 +76,11 @@ export function readDataFormat(dataDir: string, writes: number = DATA_FORMAT.wri
     console.warn(withLogCode(DATA_FORMAT_CODE, `[data-format] ${file} cannot be read; taking the data as format 1, the only format any version has written.`));
     return null;
   }
-  throw new DataFormatError(`Seira startup failed: ${file} cannot be read, so this version cannot tell whether it understands the data in ${dataDir}. Nothing was changed. Restore that file from a backup, or the whole folder from the copy taken before the last update.`);
+  throw new DataFormatError(`Seira startup failed: ${file} cannot be read, so this version cannot tell whether it understands the data in ${dataDir}. Nothing was changed. ${UNREADABLE_ADVICE}`);
 }
+
+/** What gets a server with a damaged marker going again. A backup does not hold the marker, and a folder without one starts. */
+export const UNREADABLE_ADVICE = `If no newer Seira has run on this data, delete ${DATA_FORMAT_FILE} and start Seira again. If one has, or you are not sure, install the newest Seira first, then do the same.`;
 
 /** Throws, having changed nothing, when a newer version left the data in a format `reads` does not cover. */
 export function checkDataFormat(dataDir: string, version: string, reads: number = DATA_FORMAT.reads, writes: number = DATA_FORMAT.writes): void {
@@ -99,7 +104,7 @@ export function stampDataFormat(
   dataDir: string,
   version: string,
   format: { writes: number; reads: number } = DATA_FORMAT,
-  write: (path: string, text: string) => void = writeFileAtomic,
+  write: (path: string, text: string) => void = writeFileDurably,
 ): void {
   const marker = readDataFormat(dataDir, format.writes);
   if (marker && marker.format > format.reads) throw newerData(dataDir, version, marker);

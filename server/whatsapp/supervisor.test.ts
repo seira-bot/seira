@@ -508,9 +508,9 @@ describe("numbers", () => {
     const seen: unknown[] = [];
     driver.onStatus((id, status) => seen.push([id, status]));
     driver.register("n1");
-    child.say({ type: "status", number: "n1", state: "connected", phone_offline_days: 11 });
-    expect(driver.status("n1")).toEqual({ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 });
-    expect(seen.at(-1)).toEqual(["n1", { state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }]);
+    child.say({ type: "status", number: "n1", state: "connected" });
+    expect(driver.status("n1")).toEqual({ state: "connected" });
+    expect(seen.at(-1)).toEqual(["n1", { state: "connected" }]);
   });
 
   it("shows a number as signed out after its logout, and after a link that ended without a phone", async () => {
@@ -572,18 +572,14 @@ describe("numbers", () => {
     expect(driver.status("n1")).toEqual({ state: "connected" });
   });
 
-  it("keeps the warning about a phone that is offline when the connection drops, also under the mark", () => {
+  it("keeps the state of the connection under the mark of an update", () => {
     const { driver, child } = start();
     connect(driver, child);
-    child.say({ type: "status", number: "n1", state: "disconnected", phone_offline_days: 12 });
-    const offline = driver.status("n1");
-    expect(offline).toMatchObject({ state: "reconnecting", phoneOfflineDays: 12 });
-    child.say({ type: "status", number: "n1", state: "connected" });
     driver.setUpdating(true);
-    child.say({ type: "status", number: "n1", state: "disconnected", phone_offline_days: 12 });
+    child.say({ type: "status", number: "n1", state: "disconnected" });
     expect(driver.status("n1")).toEqual({ state: "updating" });
     driver.setUpdating(false);
-    expect(driver.status("n1")).toEqual(offline);
+    expect(driver.status("n1")).toEqual({ state: "reconnecting" });
   });
 
   it("does not bring back a number that is removed when it shows the update", () => {

@@ -77,10 +77,13 @@ describe("guided tour", () => {
     expect(ANCHOR_EFFECTS.has("closeApps")).toBe(false);
   });
 
-  it("keeps Advanced mode's steps exactly as they were", () => {
+  it("lets every step whose control can be missing go by", () => {
     expect(tourSteps(true)).toBe(TOUR_STEPS);
-    expect(step("tour.model")).toEqual({ id: "tour.model", anchor: "model", placement: "below" });
-    expect(step("tour.computer")).toEqual({ id: "tour.computer", anchor: "computer", placement: "below", onExit: "openComputer" });
+    expect(step("tour.model")).toEqual({ id: "tour.model", anchor: "model", skipIfMissing: true, placement: "below" });
+    expect(step("tour.computer")).toEqual({ id: "tour.computer", anchor: "computer", skipIfMissing: true, placement: "below", onExit: "openComputer" });
+    for (const phoneSteps of [tourSteps(false, false, true), tourSteps(true, false, true), tourSteps(true, true, true)]) {
+      expect(phoneSteps.filter((s) => !s.skipIfMissing).map((s) => s.id)).toEqual(["tour.composer", "tour.done"]);
+    }
   });
 
   it("walks Simple mode through the bot pill where the header's model chip and Computer button were", () => {
@@ -116,6 +119,17 @@ describe("guided tour", () => {
     expect(tourSteps(false, true)).toEqual(tourSteps(false));
     expect(currentStep(withDone(["tour.composer", "tour.model"]), true, true)?.copy).toBe("onboarding.tour.computer-panel");
     expect(stepNumber(currentStep(withDone(["tour.composer", "tour.model"]), true, true)!).current).toBe(3);
+  });
+
+  it("shows the pane that holds each step's control at phone width, and only there", () => {
+    const wide = [[false, false], [true, false], [true, true]] as const;
+    for (const [advanced, panel] of wide) {
+      const phone = tourSteps(advanced, panel, true);
+      expect(phone.map((s) => [s.id, s.anchor, s.copy])).toEqual(tourSteps(advanced, panel).map((s) => [s.id, s.anchor, s.copy]));
+      expect(phone.filter((s) => s.pane === "list").map((s) => s.id)).toEqual(["tour.inbox", "tour.tools", "tour.apps", "tour.estates", "tour.automations"]);
+      expect(phone.filter((s) => s.pane === "chat").map((s) => s.id)).toEqual(["tour.composer", "tour.model", "tour.computer", "tour.done"]);
+      expect(tourSteps(advanced, panel).some((s) => s.pane)).toBe(false);
+    }
   });
 
   it("resumes at the same step and number in either mode", () => {

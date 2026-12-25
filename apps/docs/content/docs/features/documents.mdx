@@ -1,6 +1,6 @@
 ---
 title: Documents
-description: A document of one chat that you and your bot write together, block by block, beside the chat. Download it as a Word document or Markdown.
+description: A document of one chat that you and your bot write together, block by block, beside the chat. Open a Word file as one, or download it as a Word document, a PDF or Markdown.
 icon: FileText
 ---
 
@@ -11,35 +11,109 @@ Use one for anything you want to keep and keep working on, such as a report, a p
 ## Make a document
 
 - **Ask the bot.** For example: "Write the launch brief as a document." The bot makes it and a **Document** card shows in the chat.
-- **The + button** of the message box, then **Document**. In Advanced mode, the document button next to the + button. An empty document opens beside the chat or the room.
+- **The + button** of the message box, then **Document**. Write what it should cover and send it: the bot makes the document. Typing `/document` and the same words does the same. To start without the bot, choose **Open a blank one** on the Document chip.
 - **The bot panel**, **Library** tab, **Documents** card, then **New document**.
 
-**Open** on a Document card, or a document's name on the **Library** tab, shows it beside the chat. One page opens there at a time: opening a document closes a whiteboard or a page that was open, and the other way round.
+**Open** on a Document card, or a document's name on the **Library** tab, shows it beside the chat, so you can write to the bot and see the document change. One page is open at a time. The bar on top of it has the same buttons for documents, sheets and whiteboards:
+
+- The **name** opens a menu with every page of this chat. Pick one to switch to it, or use **Rename** and **Delete**.
+- **Saved** shows that your last change is stored.
+- **Full window** gives the page the space of the chat. **Show chat** brings the chat back.
+- Drag the edge between the chat and the page to make one of them wider.
+
+In a narrow window and on a phone's browser, **Chat** and **Page** at the top switch between the two. The message box stays under the page.
+
+While a document is open, its name shows above the message box: your next message is about it. Click the **X** there to send one message without it.
+
+When a bot changes the document while it is open, the changed blocks get a green mark, and a bar at the foot of the page says how much changed. The arrows on the bar go from one change to the next. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
+
+## Start one
+
+An empty document asks what it should say. Type it, or pick **Brief**, **Meeting notes** or **Report**, and the bot writes the first draft from the chat. **Start with a blank page** lets you write it yourself, and **Open a Word file** starts from a file you have.
 
 ## Write in it
 
-A document is a list of blocks: headings, text, bulleted and numbered lists, to-dos, quotes, code, dividers and tables. Text can use **bold**, _italic_, `code` and links, written as Markdown.
+Click anywhere and type. Text shows the way it will read while you write it: bold is bold, a heading is large. Your changes are saved a moment after you stop.
 
-- Click a block to edit it. Your typing is saved a moment after you stop.
-- Start a text block with `#`, `##` or `###` and a space for a heading, `-` for a list item, `1.` for a numbered item, `[]` for a to-do, `>` for a quote, or ```` ``` ```` for code.
-- **Enter** starts the next block, and a list goes on as the same list. **Enter** on an empty list item ends the list. **Backspace** at the start of a block joins it to the one above.
-- **Tab** and **Shift+Tab** indent a list item.
-- The **⋯** button beside a block turns it into another kind, moves it up or down, or deletes it.
-- **Add a block** at the end adds any kind, a table too. In a table, edit each cell, and add a row or a column with the buttons under it.
-- Click the title at the top to rename the document.
+- **Format text**: select it, across several lines too, and use the bar over it, or the tools at the top: text type, bold, italic, strikethrough, code and link.
+- **Put something in**: type `/` on an empty line or after a space, then pick with the arrow keys and **Enter**, or type a name such as `/table`. **Insert** at the top and the **+** beside a line open the same menu.
+- **Use Markdown signs**: `#`, `##` or `###` and a space for a heading, `-` for a list item, `1.` for a numbered item, `[]` for a to-do, `>` for a quote, ```` ``` ```` for code, and `---` for a line. `**bold**`, `*italic*`, `~~strikethrough~~` and `` `code` `` turn into formatted text as you close them.
+- **Lists**: **Enter** goes on with the list, and **Enter** on an empty item ends it. **Tab** and **Shift+Tab** change how deep an item is.
+- **Move a line**: drag the handle beside it, or press **Alt+Shift+Up** or **Down**. Click the handle to duplicate or delete the line. The **⋯** button at the top does the same for the line you are in.
+- **Paste** from a web page, Word, Google Docs or a text file keeps headings, lists, links and tables. Each line becomes a line of its own.
+- **Undo** with **Ctrl+Z** and **Redo** with **Ctrl+Shift+Z** (**⌘Z** and **⇧⌘Z** on a Mac), or with the arrows at the top. They cover only your own changes, not the bot's. They go back only to the point where someone else changed the same part, and what you wrote there stays.
+- **Ask bot**: select some text and choose **Ask bot** in the bar over it. The cursor goes to the message box, and what you ask is about that text.
+- To rename the document, click its name at the top, then **Rename**.
+
+### Tables
+
+Click a cell and type. **Tab** goes to the next cell, and in the last cell it adds a row. The buttons on the edges of the table add a row or a column at the end. The button over a column or beside a row inserts next to it, copies it or deletes it. A table holds up to 200 rows and 20 columns.
+
+### Shortcuts
+
+| Do this | Press (⌘ in place of Ctrl on a Mac) |
+| --- | --- |
+| Bold, italic | **Ctrl+B**, **Ctrl+I** |
+| Strikethrough, code | **Ctrl+Shift+X**, **Ctrl+E** |
+| Link | **Ctrl+K** |
+| Heading, small heading, plain text | **Ctrl+Alt+1**, **Ctrl+Alt+2**, **Ctrl+Alt+0** |
+| Numbered, bulleted, to-do list | **Ctrl+Shift+7**, **8**, **9** |
+| Tick a to-do | **Ctrl+Enter** |
+| New line in the same paragraph | **Shift+Enter** |
+
+## Pictures
+
+A document can hold PNG, JPEG, GIF and WebP pictures, each up to 10 MB and with a caption. One document shows up to 100. SVG files are not accepted, and a picture is always stored with your chat, never loaded from a web address.
+
+Pick **Picture** in the **/** menu or under **Insert**, paste one, or drop files on the page. Click a picture and type to give it a caption. The handle beside it sets its size: small, medium, full width or its original size. Press **Backspace** twice to delete it.
+
+You can also ask the bot to add one: a picture it made as a file, such as a chart, or a picture that is already in the chat. For example: "Put the sales chart in the report, half the width."
 
 ## Working with the bot
 
-While a document is open beside the chat, a message you send is about it: "make this shorter" or "add a risks section here" means this document.
+While a document is open beside the chat, a message you send is about it: "make this shorter" or "add a risks section here" means this document. Select text first to point at it: the message box then shows **2 paragraphs selected**, and "make this shorter" means those.
 
 Each change the bot makes shows as a Document card in the chat, with how many blocks it added, changed and removed. When the bot changes the same document again right away, the same card counts on.
 
+**Undo** on the card takes back everything that card counts: added blocks go away, changed blocks get their old text back, deleted blocks return to their old place, and a new title is replaced by the old one. A block that someone changed after the bot stays as it is, and the card says how many. In a room, the card shows no **Undo**. You need the same access as for editing the document.
+
 A block you changed after the bot last read the document is never overwritten: the bot's change to it is refused, and the bot reads the document again first. The same holds for you: if the bot changed a block you were typing in, your editor shows the bot's version and says so.
+
+## Open a Word file
+
+Make a new document, then choose **Open a Word file** on its empty page. A Word file (.docx, up to 25 MB) becomes a new document in the chat. The file itself does not change and is not kept.
+
+- **Kept:** the title, headings (level 4 and deeper become level 3), text with bold, italic, strikethrough, code and web or mail links, bulleted and numbered lists, checklists, quotes, code, dividers and tables. The text of merged cells goes into the first cell. A table with more than 20 columns, or with a very long cell, becomes text.
+- **Left out:** pictures, charts, text boxes, equations, footnotes, comments, headers and footers, tables of contents, fonts and colors. Tracked insertions are kept; tracked deletions and hidden text are not.
+- **Refused:** older .doc files, files with a password or with macros (.docm), and files too long for one document (2,000 blocks or 1 MB of text). Nothing is made then.
 
 ## Download it
 
-**Download** at the top of the document gives a **Word document (.docx)** or **Markdown (.md)**, with the title at the top. The Word file keeps headings, lists, to-dos, quotes, code, tables and links, and opens in Word, Google Docs, LibreOffice and Pages. To make a PDF, open the Word file there and save it as PDF.
+**Download** at the top of the document has these files, each with the title at the top:
+
+- **Word document (.docx)** keeps headings, lists, to-dos, quotes, code, tables, links and pictures, and opens in Word, Google Docs, LibreOffice and Pages. A WebP picture shows as its caption.
+- **PDF (.pdf)** looks like the document, with its pictures, on A4 pages. The desktop app saves the file in your Downloads folder. In a browser the item is **Print or save as PDF**: it opens the print window, where you can save it as a PDF. A formula shows as it was typed.
+- **Markdown (.md)** holds text only: each picture is its caption and file name, and the picture itself stays in Seira.
+
+In a Word file and in a PDF, pictures past 60 MB in total show as their captions.
+
+## Share a read-only copy
+
+**Share** at the top of the document puts a copy of it at a link, for people who are not in the chat. They can read it, never change it.
+
+1. Click **Share**. It says who can open the copy, such as anyone with the link.
+2. Click **Create link**, then **Copy link**.
+
+The copy shows the document as it was at that moment. Later changes stay in the chat: Share says **Changed since you shared it**, and **Update link** brings the copy up to date at the same link. **Unpublish** takes it down, and the document stays.
+
+- You can ask the bot too: "share this document at a link" or "take the link down".
+- The copy is on the [Estates](/docs/features/estates) page, with who can open it.
+- Pictures are not in the copy. A line with the picture's caption stands in its place.
+- Text that looks like a password or a key is hidden in the copy, and Share says so. A link that shows part of it loses its address. In a table, everything below a heading such as "Password" is hidden, and so is the cell beside such a label; below "Token" or "API key" only what looks like a key is. Not every password or key can be found, such as "Password: hunter2" in a sentence, so check the copy before you send the link. Share asks you to when it hid something, or when the document mentions a password.
+- Deleting the document, or its whole chat, takes no link down. Unpublish the copy first, or delete it on the Estates page.
+
+**Share** is there for the owner or an admin of a Seira that can put pages online. In the desktop app that takes a Seira account. On a server you run yourself, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
 
 ## Who can see it
 
-A document is part of its chat. Anyone who can read the chat can read the document, and anyone who can send messages in it can edit it. The phone app can't change a document. Documents are in your workspace backups; on a Team Cloud, documents of private chats stay out of the team's export.
+A document and its pictures are part of its chat. Anyone who can read the chat can read the document, and anyone who can send messages in it can edit it. The phone app can't change a document. Documents are in your workspace backups; on a Team Cloud, documents of private chats stay out of the team's export.

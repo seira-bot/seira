@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { captureCliTree, killCliTree, spawnCli } from "./procs.ts";
+import { runningProcess } from "./testing/running-process.ts";
 
 const IDLE = "setInterval(() => {}, 1000)";
 const STUBBORN = `process.on('SIGTERM', () => {}); console.log(process.pid); ${IDLE}`;
@@ -17,23 +17,6 @@ function reportedPid(stdout: Readable): Promise<number> {
       resolve(Number(String(chunk).trim()));
     });
   });
-}
-
-/** A Linux process that has exited but waits to be collected (an orphan's new parent may take a moment) still answers
- * kill(pid, 0); killCliTree counts it as stopped, and so does this. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-  if (process.platform !== "linux") return true;
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]!);
-  } catch {
-    return false;
-  }
 }
 
 describe("killCliTree", () => {
@@ -66,21 +49,21 @@ describe("killCliTree", () => {
         });
       });
       expect(grandchild).toBeGreaterThan(0);
-      expect(alive(grandchild)).toBe(true);
+      expect(runningProcess(grandchild)).toBe(true);
 
       await expect(killCliTree(parent)).resolves.toBe(true);
 
       // A POSIX parent stays a live pid as a zombie until Node reaps it, so read its death off the child object.
       const exited = () => parent.exitCode !== null || parent.signalCode !== null;
       const deadline = Date.now() + 10_000;
-      while ((alive(grandchild) || !exited()) && Date.now() < deadline) {
+      while ((runningProcess(grandchild) || !exited()) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      expect(alive(grandchild)).toBe(false);
+      expect(runningProcess(grandchild)).toBe(false);
       expect(exited()).toBe(true);
     } finally {
       await killCliTree(parent);
-      if (grandchild && alive(grandchild)) {
+      if (grandchild && runningProcess(grandchild)) {
         try {
           process.kill(grandchild, "SIGKILL");
         } catch {
@@ -106,15 +89,10 @@ describe("killCliTree", () => {
         await closed;
       }
       await expect(killCliTree(parent, 80)).resolves.toBe(true);
-      let running = false;
-      try {
-        const stat = readFileSync(`/proc/${helper}/stat`, "utf8");
-        running = !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]!);
-      } catch {}
-      expect(running).toBe(false);
+      expect(runningProcess(helper)).toBe(false);
     } finally {
       await killCliTree(parent, 0);
-      if (helper && alive(helper)) {
+      if (helper && runningProcess(helper)) {
         try { process.kill(helper, "SIGKILL"); } catch {}
       }
     }
@@ -131,7 +109,7 @@ describe("killCliTree", () => {
       expect(Date.now() - started).toBeGreaterThanOrEqual(75);
       expect(Date.now() - started).toBeLessThan(1_500);
       expect(child.signalCode).toBe("SIGKILL");
-      expect(alive(child.pid!)).toBe(false);
+      expect(runningProcess(child.pid!)).toBe(false);
       expect(killCliTree(child)).toBe(stopped);
     } finally {
       await killCliTree(child, 0);
@@ -149,13 +127,13 @@ describe("killCliTree", () => {
     try {
       helper = await reportedPid(parent.stdout);
       if (exitFirst) await rootClosed;
-      expect(alive(helper)).toBe(true);
+      expect(runningProcess(helper)).toBe(true);
       await expect(killCliTree(parent, 80)).resolves.toBe(true);
-      expect(alive(helper)).toBe(false);
+      expect(runningProcess(helper)).toBe(false);
       expect(parent.exitCode !== null || parent.signalCode !== null).toBe(true);
     } finally {
       await killCliTree(parent, 0);
-      if (helper && alive(helper)) process.kill(helper, "SIGKILL");
+      if (helper && runningProcess(helper)) process.kill(helper, "SIGKILL");
     }
   });
 
@@ -190,8 +168,8 @@ describe("killCliTree", () => {
       await Promise.all([reportedPid(child.stdout!), reportedPid(unrelated.stdout)]);
       await expect(killCliTree(child, 80)).resolves.toBe(true);
       expect(signals.mock.calls.some(([pid]) => Number(pid) < 0)).toBe(false);
-      expect(alive(unrelated.pid!)).toBe(true);
-      expect(alive(process.pid)).toBe(true);
+      expect(runningProcess(unrelated.pid!)).toBe(true);
+      expect(runningProcess(process.pid)).toBe(true);
     } finally {
       signals.mockRestore();
       await Promise.all([killCliTree(child, 0), killCliTree(unrelated, 0)]);
@@ -211,7 +189,7 @@ describe("killCliTree", () => {
       const started = Date.now();
       await expect(killCliTree(child, 30)).resolves.toBe(false);
       expect(Date.now() - started).toBeLessThan(1_500);
-      expect(alive(child.pid!)).toBe(true);
+      expect(runningProcess(child.pid!)).toBe(true);
       expect(direct.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
     } finally {
       signals.mockRestore();

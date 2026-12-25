@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createXClient, createXRelayClient, errorFor, readIncludedXUsage, tregErrorFor, X_CLIENT_TIMEOUT_MS, normalizeHandle, parsePostRef, toPost, X_MESSAGES, XResearchError } from "./x-research.ts";
+import { ERROR_CODE_BY_FAILURE, errorCodeParts } from "../shared/error-codes.ts";
+import { explainErrorCode } from "./error-docs.ts";
+import { createXClient, createXRelayClient, errorFor, readIncludedXUsage, tregErrorFor, X_CLIENT_TIMEOUT_MS, normalizeHandle, parsePostRef, toPost, researchFailureCode, X_MESSAGES, XResearchError, type XResearchErrorCode } from "./x-research.ts";
 
 /** 2026-10-08T00:12:34Z */
 const CREATED = 1791418354;
@@ -532,5 +534,27 @@ describe("with the person's own treg key", () => {
     const error = await failure(createXClient(own, { fetcher }).search({ query: "seira", sort: "latest", limit: 20 }));
     expect(error).toMatchObject({ code: "bad_key", message: X_MESSAGES.ownBadKey });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("the codes of a failed X or research call", () => {
+  // `satisfies` makes the type check fail when a kind is missing here.
+  const kinds = Object.keys({
+    bad_input: true, bad_key: true, no_credit: true, rate_limited: true, not_found: true, unavailable: true, in_progress: true, off: true,
+  } satisfies Record<XResearchErrorCode, true>) as XResearchErrorCode[];
+
+  it("gives every kind a TOOL code of its own, and the table names no other kind", () => {
+    const codes = kinds.map(researchFailureCode);
+    expect(new Set(codes).size).toBe(kinds.length);
+    expect(Object.keys(ERROR_CODE_BY_FAILURE).filter((key) => key.startsWith("research.")).sort()).toEqual(kinds.map((kind) => `research.${kind}`).sort());
+    for (const code of codes) {
+      expect(errorCodeParts(code)?.area, code).toBe("TOOL");
+      expect(explainErrorCode(code)?.text, code).toBeTruthy();
+    }
+  });
+
+  it("says who can fix it: a refused key is setup, a rate limit is an outside service", () => {
+    expect(errorCodeParts(researchFailureCode("bad_key"))?.class).toBe(2);
+    expect(errorCodeParts(researchFailureCode("rate_limited"))?.class).toBe(3);
   });
 });

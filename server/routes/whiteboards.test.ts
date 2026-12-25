@@ -355,7 +355,7 @@ describe("the whiteboard routes", () => {
     const second = (await write(id, [{ op: "update", id: "a", set: { text: "x" } }, { op: "update", id: "b", set: { text: "y" } }])).body;
     await write(id, [{ op: "update", id: "b", set: { text: "z" } }]);
     expect(await call("POST", `/api/whiteboards/writes/${second.writeId}/undo`)).toMatchObject({ status: 200, body: { restored: 1, skipped: 1 } });
-    expect((await call("POST", `/api/whiteboards/writes/${second.writeId}/undo`)).status).toBe(409);
+    expect(await call("POST", `/api/whiteboards/writes/${second.writeId}/undo`)).toMatchObject({ status: 409, body: { code: "already_undone" } });
     expect((await call("POST", "/api/whiteboards/writes/none/undo")).status).toBe(404);
     const board = await call("GET", `/api/whiteboards/${id}`);
     expect(board.body.elements.map((el: { text: string }) => el.text)).toEqual(["note", "z"]);

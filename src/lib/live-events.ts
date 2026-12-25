@@ -54,6 +54,9 @@ export interface LiveEventsHandlers {
   onSnapshotRequired: () => Promise<boolean>;
   onOpen?: () => void;
   onError?: () => void;
+  /** While true, a lost stream does not reconnect on its own: something else knows the server is gone, and calls
+   * retryLiveEvents() when it is back. */
+  held?: () => boolean;
   staleMs?: number;
   retryMinMs?: number;
   retryMaxMs?: number;
@@ -253,13 +256,13 @@ export function openLiveEvents(
   let connect: () => void;
   const scheduleReconnect = () => {
     // A Cloud home that went to sleep: reconnecting would wake it. The person's next action does (src/lib/cloud-power.ts).
-    if (stopped || retryTimer !== null || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped || retryTimer !== null || !platform.isOnline() || !platform.isVisible() || cloudAsleep() || handlers.held?.()) return;
     const exponent = Math.min(retryAttempt, 20);
     const delay = Math.min(retryMaxMs, retryMinMs * 2 ** exponent);
     retryAttempt += 1;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      if (!platform.isVisible()) return;
+      if (!platform.isVisible() || handlers.held?.()) return;
       connect();
     }, delay);
   };
@@ -376,7 +379,7 @@ export function openLiveEvents(
 
   const recover = () => {
     // Background tabs suspend timers and network delivery: recover once on wake.
-    if (stopped || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped || !platform.isOnline() || !platform.isVisible() || cloudAsleep() || handlers.held?.()) return;
     if (!source || shouldReconnectLiveEvents(lastHeardAt, platform.now(), staleMs)) {
       reconnectNow(source !== null);
     }

@@ -9,6 +9,7 @@ function fakePublisher() {
     publish: vi.fn(async () => ({ status: 200, text: "Published “Bake sale” at https://abcdefghijklmnopqrstuvwxyz.seira.page/" })),
     unpublish: vi.fn(async () => ({ status: 200, text: "Unpublished.", card: { state: "unpublished" as const, title: "Bake sale" } })),
     publishFiles: vi.fn(async () => ({ status: 200, text: "Published." })),
+    copyAt: vi.fn(() => ({ page: null, left: null })),
     refreshLive: vi.fn(async () => 0),
   } satisfies PagePublisher;
 }

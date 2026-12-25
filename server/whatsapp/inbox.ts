@@ -9,7 +9,8 @@ import {
 import { type Departments, isPrivate, roleIn } from "./access.ts";
 import { chatId } from "./agent-tools.ts";
 import { isSetApart } from "./chat-address.ts";
-import type { ChatStore } from "./chat-store.ts";
+import type { ChatStore, MessageKey } from "./chat-store.ts";
+import { cleanWhatsAppFileName } from "./file-name.ts";
 import type { InboxMessage, InboxRow } from "./inbox-rows.ts";
 import type { WaNumber } from "./numbers-config.ts";
 import { WA_OWNER_ACTIVE_MS } from "./router.ts";
@@ -45,6 +46,10 @@ export interface WhatsAppInbox {
   see(numberId: string, id: string, seen: number): boolean;
   /** The address of a chat of the list. Undefined when there is no such chat. */
   chatOf(numberId: string, id: string): string | undefined;
+  /** The address of each of these chats that is in the list, by its id. */
+  chatsOf(numberId: string, ids: readonly string[]): Map<string, string>;
+  /** The stored message of a chat with this id of the page, as a key of the chat store. */
+  message(numberId: string, id: string, seq: number): MessageKey | undefined;
 }
 
 type Listed = InboxRow & { private: boolean };
@@ -90,10 +95,11 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       const person = who([address]);
       return { digits, ...(person === undefined ? {} : { phoneEnd: person }) };
     });
+    const fileName = cleanWhatsAppFileName(message.file?.name ?? null);
     return {
       ...base,
       ...(message.text === null ? {} : { text: message.text }),
-      ...(message.file === null ? {} : { file: message.file.name === null ? {} : { name: message.file.name } }),
+      ...(message.file === null ? {} : { file: fileName === null ? {} : { name: fileName } }),
       ...(mentions.length === 0 ? {} : { mentions }),
     };
   }
@@ -152,6 +158,13 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
 
   const find = (number: WaNumber, id: string): Listed | undefined => rowsOf(number).find(({ chat }) => chatId(number.id, chat) === id);
 
+  function message(numberId: string, id: string, seq: number): MessageKey | undefined {
+    const number = numberOf(numberId), row = number && find(number, id);
+    if (!number || !row || row.private) return undefined;
+    const found = inbox.message(numberId, row.chat, seq);
+    return found && { numberId, chat: row.chat, ...found };
+  }
+
   return {
     list(numberId, filter, limit) {
       const number = numberOf(numberId);
@@ -187,5 +200,15 @@ export function createWhatsAppInbox({ chats, number: numberOf, departments, now 
       const number = numberOf(numberId);
       return number && find(number, id)?.chat;
     },
+    chatsOf(numberId, ids) {
+      const number = numberOf(numberId), wanted = new Set(ids), found = new Map<string, string>();
+      for (const { chat } of number ? rowsOf(number) : []) {
+        if (found.size === wanted.size) break;
+        const id = chatId(numberId, chat);
+        if (wanted.has(id)) found.set(id, chat);
+      }
+      return found;
+    },
+    message,
   };
 }

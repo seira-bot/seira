@@ -224,15 +224,23 @@ describe("a server starting on a data folder", () => {
     expect(readdirSync(data)).toEqual([DATA_FORMAT_FILE]);
   }, 60_000);
 
-  it("starts, and puts a good marker back, on a marker a power loss left empty or full of NULs", async () => {
+  it("exits, and changes nothing, on a marker it cannot read, since the data may be in a format it does not know", async () => {
     for (const text of ["", "\0".repeat(64)]) {
       const dir = dataDir();
       const data = join(dir, "data");
       mkdirSync(data);
       writeFileSync(join(data, DATA_FORMAT_FILE), text);
+      const { code, stderr } = await start(dir, () => false);
+      expect(code).toBe(1);
+      expect(stderr).toContain("cannot be read, so this version cannot tell whether it understands the data");
+      expect(readFileSync(join(data, DATA_FORMAT_FILE), "utf8")).toBe(text);
+      expect(readdirSync(data)).toEqual([DATA_FORMAT_FILE]);
+
       const marker = join(data, DATA_FORMAT_FILE);
-      const { stderr } = await start(dir, () => existsSync(join(data, "environment-id")) && readFileSync(marker, "utf8").includes('"format"'));
-      expect(stderr).not.toContain("startup failed");
+      expect(stderr).toContain(`delete ${DATA_FORMAT_FILE} and start Seira again`);
+      rmSync(marker);
+      const again = await start(dir, () => existsSync(join(data, "environment-id")) && existsSync(marker));
+      expect(again.stderr).not.toContain("startup failed");
       expect(JSON.parse(readFileSync(marker, "utf8"))).toMatchObject({ format: DATA_FORMAT.writes, writtenBy: VERSION });
     }
   }, 120_000);

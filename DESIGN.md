@@ -122,6 +122,8 @@ where they belong instead of adding new places.
   never a message, a command or an ask. It never takes keyboard focus and it
   answers nothing: a click opens the chat, and its × turns it off. It is not
   offered on Linux Wayland. Don't add other surfaces outside the window.
+  The window of **Copy signed-in sites** (2026-12-25) is a task the person opens, not such a surface: the main window
+  shows the server's own page then, which must not see this computer's sites or press the button.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -421,9 +423,31 @@ on. Simple is the default for new installs.
   lists what the bot did, grouped by day, newest first. Each item has an icon, the action, the app and time, and
   a mark: spinner, check, red cross or bell.
 - **Advanced uses Simple's composer card.** The field sits above one bar, and
-  the round slot is voice, Send or Stop. Advanced fills the bar with quiet 28px
-  chips (Goal, approval level, place, context) where Simple uses the + menu.
-  The slash menu is a 360px text-only popover with 44px rows.
+  the round slot is voice or Send. Stop is a 32px pill with its word (only its
+  icon in a box of 400px or less) and has its own place left of the round slot while the
+  bot works. The slot never moves, so Stop never lands where Send was. With text
+  in the field, a pill left of Stop names when the message goes (Add now, Send
+  after, Start over); picking one never sends. The chat header has no
+  second Stop. Both modes have the same five controls: +, the setup chip, the
+  microphone, voice or Send, and Stop while the bot works.
+- **One setup chip and one panel.** The chip right of + names the place and the
+  access level, and is only its icon in a message box of 440px or less. It opens one panel, 664px at
+  most: Where the bot works beside When it asks you first, one column in a narrow
+  chat, and a bottom sheet from the + menu on a phone. A choice applies at once, for
+  this chat only. While the bot works the places are locked and a line says why. The
+  foot has how full the chat is, the command allowlist and the way back to the bot's
+  defaults. A place or level never gets a control of its own in the bar.
+- **The chat says it is full only when it nearly is.** From 80% a warning chip shows
+  the percent and opens Summarize and Start fresh. Below that the setup panel has it,
+  and a group chat, which has no such panel, keeps a quiet ring.
+- **One + menu in both modes.** 348px, in groups with a heading: Attach files, Make with
+  the bot (Document, Sheet, Whiteboard), How to work on this (Work until done, Teach a
+  task). A choice becomes one chip in the bar for the next message, with an x to turn it
+  off; it never sends or opens a page by itself. The bar has no button of its own for any of these.
+- **The message box shows a tool when it is useful.** Format buttons float over selected
+  words. Dictation replaces the bar with Cancel, sound bars, the time and Done. The
+  slash menu lists Commands and Skills, each with an icon, a name and what it does.
+  On a phone the + menu is a bottom sheet.
 - **Switching modes never loses data.**
 
 ## 14. Accessibility

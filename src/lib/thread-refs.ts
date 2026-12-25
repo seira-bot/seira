@@ -361,6 +361,25 @@ export function splitThreadRefsForDisplay(text: string, threads: ThreadRefCandid
   return spans.length ? spans : [{ text }];
 }
 
+/** Where `splitThreadRefsForDisplay` finds a thread, as places in the text itself. */
+export function threadRefRanges(text: string, threads: ThreadRefCandidate[], currentBotId?: string): [start: number, end: number][] {
+  const ranges: [number, number][] = [];
+  let at = 0;
+  for (const span of splitThreadLinkMarkdown(text)) {
+    const end = at + span.raw.length;
+    if (span.link) {
+      if (span.link.address && resolveThreadRefAddress(threads, span.link.address, currentBotId)) ranges.push([at, end]);
+    } else if (!span.code) {
+      for (const run of resolveThreadRefs(span.raw, threads, currentBotId)) {
+        if (run.ref) ranges.push([at, at + run.text.length]);
+        at += run.text.length;
+      }
+    }
+    at = end;
+  }
+  return ranges;
+}
+
 export function threadTokenFromPaste(
   pasted: string,
   threads: ThreadRefCandidate[],

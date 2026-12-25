@@ -23,6 +23,10 @@ const KEY_ANSWER_MS = 1_000;
 
 export interface ChromePage {
   navigate(url: string): Promise<{ errorText?: string }>;
+  /** Runs `script` in every document from here on, before the page's own scripts. */
+  prepare(script: string): Promise<void>;
+  /** Sends `headers` with every request of the page from here on, in place of the ones given before. */
+  headers(headers: Record<string, string>): Promise<void>;
   evaluate<T = unknown>(expression: string, timeoutMs?: number): Promise<T>;
   /** Waits until the page at `url` finished loading. */
   loaded(url: string, timeoutMs?: number): Promise<void>;
@@ -30,6 +34,12 @@ export interface ChromePage {
   click(x: number, y: number): Promise<void>;
   /** A key as a person presses it: it reaches what has the focus, in a frame of another origin too. */
   key(key: string): Promise<void>;
+  /** Text as a person types it, into what has the focus. */
+  type(text: string): Promise<void>;
+  /** The size of the window in CSS pixels. */
+  size(width: number, height: number): Promise<void>;
+  /** A picture of the window, as PNG. */
+  screenshot(): Promise<Buffer>;
   /** The page's colour at each point, as [red, green, blue]: also of a frame that the page itself can't read. */
   colours(points: Array<[number, number]>): Promise<number[][]>;
 }
@@ -109,8 +119,14 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
         if (answer.exceptionDetails) throw new Error(JSON.stringify(answer.exceptionDetails).slice(0, 500));
         return answer.result.value as T;
       };
+      const screenshot = async () => Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64");
       return {
         navigate: (url) => send("Page.navigate", { url }, sessionId),
+        prepare: (source) => send("Page.addScriptToEvaluateOnNewDocument", { source }, sessionId),
+        async headers(headers) {
+          await send("Network.enable", {}, sessionId);
+          await send("Network.setExtraHTTPHeaders", { headers }, sessionId);
+        },
         evaluate,
         async loaded(url, timeoutMs = 20_000) {
           const deadline = Date.now() + timeoutMs;
@@ -131,10 +147,12 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
             await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, KEY_ANSWER_MS))]);
           }
         },
+        type: (text) => send("Input.insertText", { text }, sessionId),
+        size: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
+        screenshot,
         async colours(points) {
-          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
           return await evaluate(`(async () => {
-            const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob());
+            const image = await createImageBitmap(await (await fetch("data:image/png;base64,${(await screenshot()).toString("base64")}")).blob());
             const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
             context.drawImage(image, 0, 0);
             return ${JSON.stringify(points)}.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3));

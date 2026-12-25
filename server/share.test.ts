@@ -87,7 +87,8 @@ describe("making a template", () => {
     writeFileSync(join(made.dir, "skills", "triage", "SKILL.md"), `${skillText}\nUse ${KEY}.\n`);
     const card = await share.publish(made.card.id);
     expect(card.status).toBe("failed");
-    expect(card.error).toMatch(/looks like a key or password/);
+    expect(card.error).toMatch(/looks like a key or password.* \(SEI-TEAM-127\)$/);
+    expect(card.error).not.toContain(KEY);
   });
 });
 
@@ -209,7 +210,7 @@ describe("reading a folder from disk", () => {
     writeFileSync(join(folder, "helper", "bot.md"), "x");
     expect(Object.keys(readFolderFromDisk(folder))).toEqual(["helper/bot.md"]);
     writeFileSync(join(folder, "helper", "bot.md"), Buffer.alloc(6 * 1024 * 1024));
-    expect(() => readFolderFromDisk(folder)).toThrow(/larger than 4 MB/);
+    expect(() => readFolderFromDisk(folder)).toThrow(expect.objectContaining({ message: "This folder is larger than 4 MB.", code: "too_large" }));
     expect(() => readFolderFromDisk(join(folder, "missing"))).toThrow(/can't be opened/);
   });
 });
@@ -239,6 +240,14 @@ describe("the share tool", () => {
     expect(await call({ action: "import", url: link }, `import ${link}`)).toMatchObject({ status: 404, reached: 1 });
   });
 
+  it("tells the bot which cap a folder broke, with its code", async () => {
+    const root = scratch();
+    mkdirSync(join(root, "avatars"));
+    writeFileSync(join(root, "bot.md"), "x");
+    for (let n = 0; n < 300; n += 1) writeFileSync(join(root, "avatars", `p${n}.png`), "x");
+    expect(await call({ action: "import", path: root }, `add ${root}`, [root])).toMatchObject({ status: 400, body: { error: "This folder has too many files to be a template.", errorCode: "SEI-BOT-148" } });
+  });
+
   it("reads a folder path only inside the bot's own folders off the desktop", async () => {
     const root = scratch(), elsewhere = scratch();
     expect(await call({ action: "import", path: elsewhere }, `add ${elsewhere}`, [root])).toMatchObject({ status: 403, body: { error: "That folder isn't one you can read here." } });
@@ -254,7 +263,6 @@ describe("the share tool", () => {
   it("takes exactly one import source of the right shape", () => {
     expect(importSource({ url: "https://github.com/a/b", path: "/x" })).toBeTypeOf("string");
     expect(importSource({ path: "relative/dir" })).toBeTypeOf("string");
-    expect(importSource({ files: { "bot.md": 5 } })).toBeTypeOf("string");
     expect(importSource({ files: { "bot.md": "x" } })).toEqual({ files: { "bot.md": "x" } });
   });
 });

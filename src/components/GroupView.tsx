@@ -19,7 +19,7 @@ import { RoomPicture } from "./RoomPicture";
 import { TurnFace } from "./BotCharacter";
 import { ScreenFrame } from "./ScreenFrame";
 import { RoomHoldsBanner } from "./RoomHoldsBanner";
-import { ThreadRefText } from "./ThreadRefs";
+import { PersonMarkdown } from "./PersonMarkdown";
 import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { CompactionChip, DigestChip } from "./DigestChip";
@@ -55,7 +55,7 @@ import { failedTurnCause } from "@/lib/failed-turn";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
 import { RoomComposer } from "./bot-access/RoomComposer";
 import { ChatErrorBanner, ChatNotice } from "./ChatErrorBanner";
-import { RoomContextWarnings } from "./ContextWarning"; import { RoomChiefAbsent } from "./RoomChiefAbsent";
+import { RoomChiefAbsent } from "./RoomChiefAbsent";
 import { ChatFindBar } from "./ChatFindBar";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts";
 import { ReplyQuote } from "./ReplyQuote";
@@ -81,9 +81,7 @@ import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { roomNeedsSetup } from "@/lib/room-setup";
 import { RoomSetup } from "./RoomSetup";
 import { useComposerDockPad } from "@/lib/composer-dock";
-import { WhiteboardPaneHost } from "./whiteboard/WhiteboardPaneHost";
-import { DocumentPaneHost } from "./document/DocumentPaneHost";
-import { SheetPaneHost } from "./sheet/SheetPaneHost";
+import { ChatNotices, PageSplit } from "./page/PageSplit";
 import { GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { awaitedMemberId, showWorkingDots } from "@/lib/turn-tail";
 import { turnNowPhrases } from "@/lib/live-activity"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useLiveTranscript } from "@/state/live-reply";
@@ -248,7 +246,7 @@ function RoomTextMessage({
                 data-citation-owner={group.id}
                 data-citation-thread={group.threadId}
               >
-                <ThreadRefText text={display} peers={peers} everyone={!group.dm && "room"} />
+                <PersonMarkdown text={display} peers={peers} everyone={!group.dm && "room"} />
               </div>{m.bugOffer ? <BugOfferLine message={m} /> : m.bugReport ? <BugReportNote report={m.bugReport} /> : m.pointed?.length || m.fromTodo ? <UserLineNote message={m} /> : null}
               {cited && <SentCitations
                 citations={cited.citations}
@@ -527,7 +525,6 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  const [pagePane, setPagePane] = useState<HTMLDivElement | null>(null);
   const canWrite = useCanWriteIn(group.threadId);
   const [folderOpen, setFolderOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -650,11 +647,13 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       {state.roomThreadRoot?.threadId === group.threadId && (
         <RoomThreadPanel key={state.roomThreadRoot.rootId} group={group} members={members} rootId={state.roomThreadRoot.rootId} focusRequest={state.roomThreadRoot.focusRequest} dispatch={dispatch} />
       )}
+      <PageSplit threadId={group.threadId} canWrite={canWrite !== false} messageBox={composerDock.box}
+        notices={<><ChatErrorBanner threadId={state.config?.macAppStore ? undefined : group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} /><ChatNotice notice={state.notice} /></>}>
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
       {inForkPanel ? null : advancedHeader ? (
-        <AdvancedRoomHeader group={group} members={members} working={threadWorking} folderOpen={folderOpen} onToggleFolder={() => setFolderOpen((open) => !open)} />
+        <AdvancedRoomHeader group={group} members={members} folderOpen={folderOpen} onToggleFolder={() => setFolderOpen((open) => !open)} />
       ) : (
         <RoomHeader
           group={group}
@@ -671,9 +670,8 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       )}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner threadId={state.config?.macAppStore ? undefined : group.threadId} message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
-      {!setupPending && <RoomContextWarnings group={group} members={members} />}{!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
+      <ChatNotices />
+      {!setupPending && !remoteClient && <RoomChiefAbsent group={group} quiet={advancedHeader} />}
 
       {!setupPending && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
         <div className="w-full px-5">
@@ -719,7 +717,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
         <div
           ref={transcriptRef}
           className="glass-scroller-content chat-column relative flex w-full flex-col gap-3"
-          style={{ paddingBottom: composerDock.pad }}
+          style={{ paddingBottom: composerDock.pad, "--transcript-end": composerDock.pad } as CSSProperties}
           role="log"
           aria-live="off"
           aria-label={t("room.aria", { name: group.name })}
@@ -809,10 +807,6 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
         <TurnRuler {...ruler} threadId={group.threadId} busy={threadWorking} scrollRef={scrollRef} bottomInset={composerDock.height} advanced={advancedMode} showSpeakers={!group.dm} />
       )}
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
-      <div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} />
-      <WhiteboardPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
-      <DocumentPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
-      <SheetPaneHost threadId={group.threadId} pane={pagePane} canWrite={canWrite !== false} />
 
       {showJumpToLatest && (
         <JumpToLatestButton onClick={jumpToLatest} style={{ bottom: composerDock.height }} />
@@ -836,6 +830,7 @@ export function GroupView({ group, inForkPanel = false }: { group: Group; inFork
       />
       </div>
       </GlassScrollFrame>
+      </PageSplit>
     </main>
   );
 }

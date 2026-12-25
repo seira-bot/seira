@@ -265,8 +265,13 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       if (left && mine === turn) remember(null);
       return left;
     },
-    /** Another place was chosen: a switch still waiting ends. */
-    cancel(cause) { bump(cause); },
+    /** Another place was chosen: a switch still waiting ends. With `of` (the cause of a switch), only while that switch is
+     * the one that waits: false otherwise, and no turn changes. */
+    cancel(cause, of) {
+      if (of !== undefined && !(settling && holder === of)) return false;
+      bump(cause);
+      return true;
+    },
     /** What took the turn of `cause` (an object that was given to open, computer or cancel): undefined while nothing
      * has, null when the rail did, else the cause of the request that did. */
     takenBy: (cause) => (objectOrNull(cause) && taken.has(cause) ? taken.get(cause) : undefined),

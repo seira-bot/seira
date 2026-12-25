@@ -7,6 +7,7 @@ import { createBotHoldRoutes } from "../routes/bot-holds.ts";
 import type { RouteContext } from "../routes/table.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createBotHolds } from "./bot-holds.ts";
+import { createPauseStop } from "./pause-stop.ts";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
@@ -31,8 +32,8 @@ describe("pausing a bot or a department", () => {
     const { make, changed } = setup();
     const holds = make();
     expect(holds.heldBots()).toEqual([]);
-    expect(holds.set("bot", "cy", true).newlyHeld).toEqual(["cy"]);
-    expect(holds.set("department", " Sales ", true).newlyHeld).toEqual(["ada", "bo"]);
+    expect(holds.set("bot", "cy", true).covered).toEqual(["cy"]);
+    expect(holds.set("department", " Sales ", true).covered).toEqual(["ada", "bo"]);
     expect(holds.heldBots()).toEqual(["ada", "bo", "cy"]);
     expect(holds.held("di")).toBe(false);
     expect(holds.text("cy")).toBe("server.botHeld:Cy");
@@ -57,7 +58,7 @@ describe("pausing a bot or a department", () => {
     const holds = make();
     holds.set("bot", "di", true);
     holds.set("department", "Sales", true);
-    expect(holds.set("department", "Sales", false).newlyHeld).toEqual([]);
+    expect(holds.set("department", "Sales", false).covered).toEqual([]);
     expect(holds.held("ada")).toBe(false);
     holds.set("department", "Sales", true);
     holds.rename("Sales", "Revenue");
@@ -75,7 +76,7 @@ describe("pausing every bot", () => {
     const { make, dataDir, bots } = setup();
     const holds = make();
     holds.set("bot", "cy", true);
-    expect(holds.set("all", "", true).newlyHeld).toEqual(["ada", "bo", "di"]);
+    expect(holds.set("all", "", true).covered).toEqual(["ada", "bo", "cy", "di"]);
     expect(holds.state()).toEqual({ bots: ["cy"], departments: [], all: true });
     expect(holds.heldBots()).toEqual(["ada", "bo", "cy", "di"]);
     expect(holds.text("cy")).toBe("server.botHeldAll:Cy");
@@ -84,9 +85,9 @@ describe("pausing every bot", () => {
     expect(holds.held("ed")).toBe(true);
     expect(JSON.parse(readFileSync(join(dataDir, "paused-bots.json"), "utf8"))).toMatchObject({ bots: ["cy"], all: true });
     expect(make().heldBots()).toEqual(["ada", "bo", "cy", "di", "ed"]);
-    expect(holds.set("all", "", true).newlyHeld).toEqual([]);
+    expect(holds.set("all", "", true).covered).toEqual(["ada", "bo", "cy", "di", "ed"]);
 
-    expect(holds.set("all", "", false).newlyHeld).toEqual([]);
+    expect(holds.set("all", "", false).covered).toEqual([]);
     expect(holds.state()).toEqual({ bots: ["cy"], departments: [] });
     expect(holds.heldBots()).toEqual(["cy"]);
     expect(holds.text("cy")).toBe("server.botHeld:Cy");
@@ -103,18 +104,18 @@ describe("the pause routes", () => {
     } as RouteContext).then(() => out);
   }
 
-  it("pauses, stops only the bots that just became paused, records it, and resumes without stopping anything", async () => {
+  it("pauses, stops the bots it covers, records it, and resumes without stopping anything", async () => {
     const { make } = setup();
     const holds = make();
-    const stop = vi.fn(async (ids: readonly string[]) => ids.length);
+    const stop = vi.fn(async (ids: readonly string[]) => ({ stopped: ids.length, mayStillRun: 0 }));
     const audit = vi.fn();
     const routes = createBotHoldRoutes({ holds, stop, audit,
       named: (kind, id) => (kind === "bot" ? ({ ada: "Ada", bo: "Bo" } as Record<string, string>)[id] ?? null : id === "Sales" ? "Sales" : null) });
 
     expect(await call(routes, "POST", { kind: "bot", id: "ada", paused: true })).toMatchObject({ status: 200, body: { bots: ["ada"], heldBots: ["ada"], stopped: 1 } });
-    expect(await call(routes, "POST", { kind: "department", id: "Sales", paused: true })).toMatchObject({ status: 200, body: { heldBots: ["ada", "bo"], stopped: 1 } });
-    expect(stop.mock.calls).toEqual([[["ada"]], [["bo"]]]);
-    expect(await call(routes, "POST", { kind: "department", id: "Sales", paused: false })).toMatchObject({ status: 200, body: { heldBots: ["ada"], stopped: 0 } });
+    expect(await call(routes, "POST", { kind: "department", id: "Sales", paused: true })).toMatchObject({ status: 200, body: { heldBots: ["ada", "bo"], stopped: 2, mayStillRun: 0 } });
+    expect(stop.mock.calls).toEqual([[["ada"]], [["ada", "bo"]]]);
+    expect(await call(routes, "POST", { kind: "department", id: "Sales", paused: false })).toMatchObject({ status: 200, body: { heldBots: ["ada"], stopped: 0, mayStillRun: 0 } });
     expect(stop).toHaveBeenCalledTimes(2);
     expect(audit.mock.calls.map(([entry]) => entry)).toEqual([
       { kind: "bot", id: "ada", name: "Ada", paused: true },
@@ -130,13 +131,13 @@ describe("the pause routes", () => {
     const { make } = setup();
     const holds = make();
     holds.set("bot", "ada", true);
-    const stop = vi.fn(async (ids: readonly string[]) => ids.length);
+    const stop = vi.fn(async (ids: readonly string[]) => ({ stopped: ids.length, mayStillRun: 0 }));
     const audit = vi.fn();
     const named = vi.fn(() => null);
     const routes = createBotHoldRoutes({ holds, stop, audit, named });
 
-    expect(await call(routes, "POST", { kind: "all", paused: true })).toMatchObject({ status: 200, body: { all: true, bots: ["ada"], heldBots: ["ada", "bo", "cy", "di"], stopped: 3 } });
-    expect(stop.mock.calls).toEqual([[["bo", "cy", "di"]]]);
+    expect(await call(routes, "POST", { kind: "all", paused: true })).toMatchObject({ status: 200, body: { all: true, bots: ["ada"], heldBots: ["ada", "bo", "cy", "di"], stopped: 4 } });
+    expect(stop.mock.calls).toEqual([[["ada", "bo", "cy", "di"]]]);
     expect(await call(routes, "GET")).toMatchObject({ status: 200, body: { all: true, heldBots: ["ada", "bo", "cy", "di"] } });
     const resumed = await call(routes, "POST", { kind: "all", paused: false });
     expect(resumed).toMatchObject({ status: 200, body: { bots: ["ada"], heldBots: ["ada"], stopped: 0 } });
@@ -148,5 +149,34 @@ describe("the pause routes", () => {
       { kind: "all", id: "all", name: "Every bot", paused: false },
     ]);
     expect(await call(routes, "POST", { kind: "all" })).toMatchObject({ status: 400 });
+  });
+
+  it.each([
+    { pause: { kind: "bot", id: "ada" }, held: ["ada"], running: { ada: 1 }, stuck: "ada", stopped: 0 },
+    { pause: { kind: "department", id: "Sales" }, held: ["ada", "bo"], running: { ada: 1, bo: 1 }, stuck: "ada", stopped: 1 },
+    { pause: { kind: "all" }, held: ["ada", "bo", "cy", "di"], running: { ada: 1, bo: 1, cy: 1 }, stuck: "bo", stopped: 2 },
+  ])("keeps the pause of $pause.kind when a stop fails, says so, records it, and tries again when repeated", async ({ pause, held, running, stuck, stopped }) => {
+    const { make } = setup();
+    const working = new Set(Object.keys(running));
+    let fails = true;
+    const stopThread = vi.fn(async (botId: string) => {
+      if (fails && botId === stuck) throw new Error("no answer");
+      working.delete(botId);
+    });
+    const audit = vi.fn();
+    const routes = createBotHoldRoutes({ holds: make(), audit, named: (_kind, id) => id,
+      stop: createPauseStop({ stopGroups: () => {}, threads: (botId) => [`${botId}-1`], working: (botId) => working.has(botId), stopThread, stopLeftovers: async () => {}, rooms: () => [], stopRoom: async () => {}, log: () => {} }) });
+
+    expect(await call(routes, "POST", { ...pause, paused: true })).toMatchObject({ status: 200, body: { heldBots: held, stopped, mayStillRun: 1 } });
+    expect([...working]).toEqual([stuck]);
+    fails = false;
+    expect(await call(routes, "POST", { ...pause, paused: true })).toMatchObject({ status: 200, body: { heldBots: held, stopped: 1, mayStillRun: 0 } });
+    expect(working.size).toBe(0);
+
+    working.add(stuck);
+    const tried = stopThread.mock.calls.length;
+    expect(await call(routes, "POST", { ...pause, paused: false })).toMatchObject({ status: 200, body: { heldBots: [], stopped: 0, mayStillRun: 0 } });
+    expect(stopThread).toHaveBeenCalledTimes(tried);
+    expect(audit.mock.calls.map(([entry]) => [entry.kind, entry.paused])).toEqual([[pause.kind, true], [pause.kind, true], [pause.kind, false]]);
   });
 });

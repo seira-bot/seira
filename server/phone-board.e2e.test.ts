@@ -1,4 +1,4 @@
-// A paired phone moves Board cards: it starts a todo, sees it done, and puts it back in the queue. The server's answers to
+// A paired phone moves Board cards: it starts a todo, sees it done, puts it back in the queue, and adds one of its own. The server's answers to
 // the calls that the companion sidecar forwards; the sidecar's route list is tested in companion/test/routes.test.ts.
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 
-it("lets a paired phone start a todo and send it back to To do", async () => {
+it("lets a paired phone start a todo, send it back to To do and add one", async () => {
   const owner = randomBytes(32).toString("base64url");
   const companion = randomBytes(32).toString("base64url");
   const realFetch = globalThis.fetch;
@@ -49,5 +49,12 @@ it("lets a paired phone start a todo and send it back to To do", async () => {
     expect(await card()).toMatchObject({ column: "todo", state: "scheduled" });
     expect((await phone("POST", "/api/board/move", { cardId: "todo:gone", column: "working" })).status).toBe(404);
     expect((await phone("POST", `/api/todos/${added.body.todos[0].id}/start`)).status).toBe(403);
+
+    const plain = { title: "Buy stamps", botId: bot };
+    expect((await phone("POST", "/api/todos", { todos: [{ ...plain, repeat: { time: "09:00", weekdays: [] } }] })).status).toBe(400);
+    const own = await phone("POST", "/api/todos", { todos: [plain] });
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    const mine = (await phone("GET", "/api/board")).body.cards.filter((one: { title: string }) => one.title === "Buy stamps");
+    expect(mine).toMatchObject([{ id: `todo:${own.body.todos[0].id}`, botId: bot }]);
   } finally { await desktop.close(); }
 }, 120_000);

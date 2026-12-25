@@ -719,7 +719,7 @@
     },
     {
       "name": "whiteboard",
-      "description": "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. Batch every change into ONE write, up to 200 ops. ops: {op:\"add\",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:\"update\",id,set:{...}} (null removes a field), {op:\"delete\",id}. Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. Read first before you change a board that a person changed. The result lists layout problems: fix them.",
+      "description": "The shared whiteboard of this chat, where you and the person draw. list: boards here. create: a new board. claim: say where you will work, before you think. read: an outline, one line per element; ids gives full elements. write: ops in one batch, all or nothing. rename: a new title. Batch every change into ONE write, up to 200 ops. ops: {op:\"add\",element:{type,...}} (sticky, shape, text, arrow, stroke, frame, image, table), {op:\"update\",id,set:{...}} (null removes a field), {op:\"delete\",id}. Colours: sticky color and shape fill are yellow, peach, pink, green, blue, purple or white; text, arrow and stroke color are ink, red, blue, green or purple. shape kind: rounded, rect, ellipse, diamond (a choice), triangle, database, cloud, hexagon. size on sticky, shape and text: s, m, l, xl. Give an arrow from and to as an element id, not x and y. Place with near:{id,side,gap} or layout:{kind:row|column|grid,gap} instead of x and y. Put an open question on the board as an empty text with a hint. A person's locked element or text they are typing in is refused: leave it. Read first before you change a board that a person changed. The result lists layout problems: fix them.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -731,16 +731,17 @@
               "create",
               "claim",
               "read",
-              "write"
+              "write",
+              "rename"
             ]
           },
           "board_id": {
             "type": "string",
-            "description": "claim, read, write: from list or create."
+            "description": "claim, read, write, rename: from list or create."
           },
           "title": {
             "type": "string",
-            "description": "create: shown on the card."
+            "description": "create, rename: what the board is about, in 2 to 6 words. Shown on the card and above the board."
           },
           "page": {
             "type": "string",
@@ -807,7 +808,7 @@
     },
     {
       "name": "document",
-      "description": "A document of this chat that you and the person write together; they edit it beside the chat. Use it for a report, plan, brief or other long text to keep, instead of a long reply. read: one line per block (id, type, start of text, a table's first row); read a block by ids before you replace a cut text or a table's rows. write: one batch, all or nothing; put the whole draft in ONE write, up to 200 ops: {op:\"insert\",after?,block}, {op:\"update\",id,set}, {op:\"delete\",id}, {op:\"move\",id,after?}; after is a block id, null for the start, absent for the end. block: {type: heading|paragraph|bullet|numbered|todo|quote|code|divider|table, text} with inline Markdown; heading has level 1-3; lists and todo have indent 0-4; todo has checked; code has language; table has rows (first the header), no text. Send seq from your last create, write or whole read; a block the person changed after it is refused, so read again. A part read (ids, or one page of many) has no seq: put each block's @seq as seen on its update, delete or move. Don't paste the document into your reply.",
+      "description": "A document of this chat that you and the person edit together, beside the chat. Use it for a report, plan or other long text to keep, instead of a long reply. read: one line per block (id, type, start of text, a table's first row); read a block by ids before you replace a cut text or a table's rows. write: one batch, all or nothing; put the whole draft in ONE write, up to 200 ops: {op:\"insert\",after?,block}, {op:\"update\",id,set}, {op:\"delete\",id}, {op:\"move\",id,after?}; after is a block id, null for the start, absent for the end. block: {type: heading|paragraph|bullet|numbered|todo|quote|code|divider|table|image, text} with inline Markdown (~~strike~~ too), one paragraph a block; heading: level 1-3; lists and todo: indent 0-4; todo: checked; code: language; table: rows (first the header), no text; image: path (a PNG, JPEG, GIF or WebP file, or chat:1 for this chat's newest picture, chat:2 the one before), text as caption, width 1-100. Send seq from your last create, write or whole read; a block the person changed after it is refused, so read again. A part read (ids, or one page of many) has no seq: put each block's @seq as seen on its update, delete or move. Don't paste the document into your reply.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -828,11 +829,11 @@
           "title": {
             "type": "string",
             "maxLength": 120,
-            "description": "create: its title. write: a new title."
+            "description": "create, write: its title."
           },
           "seq": {
             "type": "integer",
-            "description": "write: the document's change from your last create, write or whole read."
+            "description": "write: the seq it is based on."
           },
           "ids": {
             "type": "array",
@@ -843,7 +844,7 @@
           },
           "cursor": {
             "type": "integer",
-            "description": "read: from the last result, for the next part."
+            "description": "read: the next part."
           },
           "ops": {
             "type": "array",
@@ -851,7 +852,7 @@
               "type": "object",
               "additionalProperties": true
             },
-            "description": "write: the changes. An update, delete or move may carry seen: the block's seq from a part read."
+            "description": "write: the changes."
           }
         },
         "required": [
@@ -861,7 +862,7 @@
     },
     {
       "name": "sheet",
-      "description": "A spreadsheet of this chat that you and the person fill together; they edit it beside the chat. Use it for tables, budgets, lists and numbers to keep, instead of a long table in a reply. read: one line per row, `row| A: value | B: =formula → value`. write: one batch, all or nothing, up to 200 ops: {op:\"set\",tab,at:\"A1\",values:[[row],[row]]} (a value starting with = is a formula; \"\" clears), {op:\"clear\",tab,range}, {op:\"add_tab\",name}, {op:\"rename_tab\",tab,name}, {op:\"delete_tab\",tab}, {op:\"insert_rows\"|\"delete_rows\",tab,at:row number,count}, {op:\"insert_columns\"|\"delete_columns\",tab,at:\"C\",count}, {op:\"format\",tab,columns:\"B:C\",format:{kind:text|number|currency|percent|date,decimals?,currency?}}. tab is a tab id such as t1. Formulas: + - * / ^ & comparisons, A1, A1:B9, B:B, 'Tab name'!A1, and 49 functions such as SUM, AVERAGE, IF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, TEXTJOIN, DATE. Send seq from your last create, write or whole read; a cell the person changed after it is refused, so read again. A part read (tab, range, or a big sheet) has no seq: put the newest @seq you read as seen on each op. Don't paste the sheet into your reply.",
+      "description": "A spreadsheet of this chat that you and the person fill together; they edit it beside the chat. Use it for tables, budgets, lists and numbers to keep, instead of a long table in a reply. read: one line per row, `row| A: value | B: =formula → value`. write: one batch, all or nothing, up to 200 ops: {op:\"set\",tab,at:\"A1\",values:[[row],[row]]} (a value starting with = is a formula; \"\" clears), {op:\"clear\",tab,range}, {op:\"add_tab\",name}, {op:\"rename_tab\",tab,name}, {op:\"delete_tab\",tab}, {op:\"insert_rows\"|\"delete_rows\",tab,at:row number,count}, {op:\"insert_columns\"|\"delete_columns\",tab,at:\"C\",count}, {op:\"format\",tab,columns:\"B:C\",format:{kind:text|number|currency|percent|date,decimals?,currency?}}, {op:\"style\",tab,range:\"A1:F1\",style:{bold?,fill?:gray|yellow|orange|pink|green|blue|purple,align?:left|center|right}} (null takes a part away), {op:\"sort\",tab,range:\"A2:F40\" (no header or total row),by:\"C\",order:asc|desc}, {op:\"freeze\",tab,rows:1,columns:0} (keeps them in view). tab is a tab id such as t1. Formulas: + - * / ^ & comparisons, A1, A1:B9, B:B, 'Tab name'!A1, and 49 functions such as SUM, AVERAGE, IF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, TEXTJOIN, DATE. A read shows a formula's error after →, such as #REF! or #DIV/0!: fix it. Send seq from your last create, write or whole read; a cell the person changed after it is refused, so read again. A part read (tab, range, or a big sheet) has no seq: put the newest @seq you read as seen on each op. Make it easy to read: a bold gray header row that stays in view, a format on each column of money, percents or dates, formulas for totals, and fill only where a color means something. A person opens an Excel or CSV file from a new, empty sheet. The person can undo your change from its card, so read again when they say it is gone. Don't paste the sheet into your reply.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -912,14 +913,14 @@
     },
     {
       "name": "publish_page",
-      "description": "Publish a page you made to a public link, only when the person asks to share or publish it: an .html file, or a folder with an index.html (static files and data too, up to 5 MB). Publishing the same path again, or passing page_id, updates the same link. Never publish secrets or personal details the person didn't ask to share. For a data dashboard, follow the data-dashboards skill.",
+      "description": "Publish to a public link, only when the person asks: a page you made (an .html file or a folder with index.html, static files and data, up to 5 MB), or a read-only copy of this chat's document or sheet. The same path or page_id updates that link. Never publish secrets or personal details the person didn't ask to share. Data dashboard: follow the data-dashboards skill.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "path": {
             "type": "string",
-            "description": "The file or folder, in your working folder."
+            "description": "File or folder in your working folder, or a document_id or sheet_id."
           },
           "title": {
             "type": "string",
@@ -943,7 +944,7 @@
     },
     {
       "name": "unpublish_page",
-      "description": "Take a published page down when the person asks; its link stops working. Pass page_id, or the path it was published from.",
+      "description": "Take a published page down when the person asks; its link stops working. Pass page_id, or the path you published.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2241,7 +2242,7 @@
     },
     {
       "name": "trigger",
-      "description": "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work (\"every morning send me…\", \"whenever I get an email from…\", \"when another app calls…\"); something to do once, now, is not one. when=schedule runs on a time rule or cron (trigger_info first for the current time); app_event when a connected app's event happens (trigger_info action=events first; better than a schedule that keeps checking); webhook when another app calls its private address, which you may paste only into that app's setup; limit_reset when an AI's usage limit resets. A schedule that runs a saved workflow takes workflow_id instead of instructions; to change what it does, change the workflow's steps under Automations → Workflows. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
+      "description": "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work (\"every morning send me…\", \"whenever I get an email from…\", \"when another app calls…\"); something to do once, now, is not one. when=schedule: a time rule or cron (trigger_info first for the current time); app_event: a connected app's event (trigger_info action=events first; better than a schedule that keeps checking); webhook: another app calls its private address, which you may paste only into that app's setup; limit_reset: an AI's usage limit resets. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2271,8 +2272,7 @@
           },
           "name": {
             "type": "string",
-            "maxLength": 80,
-            "description": "Shown on the automation's card."
+            "maxLength": 80
           },
           "instructions": {
             "type": "string",
@@ -2281,7 +2281,7 @@
           "schedule": {
             "type": "object",
             "additionalProperties": false,
-            "description": "when=schedule: e.g. {\"type\":\"daily\",\"time\":\"09:00\"} or {\"type\":\"cron\",\"expression\":\"0 9 1 * *\",\"timeZone\":\"Asia/Kolkata\"}.",
+            "description": "when=schedule: e.g. {\"type\":\"daily\",\"time\":\"09:00\"}.",
             "properties": {
               "type": {
                 "type": "string",
@@ -2291,8 +2291,7 @@
                   "daily",
                   "interval",
                   "cron"
-                ],
-                "description": "interval = every N elapsed minutes; cron = a calendar rule."
+                ]
               },
               "expression": {
                 "type": "string",
@@ -2301,7 +2300,7 @@
               "timeZone": {
                 "type": "string",
                 "maxLength": 128,
-                "description": "Only for cron, and required there: an IANA zone such as Asia/Kolkata."
+                "description": "Only for cron, required there: an IANA zone such as Asia/Kolkata."
               },
               "at": {
                 "type": "string",
@@ -2341,7 +2340,7 @@
               },
               "window_end": {
                 "type": "string",
-                "description": "interval: local HH:MM, exclusive, same day."
+                "description": "interval: exclusive, same day."
               },
               "ends_at": {
                 "type": "string",
@@ -2349,15 +2348,15 @@
               },
               "every_day": {
                 "type": "boolean",
-                "description": "interval update: true clears the weekdays."
+                "description": "interval update: clears the weekdays."
               },
               "all_day": {
                 "type": "boolean",
-                "description": "interval update: true clears the window."
+                "description": "interval update: clears the window."
               },
               "never_ends": {
                 "type": "boolean",
-                "description": "interval update: true clears ends_at."
+                "description": "interval update: clears ends_at."
               }
             },
             "required": [
@@ -2417,11 +2416,11 @@
           },
           "clear_timeout": {
             "type": "boolean",
-            "description": "Update: true removes the limit."
+            "description": "Update: removes the limit."
           },
           "same_conversation": {
             "type": "boolean",
-            "description": "app_event, webhook or schedule: each run continues the last run's conversation."
+            "description": "Not for limit_reset: each run continues the last run's conversation."
           },
           "continuity": {
             "type": "boolean",
@@ -2439,20 +2438,25 @@
             "type": "boolean",
             "description": "Repeating schedules: also run when Seira starts."
           },
+          "results_to": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Schedules: where runs report: main (default), own (its own thread), here, or a thread_id from list_threads. To move reports, update this, not memory."
+          },
           "workflow_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "when=schedule: the id of a saved workflow (trigger_info action=workflows, or the workflow tool) that each run does instead of instructions. Its first step's bot owns the automation. update: null stops running it and needs instructions."
+            "description": "when=schedule: a saved workflow (trigger_info action=workflows, or the workflow tool) that each run does instead of instructions. update: null stops running it and needs instructions."
           },
           "app": {
             "type": "string",
-            "description": "app_event: slug from trigger_info action=events."
+            "description": "app_event: slug."
           },
           "event": {
             "type": "string",
-            "description": "app_event: slug from trigger_info action=events."
+            "description": "app_event: slug."
           },
           "account": {
             "type": "string",

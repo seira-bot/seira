@@ -7,6 +7,7 @@ import type { Bot } from "@/state/store";
 import { BotAvatar } from "../Avatar";
 import { closerName } from "./board-model";
 import { cardEdge, stateLine } from "./BoardCardButton";
+import { isBlockedPart, notDoneLine, waitLine } from "./wait-line";
 
 const SHOWN_PARTS = 4;
 
@@ -17,10 +18,10 @@ const dotOf = (part: BoardCard): string => {
   return part.column === "working" && !part.idle ? "bg-ink-secondary" : "border border-ink-tertiary";
 };
 
-function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: readonly Bot[]; selected: boolean; onOpen: () => void }) {
+export function PartRow({ part, cards, bots, selected, onOpen }: { part: BoardCard; cards: readonly BoardCard[]; bots: readonly Bot[]; selected: boolean; onOpen: () => void }) {
   const bot = bots.find((one) => one.id === part.botId);
-  const state = part.state === "queued" ? t("board.group.next") : stateLine(part, bot, closerName(part, bots));
-  const words = part.question ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
+  const state = waitLine(part, cards)?.text ?? (part.state === "queued" ? t("board.group.next") : stateLine(part, bot, closerName(part, bots)));
+  const words = (isBlockedPart(part) ? notDoneLine(part) : part.question) ?? part.error ?? part.statusLine ?? (part.title || t("task.untitledConversation"));
   return (
     <li>
       <button type="button" data-board-card={part.id} aria-current={selected || undefined} onClick={onOpen}
@@ -39,10 +40,24 @@ function PartRow({ part, bots, selected, onOpen }: { part: BoardCard; bots: read
   );
 }
 
+/** "2 of 3 done · 1 needs you" */
+export function GoalSummary({ card, parts }: { card: BoardCard; parts: readonly BoardCard[] }) {
+  const asking = parts.filter((part) => part.column === "needs-you").length;
+  const { done, total } = card.children ?? { done: parts.filter((part) => part.column === "done").length, total: parts.length };
+  const summary = [
+    t("board.goal.done", { done, total }),
+    ...(asking > 0 ? [t(asking === 1 ? "board.goal.needsYou.one" : "board.goal.needsYou.other", { count: asking })] : []),
+    ...(card.column === "working" && done === total ? [t("board.state.running")] : []),
+  ].join(" · ");
+  return <span data-board-goal-summary="" className={cn("block text-[12px]", asking > 0 ? "font-medium text-accent-text" : "text-ink-tertiary")}>{summary}</span>;
+}
+
 /** One goal with its parts as rows. Each row opens the panel of its part; the goal itself has no action. */
-export function GoalCard({ card, parts, bots, openId, unfolded, onOpen, onToggle }: {
+export function GoalCard({ card, parts, cards, bots, openId, unfolded, onOpen, onToggle }: {
   card: BoardCard;
   parts: readonly BoardCard[];
+  /** Every card of the Board, to name the work that a part waits for. */
+  cards: readonly BoardCard[];
   bots: readonly Bot[];
   openId: string | null;
   unfolded: boolean;
@@ -53,22 +68,15 @@ export function GoalCard({ card, parts, bots, openId, unfolded, onOpen, onToggle
   const list = useId();
   const short = parts.filter((part, at) => at < SHOWN_PARTS || part.id === openId);
   const hidden = parts.length - short.length;
-  const asking = parts.filter((part) => part.column === "needs-you").length;
-  const { done, total } = card.children ?? { done: parts.filter((part) => part.column === "done").length, total: parts.length };
-  const summary = [
-    t("board.goal.done", { done, total }),
-    ...(asking > 0 ? [t(asking === 1 ? "board.goal.needsYou.one" : "board.goal.needsYou.other", { count: asking })] : []),
-    ...(card.column === "working" && done === total ? [t("board.state.running")] : []),
-  ].join(" · ");
   return (
     <li data-board-goal={card.id} className={cn("flex flex-col gap-1.5 rounded-xl bg-card p-1.5", cardEdge(card))}>
       <div className="flex flex-col gap-0.5 px-1.5 pt-1.5">
         <h3 id={title} dir="auto" className="line-clamp-2 break-words text-[13px] font-medium text-ink">{card.title || t("task.untitledConversation")}</h3>
-        <p data-board-goal-summary="" className={cn("text-[12px]", asking > 0 ? "font-medium text-accent-text" : "text-ink-tertiary")}>{summary}</p>
+        <GoalSummary card={card} parts={parts} />
       </div>
       <ul id={list} aria-labelledby={title} className="flex flex-col">
         {(unfolded ? parts : short).map((part) => (
-          <PartRow key={part.id} part={part} bots={bots} selected={part.id === openId} onOpen={() => onOpen(part)} />
+          <PartRow key={part.id} part={part} cards={cards} bots={bots} selected={part.id === openId} onOpen={() => onOpen(part)} />
         ))}
       </ul>
       {hidden > 0 && (

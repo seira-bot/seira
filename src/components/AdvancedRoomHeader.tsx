@@ -1,4 +1,4 @@
-import { ChevronDown, Square } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -19,11 +19,10 @@ import { ThreadPresenceFaces } from "./TeamPresence";
 const FACES = 3;
 
 /** Advanced mode's room header, laid out like the bot chat's: the conversation chip, the room pill that opens the
- * room panel, then Stop while a turn runs and the call, pins and ⋯ controls. */
-export function AdvancedRoomHeader({ group, members, working, folderOpen, onToggleFolder }: {
+ * room panel, then the call, pins and ⋯ controls. */
+export function AdvancedRoomHeader({ group, members, folderOpen, onToggleFolder }: {
   group: Group;
   members: Bot[];
-  working: boolean;
   folderOpen: boolean;
   onToggleFolder: () => void;
 }) {
@@ -73,19 +72,6 @@ export function AdvancedRoomHeader({ group, members, working, folderOpen, onTogg
           style={noDragStyle}
         >
           <ThreadPresenceFaces threadId={group.threadId} />
-          {working && (
-            <button
-              type="button"
-              data-room-stop
-              aria-label={t("chat.stop")}
-              onClick={() => dispatch({ type: "interruptGroup", groupId: group.id, threadId: group.threadId })}
-              title={t("chat.stopTurn")}
-              className="flex h-7 items-center gap-1.5 rounded-full bg-ink/[0.06] px-2.5 text-[12px] font-medium text-ink hover:bg-ink/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              <Square size={10} aria-hidden="true" className="fill-current" />
-              <span className="@max-4xl/roomhead:hidden">{t("chat.stop")}</span>
-            </button>
-          )}
           <RoomHeaderCallButton group={group} members={members} />
           <PinnedMessagesMenu
             pins={pinnedPreview(group.messages, group.pinnedMessageId, t("room.aBot"), false)}

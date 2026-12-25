@@ -21,6 +21,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { stripVTControlCharacters } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { macSignerRequirement } from "./mac-signer.ts";
 import { macAppStore, STORE_INSTALL_REFUSAL } from "./mac-app-store.ts";
 import { cliProbeEnvironment } from "./cli-probe.ts";
 import { DATA_DIR, stripControlPlaneEnv } from "./config.ts";
@@ -626,16 +627,13 @@ const runCodesign: CodesignRunner = (args) => new Promise((resolveRun) => {
 
 /** A valid signature from a Developer ID Application certificate Apple issued to the pinned team. */
 async function macSignerOk(executable: string, release: StandaloneRelease, codesign: CodesignRunner): Promise<boolean> {
-  const requirement = [
-    "=anchor apple generic",
-    "certificate 1[field.1.2.840.113635.100.6.2.6] exists",
-    "certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
-    `certificate leaf[subject.OU] = "${release.macTeamId}"`,
-  ].join(" and ");
-  return (await codesign(["--verify", "--strict", "-R", requirement, executable])).code === 0;
+  return release.macTeamId !== undefined && (await codesign(["--verify", "--strict", "-R", macSignerRequirement(release.macTeamId), executable])).code === 0;
 }
 
 const signedHere = (key: string, release: StandaloneRelease) => key.startsWith("darwin-") && release.macTeamId !== undefined;
+
+/** A processor without an instruction the program was built with: SIGILL, or Windows' STATUS_ILLEGAL_INSTRUCTION. */
+export const illegalInstruction = (code: unknown, signal?: string | null): boolean => signal === "SIGILL" || code === 0xC000001D;
 
 /** Null when `<executable> --version` exits cleanly and names the pinned version; otherwise what went wrong. Run with the
  * environment bots' engines get, minus every key: no provider, workspace or control-plane credential. */
@@ -646,8 +644,8 @@ function probeVersion(executable: string, release: StandaloneRelease): Promise<s
     execFile(executable, ["--version"], { env, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" }, (error, stdout, stderr) => {
       const lines = (text: string) => stripVTControlCharacters(text).split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
       if (error) {
-        const { code, killed } = error as { code?: unknown; killed?: boolean };
-        const said = lines(stderr)[0]
+        const { code, killed, signal } = error as { code?: unknown; killed?: boolean; signal?: string | null };
+        const said = illegalInstruction(code, signal) ? "this computer's processor is too old for it" : lines(stderr)[0]
           ?? (killed ? "it did not answer in time" : typeof code === "number" ? `it stopped with exit code ${code}` : lines(stdout)[0] ?? "it could not be run");
         return resolveProbe(said.slice(0, 400));
       }

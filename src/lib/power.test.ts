@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/state/api", () => ({ api: vi.fn() }));
 import {
   WAKE_KEY, WAKE_WINDOW_MS, cancelWait, getPowerToast, getPowerVisor, getPowerWait, pauseEveryBot, playWake, rememberWake, requestPower, resetPowerForTest, runRestart, runShutDown,
-  PowerProblem, runWaiting, takeWake, workingBotCount, type PowerDeps,
+  PowerProblem, notePaused, runWaiting, savePause, showToast, takeWake, workingBotCount, type PowerDeps,
 } from "./power";
 
 const NEVER = new Promise<void>(() => {});
@@ -158,7 +158,7 @@ describe("the wake after a restart", () => {
 
 describe("pausing every bot", () => {
   it("pauses, and the toast offers Undo", async () => {
-    const set = vi.fn(async () => undefined);
+    const set = vi.fn(async () => ({ stopped: 0 }));
     expect(await pauseEveryBot(true, { set })).toBe(true);
     expect(set).toHaveBeenCalledWith(true);
     const toast = getPowerToast()!;
@@ -167,11 +167,92 @@ describe("pausing every bot", () => {
     await vi.waitFor(() => expect(set).toHaveBeenLastCalledWith(false));
   });
 
+  it("says when some work may still be running, and tries again until it stops", async () => {
+    const set = vi.fn(async () => ({ stopped: 1, mayStillRun: 0 })).mockResolvedValueOnce({ stopped: 1, mayStillRun: 1 });
+    expect(await pauseEveryBot(true, { set })).toBe(true);
+    const toast = getPowerToast()!;
+    expect(toast.text).toBe("Paused. Some work may still be running.");
+    expect(toast.actions.map((a) => a.label)).toEqual(["Try again", "Undo"]);
+    toast.actions[0]!.run();
+    await vi.waitFor(() => expect(getPowerToast()!.actions.map((a) => a.label)).toEqual(["Undo"]));
+    expect(set.mock.calls).toEqual([[true], [true]]);
+  });
+
   it("reports a failure and shows no toast", async () => {
     const onError = vi.fn();
     expect(await pauseEveryBot(true, { set: async () => { throw new Error("offline"); }, onError })).toBe(false);
     expect(onError).toHaveBeenCalledWith("offline");
     expect(getPowerToast()).toBeNull();
+  });
+});
+
+describe("a pause that was resumed", () => {
+  const ada = { kind: "bot", id: "ada" } as const, sales = { kind: "department", id: "Sales" } as const;
+  const stuck = async () => ({ stopped: 0, mayStillRun: 1 });
+  const answer = () => { let give!: (result: { stopped: number; mayStillRun: number }) => void; return { send: () => new Promise<{ stopped: number; mayStillRun: number }>((resolve) => { give = resolve; }), give: () => give({ stopped: 0, mayStillRun: 1 }) }; };
+  const tryAgain = vi.fn();
+
+  it.each([ada, sales, { kind: "all" } as const])("loses its message when $kind is resumed here", async (target) => {
+    await savePause(target, true, { send: stuck, tryAgain });
+    expect(getPowerToast()?.text).toBe("Paused. Some work may still be running.");
+    await savePause(target, false, { send: async () => ({ stopped: 0 }), tryAgain });
+    expect(getPowerToast()).toBeNull();
+  });
+
+  it("keeps the message when something else is resumed, or the resume fails", async () => {
+    await savePause(ada, true, { send: stuck, tryAgain });
+    await savePause(sales, false, { send: async () => ({ stopped: 0 }), tryAgain });
+    await expect(savePause(ada, false, { send: async () => { throw new Error("offline"); }, tryAgain })).rejects.toThrow("offline");
+    expect(getPowerToast()?.text).toBe("Paused. Some work may still be running.");
+  });
+
+  it("loses its message when the server says that it is resumed, whoever did it", async () => {
+    notePaused({ bots: ["ada"], departments: ["Sales"] });
+    await savePause(sales, true, { send: stuck, tryAgain });
+    notePaused(undefined);
+    notePaused({ bots: [], departments: ["Sales"] });
+    expect(getPowerToast()).not.toBeNull();
+    notePaused({ bots: [], departments: [] });
+    expect(getPowerToast()).toBeNull();
+  });
+
+  it("hears a bot resumed elsewhere, each time", async () => {
+    notePaused({ bots: [], departments: [] });
+    for (let round = 0; round < 2; round++) {
+      notePaused({ bots: ["ada"], departments: [] });
+      const late = answer(), waiting = savePause(ada, true, { send: late.send, tryAgain });
+      await savePause(ada, true, { send: stuck, tryAgain });
+      notePaused({ bots: [], departments: [] });
+      expect(getPowerToast()).toBeNull();
+      late.give();
+      await waiting;
+      expect(getPowerToast()).toBeNull();
+    }
+  });
+
+  it("says nothing when it answers only after the resume, here or elsewhere", async () => {
+    const here = answer(), waiting = savePause(ada, true, { send: here.send, tryAgain });
+    await savePause(ada, false, { send: async () => ({ stopped: 0 }), tryAgain });
+    here.give();
+    await waiting;
+    expect(getPowerToast()).toBeNull();
+
+    const all = answer(), every = pauseEveryBot(true, { set: all.send });
+    notePaused({ bots: [], departments: [], all: true });
+    notePaused({ bots: [], departments: [] });
+    all.give();
+    expect(await every).toBe(true);
+    expect(getPowerToast()).toBeNull();
+
+    await savePause(ada, true, { send: stuck, tryAgain });
+    expect(getPowerToast()).not.toBeNull();
+  });
+
+  it("leaves a later toast in place", async () => {
+    await savePause(ada, true, { send: stuck, tryAgain });
+    showToast("Saved");
+    await savePause(ada, false, { send: async () => ({ stopped: 0 }), tryAgain });
+    expect(getPowerToast()?.text).toBe("Saved");
   });
 });
 

@@ -153,6 +153,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/briefing/cards/:id
 /api/browser-engine/install
 /api/browser-sites
+/api/browser-sites/copy
+/api/browser-sites/copy/ticket
 /api/browser-sites/import
 /api/browser-sites/import/profiles
 /api/browser-sites/import/sites
@@ -246,6 +248,13 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/desktop/shared-computer-control
 /api/diagnostics/bots
 /api/diagnostics/performance
+/api/documents
+/api/documents/:id
+/api/documents/:id/docx
+/api/documents/:id/markdown
+/api/documents/:id/print
+/api/documents/:id/write
+/api/documents/import
 /api/draft-pages
 /api/edition
 /api/email
@@ -496,6 +505,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/published-apps/delete
 /api/published-apps/framing
 /api/published-pages/:id/unpublish
+/api/documents/:id/share
+/api/sheets/:id/share
 /api/push/activity
 /api/push/device
 /api/repo/status
@@ -534,6 +545,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/shared-computers/connect
 /api/show
 /api/sidebar-sections
+/api/sidebar-sections/paused
 /api/skills-library
 /api/skills-library/:id
 /api/slack/team
@@ -684,12 +696,16 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/whatsapp/numbers/:id/chats/:id/answer-now
 /api/whatsapp/numbers/:id/chats/:id/hand-to
 /api/whatsapp/numbers/:id/chats/:id/messages
+/api/whatsapp/numbers/:id/chats/:id/messages/:id/file
 /api/whatsapp/numbers/:id/chats/:id/messages/:id/unsend
 /api/whatsapp/numbers/:id/chats/:id/older
 /api/whatsapp/numbers/:id/chats/:id/private
 /api/whatsapp/numbers/:id/chats/:id/seen
+/api/whatsapp/numbers/:id/connection
 /api/whatsapp/numbers/:id/holders
 /api/whatsapp/numbers/:id/import
+/api/whatsapp/numbers/:id/media
+/api/whatsapp/numbers/:id/rules
 /api/whatsapp/numbers/:id/setup
 /api/window-prefs
 /api/workflow-runs/:id

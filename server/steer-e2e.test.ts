@@ -760,8 +760,16 @@ posixOnly("mid-turn steering e2e", () => {
     const queued = await person("POST", `/api/bots/${created.id}/messages`, { text: "steer these queued words" });
     expect(queued.body).toMatchObject({ ok: true, queued: true });
     expect((await getBot(created.id)).messages.some((m: any) => m.text === "steer these queued words")).toBe(false);
+    const later = await person("POST", `/api/bots/${created.id}/messages`, { text: "add only this one" });
+    expect(later.body).toMatchObject({ ok: true, queued: true });
 
     rmSync(codexSteerGate, { force: true });
+    const alone = await api("POST", `/api/bots/${created.id}/queue/${later.body.queueId}/steer`, { threadId: created.threadId, only: true });
+    expect(alone.body).toMatchObject({ ok: true, steered: true, queueIds: [later.body.queueId] });
+    const read = (await getBot(created.id)).messages;
+    expect(read.some((m: any) => m.text === "add only this one" && m.steered)).toBe(true);
+    expect(read.some((m: any) => m.text === "steer these queued words"), "the message ahead of it still waits").toBe(false);
+
     const steered = await api("POST", `/api/bots/${created.id}/queue/${queued.body.queueId}/steer`, {
       threadId: created.threadId,
     });

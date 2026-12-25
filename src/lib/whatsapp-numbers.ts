@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
-import type { WhatsAppHolderChange, WhatsAppNumberChange } from "../../shared/whatsapp-number-settings";
+import type { WhatsAppConnectionDetails, WhatsAppHolderChange, WhatsAppNumberChange, WhatsAppRuleChange } from "../../shared/whatsapp-number-settings";
 import { numberViews, renamedNumber, WHATSAPP_REMOVE_UNDO_S, type WhatsAppNumberRecord, type WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 
 const NUMBERS = "/api/whatsapp/numbers";
@@ -10,11 +10,15 @@ export const WHATSAPP_NUMBERS_POLL_MS = 2_000;
 const TIMEOUT_MS = 15_000;
 
 /** Why there is no list, or what the person asked for and did not get. */
-export type WhatsAppNumbersProblem = { kind: "list" } | { kind: "rename" | "remove"; name: string };
+export type WhatsAppNumbersProblem = { kind: "list"; afterSave?: true } | { kind: "rename" | "remove"; name: string };
 
 /** Why a bot or a department could not be saved. */
 export type WhatsAppHolderProblem = "no_holder" | "taken" | "gone" | "no_chat" | "failed";
 const HOLDER_PROBLEMS: ReadonlySet<unknown> = new Set(["no_holder", "taken", "gone", "no_chat"] satisfies WhatsAppHolderProblem[]);
+
+/** Why a rule of who answers first could not be saved. */
+export type WhatsAppRuleProblem = "no_holder" | "taken" | "gone" | "no_chat" | "full" | "failed";
+const RULE_PROBLEMS: ReadonlySet<unknown> = new Set(["no_holder", "taken", "gone", "no_chat", "full"] satisfies WhatsAppRuleProblem[]);
 
 export interface WhatsAppNumbersControls {
   /** Null until the list was read for the first time. */
@@ -31,6 +35,8 @@ export interface WhatsAppNumbersControls {
   change: (id: string, change: WhatsAppNumberChange) => Promise<boolean>;
   /** Adds, changes or removes a bot or a department. Null when it was saved. */
   setHolder: (id: string, change: WhatsAppHolderChange) => Promise<WhatsAppHolderProblem | null>;
+  /** Adds, changes, moves or removes a rule. Null when it was saved. */
+  setRule: (id: string, change: WhatsAppRuleChange) => Promise<WhatsAppRuleProblem | null>;
 }
 
 interface Removals {
@@ -89,6 +95,9 @@ function undo(): void {
   if (removals.held) changeRemovals({ held: null, hidden: without(removals.held.id) });
 }
 
+/** The numbers that were removed in this window, also while Undo can still bring one back. */
+export const useRemovedWhatsAppNumbers = (): ReadonlySet<string> => useSyncExternalStore(subscribe, currentRemovals, currentRemovals).hidden;
+
 const refused = (error: unknown): boolean => error instanceof ApiError && error.status >= 400 && error.status < 500;
 
 /**
@@ -104,24 +113,36 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
   const { held, hidden, failed } = useSyncExternalStore(subscribe, currentRemovals, currentRemovals);
   /** Only the newest read may change the list. */
   const newest = useRef(0);
+  const reading = useRef<Promise<boolean>>(Promise.resolve(false));
 
-  const read = useCallback(async (background: boolean, quiet = false) => {
+  const load = useCallback(async (background: boolean, quiet: boolean): Promise<boolean> => {
     const mine = (newest.current += 1);
     try {
       const answer = await api<{ numbers: WhatsAppNumberRecord[] }>(NUMBERS, { background, timeoutMs: TIMEOUT_MS });
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return reading.current;
       setRecords(answer.numbers);
       setProblem((current) => (current?.kind === "list" ? null : current));
+      return true;
     } catch (error) {
-      if (mine !== newest.current) return;
+      if (mine !== newest.current) return reading.current;
       if (quiet) {
         if (refused(error)) setRecords(null);
-        return;
+        return false;
       }
       // The list on the screen stays. A person who has none learns why.
       setProblem((current) => current ?? { kind: "list" });
+      return false;
     }
   }, []);
+
+  /** Ends with the newest read. True when the list on the screen has its answer. */
+  const read = useCallback((background: boolean, quiet = false): Promise<boolean> => (reading.current = load(background, quiet)), [load]);
+
+  /** Shows what the server has after a change. When it is saved and cannot be shown, the page says so until a read works. */
+  const readAfter = useCallback(async (saved: boolean): Promise<void> => {
+    if ((await read(true)) || !saved || (await read(true))) return;
+    setProblem((current) => (current === null || current.kind === "list" ? { kind: "list", afterSave: true } : current));
+  }, [read]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -184,9 +205,9 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
     } catch {
       saved = false;
     }
-    await read(true);
+    await readAfter(saved);
     return saved;
-  }, [read]);
+  }, [readAfter]);
 
   const setHolder = useCallback(async (id: string, what: WhatsAppHolderChange): Promise<WhatsAppHolderProblem | null> => {
     let problem: WhatsAppHolderProblem | null = null;
@@ -197,10 +218,56 @@ export function useWhatsAppNumbers(open: boolean, bots: readonly { id: string; n
       // Another window removed it first.
       if (what.action !== "remove" || code !== "gone") problem = HOLDER_PROBLEMS.has(code) ? (code as WhatsAppHolderProblem) : "failed";
     }
-    await read(true);
+    await readAfter(problem === null);
     return problem;
-  }, [read]);
+  }, [readAfter]);
+
+  const setRule = useCallback(async (id: string, what: WhatsAppRuleChange): Promise<WhatsAppRuleProblem | null> => {
+    let problem: WhatsAppRuleProblem | null = null;
+    try {
+      await api(`${NUMBERS}/${id}/rules`, { method: "POST", body: JSON.stringify(what), timeoutMs: TIMEOUT_MS });
+    } catch (error) {
+      const code: unknown = error instanceof ApiError ? error.body?.code : undefined;
+      // Another window removed it first.
+      if (what.action !== "remove" || code !== "gone") problem = RULE_PROBLEMS.has(code) ? (code as WhatsAppRuleProblem) : "failed";
+    }
+    await readAfter(problem === null);
+    return problem;
+  }, [readAfter]);
 
   const shown = failed === null ? problem : { kind: "remove" as const, name: failed };
-  return { numbers, removed: held, problem: shown?.kind === "list" && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder };
+  return { numbers, removed: held, problem: shown?.kind === "list" && !shown.afterSave && records !== null ? null : shown, botName, rename, remove, undoRemove: undo, change, setHolder, setRule };
+}
+
+/** Why downloaded files could not be cleared. */
+export type WhatsAppConnectionProblem = "not_running" | "failed";
+
+/** What the server knows about the connection of a number, read again when the status changes. Null until then. */
+export function useWhatsAppConnection(numberId: string, state: string): {
+  details: WhatsAppConnectionDetails | null;
+  clear(): Promise<WhatsAppConnectionProblem | null>;
+} {
+  const [details, setDetails] = useState<WhatsAppConnectionDetails | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const stop = new AbortController();
+    api<WhatsAppConnectionDetails>(`${NUMBERS}/${numberId}/connection`, { signal: stop.signal, timeoutMs: TIMEOUT_MS }).then(
+      (answer) => { if (!stop.signal.aborted) setDetails(answer); },
+      // A detail that nobody knows is left out.
+      () => {},
+    );
+    return () => stop.abort();
+  }, [numberId, state, version]);
+  const clear = useCallback(async (): Promise<WhatsAppConnectionProblem | null> => {
+    try {
+      await api(`${NUMBERS}/${numberId}/media`, { method: "DELETE", timeoutMs: TIMEOUT_MS });
+    } catch (error) {
+      const code = error instanceof ApiError ? error.body?.code : undefined;
+      return code === "not_running" ? "not_running" : "failed";
+    } finally {
+      setVersion((now) => now + 1);
+    }
+    return null;
+  }, [numberId]);
+  return { details, clear };
 }

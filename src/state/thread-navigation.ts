@@ -31,6 +31,12 @@ export function visibleNotificationThread(
   );
 }
 
+/** The thread open in the pane beside the room on screen, by its first message. */
+export function visibleRoomThreadRoot(state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "roomThreadRoot">): string | null {
+  const open = state.roomThreadRoot;
+  return open && state.activeView === "chat" && state.groups.some((room) => room.id === state.selectedId && room.threadId === open.threadId) ? open.rootId : null;
+}
+
 export function botOpensTo(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean): string {
   return !threadsShown && bot.mainThreadId && bot.tasks?.some((task) => task.threadId === bot.mainThreadId)
     ? bot.mainThreadId : bot.threadId;
@@ -163,6 +169,8 @@ export function openRoomThread(dispatch: (action: Action) => void, comm: { group
 export interface ThreadTarget {
   botId: string;
   threadId: string;
+  /** The first message of a thread in a room, to open in the pane beside the room. */
+  threadRootId?: string;
 }
 
 interface ThreadOpeningState extends NotificationRoutingState {
@@ -189,6 +197,7 @@ export function openThread(
   else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
   else if (named) openBot(dispatch, named, threadsShown);
   dispatch({ type: "revealThread", threadId: target.threadId });
+  if (group && target.threadRootId) dispatch({ type: "selectRoomThreadRoot", threadId: target.threadId, rootId: target.threadRootId });
   if (group || owner) return true;
   dispatch({ type: "notice", notice: { kind: "thread-gone", botName: named?.name ?? null } });
   return false;

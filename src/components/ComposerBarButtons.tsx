@@ -1,39 +1,40 @@
-import type { CSSProperties } from "react";
 import { Mic, Square } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { SIMPLE_CONTROL } from "./composer-simple";
+import { ui } from "@/lib/ui-anchor";
+import { BAR_PILL, SIMPLE_CONTROL } from "./composer-simple";
 
-export function ComposerStopButton({ onStop, simple, inSlot, look }: {
-  onStop: () => void;
-  simple: boolean;
-  inSlot: boolean;
-  look: { className: string; style?: CSSProperties };
-}) {
+/** Stop has its own place left of the round slot for as long as the bot works, so it never lands where Send was. In a box
+ * of 400 px or less it is only its icon. On a phone it is a 44 px pill in the row above the field. */
+export function ComposerStopButton({ name, onStop, touch = false }: { name: string; onStop: () => void; touch?: boolean }) {
   return (
     <button
+      type="button"
       onClick={onStop}
-      aria-label={t("chat.stopTurn")}
-      data-composer-stop={simple ? (inSlot ? "slot" : "beside") : undefined}
-      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", !simple ? "text-ink-secondary hover:bg-raised hover:text-ink" : inSlot ? look.className : SIMPLE_CONTROL)}
-      style={inSlot ? look.style : undefined}
-      title={t("chat.stop")}
+      aria-label={t("composer.stop.name", { name })}
+      title={t("composer.stop.name", { name })}
+      data-composer-stop
+      data-ui={ui("composer.stop")}
+      className={cn(BAR_PILL, touch ? "h-11 px-4 text-[15px]" : "h-8 px-3 text-[13px] @max-[400px]/composer:w-8 @max-[400px]/composer:justify-center @max-[400px]/composer:px-0")}
     >
-      <Square size={simple ? 12 : 14} className="fill-current" />
+      <Square size={touch ? 12 : 10} aria-hidden="true" className="fill-current" />
+      <span className={cn(!touch && "@max-[400px]/composer:hidden")}>{t("chat.stop")}</span>
     </button>
   );
 }
 
-export function ComposerMicButton({ recording, onToggle, simple }: { recording: boolean; onToggle: () => void; simple: boolean }) {
+/** Starts dictation; the bar it turns into (ComposerDictationBar) ends it. */
+export function ComposerMicButton({ onStart, simple }: { onStart: () => void; simple: boolean }) {
   return (
     <button
-      onClick={onToggle}
-      aria-label={recording ? t("composer.dictation.stop") : t("composer.dictation.start")}
-      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", recording ? "animate-pulse bg-danger/20 text-danger" : simple ? SIMPLE_CONTROL : "text-ink-secondary hover:bg-raised hover:text-ink")}
-      title={recording ? t("composer.dictation.stopHint") : t("composer.dictation.hint")}
+      type="button"
+      onClick={onStart}
+      aria-label={t("composer.dictation.start")}
+      title={t("composer.dictation.hint")}
+      className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", simple ? SIMPLE_CONTROL : "text-ink-secondary hover:bg-raised hover:text-ink")}
     >
-      <Mic size={16} strokeWidth={1.75} absoluteStrokeWidth className="[&_rect]:fill-current" />
+      <Mic size={16} strokeWidth={1.75} absoluteStrokeWidth />
     </button>
   );
 }

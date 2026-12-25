@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-export type SlotState = "voice" | "send" | "stop";
+export type SlotState = "voice" | "send";
 
 export function ComposerSlot({ state, children }: { state: SlotState; children: ReactNode }) {
   const slot = useRef<HTMLSpanElement>(null);

@@ -8,7 +8,23 @@ icon: MessagesSquare
 
 A bot is a durable agent identity. A thread is one conversation with that bot and has its own transcript, provider session, approvals, costs, and running state. It runs on the bot's model unless you pick another model in that thread. Optional folders organize related threads without duplicating the bot's memory or skills.
 
-Use separate threads when you want fresh context or independent work without duplicating the bot. Messages sent to a busy thread are queued, and supported providers can be steered while they work. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
+Use separate threads when you want fresh context or independent work without duplicating the bot. Other threads can continue independently. See [Bots, folders, and threads](/docs/features/bots-and-tasks) for limits and shared-resource behavior.
+
+## Write while a bot works
+
+You can write, dictate and attach files while a bot works. With text in the message box, the button left of **Stop** says when the message goes. Click it to choose another way:
+
+| Choice | What happens |
+| --- | --- |
+| **Add now** | The bot takes the message into what it is doing. |
+| **Send after** | The message waits until the bot is done. |
+| **Start over with this** | The current work stops, and what the bot handed to other bots stops too. The bot begins again with your message. |
+
+Choosing never sends the message. The next messages keep your choice until the bot is done; **Start over with this** counts for one message. `Ctrl` or `⌘` with your send key does the other one of the first two for a single message. To change what Send does first, open Settings → General and find **Sending while a bot works**.
+
+Waiting messages are listed above the message box. Each one has **Add now**, edit and delete. Some AI engines take nothing while they work, so there **Add now** is missing and **Stop and send** ends the work first. In a group chat every message waits, and **Add now** acts on the first one.
+
+**Stop** is in the message box, left of **Send**, for as long as the bot works. On a phone it is above the box.
 
 ## Suggested next message
 
@@ -22,16 +38,61 @@ In the Android and iOS apps, the suggestion shows in grey in the empty message b
 
 A suggestion only appears after a turn you started that ended well. Routines, webhooks, hand-offs between bots and stopped turns never get one. Claude Code skips some turns on its own, such as the first turn of a chat, so not every answer has a suggestion.
 
+## The + menu
+
+The **+** button at the left end of the message box is the same in Simple and Advanced mode:
+
+- **Attach files** adds files. You can also drop them on the chat. They show as cards in the message box until you send.
+- **Document**, **Sheet** and **Whiteboard** ask the bot to make one. Write what it should contain and send it, or choose **Open a blank one** to start on your own.
+- **Work until done** lets the bot keep going until the goal in your message is met.
+- **Teach a task** turns the chat into a skill that the bot can repeat.
+
+A choice shows as a chip in the message box and counts for the next message. Click the **x** on the chip to turn it off.
+
+## How a bot works in one chat
+
+The button right of **+** shows where the bot works in this chat and when it asks you first, for example **Browser** and **Ask every time**. On a phone, open the **+** menu to find it. Click it to change either one:
+
+- **Where it works**: let the bot choose, or pick the browser, a desktop or this computer. You can't change the place while the bot works.
+- **When it asks you first**: pick one of the levels in the table.
+
+| Level | What the bot does |
+| --- | --- |
+| **Ask every time** | Asks before commands and file changes. |
+| **Edit files freely** | Changes files without asking, and asks before anything else. Only some AI engines have it. |
+| **Ask when it matters** | The AI's own review lets routine steps and web search go ahead, and asks you about the rest. |
+| **Full access** | Never asks before an action. This has the highest risk. A question that only you can answer, or a missing sign-in, still comes to you. |
+
+A choice counts for this chat only. **Use its defaults** goes back to what the bot's settings say. For all chats of a bot, change its **Bot settings**. In a group chat, each bot uses its own settings.
+
+## When a chat gets full
+
+An AI can read only so much of a chat at once. From 80% the message box shows how full the chat is. Click it to make room:
+
+- **Summarize** makes a short note of the older messages. You still see the whole chat, and the bot keeps the note.
+- **Start fresh** lets the bot begin again without the older messages.
+
+Before 80%, the same two buttons are in the panel of the button right of **+**.
+
+## Commands
+
+Type `/` in the message box to see the commands and the bot's skills, each with what it does. Keep typing to narrow the list, then press **Enter** to pick one. `/document`, `/sheet`, `/whiteboard`, `/goal` and `/learn` do the same as the + menu. `/burst` splits a job into parts, `/todo` adds a todo to the Board, and `/setup` lets a new bot ask what its job is.
+
 ## Format a message
 
-Press **Aa** at the bottom of the message box to show the format buttons: bold, italic, code, code block, quote, list and link. Press **Aa** again to hide them. They are hidden at first, and the app remembers your choice on that device. On a phone, or in a narrow side pane, press **+** and choose **Formatting**.
+Select words in the message box and a small toolbar opens over them: bold, italic, link, list, quote, code and code block. On a phone it is a row under the message box.
 
-- Select text and press a button to format it. Quote and List work on whole lines.
-- Without a selection, a button puts the marks at the cursor. Type between them. For bold, italic and code, press the same button again to go on without the format.
+- Quote and List work on whole lines.
 - To remove a format, select the text and press the same button again.
-- **Ctrl** or **Cmd** with **B**, **I** or **E** does the same as Bold, Italic and Code, also while the buttons are hidden.
+- **Ctrl** or **Cmd** with **B**, **I** or **E** does the same as Bold, Italic and Code. It also works with no words selected: the marks go at the cursor, and you type between them.
 
-The buttons write Markdown, such as `**bold**`, in the message box. The bot gets the message with these marks, and your own message in the chat shows them as you typed them.
+The buttons write Markdown, such as `**bold**`, in the message box. The bot gets the message with these marks. Your own message in the chat shows the format, so `**bold**` is drawn in bold. The rest of the message stays as you typed it: line breaks, spaces, headings, numbered lines, names such as `snake_case_name`, file patterns such as `src/*.ts`, and HTML. An image link stays text, so nothing is loaded from it. **Copy** and **Edit** give you the text with its marks.
+
+## See which message an answer belongs to
+
+In a chat with one bot, scroll through a long answer: once your message has left the screen, it stays on one line under the chat header. The line shows the start of your message, or the name or number of the files you sent without words. It changes when you scroll to another turn, and goes away while the message itself is on the screen.
+
+Click the line, or press Enter on it, to go back to the message. Group chats do not have this line.
 
 ## Reactions
 
@@ -72,6 +133,20 @@ Under the group chat header, each message that has replies gets one line: the st
 To start replies on any message, point at it and click **Reply in thread**, or right-click it and choose **Reply in thread**. The pane opens with the cursor in the reply box, even when the message has no replies yet. Replies stay in the pane and out of the group chat, and so do the steps a bot takes to answer there and any error it runs into. To share one with everyone, tick **Also send to group chat** before you send (it is off by default). That reply then shows in the group chat too, with a **Replied in thread to** link that names who wrote the first message and opens the replies.
 
 **Reply in thread** is the only reply action in a group chat. An older message that quotes another one keeps its quote, and a click on the quote goes to the original message. A chat with one bot, or a chat between two bots, has no threads, so **Reply** there still quotes the message you answer.
+
+#### Notifications about replies
+
+Seira tells you when someone replies in a thread that you started or replied in: "Ada replied in a thread in Launch", with the start of the reply. Click the notification to open that thread's pane. A bot's final answer counts as a reply; the steps it takes, errors and stopped turns do not. Each reply gives you one notification at most, and a newer reply in the same thread replaces the one you have not read. Opening that thread marks the notification read; opening the group chat alone does not.
+
+You get none:
+
+- for your own reply;
+- on a device where that thread's pane is open in the window you are using (your other devices still show it);
+- when the reply already tells you in another way, because it tags you by name or asks you a question;
+- when you can no longer see the group chat;
+- for the answer of a bot whose notifications are off.
+
+A bot's answer also follows this device's switch for finished work in **Settings**. Where you are the only person, only the bots' answers notify you.
 
 ### Group token usage
 
@@ -125,7 +200,7 @@ On a team's Cloud, everything for you arrives in one place: your chat with your 
 
 **Answering is replying.** Use **Reply** on a line, give it a 👍 or 👎, or just tell your Chief ("tell Cleo Friday works"). The answer goes back where the line came from: to the bot that asked, which carries on, or to the teammate's own inbox. Only your answer goes, nothing else from your chat.
 
-**Everyone has an Inbox.** It is the row at the top of the sidebar, with no team and no account too: questions and approvals your bots wait on, what they sent you, and routine reports, each labelled with who it is from. Answer there and the bot carries on. The number on the row counts what needs you: questions, approvals, failed hand-offs and automation runs, and anything you have to fix. The **Needs you** tab of the Board and the dot on a place in the rail use the same list. The browser tab's title and the app's icon show the same number. In the desktop app, so does the Inbox button in the bar at the top of the window, where the window has that bar. What is only for your information does not count; it stays in the Inbox, marked unread. A thread with a reply you have not read is one row under **For your info** too, and the row goes when you open the thread or select **Mark all as read**. Threads that only run are not in the Inbox: find them in the sidebar and on the Board. To keep the **Active Threads** list open in the sidebar, turn on **Show Active Threads in the sidebar** in **Inbox options**; the Panel layout has **Activity** instead. To see everything your bots notified you about, open **Inbox options** and turn on **Show every event**: finished, failed and stopped work then shows under **For your info**, with a filter by bot. That shows the last 500 events, each once, and never changes the number. The choice is kept on the device you make it on. A todo with no bot does not count either: it waits in **To do** on the Board until you pick a bot. Each place keeps its own, so the dot on a place in the rail tells you where something waits.
+**Everyone has an Inbox.** It is the row at the top of the sidebar, with no team and no account too: questions and approvals your bots wait on, what they sent you, and routine reports, each labelled with who it is from. Answer there and the bot carries on. The number on the row counts what needs you: questions, approvals, failed hand-offs and automation runs, and anything you have to fix. The **Board** row on a phone and the dot on a place in the rail use the same list. The browser tab's title and the app's icon show the same number. In the desktop app, so does the Inbox button in the bar at the top of the window, where the window has that bar. What is only for your information does not count; it stays in the Inbox, marked unread. A thread with a reply you have not read is one row under **For your info** too, and the row goes when you open the thread or select **Mark all as read**. Threads that only run are not in the Inbox: find them in the sidebar and on the Board. To keep the **Active Threads** list open in the sidebar, turn on **Show Active Threads in the sidebar** in **Inbox options**; the Panel layout has **Activity** instead. To see everything your bots notified you about, open **Inbox options** and turn on **Show every event**: finished, failed and stopped work then shows under **For your info**, with a filter by bot. That shows the last 500 events, each once, and never changes the number. The choice is kept on the device you make it on. A todo with no bot does not count either: it waits in **To do** on the Board until you pick a bot. Each place keeps its own, so the dot on a place in the rail tells you where something waits.
 
 **Your inbox at a glance.** In your chat with your Chief, one card keeps what needs you in view: how many things need you and how many are just for your information, the newest few with their answer buttons right there, and **Open inbox**. The whole inbox opens on the right: what needs you first (questions and approvals), then **For your info** (reports, mentions, messages and threads with an unread reply). Click a line to read it in full and answer or reply; select **Done** when you need nothing more from it, and it leaves the list. On a phone it opens as a sheet.
 
@@ -146,6 +221,10 @@ Bots can hand work to other bots, in any department. Delegated runs carry explic
 ### Work that waits for other work
 
 A bot can hand out several pieces of work at once and say that one must wait for another, for example "write the announcement when the numbers and the picture are done". The later piece starts by itself when everything it waits for is done, with the approval level and the limits that apply at that moment. If an earlier piece fails or is stopped, the later one does not start: it asks you whether to start it anyway or close it. Answer on its card, or move it on the **Board**. Only you can start it then, not a bot.
+
+### When all of it is done
+
+When a bot handed out two or more pieces of work and all of them are done, the bot that you asked normally tells you so. When it does not, for example because its last turn failed, Seira writes one line in that chat: **Done:** and what you asked for. Select the line to open the newest result. No bot runs for this line, so it costs nothing. It does not come when a piece failed, was stopped or waits for you.
 
 ### A second opinion from another model
 

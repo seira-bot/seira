@@ -41,6 +41,10 @@ const assignment = (id: string, threadId: string): Assignment => ({
   status: "completed", outcome: "done", level: "ask", levelSource: "own", executions: 1, restarts: 0, createdAt: 1_000, lastActivityAt: 2_000, finishedAt: 2_000, result: "Built", rework: false, version: 1,
 });
 
+/** Whole copies of a file, private parts included: of a save that was cut short, and of content that could not be read. */
+const LEFTOVERS = [...["published-pages.json", "bots.json", "routines.json"].map((name) => `${name}.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp`),
+  "bots.json.damaged-0123456789ab", "routines.json.unreadable-0123456789ab"];
+
 /** A Team Cloud's data folder: Bob's private chat with the bot, the bot's main chat, a room, and what each leaves behind. */
 function teamData(root: string): void {
   json(join(root, "thread-starters.json"), { "bob-chat": BOB, "room-thread": BOB, "outside-thread": CLOUD_OUTSIDE_KEY });
@@ -50,7 +54,14 @@ function teamData(root: string): void {
   json(join(root, "person-inbox.json"), { items: [{ text: "Bob's inbox line" }] });
   file(join(root, "workspaces", "bobs-own", "MEMORY.md"), "Bob's own bot's notes");
   json(join(root, "config.json"), { language: "en" });
-  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png", "bobboard.png", "teamboard.png"]) file(join(root, "attachments", name));
+  const published = (title: string, threads: string[], more: Record<string, unknown> = {}) => ({ pageId: `page${title.replace(/\W/g, "").toLowerCase().padEnd(22, "0")}`, url: "https://x.seira.page/", title, botId: "bot",
+    source: join("task-workspaces", "bot", "main", "site"), cards: threads.map((threadId) => ({ threadId, messageId: "m" })), createdAt: 1, updatedAt: 1, ...more });
+  json(join(root, "published-pages.json"), { version: 1, pages: [
+    published("Team page", ["main"]), published("Both", ["bob-chat", "room-thread"]), published("Bob page", ["bob-chat"]), published("Bob lost upload", [], { source: join("task-workspaces", "bot", "bob-chat", "site") }),
+    published("Bob copy", [], { source: "document:doc_0123456789abcdef", copyOf: { kind: "document", id: "doc_0123456789abcdef", threadId: "bob-chat", seq: 2 } }), published("Bob own", ["bobs-own-main"], { botId: "bobs-own" }),
+  ] });
+  for (const name of ["bobs.png", "both.png", "unsent.png", "avatar.png", "bobboard.png", "teamboard.png", "bobdoc.png", "bobdropped.png", "teamdoc.png"]) file(join(root, "attachments", name));
+  for (const name of LEFTOVERS) file(join(root, name), "Bob's secret chat");
   file(join(root, "people", BOB, "uploads.json"), JSON.stringify(["unsent.png", "avatar.png"]));
   file(join(root, "workspaces", "bot", "MEMORY.md"), "team notes");
   file(join(root, "workspaces", `bot--member-${BOB}`, "MEMORY.md"), "Bob's notes");
@@ -61,7 +72,7 @@ function teamData(root: string): void {
   const db = new DatabaseSync(join(root, "messages.db"));
   db.exec("CREATE TABLE messages(thread_id TEXT, id TEXT, at INTEGER, role TEXT, kind TEXT, text TEXT, json TEXT, PRIMARY KEY(thread_id,id)); CREATE TABLE thread_state(thread_id TEXT PRIMARY KEY, active_leaf_id TEXT);"
     + " CREATE TABLE chat_followups(id TEXT PRIMARY KEY, kind TEXT, owner_id TEXT, thread_id TEXT, send_id TEXT, status TEXT, payload TEXT);"
-    + " CREATE TABLE notification_log(id TEXT PRIMARY KEY, at INTEGER, kind TEXT, bot_id TEXT, bot_name TEXT, thread_id TEXT, group_id TEXT, title TEXT, body TEXT, avatar_url TEXT, for_person TEXT, read INTEGER);");
+    + " CREATE TABLE notification_log(id TEXT PRIMARY KEY, at INTEGER, kind TEXT, bot_id TEXT, bot_name TEXT, thread_id TEXT, group_id TEXT, title TEXT, body TEXT, avatar_url TEXT, for_person TEXT, read INTEGER, asked_in TEXT);");
   ensureMemoryIndex(db);
   db.exec("CREATE TABLE command_receipts(kind TEXT, key TEXT, at INTEGER, result TEXT, PRIMARY KEY (kind, key))");
   db.prepare("INSERT INTO command_receipts VALUES ('memory', 'k', 1, ?)").run("Bob's receipted secret");
@@ -73,7 +84,7 @@ function teamData(root: string): void {
     db.prepare("INSERT INTO messages VALUES (?, ?, 1, 'user', 'text', ?, ?)").run(thread!, `${thread}-m1`, text!, JSON.stringify({ id: `${thread}-m1`, text, attachments: attached.map((path) => ({ path })) }));
     db.prepare("INSERT INTO thread_state VALUES (?, ?)").run(thread, `${thread}-m1`);
     db.prepare("INSERT INTO chat_followups VALUES (?, 'bot', 'bot', ?, 's', 'pending', ?)").run(`${thread}-f`, thread, JSON.stringify({ text }));
-    db.prepare("INSERT INTO notification_log VALUES (?, 1, 'mention', 'bot', 'Scout', ?, NULL, ?, ?, NULL, ?, 0)").run(`${thread}-n`, thread, text, text, BOB);
+    db.prepare("INSERT INTO notification_log VALUES (?, 1, 'mention', 'bot', 'Scout', ?, NULL, ?, ?, NULL, ?, 0, ?)").run(`${thread}-n`, thread, text, text, BOB, JSON.stringify({ threadId: "bob-chat", requestId: "r1" }));
   }
   db.close();
   const runtime = openRuntimeStore(join(root, "runtime.db"));
@@ -108,16 +119,20 @@ function teamData(root: string): void {
   } finally { boards.close(); }
   const documents = openDocumentStore(root);
   try {
-    for (const [threadId, text] of [["main", "team plan"], ["bob-chat", "Bob plan secret"]] as const) {
+    for (const [threadId, text, picture] of [["main", "team plan", "teamdoc.png"], ["bob-chat", "Bob plan secret", "bobdoc.png"]] as const) {
       const doc = documents.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
       documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
+      documents.write(doc.id, { ops: [{ op: "delete", id: "b1" }], author: { kind: "bot", id: "bot" }, base: 1 });
+      documents.addPicture(doc.id, picture);
     }
+    documents.dropPicture("bob-chat", "bobdropped.png");
   } finally { documents.close(); }
   const sheets = openSheetStore(root);
   try {
     for (const [threadId, text] of [["main", "team budget"], ["bob-chat", "Bob budget secret"]] as const) {
       const sheet = sheets.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
-      sheets.write(sheet.id, { ops: [{ op: "set", tab: "t1", at: "A1", values: [[text]] }], author: { kind: "person", id: "p" }, base: 0 });
+      const wrote = sheets.write(sheet.id, { ops: [{ op: "set", tab: "t1", at: "A1", values: [[text]] }], author: { kind: "person", id: "p" }, base: 0 });
+      if (wrote.ok) sheets.keep(wrote.state, wrote.made);
     }
   } finally { sheets.close(); }
 }
@@ -215,6 +230,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     for (const sql of ["SELECT thread_id AS id FROM messages", "SELECT thread_id AS id FROM thread_state", "SELECT thread_id AS id FROM chat_followups", "SELECT thread_id AS id FROM notification_log"]) {
       expect(table(messages, sql).map((row) => row.id).sort()).toEqual(["main", "outside-thread", "room-thread"]);
     }
+    expect(table(messages, "SELECT DISTINCT asked_in AS id FROM notification_log")).toEqual([{ id: null }]);
     expect(table(runtime, "SELECT id FROM assignments").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT assignment_id AS id FROM assignment_events").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT person FROM subagent_group_grants")).toEqual([]);
@@ -270,6 +286,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "attachments", "both.png"))).toBe(true);
     expect(existsSync(join(team.data, "attachments", "bobboard.png"))).toBe(false);
     expect(existsSync(join(team.data, "attachments", "teamboard.png"))).toBe(true);
+    expect(existsSync(join(team.data, "attachments", "bobdoc.png"))).toBe(false);
+    expect(existsSync(join(team.data, "attachments", "bobdropped.png"))).toBe(false);
+    expect(existsSync(join(team.data, "attachments", "teamdoc.png"))).toBe(true);
     expect(existsSync(join(team.data, "attachments", "avatar.png"))).toBe(true);
     expect(existsSync(join(team.data, "workspaces", "bobs-own"))).toBe(false);
     expect(table(join(team.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["main", "outside-thread", "room-thread"]);
@@ -281,20 +300,28 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(existsSync(join(team.data, "whiteboards.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "whiteboards.db")).toLowerCase()).not.toContain("secret");
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
+    expect(table(join(team.data, "documents.db"), "SELECT name FROM document_pictures UNION SELECT name FROM document_pending_pictures").map((row) => row.name)).toEqual(["teamdoc.png"]);
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
+    expect(table(join(team.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(1);
+    expect(table(join(team.data, "documents.db"), "SELECT write_id FROM sheet_writes")).toHaveLength(1);
     expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
     expect(textOf(join(team.data, "workflows.db")).toLowerCase()).not.toContain("secret");
+    const pagesOf = (data: string) => (JSON.parse(textOf(join(data, "published-pages.json"))) as { pages: Array<{ title: string; cards: Array<{ threadId: string }> }> }).pages;
+    expect(pagesOf(team.data).map((page) => [page.title, page.cards.map((card) => card.threadId)])).toEqual([["Team page", ["main"]], ["Both", ["room-thread"]]]);
+    expect(LEFTOVERS.filter((name) => existsSync(join(team.data, name)))).toEqual([]);
 
     process.env.SEIRA_CLOUD_ROLE = "home";
     const own = directory();
     teamData(own);
     const home = await exported(own);
     expect(home.warnings).not.toContain(TEAM_PRIVATE_NOTE);
+    expect(pagesOf(home.data)).toHaveLength(6);
     expect(existsSync(join(home.data, "workspaces", `bot--member-${BOB}`, "MEMORY.md"))).toBe(true);
     expect(table(join(home.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["bob-chat", "bobs-inbox", "main", "outside-thread", "room-thread"]);
     expect(table(join(home.data, "workflows.db"), "SELECT run_id AS id FROM workflow_runs").map((row) => row.id).sort()).toEqual(["run-bobs-own", "run-bot", "run-mixed"]);
     expect(table(join(home.data, "whiteboards.db"), "SELECT thread_id AS id FROM boards").map((row) => row.id).sort()).toEqual(["bob-chat", "main"]);
+    expect(table(join(home.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(2);
     expect(table(join(home.data, "whiteboards.db"), "SELECT json FROM elements").map((row) => String(row.json)).join(" ")).toContain("Bob board secret");
   }, 60_000);
 });

@@ -1,5 +1,6 @@
 import type { Bot, Group } from "@/state/store";
 import { effectiveDefaultResponder, groupComposerHint } from "@/lib/group-routing";
+import { MODE_COPY, type ComposerMode } from "@/lib/composer-modes";
 import { t } from "@/lib/i18n";
 import { BOT_BUTTON, botButtonStyle, botButtonTone, type BotButton } from "@/lib/bot-button";
 
@@ -8,17 +9,20 @@ export const SIMPLE_COMPOSER = "bg-composer ps-4 pe-2.5 pt-3 pb-2 ring-1 ring-ha
 
 export const SIMPLE_CARD_ONE_LINE = 82.5;
 
-/** Simple mode's bare round controls in the bar: the +, the context meter, the mic and Stop beside the round slot. */
+/** Simple mode's bare round controls in the bar: the +, the context meter, the mic. */
 export const SIMPLE_CONTROL = "size-8 rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08]";
 
 /** Advanced mode's quiet 28px chip in the card's bar: the Goal, approval level, place and context controls. */
 export const COMPOSER_CHIP = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full ps-2 pe-2.5 text-[12px] font-medium leading-4 text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.09] aria-expanded:text-ink";
 
+/** A quiet filled pill with a word in it: Stop, and when the message goes. */
+export const BAR_PILL = "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-ink/[0.08] font-medium text-ink hover:bg-ink/[0.12] aria-expanded:bg-ink/[0.12]";
+
 export const QUIET_CALL = { fill: "color-mix(in srgb, var(--color-ink) 8%, transparent)", ink: "var(--color-ink-secondary)" };
 
 const ROOM_FILL = { fill: "var(--color-accent)", ink: "var(--color-accent-ink)" };
 
-/** The round call, Send and Stop button: the bot's own button, or the accent in a room. */
+/** The round call and Send button: the bot's own button, or the accent in a room. */
 export function slotColors(color: Bot["color"] | undefined, room: boolean): { fill: string; ink: string; button: BotButton } {
   if (room) {
     return { ...ROOM_FILL, button: { className: "hover:brightness-110 disabled:opacity-40", style: { backgroundColor: ROOM_FILL.fill, color: ROOM_FILL.ink } } };
@@ -28,7 +32,7 @@ export function slotColors(color: Bot["color"] | undefined, room: boolean): { fi
   return { fill: tone.fill, ink: tone.ink, button: { className: BOT_BUTTON, style: botButtonStyle(own) } };
 }
 
-export function composerPlaceholder({ simple, locked, approval, attaching, listening, replying, busy, canSteer, queued, busyName, sendLabel, group, members, jevOn, goal, botName, setupHint }: {
+export function composerPlaceholder({ simple, locked, approval, attaching, listening, replying, busy, group, members, jevOn, mode, botName, setupHint }: {
   simple: boolean;
   locked: boolean;
   approval: boolean;
@@ -36,14 +40,10 @@ export function composerPlaceholder({ simple, locked, approval, attaching, liste
   listening: boolean;
   replying: boolean;
   busy: boolean;
-  canSteer: boolean;
-  queued: boolean;
-  busyName: string;
-  sendLabel: string;
   group?: Group;
   members: Bot[];
   jevOn: boolean;
-  goal: boolean;
+  mode?: ComposerMode;
   botName: string;
   setupHint: string | null | undefined;
 }): string {
@@ -51,43 +51,19 @@ export function composerPlaceholder({ simple, locked, approval, attaching, liste
   if (approval) return t("composer.placeholder.approval");
   if (attaching) return t("composer.placeholder.attaching");
   if (listening) return t("composer.placeholder.listening");
-  if (replying && !busy) return t("composer.placeholder.reply");
+  if (replying) return t("composer.placeholder.reply");
+  const name = group ? group.name : botName;
+  if (mode) return t(MODE_COPY[mode].placeholder, { name });
+  if (busy) return t("composer.placeholder.working", { name: group ? group.name : botName });
   if (simple) {
-    if (!busy && goal) return group ? t("composer.placeholder.goal", { name: group.name }) : t("composer.placeholder.goalSolo", { name: botName });
-    if (!busy && !group && setupHint) return setupHint;
+    if (!group && setupHint) return setupHint;
     if (group && !group.dm && effectiveDefaultResponder(group, members).kind === "mentions") {
       return t("composer.placeholder.group", { name: group.name, hint: t("composer.hint.mentions") });
     }
     return t("composer.placeholder.bot", { name: group ? group.name : botName });
   }
-  if (busy && canSteer) {
-    return queued
-      ? t("composer.placeholder.steerQueued", { name: busyName, key: sendLabel })
-      : t("composer.placeholder.steer", { name: busyName, key: sendLabel });
-  }
-  if (busy) {
-    return group
-      ? t("composer.placeholder.queueGroup", { name: busyName, key: sendLabel })
-      : t("composer.placeholder.queue", { name: busyName });
-  }
   if (group) {
-    return goal
-      ? t("composer.placeholder.goal", { name: group.name })
-      : t("composer.placeholder.group", { name: group.name, hint: groupComposerHint(group, members, { jevOn }) });
+    return t("composer.placeholder.group", { name: group.name, hint: groupComposerHint(group, members, { jevOn }) });
   }
-  return setupHint ?? t(goal ? "composer.placeholder.goalSolo" : "composer.placeholder.bot", { name: botName });
-}
-
-/** The round Send button's name: what pressing it does now. Simple mode says it in the bot's terms. */
-export function sendLabels({ simple, busy, canSteer, name, sendLabel }: { simple: boolean; busy: boolean; canSteer: boolean; name: string; sendLabel: string }): { label: string; title: string } {
-  if (busy && canSteer) {
-    const steer = simple ? t("composer.send.steerSimple", { name }) : t("composer.send.steer");
-    return { label: steer, title: steer };
-  }
-  if (busy) {
-    return simple
-      ? { label: t("composer.send.queueSimple", { name }), title: t("composer.send.queueSimple", { name }) }
-      : { label: t("composer.send.queue"), title: t("composer.send.queueHint") };
-  }
-  return { label: t("composer.send.message"), title: `${t("chat.send")} (${sendLabel})` };
+  return setupHint ?? t("composer.placeholder.bot", { name: botName });
 }

@@ -7,7 +7,7 @@ import type { ErrorCode } from "../../shared/error-codes.ts";
 import { packageFailureCode } from "../../shared/import-error-codes.ts";
 import { PackageFormatError } from "../../shared/package-format.ts";
 import type { TemplateCard } from "../../shared/share-card.ts";
-import { readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFolderFiles } from "../../shared/share-folder.ts";
+import { folderTooLarge, readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFolderFiles } from "../../shared/share-folder.ts";
 import type { WireBot, WireGroup } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
@@ -15,13 +15,13 @@ import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError } from "../share-github.ts";
 import { publishToRepo, readRepoFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
-import { cardText, readFolderFromDisk, ShareError, type ShareHost } from "../share.ts";
+import { cardText, readFolderFromDisk, ShareError, TEMPLATE_DELETED, type ShareHost } from "../share.ts";
 import type { TeamTemplates } from "../team-templates.ts";
 import { zipFolder } from "../share-zip.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { publicErrorBody, withheld } from "../public-error.ts";
+import { publicErrorBody } from "../public-error.ts";
 
 export interface ShareRouteDeps {
   host: ShareHost;
@@ -63,13 +63,15 @@ const NO_LIBRARY = "A team's own templates are on a Team Cloud.";
  * (`publicErrorBody`): an error that is withheld gives the generic text, and its detail goes to the server log. */
 export function refusal(error: unknown): { status: number; error: string; errorCode?: ErrorCode; errorRef?: string } | null {
   if (error instanceof ShareError || error instanceof GithubTemplateError || error instanceof PackageImportError) {
-    return { status: error.status, ...publicErrorBody(error, "share request"), ...(error instanceof PackageImportError ? { errorCode: packageFailureCode(error.code) } : {}) };
+    const errorCode = error instanceof PackageImportError ? packageFailureCode(error.code) : error.errorCode;
+    return { status: error.status, ...publicErrorBody(error, "share request"), ...(errorCode ? { errorCode } : {}) };
   }
   if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message, errorCode: packageFailureCode(error.code) };
   return null;
 }
 
-/** `{url}`, `{path}` or `{files}`: exactly one, each checked for shape before anything is read. */
+/** `{url}`, `{path}` or `{files}`: exactly one, each checked for shape before anything is read. Words come back when no
+ * source was chosen; files that can't be a template throw the folder reader's own refusal. */
 export function importSource(body: unknown): ImportSource | string {
   const value = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const given = ["url", "path", "files", "library"].filter((key) => value[key] !== undefined);
@@ -82,9 +84,9 @@ export function importSource(body: unknown): ImportSource | string {
   const out: ShareFolderFiles = {};
   let total = 0;
   for (const [path, text] of Object.entries(files as Record<string, unknown>)) {
-    if (typeof text !== "string") return "This folder couldn't be read.";
+    if (typeof text !== "string") throw new PackageFormatError("not_a_package", "This folder couldn't be read.");
     total += text.length;
-    if (total > SHARE_FOLDER_MAX_BYTES * 1.4) return "This folder is larger than 4 MB.";
+    if (total > SHARE_FOLDER_MAX_BYTES * 1.4) throw folderTooLarge();
     out[path] = text;
   }
   return { files: out };
@@ -129,13 +131,7 @@ export function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: 
     imported = result;
     apps = folder.document.package.requirements.apps.length + (folder.document.package.connections?.length ?? 0);
   } else {
-    let manifest;
-    try {
-      manifest = parseTeamManifest(folder.manifest as Parameters<typeof parseTeamManifest>[0]);
-    } catch (error) {
-      throw withheld(new ShareError(error instanceof Error ? error.message : "This folder has no bot.md or team.md."));
-    }
-    imported = importTeamManifest(manifest, { mode: "add" }, deps);
+    imported = importTeamManifest(parseTeamManifest(folder.manifest as Parameters<typeof parseTeamManifest>[0]), { mode: "add" }, deps);
   }
   const bots = imported.bots.map((bot) => view.publicBot(deps.store.bot(bot.id) ?? bot));
   const groups = imported.groups.map((group) => ({ ...view.publicGroup(deps.store.group(group.id) ?? group), messages: [] }));
@@ -229,9 +225,10 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       }
     }
     if (method === "POST" && path === "/api/share/import") {
-      const source = importSource(await readBody(req, SHARE_FOLDER_MAX_BYTES * 2));
-      if (typeof source === "string") return json(res, 400, { error: source });
+      const body = await readBody(req, SHARE_FOLDER_MAX_BYTES * 2);
       try {
+        const source = importSource(body);
+        if (typeof source === "string") return json(res, 400, { error: source });
         const folder = await readImport(source, readers(auth));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
         return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
@@ -242,7 +239,7 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const m = path.match(TEMPLATE_PATH);
     if (!m) return PASS;
     const id = m[1]!;
-    if (!mayOpen(auth, id)) return json(res, 404, { error: "This template was deleted." });
+    if (!mayOpen(auth, id)) return answer(res, json, new ShareError(TEMPLATE_DELETED, 404, "deleted"));
     try {
       if (method === "GET" && !m[2]) return json(res, 200, host.get(id));
       if (method === "DELETE" && !m[2]) {

@@ -15,36 +15,37 @@ icon: Landmark
 
 ## What shows up there
 
-An Estate is anything a bot published for you. Today there are these kinds:
+An Estate is anything a bot published for you, or a document or sheet that you shared. Today there are these kinds:
 
 | Kind | Where it lives | Label on the card |
 | --- | --- | --- |
 | **Seira page:** a page, report or dashboard the bot shared from the chat | A Seira link | Anyone with the link |
+| **Document or Sheet:** a read-only copy of a [document](/docs/features/documents#share-a-read-only-copy) or a [sheet](/docs/features/sheets#share-a-read-only-copy) from a chat | A Seira link, or your own server | Anyone with the link, Only people you invite, or Anyone on your tailnet |
 | **Your Netlify:** a site or app the bot published to [your own Netlify account](/docs/features/publish-to-netlify) | Your Netlify account | Public, or Only your Netlify team |
 | **Included hosting:** a site or app on the hosting your Cloud plan includes | Seira's hosting | Public |
 | **Seira page on your own server:** the same, when a self-hosted server [serves its own Estates](/docs/self-hosting/networking#serve-estates-from-your-own-server) | Your server, at its own address | Anyone on your tailnet, or Anyone with the link |
 
-A bot publishes only when you ask it to: "put this online", "share this page", "publish the site". When it has, the bot replies with the link, and the Estate appears on the page.
+A bot publishes only when you ask it to: "put this online", "share this document", "publish the site". When it has, the bot replies with the link, and the Estate appears on the page.
 
 ## Drafts
 
 Below what is online, **Drafts** lists what your bots made in your chats and haven't put online, newest first, with the chat each one is in:
 
 - **Whiteboards**, with a picture of each. **Open** shows the whiteboard beside its chat, where you and the bot keep working on it. A bot that can't use the Seira whiteboard may make one as a page instead. It has the same label and the same filter, without a picture, and **Show in chat** opens the reply that holds it.
-- **Documents** that you and your bots write in a chat. **Open** shows the document beside its chat. See [Documents](/docs/features/documents).
-- **Sheets** that you and your bots fill in in a chat. **Open** shows the sheet beside its chat. See [Sheets](/docs/features/sheets).
+- **Documents** that you and your bots write in a chat. **Open** shows the document beside its chat, and **Share** puts a read-only copy at a link. See [Documents](/docs/features/documents).
+- **Sheets** that you and your bots fill in in a chat. **Open** shows the sheet beside its chat, and **Share** puts a read-only copy at a link. See [Sheets](/docs/features/sheets).
 - **Apps**: the pages a bot showed in a reply, such as slides, a mockup, a design or a small dashboard. **Show in chat** opens that chat and scrolls to the reply that holds it.
 
-When more than one kind is there, the chips above the list (All, Whiteboards, Documents, Sheets, Apps) show one kind at a time. Each whiteboard is listed once, by its newest version. A draft is not online and has no link. Ask the bot to publish it when you want a link: it then moves from Drafts to the Estates above. On a Team Cloud you see a draft only when you can read its chat.
+When more than one kind is there, the chips above the list (All, Whiteboards, Documents, Sheets, Apps) show one kind at a time. Each whiteboard is listed once, by its newest version. A draft is not online and has no link. When you want a link, use **Share** on a document or a sheet, or ask the bot to publish it: it then moves from Drafts to the Estates above. On a Team Cloud you see a draft only when you can read its chat.
 
 ## What you can do with an Estate
 
 - **Preview** opens it beside the chat, in a safe frame. Some sites refuse to be shown inside another app; open those in your browser.
 - **Open** opens the link in your browser. The copy button copies the link.
-- **Ask the bot to change it** opens the chat where the bot published it. Ask for the change there; the same link then shows the new version.
+- **Ask the bot to change it** opens the chat where the bot published it. Ask for the change there; the same link then shows the new version. For a shared document or sheet this button opens the original beside its chat, where **Share**, then **Update link** brings the copy up to date.
 - **Share** (a page at a Seira link) opens the page of your Seira account where you choose who can open it: only people you invite by email, your team, or anyone with the link. You can also replace the link, so the old one stops working. The label on the card follows what you chose there.
 - **Manage on Netlify** opens the site's page in your Netlify account, for a domain or access settings.
-- **Delete** takes it down. The link stops working for everyone, and this can't be undone.
+- **Delete** takes it down. The link stops working for everyone, and this can't be undone. A shared document or sheet itself stays in its chat.
 
 With included hosting, the top of the page shows how many of your plan's apps are in use. Delete one to make room.
 
@@ -76,4 +77,4 @@ The server connects to the Seira service unless its operator sets `SEIRA_ESTATES
 
 ## Coming next
 
-Estates is growing into one home for everything bots make: designs, slides, [documents](/docs/features/documents) and [sheets](/docs/features/sheets), shared with chosen people, your team or anyone with the link, to view or to edit. These are being built in small steps. Until a step ships, the page lists only the kinds above and whiteboard drafts.
+Estates is growing into one home for everything bots make: designs, slides, [documents](/docs/features/documents) and [sheets](/docs/features/sheets), shared with chosen people, your team or anyone with the link, to view or to edit. These are being built in small steps. Today a document or a sheet is shared to read. Choosing the people it is for and editing it together at its link come later. Until a step ships, the page lists only the kinds above and the drafts.

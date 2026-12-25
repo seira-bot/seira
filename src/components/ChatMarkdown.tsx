@@ -402,7 +402,7 @@ function LocalFileLink({ filePath, name, source, children, message }: { filePath
   );
 }
 
-function Spoiler({ children }: { children?: ReactNode }) {
+export function Spoiler({ children }: { children?: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
   if (!revealed) {
     return (
@@ -417,6 +417,7 @@ function Spoiler({ children }: { children?: ReactNode }) {
           type="button"
           aria-label={t("chat.spoiler.reveal")}
           title={t("chat.spoiler.reveal")}
+          data-spoiler-cover
           onClick={() => setRevealed(true)}
           className="absolute inset-0 rounded bg-raised/90"
         />
@@ -646,7 +647,7 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
   );
 }
 
-function MarkdownLink(props: { href?: string; children?: ReactNode }) {
+export function MarkdownLink(props: { href?: string; children?: ReactNode }) {
   return <InsideLinkContext value={true}><MarkdownLinkBody {...props} /></InsideLinkContext>;
 }
 

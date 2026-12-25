@@ -23,10 +23,12 @@ export interface AcpFailureSupport {
   /** Whether a prompt failure makes the provider's stored session unusable. */
   promptInvalidatedSession?(error: unknown): boolean;
   /** Whether usage is limited for the whole account or an allowance some models share. */
-  limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] };
+  limitFacts?(text: string, model?: string, error?: unknown): { limit: "engine" | "model"; limitModels?: string[]; limitResetsAt?: number };
+  /** Whether the agent names the failure as a limit or a missing plan, so that another AI can carry on, whatever the words say. */
+  namesLimit?(error: unknown): boolean;
   /** Plain words for an account failure in place of the provider's raw RPC text. */
   describeAccountError?(code: AccountErrorCode, model?: string): string;
-  accountErrorText?(code: AccountErrorCode): ServerText | undefined;
+  accountErrorText?(code: AccountErrorCode, model?: string): ServerText | undefined;
 }
 
 export function acpStopFailure(result: { error?: unknown; message?: unknown; stopReason?: string | null }, provider: string) {

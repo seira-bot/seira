@@ -4,15 +4,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
-const TARGETS = [
-  "x86_64-unknown-linux-gnu",
-  "aarch64-unknown-linux-gnu",
-  "x86_64-unknown-linux-musl",
-  "aarch64-unknown-linux-musl",
-  "x86_64-apple-darwin",
-  "aarch64-apple-darwin",
-  "x86_64-pc-windows-msvc",
-];
+// The targets that are built, so the list of licences covers each of them.
+import { TARGETS } from "../../scripts/whatsapp-helper-release.mjs";
+
 const LEGAL_FILE = /^(?:licen[cs]e|unlicense|copying|copyright|notice)/i;
 const LEGAL_FOLDER = /^licen[cs]es?$/i;
 const COPYLEFT = /GENERAL PUBLIC LICENSE|Mozilla Public License/i;
@@ -24,19 +18,23 @@ const output = join(import.meta.dirname, "THIRD_PARTY_LICENSES.txt");
 const manifest = join(import.meta.dirname, "../../seira-wa/Cargo.toml");
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** One question for each target: Cargo joins the answers of several, and then names parts that no build has. */
 function shippedPackages() {
-  const args = ["metadata", "--format-version", "1", "--locked", "--all-features", "--manifest-path", manifest];
-  for (const target of TARGETS) args.push("--filter-platform", target);
-  const { packages, resolve } = JSON.parse(execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 28 }));
-  const nodes = new Map(resolve.nodes.map((node) => [node.id, node]));
-  const reached = new Set([resolve.root]);
-  for (const id of reached) {
-    for (const dep of nodes.get(id).deps) {
-      if (dep.dep_kinds.some(({ kind }) => kind !== "dev")) reached.add(dep.pkg);
+  const shipped = new Map();
+  for (const { triple } of Object.values(TARGETS)) {
+    const args = ["metadata", "--format-version", "1", "--locked", "--all-features", "--manifest-path", manifest, "--filter-platform", triple];
+    const { packages, resolve } = JSON.parse(execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 28 }));
+    const nodes = new Map(resolve.nodes.map((node) => [node.id, node]));
+    const reached = new Set([resolve.root]);
+    for (const id of reached) {
+      for (const dep of nodes.get(id).deps) {
+        if (dep.dep_kinds.some(({ kind }) => kind !== "dev")) reached.add(dep.pkg);
+      }
     }
+    reached.delete(resolve.root);
+    for (const entry of packages) if (reached.has(entry.id)) shipped.set(entry.id, entry);
   }
-  reached.delete(resolve.root);
-  return packages.filter(({ id }) => reached.has(id)).sort((a, b) => byText(`${a.name} ${a.version}`, `${b.name} ${b.version}`));
+  return [...shipped.values()].sort((a, b) => byText(`${a.name} ${a.version}`, `${b.name} ${b.version}`));
 }
 
 function legalFiles(folder, inLegalFolder = false) {

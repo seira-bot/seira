@@ -40,7 +40,10 @@ function inWorkspace<T>(id: string, work: () => T): T {
 // Outside React, so a late failure from an unmounted composer cannot overwrite a newer draft.
 const draftRevisions = new Map<string, number>();
 const replyDrafts = new Map<string, string>();
-type ChannelMode = "chat" | "goal";
+/** What the message box does with the next message: "chat" sends it as it is, any other is the mode its chip names. */
+export type ChannelMode = "chat" | "goal" | "learn" | "document" | "sheet" | "whiteboard";
+const MODES: readonly ChannelMode[] = ["goal", "learn", "document", "sheet", "whiteboard"];
+const storedMode = (value: unknown): ChannelMode => MODES.find((mode) => mode === value) ?? "chat";
 type DraftRestore = { text: string; attachments: Attachment[]; channelMode?: ChannelMode };
 type DraftRestoreListener = (draft: DraftRestore) => void;
 const restoreListeners = new Map<string, Set<DraftRestoreListener>>();
@@ -54,10 +57,12 @@ export interface FailedComposerSend {
   requestText: string;
   replyToId?: string;
   threadId: string;
-  channelMode?: "chat" | "goal";
+  channelMode?: ChannelMode;
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
+  /** When the work that this message was sent into began. */
+  turn?: number;
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -178,14 +183,14 @@ function saveDrafts(): void {
 export function getDraftChannelMode(store: Store, id: string): ChannelMode {
   const memory = memoryFor(store, channelModesByStore, fallbackChannelModes), key = keyOf(id);
   if (memory.has(key)) return memory.get(key)!;
-  const mode = read(store, CHANNEL_MODES_KEY)[id] === "goal" ? "goal" : "chat";
+  const mode = storedMode(read(store, CHANNEL_MODES_KEY)[id]);
   memory.set(key, mode);
   return mode;
 }
 
 export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode): void {
   memoryFor(store, channelModesByStore, fallbackChannelModes).set(keyOf(id), mode);
-  keep(store, CHANNEL_MODES_KEY, id, mode === "goal" ? mode : undefined);
+  keep(store, CHANNEL_MODES_KEY, id, mode === "chat" ? undefined : mode);
 }
 
 export function getDraftAttachments(store: Store, id: string): Attachment[] {
@@ -470,6 +475,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       channelMode: sent.channelMode,
       mentions: sent.mentions,
       followUp: sent.followUp,
+      turn: sent.turn,
     });
     return "outbox";
   }
@@ -541,7 +547,7 @@ export function openDraftWorkspace(environmentId: string): void {
   for (const listener of Array.from(workspaceListeners)) listener();
 }
 
-const isGoal = (...modes: ChannelMode[]): ChannelMode => (modes.includes("goal") ? "goal" : "chat");
+const joinedMode = (here: ChannelMode, old: ChannelMode): ChannelMode => (here === "goal" || old === "goal" ? "goal" : here === "chat" ? old : here);
 const hasBlock = (draft: string, text: string) => `\n\n${draft}\n\n`.includes(`\n\n${text}\n\n`);
 const draftIn = (store: Store, id: string) => ({
   text: getDraft(store, id), files: getDraftAttachments(store, id), mode: getDraftChannelMode(store, id), send: restoredSend(id), failed: failedComposerSends(id),
@@ -549,9 +555,9 @@ const draftIn = (store: Store, id: string) => ({
 
 type Draft = ReturnType<typeof draftIn>;
 /** A draft's values in the order of `DRAFT_KEYS`, as storage holds them; undefined is no entry. */
-const storedValues = ({ text, files, mode, send }: Draft): unknown[] => [text || undefined, durable(files), send, mode === "goal" ? mode : undefined];
+const storedValues = ({ text, files, mode, send }: Draft): unknown[] => [text || undefined, durable(files), send, mode === "chat" ? undefined : mode];
 const plainDraft = ([text, files, send, mode]: unknown[]): Draft => ({
-  text: typeof text === "string" ? text : "", files: Array.isArray(files) ? files.filter(isAttachment) : [], send: sendOf(send), mode: mode === "goal" ? mode : "chat", failed: [],
+  text: typeof text === "string" ? text : "", files: Array.isArray(files) ? files.filter(isAttachment) : [], send: sendOf(send), mode: storedMode(mode), failed: [],
 });
 
 function adoptUnplacedDrafts(store: Storage | undefined, environmentId: string): void {
@@ -576,7 +582,7 @@ function mergeDraft(store: Store, id: string, old: Draft): void {
   if (!hasOld && (hasHere || old.mode === "chat")) return;
   const added = old.files.filter((file) => !here.files.some((one) => one.id === file.id)), files = [...here.files, ...added];
   const text = here.text === "" ? old.text : old.text === "" || hasBlock(here.text, old.text) ? here.text : `${here.text}\n\n${old.text}`;
-  const mode = hasHere ? isGoal(here.mode, old.mode) : old.mode;
+  const mode = hasHere ? joinedMode(here.mode, old.mode) : old.mode;
   const changed = text !== here.text || added.length > 0 || mode !== here.mode;
   // A send id stands for one exact request.
   const same = hasOld && text === old.text && files.length === old.files.length && mode === old.mode;

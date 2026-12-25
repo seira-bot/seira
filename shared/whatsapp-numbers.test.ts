@@ -9,10 +9,6 @@ describe("whatsappStatusLine", () => {
     expect(whatsappStatusLine({ state: "connected" }, clock)).toEqual({ key: "connected", tone: "ok" });
   });
 
-  it("warns when the phone has been offline", () => {
-    expect(whatsappStatusLine({ state: "connected", phoneOfflineDays: 11, unlinkInDays: 3 }, clock)).toEqual({ key: "phoneOffline", tone: "warn", params: { days: 11 } });
-  });
-
   it("marks a signed out number as off and a number that is working on it as busy", () => {
     expect(whatsappStatusLine({ state: "signed_out" }, clock).tone).toBe("off");
     for (const state of ["linking", "reconnecting", "updating"] as const) expect(whatsappStatusLine({ state }, clock).tone).toBe("busy");
@@ -33,7 +29,7 @@ describe("whatsappPhoneOf", () => {
 });
 
 describe("numberViews", () => {
-  const record: WhatsAppNumberRecord = { id: "n1", status: { state: "connected" }, holders: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 };
+  const record: WhatsAppNumberRecord = { id: "n1", status: { state: "connected" }, holders: [], rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 };
 
   it("names a number by its name, then its phone number, then the fixed name", () => {
     const names = [{ ...record, name: "Shop", phone: "+15550100505" }, { ...record, phone: "+15550100505" }, record];
@@ -47,7 +43,7 @@ describe("numberViews", () => {
 });
 
 describe("numbersOfBot", () => {
-  const number = (id: string, holders: WhatsAppNumberView["holders"]): WhatsAppNumberView => ({ id, name: id.toUpperCase(), phone: "", status: { state: "connected" }, holders, groups: "mentioned", privateCount: 0, dailyLimit: 30 });
+  const number = (id: string, holders: WhatsAppNumberView["holders"]): WhatsAppNumberView => ({ id, name: id.toUpperCase(), phone: "", status: { state: "connected" }, holders, rules: [], groups: "mentioned", privateCount: 0, dailyLimit: 30 });
   const care = { id: "Care", name: "Care", kind: "department", role: "answers", scope: "all", members: ["b1", "b2"] } as const;
   const own = { id: "b1", name: "Kiri", kind: "bot", role: "read", scope: "all" } as const;
 

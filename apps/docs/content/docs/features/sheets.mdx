@@ -11,16 +11,44 @@ Use one for numbers and lists you want to keep and work on, such as a budget, a 
 ## Make a sheet
 
 - **Ask the bot.** For example: "Put this month's costs in a sheet with a total." The bot makes it and a **Sheet** card shows in the chat.
-- **The + button** of the message box, then **Sheet**. In Advanced mode, the sheet button next to the + button. An empty sheet opens beside the chat or the room.
+- **The + button** of the message box, then **Sheet**. Write the numbers or the list you want and send it: the bot makes the sheet. Typing `/sheet` and the same words does the same. To start without the bot, choose **Open a blank one** on the Sheet chip.
 - **The bot panel**, **Library** tab, **Sheets** card, then **New sheet**.
 
-**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat. One page opens there at a time: opening a sheet closes a document, a whiteboard or a page that was open, and the other way round.
+**Open** on a Sheet card, or a sheet's name on the **Library** tab, shows it beside the chat, so you can write to the bot and see the sheet change. One page is open at a time. The bar on top of it has the same buttons for documents, sheets and whiteboards:
+
+- The **name** opens a menu with every page of this chat. Pick one to switch to it, or use **Rename** and **Delete**.
+- **Saved** shows that your last change is stored.
+- **Full window** gives the page the space of the chat. **Show chat** brings the chat back.
+- Drag the edge between the chat and the page to make one of them wider.
+
+In a narrow window and on a phone's browser, **Chat** and **Page** at the top switch between the two. The message box stays under the page.
+
+While a sheet is open, its name shows above the message box: your next message is about it. Click the **X** there to send one message without it.
+
+When a bot changes the sheet while it is open, the changed cells get a green outline and a bar at the foot of the page says how much changed. The arrows on the bar go from one change to the next. **Keep** accepts the change. When the change can be taken back, **Undo** stands beside it.
+
+A new sheet asks what it should track:
+
+- **Write what you need** and send it. The bot sets up the columns and formulas.
+- **Budget**, **Tracker** and **Compare** lay out a small table to fill in yourself.
+- **Open an Excel or CSV file** fills the sheet from an `.xlsx`, `.csv` or `.tsv` file.
+- **Start with an empty grid** goes straight to the cells.
+
+### Open an Excel or CSV file
+
+An `.xlsx` file comes in with all its tabs: values, formulas, number formats, bold, light fills, alignment, column widths and the rows and columns that stay in view. A column gets the number format that most of its numbers have. A formula that uses a function that Sheets doesn't have, or another file, comes in as the value it showed. Charts, pictures, macros and links are left out.
+
+In a `.csv` file, numbers and dates come in as they are. A code such as `007` and a text that starts with `=` stay text.
+
+A file can have up to 10 MB, 100,000 filled cells and 20 tabs, with 5,000 rows and 200 columns in a tab. An old `.xls` file or one with a password doesn't open: save it as `.xlsx` first.
 
 ## Fill it in
 
 - Click a cell, or move with the arrow keys, and start typing. **Enter** saves and moves down, **Tab** saves and moves right, **Escape** cancels. **Enter** or **F2** on a cell edits what is in it.
 - The bar above the cells shows the cell's address and what you typed in it, the formula too.
-- **Shift** with a click or an arrow key selects a block of cells. **Delete** clears it. Copy and paste work with other spreadsheets: a block you copy elsewhere pastes into the cells from the selected one.
+- Drag over cells, or hold **Shift** with a click or an arrow key, to select a block of cells. **Delete** clears it. Copy and paste work with other spreadsheets: a block you copy elsewhere pastes into the cells from the selected one.
+- **Undo** and **Redo** above the cells take back and bring back your own changes in this window, one at a time: **Ctrl+Z** and **Ctrl+Shift+Z**, or **⌘Z** and **⌘⇧Z** on a Mac. A cell that someone else changed since is not undone.
+- Select two or more filled cells to see their sum, average and count at the bottom right.
 - The **⋯** of a column or a row header inserts or deletes columns and rows, and sets a column's format. Drag the edge of a column header to change its width. **Add 100 rows** at the bottom makes the sheet longer.
 - The tabs under the cells switch between tabs. **+** adds a tab; double-click a tab, or its **⋯**, to rename or delete it.
 - Click the title at the top to rename the sheet.
@@ -29,25 +57,67 @@ Use one for numbers and lists you want to keep and work on, such as a budget, a 
 
 A cell that starts with `=` is a formula, such as `=SUM(B2:B10)`, `=B2*C2` or `=IF(D2>100, "high", "ok")`. A formula can point to another tab: `=Costs!B4` or `='Q1 plan'!A1:A5`.
 
+While you type a formula, a card under the cell helps:
+
+- It lists the functions that start with the letters you typed. Pick one with the arrow keys and **Tab** or **Enter**, or click it.
+- Inside a function, it shows what the function needs, with the part you are at in color, and the result so far next to **Now**.
+- Click a cell or drag over cells to put them in the formula. The cells that the formula uses are tinted.
+- **Function** (Σ) above the cells starts a **Sum**, **Average**, **Count numbers**, **Smallest** or **Largest** with the numbers above the cell, or else the ones before it.
+- Closing brackets at the end are added when you save.
+
 When you insert or delete rows and columns, or rename or delete a tab, the formulas that point there follow. A formula that loses its cells shows `#REF!`.
+
+A cell with an error, such as `#REF!` or `#DIV/0!`, is red. Select it to read what went wrong in plain words, with a way out: **Edit formula**, **Go to** the cell that the error comes from, or **Undo the delete** right after you deleted a row, column or tab that the formula used. **Escape** hides the card.
 
 These functions are there: SUM, PRODUCT, AVERAGE, MIN, MAX, MEDIAN, COUNT, COUNTA, COUNTBLANK, ROUND, ROUNDUP, ROUNDDOWN, INT, ABS, SQRT, POWER, MOD, IF, IFERROR, AND, OR, NOT, CONCAT, CONCATENATE, TEXTJOIN, LEN, UPPER, LOWER, TRIM, LEFT, RIGHT, MID, SUBSTITUTE, SUMIF, COUNTIF, AVERAGEIF, VLOOKUP, HLOOKUP, INDEX, MATCH, TODAY, DATE, YEAR, MONTH, DAY, ISBLANK, ISNUMBER, ISTEXT and ISERROR.
 
-## Formats
+## Formats and looks
 
-A column's format sets how its numbers show: **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** or **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
+The tools above the cells change how the selected cells look:
+
+- The **format** menu sets how the numbers of a whole column show. The two buttons next to it show fewer or more decimals.
+- **Bold** (**Ctrl+B** or **⌘B**), **Fill color** and **Alignment** change only the selected cells. The Excel download keeps them.
+
+The formats are **Number**, **Percent**, **Date**, **Rupiah (IDR)**, **US dollar (USD)**, **Euro (EUR)** and **Plain text**, which keeps what you type as text. **Automatic** shows numbers as they are. Numbers line up on the right, text on the left.
+
+## Sort, filter and keep rows in view
+
+These tools are above the cells, and in the **⋯** of a column or a row header too. They work on the table around the selected cell.
+
+- **Sort** puts the rows in the order of the selected column: **Smallest first, A to Z** or **Largest first, Z to A**. The header row and a last row of totals stay where they are, empty cells go last, and a formula that uses cells of its own row moves with them. **Undo** brings the old order back.
+- **Filter** shows only the rows with the values you pick in the selected column. It changes only what you see in this window: the sheet, the bot and the download keep every row. While a filter is on, clearing, styling, copying and pasting skip the rows it hides. **Show all rows** at the bottom ends it.
+- **Keep in view** holds the first row or the first column in place while the rest scrolls. To hold more of them, use **Keep rows up to…** or **Keep columns up to…** in the **⋯** of a header, up to 20 rows and 10 columns. The Excel download keeps this.
 
 ## Working with the bot
 
-While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. The bot can read the whole sheet or one tab or range of it.
+While a sheet is open beside the chat, a message you send is about it: "add a total row" or "fill in the prices for March" means this sheet. Select cells first to point at them: the message box then shows **Cells A2:B3**, and "round these" means those cells. The bot can read the whole sheet or one tab or range of it, and it can sort, keep rows in view and set formats, bold, fill and alignment too: "sort by price, highest first" or "make the header row bold" works.
 
 Each change the bot makes shows as a Sheet card in the chat, with how many cells it changed. When the bot changes the same sheet again right away, the same card counts on.
+
+**Undo** on the card takes back everything that card shows: cells, formats, looks, rows, columns and tabs. A cell that you or a bot changed after it stays as it is, and the card says how many did. When someone moved rows or columns since, or wrote in a row, column or tab that the change added, a change to rows, columns or tabs can't be undone. Each sheet keeps the newest 50 changes for Undo. In a room, the card has no Undo.
 
 A cell you changed after the bot last read it is never overwritten: the bot's change is refused, and the bot reads the sheet again first. The same holds for you: if the bot changed a cell, a row or a tab you were working on, your change is refused, the sheet shows the bot's version, and it says so above the cells.
 
 ## Download it
 
 **Download** at the top of the sheet gives an **Excel workbook (.xlsx)** with every tab and its formulas, or one tab as **CSV** with the values that its formulas show.
+
+## Share a read-only copy
+
+**Share** at the top of the sheet puts a copy of it at a link, for people who are not in the chat. They can read it, never change it.
+
+1. Click **Share**. It says who can open the copy, such as anyone with the link.
+2. Click **Create link**, then **Copy link**.
+
+The copy shows every tab as it was at that moment, each cell in its format and color. It holds what the formulas show, not the formulas. Later changes stay in the chat: Share says **Changed since you shared it**, and **Update link** brings the copy up to date at the same link. **Unpublish** takes it down, and the sheet stays.
+
+- You can ask the bot too: "share this sheet at a link" or "take the link down".
+- The copy is on the [Estates](/docs/features/estates) page, with who can open it.
+- Every tab is in the copy, and so is every row that a filter hides from you. Keep what others may not see in another sheet.
+- Text that looks like a password or a key is hidden in the copy, and Share says so. Everything below a heading such as "Password" is hidden, and so is the cell beside such a label; below "Token" or "API key" only what looks like a key is. Not every password or key can be found, so check the copy before you send the link. Share asks you to when it hid something, or when the sheet mentions a password.
+- Deleting the sheet, or its whole chat, takes no link down. Unpublish the copy first, or delete it on the Estates page.
+
+**Share** is there for the owner or an admin of a Seira that can put pages online. In the desktop app that takes a Seira account. On a server you run yourself, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
 
 ## Who can see it
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "../config.ts";
 import { createDecider, deciderAccount, deciderBorrowedKey, deciderSavePatch, describeDecider } from "./index.ts";
 import { GEMINI_DECIDER_MODEL, GEMINI_DECIDER_URL } from "./gemini.ts";
@@ -57,6 +57,8 @@ describe("Gemini decisions", () => {
 });
 
 describe("the saved Gemini key as the decision model's last fallback", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it("uses the speech key, else the image key, and only when nothing else decides", () => {
     expect(deciderAccount({ tts: { geminiKey: "speech" }, imageGen: { geminiKey: "image" } })).toMatchObject({ provider: "gemini", token: "speech" });
     expect(deciderAccount({ imageGen: { geminiKey: "image" } })).toMatchObject({ provider: "gemini", token: "image" });
@@ -90,6 +92,19 @@ describe("the saved Gemini key as the decision model's last fallback", () => {
     expect(deciderBorrowedKey({})).toBe(false);
     expect(deciderSavePatch({ enabled: true }, {}, { shared: true })).toMatchObject({ ok: true });
     expect(deciderSavePatch({ key: "" }, { key: "jev-key", enabled: true }, { shared: true })).toEqual({ ok: true, patch: { key: "" } });
+  });
+
+  it("gets the jobs that Cloud's included decisions do not take, with nothing switched on, and Settings is told", async () => {
+    vi.stubEnv("SEIRA_CLOUD_DECIDER_URL", "https://cloud.example.test/api/cloud/services/decider");
+    vi.stubEnv("SEIRA_CLOUD_DECIDER_TOKEN", "seira_decide_unit_included_token_0123456789");
+    const cfg: AppConfig = { tts: { geminiKey: KEY } };
+    const fetchImpl = vi.fn<typeof fetch>(async () => response({ answers: { answer: { type: "noul", noul: 0.9 } } }));
+    expect(await make(cfg, fetchImpl).yesNo("threadTracking", STATE, "Work?")).toMatchObject({ ok: true, provider: "gemini" });
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe(GEMINI_DECIDER_URL);
+    expect(describeDecider(cfg)).toMatchObject({ provider: "jev", included: true, besidePlan: "gemini" });
+    expect(describeDecider({ ...cfg, decider: { jobs: { inboxSort: false } } })).toMatchObject({ besidePlan: "gemini" });
+    expect(describeDecider({ ...cfg, decider: { jobs: { inboxSort: false, threadTracking: false } } })).not.toHaveProperty("besidePlan");
+    expect(describeDecider({})).not.toHaveProperty("besidePlan");
   });
 
   it("calls nothing while the switch is off", async () => {

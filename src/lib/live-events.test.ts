@@ -507,3 +507,24 @@ describe("live screens", () => {
     stop();
   });
 });
+
+describe("a stream that is held", () => {
+  it("does not reconnect on its own, and does when asked", () => {
+    const test = harness();
+    let held = false;
+    const stop = openLiveEvents({ onFrame: () => {}, onSnapshotRequired: async () => true, held: () => held }, test.platform);
+    test.sources[0]!.error();
+    held = true;
+    vi.advanceTimersByTime(120_000);
+    test.windowTarget.emit("focus");
+    test.windowTarget.emit("online");
+    expect(test.sources).toHaveLength(1);
+    held = false;
+    test.windowTarget.emit("seira:retry-live-events");
+    expect(test.sources).toHaveLength(2);
+    test.sources[1]!.error();
+    vi.advanceTimersByTime(10_000);
+    expect(test.sources.length).toBeGreaterThan(2);
+    stop();
+  });
+});

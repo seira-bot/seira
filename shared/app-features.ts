@@ -82,6 +82,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Track this",
     place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
     does: "Marks a thread as work, with a line in the chat; a bot's thread gets a card on the Board. Don't track, there or in the menu, takes the mark away; Rename names the work. When a bot closed the thread, the line says Done, with Open result.",
+    releaseNotes: ["trackThread"],
   },
   {
     id: "panel-thread-keys",
@@ -152,10 +153,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["placesRail"],
   },
   {
+    id: "copy-signed-in-sites",
+    name: "Copy signed-in sites",
+    place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
+    does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Turn off New browser there first. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
+    releaseNotes: ["copySites"],
+  },
+  {
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
-    does: "Shows the bot list and your last chat (50 messages, text only) from this device at once, with a Syncing… chip, until the live data is there. Read only. Kept for five servers. Sign out and Remove from list delete it.",
+    does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
+    releaseNotes: ["serverReturn", "savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -183,16 +192,16 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Power button",
     place: "The power button at the bottom of the sidebar, in the desktop app and on a self-hosted server's page",
     does: "Hold Shut down or Restart to quit or restart the app. Restart to update installs a ready update. Pause every bot stops all bot work, with Undo. On a self-hosted server's page, admins get Restart and Update for the server.",
-    releaseNotes: ["powerButton"],
+    releaseNotes: ["pauseMessageEnds", "pauseTriesAll", "powerButton"],
   },
   {
     id: "automations",
     name: "Automations",
     place: "Automations in the sidebar: the List and Calendar views of routines",
-    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows when each one runs by Day, Week or Month; drag a coming card to move it.",
+    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows runs by day, week or month; drag to move one. Pick where reports go in the editor or ask the bot.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["sleepWhenIdle"],
+    releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -206,26 +215,40 @@ export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "whiteboard",
     name: "Whiteboard",
-    place: "The + button of the message box, then Whiteboard (Advanced mode: the whiteboard button next to the + button); a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
-    does: "A shared drawing board of one chat: stickies, shapes, arrows, text, pen lines, frames, images and tables. The person and the bot draw on it together. Each bot change shows as a card in the chat with Undo.",
+    place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
+    does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
-    releaseNotes: ["nativeWhiteboard"],
+    releaseNotes: ["whiteboardTriangle", "whiteboardTools", "nativeWhiteboard"],
   },
   {
     id: "documents",
     name: "Documents",
-    place: "The + button of the message box, then Document (Advanced mode: the document button next to the + button); New document on the Library tab of a bot's panel; a Document card in the chat",
-    does: "A document of one chat in blocks (headings, text, lists, to-dos, code, tables) that the person and the bot edit together beside the chat. Downloads as .docx or Markdown. Bot changes show as cards; a person's newer edit is never overwritten.",
+    place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
+    does: "A chat's document that person and bot edit together beside it. Format with the tools at the top or /. Opens a Word .docx; downloads as .docx, PDF or Markdown. Share puts a read-only copy at a link. Bot changes have Undo; a newer edit stays.",
     tools: ["document"],
-    releaseNotes: ["documentsEverywhere", "documents"],
+    releaseNotes: ["documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
     name: "Sheets",
-    place: "The + button of the message box, then Sheet (Advanced mode: the sheet button next to the + button); New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
-    does: "A spreadsheet of one chat: tabs of cells with formulas (SUM, IF, VLOOKUP and more) and column formats, edited by the person and the bot together beside the chat. Downloads as .xlsx or .csv. A person's newer edit is never overwritten.",
+    place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
+    does: "A chat's spreadsheet that the person and the bot fill in: tabs, formulas with help, formats, sort, filter, Undo. Opens an Excel or CSV file. Bot changes are cards with Undo. Downloads as .xlsx or .csv. Share puts a read-only copy at a link.",
     tools: ["sheet"],
-    releaseNotes: ["sheets"],
+    releaseNotes: ["shareCopy", "sheetTools", "sheets"],
+  },
+  {
+    id: "page-beside-chat",
+    name: "Page beside the chat",
+    place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
+    does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
+    releaseNotes: ["documentPointing", "pageBesideChat"],
+  },
+  {
+    id: "page-changes",
+    name: "Keep or Undo on a page",
+    place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
+    does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
+    releaseNotes: ["documentPointing", "pageChanges"],
   },
   {
     id: "waits",
@@ -238,9 +261,24 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "slash-menu",
     name: "The / list",
     place: "the chat box: type /",
-    does: "Lists the skills of the bot and the built-in commands: /goal, /learn, /setup, /burst and /todo. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
-    slashCommands: ["goal", "learn", "setup", "burst", "todo"],
+    does: "Lists the skills of the bot and the app's commands with what each does: /goal, /learn, /burst, /todo, /setup, /document, /sheet and /whiteboard. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
+    slashCommands: ["goal", "learn", "setup", "burst", "todo", "document", "sheet", "whiteboard"],
     tools: ["burst"],
+    releaseNotes: ["formatSelected"],
+  },
+  {
+    id: "message-modes",
+    name: "The + menu of the message box",
+    place: "the + button at the left end of the message box",
+    does: "Attach files, make a document, sheet or whiteboard with the bot, or pick Work until done or Teach a task. A choice shows as a chip and holds for the next message; its x turns it off. Open a blank one skips the bot.",
+    releaseNotes: ["plusMenu"],
+  },
+  {
+    id: "chat-setup",
+    name: "How a bot works in one chat",
+    place: "the button right of + in the message box, or the + menu on a phone",
+    does: "One panel sets where the bot works and when it asks first, for this chat only. Also shows how full the chat is, with Summarize and Start fresh, and Use its defaults. The place can't change while the bot works.",
+    releaseNotes: ["plusMenu"],
   },
   {
     id: "todo-from-message",
@@ -261,6 +299,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Named @ groups",
     place: "@ groups in a group chat's settings",
     does: "A person names some of the chat's bots, such as Reviewers, and @Reviewers then reaches them. A group belongs to one chat. It can't take the name of a bot there, a department or a built-in tag.",
+    releaseNotes: ["roomGroups"],
   },
   {
     id: "emoji-menu",
@@ -269,11 +308,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
   },
   {
+    id: "while-a-bot-works",
+    name: "Add now, Send after and Start over with this",
+    place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
+    does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
+    releaseNotes: ["composerStop"],
+  },
+  {
     id: "format-toolbar",
     name: "Formatting",
-    place: "the Aa button of the message box, next to the + button; on a phone, the + button, then Formatting",
-    does: "Opens buttons for bold, italic, code, code block, quote, list and link. They write Markdown at the selection, and a second press removes it. Off by default; this device remembers it. Your own message shows the Markdown marks.",
-    releaseNotes: ["formatToolbar"],
+    place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
+    does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the format, not the marks.",
+    releaseNotes: ["ownFormats", "formatSelected", "formatToolbar"],
   },
   {
     id: "bots",
@@ -288,7 +334,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -322,8 +368,8 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "handoffs",
     name: "Threads and handoffs",
     place: "Bot threads in the sidebar",
-    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. Each thread has its own history and shows in the sidebar. Work from a linked server names it.",
-    releaseNotes: ["linkedServerName"],
+    does: "A bot can hand work to another bot, also work that waits for other work, open a separate thread on itself, or run parts of one job in parallel. A Done line in the chat says when all of it is done. Work from a linked server names it.",
+    releaseNotes: ["manyThreads", "boardGoals", "handoffWaits", "linkedServerName"],
     tools: ["coordinate_bots", "assignment_status", "retry_thread", "list_room_targets", "start_thread", "list_threads", "close_thread", "rename_thread", "post_to_thread", "burst"],
   },
   {
@@ -332,7 +378,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
     does: "Admins link Seira servers with a one-time invite, pick the bots each link reaches, set its approval limit, or remove it. Same for A2A agents. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
     tools: ["coordinate_bots"],
-    releaseNotes: ["linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
+    releaseNotes: ["linkedRestart", "linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
@@ -361,13 +407,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Thread in a group chat",
     place: "A group chat: the replies count under a message opens its thread at the right of the chat",
     does: "The message on top, its replies below and a reply box at the bottom, which takes files (+ button, paste or drop) and has the @ list. Enter sends and Shift+Enter adds a line. The close button or Esc closes it.",
-    releaseNotes: ["roomThreadFiles", "roomThreadSteps", "roomThreadPanel"],
+    releaseNotes: ["threadReply", "roomThreadFiles", "roomThreadSteps", "roomThreadPanel"],
   },
   {
     id: "room-message-replies",
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
-    does: "Opens a pane with the message on top, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. It is the only reply action in a group chat.",
+    does: "Opens a pane with the message, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. The only reply action in a group chat. New replies notify the thread.",
     releaseNotes: ["roomThreadReply", "oneReplyAction"],
   },
   {
@@ -474,11 +520,18 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["turnRuler"],
   },
   {
+    id: "reading-prompt",
+    name: "The message an answer belongs to",
+    place: "a chat with one bot, on one line under the chat header while you scroll through an answer",
+    does: "Once the message that started an answer has scrolled away, its first words (or its file's name) stay on one line at the top. The line changes with the turn on screen, and a click or Enter goes back to the message. Not in group chats.",
+    releaseNotes: ["askedAbove"],
+  },
+  {
     id: "ai-engines",
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -543,12 +596,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "A card in a bot's own chat, after the bot proposes helper tasks",
     does: "A bot splits a job into up to 5 tasks on models allowed in helper-models. On the card the person approves, stops or writes to tasks, follows up on done ones, and brings in or discards changed files. Not in groups or automations.",
     tools: ["propose_helpers"],
+    releaseNotes: ["helperTasks", "helperFollow"],
   },
   {
     id: "helper-models",
     name: "Models for helper tasks",
     place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel)",
     does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
+    releaseNotes: ["helperTasks"],
   },
   {
     id: "machine-budget",
@@ -612,7 +667,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "pages-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
-    does: "Pages and apps a bot put online, with link, who can open it, preview, Share (for a Seira link) and Delete. Drafts lists chat whiteboards, documents and show_html pages. Publishing needs the person's request; app hosting is in Cloud plans.",
+    does: "What is online: pages, apps and shared copies of documents and sheets, each with link, who can open it, preview, Share (Seira links) and Delete. Drafts lists chat whiteboards, documents, sheets and show_html pages. Bots publish on request.",
     tools: ["publish_page", "unpublish_page", "publish_app", "check_app_hosting"],
     releaseNotes: ["estates", "estatesDrafts", "chatDrafts"],
   },
@@ -745,9 +800,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "board",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
-    does: "Bot work in To do, Working, Needs you and Done, by column or bot. The hand-offs of one goal are one card with a row each. Coming up: routines in the next 24 h. New todo or N adds work. Open a card or row to answer, start, stop or follow up.",
+    does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -755,7 +810,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+  },
+  {
+    id: "app-tour",
+    name: "App tour",
+    place: "Settings → Updates & help → Help → Replay app tour",
+    does: "Short cards that point at the main buttons of the app, one after the other. It starts by itself for a new person, and can be replayed at any time.",
+    releaseNotes: ["tourPhone"],
   },
   {
     id: "bug-reports",
@@ -770,7 +832,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Move from another AI",
     place: "Settings → Import & export → Bring things in → Move from another AI",
     does: "Brings the persona, memories, skills, tools, routines and chats of ChatGPT, Claude.ai, Claude Code, Hermes or OpenClaw into Seira. Hermes on another computer makes one file from copied steps. The person reviews it first.",
-    releaseNotes: ["aiImport", "hermesExport"],
+    releaseNotes: ["importReasons", "aiImport", "hermesExport"],
   },
   {
     id: "backups",
@@ -867,6 +929,12 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Adds, changes or removes a bot or a department: the role (Answers chats, Can send, Can read), which chats, and for a department Whoever is free or Take turns. In groups and the daily limit for new chats are here too.",
   },
   {
+    id: "whatsapp-rules",
+    name: "Who answers first on WhatsApp, and the connection",
+    place: "In Advanced: Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
+    does: "Who answers first is a list of rules by chat or by a name in the message, to add, change, move or remove. The last rule also gets the rest. Connection shows Linked as, Last seen, Storage and Downloaded files with Clear.",
+  },
+  {
     id: "whatsapp-keep-private",
     name: "Keep a WhatsApp chat private",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
@@ -888,7 +956,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "whatsapp-chats",
     name: "WhatsApp chats",
     place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
-    does: "Lists the chats of one number, with the chips All, Waiting for you, Groups and Channels. A row shows who handles the chat, what is unread, and a lock when it is private. A community is one folder. New messages show by themselves.",
+    does: "Lists chats of one number, with chips All, Waiting for you, Groups and Channels. A row shows who handles it, what is unread, and a lock when private. A file opens on demand; says while downloading, if gone, or if WhatsApp is not connected.",
   },
   {
     id: "whatsapp-older-messages",
@@ -910,37 +978,3 @@ export const APP_FEATURES: readonly AppFeature[] = [
     tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
   },
 ];
-
-const FILLER = new Set(["seira", "the", "and", "for", "how", "what", "where", "does", "do", "is", "are", "my", "in", "of", "to", "me", "can", "you", "about", "mean", "meant"]);
-
-function words(text: string): string[] {
-  return [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !FILLER.has(word)).map((word) => (word.length > 3 ? word.replace(/s$/, "") : word)))];
-}
-
-function score(feature: AppFeature, query: string, queryWords: readonly string[]): number {
-  const name = feature.name.toLowerCase();
-  const place = feature.place.toLowerCase();
-  const does = feature.does.toLowerCase();
-  const tools = (feature.tools ?? []).join(" ");
-  let total = name.includes(query) || feature.id === query ? 10 : 0;
-  for (const word of queryWords) {
-    if (name.includes(word) || feature.id.includes(word)) total += 5;
-    if (place.includes(word)) total += 3;
-    if (tools.includes(word)) total += 2;
-    if (does.includes(word)) total += 1;
-  }
-  return total;
-}
-
-/** The features that best match `query`, highest score first, at most `limit`. With no usable words it returns every
- * feature in catalog order, so a bot can read the whole list. */
-export function findAppFeatures(query: string, limit = 5): AppFeature[] {
-  const queryWords = words(query);
-  if (!queryWords.length) return [...APP_FEATURES];
-  const phrase = queryWords.join(" ");
-  return APP_FEATURES.map((feature) => ({ feature, score: score(feature, phrase, queryWords) }))
-    .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((hit) => hit.feature);
-}

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { receivedFrames } from "../testing/fake-seira-wa-log.ts";
 import { type ChatStore, openChatStore } from "./chat-store.ts";
 import type { WhatsAppRequest, WhatsAppRequestResult } from "./driver.ts";
 import { type NumberRemovals, openNumberRemovals } from "./number-removal.ts";
@@ -347,7 +348,7 @@ describe("removal of a number (AC-43)", () => {
     driver.start();
     await removals.settled();
     expect(removals.pending()).toEqual([]);
-    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object)).toEqual([
+    expect(receivedFrames(log)).toEqual([
       { type: "numbers", numbers: ["n2"] },
       expect.objectContaining({ type: "logout" }),
     ]);

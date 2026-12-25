@@ -268,6 +268,28 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     expect(w.coordinator.active()).toEqual([]);
   });
 
+  it("asks about one chat without a copy of the ended work or of the work of other chats", async () => {
+    const w = world();
+    for (let i = 0; i < 20; i++) send(w, chief, `gen-${i}`, undefined, builder, `Build part ${i}`);
+    for (let i = 0; i < 20; i++) ended(w, `gen-${i}`);
+    for (let i = 0; i < 40; i++) { w.coordinator.tick(); await flush(); }
+    expect(w.coordinator.all()).toHaveLength(40);
+    expect(w.coordinator.active()).toEqual([]);
+    send(w, chief, "gen-live", undefined, tester, "Test it");
+    const reads = (threadId: string) => {
+      const copies = vi.spyOn(globalThis, "structuredClone");
+      try {
+        const found = [w.coordinator.activeDirect(threadId), w.coordinator.parkedDirect(threadId) !== undefined, w.coordinator.awaitingAnswer(threadId)];
+        return { found, copies: copies.mock.calls.length };
+      } finally { copies.mockRestore(); }
+    };
+    // The chat with 20 ended requests, a chat that never had work, and the one that has live work: one copy for each read.
+    expect(w.coordinator.active()).toHaveLength(2);
+    expect(reads(builder.threadId)).toEqual({ found: [false, false, false], copies: 0 });
+    expect(reads("quiet-chat")).toEqual({ found: [false, false, false], copies: 0 });
+    expect(reads(tester.threadId)).toEqual({ found: [true, false, false], copies: 3 });
+  });
+
   it("refuses a hand-off a plan's limit refuses, counting the hand-offs still open, and hands out nothing", () => {
     const counted: number[] = [];
     const w = world(hold, {}, ":memory:", { refusal: (botId, open) => { counted.push(open()); return botId === "tester" || open() >= 2 ? `no room for ${botId}` : null; } });

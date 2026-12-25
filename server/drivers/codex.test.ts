@@ -1114,7 +1114,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(await turnStart(false, "full")).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } });
     });
 
-    it("says that Codex's reviewer is inactive for Approve for me in the bot box, and only there", async () => {
+    it("says that Codex's reviewer is inactive for Ask when it matters in the bot box, and only there", async () => {
       for (const [boxed, approvalMode, notice] of [[true, "auto", "inactive"], [true, "ask", undefined], [false, "auto", undefined]] as const) {
         const inBox = vi.spyOn(procs, "runsInBotBox").mockReturnValue(boxed);
         await create({ mode: "approval" });
@@ -2916,6 +2916,89 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(await instance.adapter.endSession!("t-stop-never")).toBe(true);
   });
 
+  it("tries again to end every process a bot's completed turns left behind, and only that bot's", async () => {
+    await create();
+    vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "5");
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    for (const [threadId, botId] of [["t-left", "ada"], ["t-left", "ada"], ["t-left-2", "ada"], ["t-left-bo", "bo"]]) {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId, botId, text: "hi" });
+      await recorder.until((e) => e.type === "turn.completed", 10_000);
+      expect(instance.adapter.hasSession(threadId)).toBe(false);
+    }
+    const left = new Set(stopping.mock.calls.map(([child]) => child));
+    expect(left.size).toBe(4);
+
+    stopping.mockClear();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    const tried = new Set(stopping.mock.calls.map(([child]) => child));
+    expect(tried.size).toBe(3);
+    expect(tried.has([...left][3]!)).toBe(false);
+
+    stopping.mockRestore();
+    await vi.waitFor(async () => expect(await instance.adapter.stopLeftovers!("ada")).toBe(true), { timeout: 10_000 });
+    for (const child of tried) expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    const again = vi.spyOn(procs, "killCliTree");
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    expect(again).not.toHaveBeenCalled();
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    expect(again).toHaveBeenCalledTimes(1);
+    again.mockRestore();
+  });
+
+  it("counts a process that is still being ended, and leaves turns that nobody stopped alone", async () => {
+    await create();
+    vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "60000");
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    await instance.adapter.sendTurn({ threadId: "t-ending", botId: "ada", text: "hi" });
+    await recorder.until((e) => e.type === "runtime.error" && e.message.includes("did not shut down"), 10_000);
+    expect(instance.adapter.hasSession("t-ending")).toBe(true);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    stopping.mockRestore();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    await vi.waitFor(() => expect(instance.adapter.hasSession("t-ending")).toBe(false));
+
+    process.env.FAKE_CODEX_INTERRUPT_SILENT = "1";
+    process.env.FAKE_CODEX_INTERRUPT_GRACE_MS = "60";
+    await create({ mode: "approval" });
+    await instance.adapter.sendTurn({ threadId: "t-working", botId: "ada", text: "hi" });
+    await recorder.until((e) => e.type === "request.opened", 10_000);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+    expect(instance.adapter.hasSession("t-working")).toBe(true);
+
+    const stuck = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    expect(await instance.adapter.interruptTurn("t-working")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    stuck.mockRestore();
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(true);
+  });
+
+  it("remembers the process that a failed relaunch leaves, for its own bot and thread", async () => {
+    process.env.FAKE_CODEX_TRANSIENTS = "1";
+    process.env.FAKE_CODEX_STATE = join(scratch, "relaunch-throws");
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    await create();
+    const spawn = procs.spawnCli;
+    let launches = 0;
+    const spawning = vi.spyOn(procs, "spawnCli").mockImplementation((...args: Parameters<typeof spawn>) => {
+      if (args[1].includes("app-server") && ++launches > 1) throw new Error("no more processes");
+      return spawn(...args);
+    });
+    const stopping = vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => { child.kill("SIGKILL"); return false; });
+    await instance.adapter.sendTurn({ threadId: "t-relaunch-throws", botId: "ada", text: "hi" });
+    await expect(recorder.until((e) => e.type === "turn.completed", 15_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+    expect(instance.adapter.hasSession("t-relaunch-throws")).toBe(false);
+    expect(await instance.adapter.stopLeftovers!("bo")).toBe(true);
+    expect(await instance.adapter.stopLeftovers!("ada")).toBe(false);
+    expect(await instance.adapter.endSession!("t-other")).toBe(true);
+    expect(await instance.adapter.endSession!("t-relaunch-throws")).toBe(false);
+    stopping.mockRestore();
+    spawning.mockRestore();
+    expect(await instance.adapter.endSession!("t-relaunch-throws")).toBe(true);
+  }, 20_000);
+
   it("relaunches after a transient startup failure even when the old process's stop is unconfirmed", async () => {
     process.env.FAKE_CODEX_TRANSIENTS = "1";
     process.env.FAKE_CODEX_STATE = join(scratch, "relaunch-unconfirmed");
@@ -3844,6 +3927,24 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     }
     await recorder.until((event) => event.type === "turn.completed");
     expect(instance.adapter.hasSession("t-uncertain-stop")).toBe(false);
+  });
+
+  it("answers false to an interrupt while the process does not end, and nothing once it does", async () => {
+    process.env.FAKE_CODEX_INTERRUPT_GRACE_MS = "60";
+    await create({ mode: "approval" });
+    await instance.adapter.sendTurn({ threadId: "t-stop-survives", text: "one" });
+    await recorder.until((e) => e.type === "request.opened");
+    const stopping = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+    try {
+      expect(await instance.adapter.interruptTurn("t-stop-survives")).toBe(false);
+      expect(instance.adapter.hasSession("t-stop-survives")).toBe(true);
+      expect(processIsAlive(stopping.mock.calls[0]![0].pid!)).toBe(true);
+    } finally {
+      stopping.mockRestore();
+      expect(await instance.adapter.interruptTurn("t-stop-survives")).toBeUndefined();
+    }
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(instance.adapter.hasSession("t-stop-survives")).toBe(false);
   });
 
   it("a missing binary surfaces as a failed turn, and snapshot says unavailable", async () => {

@@ -105,7 +105,7 @@ describe("phone routes", () => {
     expect(JSON.parse((await call("/api/config", { headers })).text).reader).toBe("user");
   }, 60_000);
 
-  it("sends a paired admin's department rename to the desktop and refuses a client-only phone", async () => {
+  it("lets a paired admin rename, pause and resume a department, and refuses a client-only phone", async () => {
     const pair = async (scopes: string[]) => {
       const opened = await call("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes, device: "phone" }) });
       expect(opened.status).toBe(200);
@@ -131,6 +131,22 @@ describe("phone routes", () => {
       expect(update.sections).not.toContain("Phone sales");
       const listed = JSON.parse((await call("/api/bots?messages=0")).text);
       expect(listed.bots).toContainEqual(expect.objectContaining({ id, section: "Phone revenue" }));
+
+      const pausing = "/api/sidebar-sections/paused";
+      const pause = (paused: boolean, headers: Record<string, string>) => call(pausing, { method: "POST", headers, body: JSON.stringify({ name: "Phone revenue", paused }) });
+      expect((await pause(true, client)).status).toBe(403);
+      expect((await call(pausing, { headers: client })).status).toBe(403);
+      const paused = await pause(true, admin);
+      expect(paused.status, paused.text).toBe(200);
+      expect(JSON.parse(paused.text)).toEqual({ departments: ["Phone revenue"], bots: [], heldBots: [id], all: false, stopped: 0, mayStillRun: 0 });
+      await desktop.until((frame) => frame.kind === "config" && frame.heldBots?.includes(id), 10_000);
+      expect(JSON.parse((await call(pausing, { headers: admin })).text)).toEqual({ departments: ["Phone revenue"], bots: [], heldBots: [id], all: false });
+      expect(JSON.parse((await call("/api/paused")).text)).toMatchObject({ departments: ["Phone revenue"] });
+      expect((await call("/api/bots/" + id, { method: "PATCH", body: JSON.stringify({ hidden: true }) })).status).toBe(200);
+      expect((await pause(false, admin)).status).toBe(404);
+      expect(JSON.parse((await call(pausing, { headers: admin })).text)).toEqual({ departments: [], bots: [], heldBots: [], all: false });
+      expect((await call("/api/bots/" + id, { method: "PATCH", body: JSON.stringify({ hidden: false }) })).status).toBe(200);
+      expect(JSON.parse((await pause(false, admin)).text)).toMatchObject({ departments: [], heldBots: [] });
     } finally {
       desktop.close();
     }

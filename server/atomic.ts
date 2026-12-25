@@ -48,10 +48,14 @@ export function renameWithRetry(
   path: string,
   rename: (from: string, to: string) => void = renameSync,
 ): void {
+  retryWhileLocked(() => rename(tmp, path));
+}
+
+/** Runs `job` again, after short waits, while another program holds the file open (on Windows, a scanner for example). */
+export function retryWhileLocked<T>(job: () => T): T {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      rename(tmp, path);
-      return;
+      return job();
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw e;

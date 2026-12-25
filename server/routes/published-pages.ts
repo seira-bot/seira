@@ -11,6 +11,7 @@ import { guestWorkspaceToHost } from "../bot-attachment.ts";
 import { VM_WORKSPACE_GUEST } from "../container-computer.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { PageBundle } from "../pages/bundle.ts";
+import { copyOrigin, type ChatCopies } from "../pages/chat-copies.ts";
 import type { PagePublisher } from "../pages/publisher.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -45,10 +46,12 @@ const pageId = z.string().max(63).optional();
 const publishBody = z.object({ path: z.string().max(4096), title: z.string().max(1000), page_id: pageId, live: z.boolean().optional() });
 const unpublishBody = z.object({ page_id: pageId, path: z.string().max(4096).optional() });
 
+const GUEST_COPY = "Only the Cloud's owner can put a document or sheet online, or take one down. Tell the person to ask the owner.";
+
 /** A path inside the bot's Local VM workspace means the same file on this computer. */
 const hostPath = (path: string, vmWorkspace: string | null) => vmWorkspace ? guestWorkspaceToHost(path, VM_WORKSPACE_GUEST, vmWorkspace) ?? path : path;
 
-export function createPagesInternalRoutes(publisher: PagePublisher) {
+export function createPagesInternalRoutes(publisher: PagePublisher, copies?: ChatCopies) {
   return async (ctx: PagesInternalContext): Promise<typeof PASS | void> => {
     if (ctx.method !== "POST" || (ctx.path !== PUBLISH && ctx.path !== UNPUBLISH)) return PASS;
     const raw = await ctx.readBody();
@@ -62,14 +65,23 @@ export function createPagesInternalRoutes(publisher: PagePublisher) {
     if (ctx.path === PUBLISH) {
       const body = publishBody.safeParse(raw ?? {});
       if (!body.success) return void ctx.json(ctx.res, 400, { error: "publish_page takes path, title and optionally page_id (text) and live (true or false)." });
-      outcome = await publisher.publish({ botId: ctx.botId, threadId: ctx.threadId, path: hostPath(body.data.path, vmWorkspace), title: body.data.title,
-        ...(body.data.page_id ? { pageId: body.data.page_id } : {}), ...(body.data.live !== undefined ? { live: body.data.live } : {}),
-        roots: folders, post: ctx.post, call });
+      const origin = copies && copyOrigin(body.data.path);
+      if (origin) {
+        if (copies.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: GUEST_COPY });
+        if (body.data.live) return void ctx.json(ctx.res, 400, { error: `A shared ${origin.kind} is a copy and can't be live. Leave live out, and publish it again after a change.` });
+        outcome = await copies.publish(origin, { botId: ctx.botId, threadId: ctx.threadId, post: ctx.post, call });
+      } else {
+        outcome = await publisher.publish({ botId: ctx.botId, threadId: ctx.threadId, path: hostPath(body.data.path, vmWorkspace), title: body.data.title,
+          ...(body.data.page_id ? { pageId: body.data.page_id } : {}), ...(body.data.live !== undefined ? { live: body.data.live } : {}),
+          roots: folders, post: ctx.post, call });
+      }
     } else {
       const body = unpublishBody.safeParse(raw ?? {});
       if (!body.success) return void ctx.json(ctx.res, 400, { error: "unpublish_page takes page_id, or the path the page was published from." });
-      outcome = await publisher.unpublish({ ...(body.data.page_id ? { pageId: body.data.page_id } : {}),
-        ...(body.data.path ? { path: hostPath(body.data.path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call });
+      const { page_id: id, path } = body.data, origin = copies && !id && path ? copyOrigin(path) : null;
+      if ((origin || (id && copies?.shows(id))) && copies?.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: GUEST_COPY });
+      outcome = origin && copies ? await copies.unpublish(origin, { threadId: ctx.threadId, call })
+        : await publisher.unpublish({ ...(id ? { pageId: id } : {}), ...(path ? { path: hostPath(path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call });
     }
     ctx.json(ctx.res, outcome.status, outcome.status === 200 ? { ok: true, text: outcome.text } : { error: outcome.text });
   };

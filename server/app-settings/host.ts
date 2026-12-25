@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { APP_FEATURES, findAppFeatures, type AppFeature } from "../../shared/app-features.ts";
+import { APP_FEATURES, type AppFeature } from "../../shared/app-features.ts";
+import { findAppFeatures } from "../../shared/app-feature-search.ts";
 import { isSettingsCardId, SETTINGS_CARD_IDS, type AppSettingRequest, type AppSettingResult, type SettingsCardId } from "../../shared/app-settings.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { appendDecision } from "../decision-log.ts";

@@ -89,3 +89,17 @@ describe("a send with bots picked from the @ list", () => {
     expect(posted[0]!.body).not.toHaveProperty("typed");
   });
 });
+
+describe("a send that waited in a saved copy", () => {
+  const waitedFor = { environmentId: "e", sessionId: null };
+  it.each<[string, Action]>([
+    ["one-to-one chat", { type: "send", botId: "scout", threadId: "scout-thread", text: "hi", sendId: "w1", waitedFor }],
+    ["room", { type: "sendGroup", groupId: "room", text: "hi", sendId: "w2", waitedFor }],
+  ])("names whom it waited for, and says when it was taken (%s)", async (_name, action) => {
+    const onSent = vi.fn(), onError = vi.fn();
+    await sent({ ...action, onSent, onError } as Action);
+    expect(posted[0]!.body).toMatchObject({ waitedFor });
+    expect(onSent).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

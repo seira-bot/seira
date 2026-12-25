@@ -13,7 +13,7 @@ import type { AppConfig } from "../config.ts";
 import { githubAppEnabled } from "./flag.ts";
 import { isLoopbackHost, isProxied, requestSource, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { GithubBrokerError, type GithubBrokerClient } from "./broker-client.ts";
+import { GITHUB_BAD_CODE_MESSAGE, githubFailureCode, GithubBrokerError, type GithubBrokerClient } from "./broker-client.ts";
 import { canConnect, isConnectionOwner, requesterKey, requesterLabel } from "./owner.ts";
 import { githubPolicyWidens } from "./policy.ts";
 import { githubBotPolicySchema, type GithubStore, type GithubStoreData } from "./store.ts";
@@ -176,7 +176,7 @@ export function createGithubRoutes(deps: GithubRouteDeps): RouteHandler {
       try { return { ok: true, value: await readBody(req) }; } catch { return { ok: false }; }
     };
     const brokerFailure = (error: unknown) => {
-      if (error instanceof GithubBrokerError) return json(res, error.kind === "bad_code" ? 400 : 502, { error: error.message });
+      if (error instanceof GithubBrokerError) return json(res, error.kind === "bad_code" ? 400 : 502, { error: error.message, errorCode: githubFailureCode(error.kind) });
       throw error;
     };
     const ownerRefusal = () => {
@@ -238,7 +238,7 @@ export function createGithubRoutes(deps: GithubRouteDeps): RouteHandler {
       const read = await body();
       const raw = read.ok && read.value && typeof read.value.code === "string" ? read.value.code : "";
       const code = normalizeGithubCompletionCode(raw);
-      if (!key || !code) return json(res, 400, { error: "That code is not valid. Check it and try again." });
+      if (!key || !code) return json(res, 400, { error: GITHUB_BAD_CODE_MESSAGE, errorCode: githubFailureCode("bad_code") });
       try { await link(code, { key, label: requesterLabel(auth, profileName()) }); } catch (error) { return brokerFailure(error); }
       return json(res, 200, statusFor(auth));
     }

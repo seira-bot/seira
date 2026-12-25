@@ -34,6 +34,7 @@ import {
   type Message,
   type Action,
 } from "./store";
+import { visibleRoomThreadRoot } from "./thread-navigation";
 import { LAST_CONVERSATION_KEY } from "@/lib/last-conversation";
 import { cacheDesktopCapabilities, desktopCapabilitiesNow } from "@/lib/desktop";
 import { LAST_BOT_SECTION_KEY } from "@/lib/last-bot-section";
@@ -955,6 +956,19 @@ describe("notification routing", () => {
       ]);
     });
 
+    it("opens the thread's pane when a notification names one, and only in a room", () => {
+      const dispatch = vi.fn();
+      openThread(dispatch, { botId: "bot-1", threadId: "room-thread", threadRootId: "root" }, { bots: named, groups }, true);
+      expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
+        { type: "select", id: "room-1", thread: "room-thread" },
+        { type: "revealThread", threadId: "room-thread" },
+        { type: "selectRoomThreadRoot", threadId: "room-thread", rootId: "root" },
+      ]);
+      dispatch.mockClear();
+      openThread(dispatch, { botId: "bot-1", threadId: "deleted-thread", threadRootId: "root" }, { bots: named, groups }, true);
+      expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("selectRoomThreadRoot");
+    });
+
     it("falls back to the bot with a quiet notice when the thread is gone, never a switch that would 404", () => {
       const dispatch = vi.fn();
       expect(openThread(dispatch, { botId: "bot-1", threadId: "deleted-thread" }, { bots: named, groups }, true)).toBe(false);
@@ -1059,6 +1073,15 @@ describe("notification routing", () => {
         { type: "revealThread", threadId: "later-chat" },
       ]);
     });
+  });
+
+  it("knows the thread open beside the room on screen", () => {
+    const open = { activeView: "chat" as const, selectedId: "room-1", bots, groups, roomThreadRoot: { threadId: "room-thread", rootId: "root" } };
+    expect(visibleRoomThreadRoot(open)).toBe("root");
+    expect(visibleRoomThreadRoot({ ...open, selectedId: "bot-1" })).toBeNull();
+    expect(visibleRoomThreadRoot({ ...open, activeView: "routines" })).toBeNull();
+    expect(visibleRoomThreadRoot({ ...open, roomThreadRoot: { threadId: "older-room-thread", rootId: "root" } })).toBeNull();
+    expect(visibleRoomThreadRoot({ ...open, roomThreadRoot: null })).toBeNull();
   });
 
   it("identifies only the exact chat thread currently on screen", () => {
@@ -3182,6 +3205,15 @@ describe("notifications feed", () => {
     // the same frame replayed (a resumed SSE stream) must not duplicate the row
     state = reducer(state, { type: "notificationReceived", entry: entry("n2", 2) });
     expect(state.notifications.map((n) => n.id)).toEqual(["n2", "n1"]);
+  });
+
+  it("a newer reply takes the place of an unread one of the same room thread, live and on hydration", () => {
+    const reply = (id: string, at: number, threadRootId = "root", read = false) => ({ ...entry(id, at), kind: "thread-reply" as const, threadRootId, read });
+    let state = reducer(initialState, { type: "notificationsHydrated", notifications: [reply("other", 2, "root-2"), reply("seen", 1, "root", true)] });
+    for (const next of [reply("n3", 3), reply("n4", 4), entry("done", 5)]) state = reducer(state, { type: "notificationReceived", entry: next });
+    expect(state.notifications.map((n) => n.id)).toEqual(["done", "n4", "other", "seen"]);
+    state = reducer(state, { type: "notificationsHydrated", notifications: [reply("n6", 6), entry("done", 5)] });
+    expect(state.notifications.map((n) => n.id)).toEqual(["n6", "done", "other", "seen"]);
   });
 
   it("hydration keeps a live entry that arrived while the request was in flight, newest first", () => {

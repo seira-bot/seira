@@ -1,4 +1,5 @@
 import type { OnboardingStatus } from "@/lib/onboarding";
+import type { TourPane } from "@/lib/tour-pane";
 import type { LocaleKey } from "@/locales";
 
 export type TourStepId =
@@ -37,12 +38,14 @@ export interface TourStep {
   onExit?: TourEffect;
   /** The card's words, when they differ from the step's own `onboarding.tour.*` key. */
   copy?: LocaleKey;
+  /** At phone width: the pane that holds the anchor, shown before the step looks for it. */
+  pane?: TourPane;
 }
 
 export const TOUR_STEPS: TourStep[] = [
   { id: "tour.composer", anchor: "composer", placement: "above" },
-  { id: "tour.model", anchor: "model", placement: "below" },
-  { id: "tour.computer", anchor: "computer", placement: "below", onExit: "openComputer" },
+  { id: "tour.model", anchor: "model", skipIfMissing: true, placement: "below" },
+  { id: "tour.computer", anchor: "computer", skipIfMissing: true, placement: "below", onExit: "openComputer" },
   { id: "tour.computer-browser", anchor: "computer-browser", fallbackAnchor: "computer-tabs", skipIfMissing: true, placement: "below", onEnter: "openComputer", onExit: "closeComputer" },
   { id: "tour.inbox", anchor: "inbox", skipIfMissing: true, placement: "right" },
   { id: "tour.tools", anchor: "tools", skipIfMissing: true, placement: "right", onExit: "openTools" },
@@ -55,10 +58,10 @@ export const TOUR_STEPS: TourStep[] = [
 ];
 
 // Simple mode's chat header holds only the bot: the model chip and the Computer button moved into the bot panel its
-// pill opens. Those steps point at the pill there, and give up rather than wait if even that is missing (a group chat).
+// pill opens. Those steps point at the pill there.
 const SIMPLE_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
-  "tour.model": { anchor: "bot-pill", skipIfMissing: true, copy: "onboarding.tour.model-simple" },
-  "tour.computer": { anchor: "bot-pill", skipIfMissing: true, copy: "onboarding.tour.computer-simple" },
+  "tour.model": { anchor: "bot-pill", copy: "onboarding.tour.model-simple" },
+  "tour.computer": { anchor: "bot-pill", copy: "onboarding.tour.computer-simple" },
 };
 
 const SIMPLE_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...SIMPLE_STEPS[step.id] }));
@@ -71,9 +74,22 @@ const PANEL_STEPS: Partial<Record<TourStepId, Partial<TourStep>>> = {
 
 const PANEL_TOUR_STEPS: TourStep[] = TOUR_STEPS.map((step) => ({ ...step, ...PANEL_STEPS[step.id] }));
 
+const LIST_STEPS: ReadonlySet<TourStepId> = new Set<TourStepId>(["tour.inbox", "tour.tools", "tour.apps", "tour.estates", "tour.automations"]);
+const PAGE_STEPS: ReadonlySet<TourStepId> = new Set<TourStepId>(["tour.computer-browser", "tour.apps-panel", "tour.automations-page"]);
+const CHAT_ALWAYS: ReadonlySet<TourStepId> = new Set<TourStepId>(["tour.composer", "tour.done"]);
+
+const onPhone = (steps: TourStep[]): TourStep[] => steps.map((step) => ({
+  ...step,
+  ...(PAGE_STEPS.has(step.id) ? {} : { pane: LIST_STEPS.has(step.id) ? "list" as const : "chat" as const }),
+  ...(CHAT_ALWAYS.has(step.id) ? {} : { skipIfMissing: true }),
+}));
+
+const PHONE_STEPS = { simple: onPhone(SIMPLE_TOUR_STEPS), panel: onPhone(PANEL_TOUR_STEPS), advanced: onPhone(TOUR_STEPS) };
+
 /** The steps as the current mode draws them: the same ids and order, so progress carries across a mode switch.
- * `panel` is true while Panel's three panes are on screen. */
-export function tourSteps(advanced: boolean, panel = false): TourStep[] {
+ * `panel` is true while Panel's panes are on screen, `phone` at phone width. */
+export function tourSteps(advanced: boolean, panel = false, phone = false): TourStep[] {
+  if (phone) return !advanced ? PHONE_STEPS.simple : panel ? PHONE_STEPS.panel : PHONE_STEPS.advanced;
   return !advanced ? SIMPLE_TOUR_STEPS : panel ? PANEL_TOUR_STEPS : TOUR_STEPS;
 }
 
@@ -81,8 +97,8 @@ function stepDone(record: OnboardingStatus | undefined, id: TourStepId): boolean
   return (record?.hintsSeen ?? []).includes(id);
 }
 
-export function currentStep(record: OnboardingStatus | undefined, advanced = true, panel = false): TourStep | null {
-  return tourSteps(advanced, panel).find((step) => !stepDone(record, step.id)) ?? null;
+export function currentStep(record: OnboardingStatus | undefined, advanced = true, panel = false, phone = false): TourStep | null {
+  return tourSteps(advanced, panel, phone).find((step) => !stepDone(record, step.id)) ?? null;
 }
 
 export function stepNumber(step: TourStep): { current: number; total: number } {

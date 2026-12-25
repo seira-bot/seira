@@ -1,5 +1,5 @@
 // Where a new bot works when nothing names a place: the route takes the place newBotComputer gives (This computer on the
-// desktop app), while a request, the New bot defaults, Approve for me, or a server without it keep their own.
+// desktop app), while a request, the New bot defaults, Ask when it matters, or a server without it keep their own.
 import { rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -96,7 +96,7 @@ describe("where a new bot works", () => {
     expect((await saved.create({ name: "Cy" })).computer).toBe("browser");
   });
 
-  it("stays Auto with Approve for me, and wherever newBotComputer names no place (a Cloud, a server, Linux)", async () => {
+  it("stays Auto with Ask when it matters, and wherever newBotComputer names no place (a Cloud, a server, Linux)", async () => {
     const fx = fixture({ newBotComputer: () => "local" });
     expect((await fx.create({ name: "Ada", useDefaults: false, settings: { approvalMode: "auto" } })).computer).toBeUndefined();
     expect((await fixture({ newBotComputer: () => undefined }).create({ name: "Bea" })).computer).toBeUndefined();

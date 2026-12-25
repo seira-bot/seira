@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { reopenSavedServer, serverAnswers, serverOpens } from "./saved-server.mjs";
+import localOrigin from "./local-origin.cjs";
+import { installAppFiles, keptPageFailed, reopenSavedServer, serverAnswers, serverOpens } from "./saved-server.mjs";
 
-const office = { id: "vps", name: "pro cloud", origin: "https://seira-u-gone.fly.dev" };
+const office = { kind: "remote", id: "vps", name: "pro cloud", origin: "https://seira-u-gone.fly.dev" };
 const answering = (status) => async () => new Response("{}", { status });
 const gone = async () => { throw new TypeError("fetch failed"); };
 const asked = (responses) => {
@@ -59,4 +60,66 @@ test("the way back opens a saved server that answers, and gives up on one that l
   const left = () => { looks += 1; return looks === 1 ? [entry] : []; };
   assert.equal(await reopenSavedServer({ origin: office.origin }, { saved: left, fetch: answering(200), opened: (found) => { opened = found; return true; } }), false, "forgotten while it was asked");
   assert.equal(opened, null, "never opened the environment that is now active");
+});
+
+test("a server whose page opens from this device opens at once: no look, no dialog", async () => {
+  const { shown, dialog } = asked([]);
+  const deps = { fetch: async () => assert.fail("no look"), dialog, forget: () => assert.fail("nothing to forget") };
+  assert.equal(await serverOpens(office, { ...deps, opens: (origin) => origin === office.origin }), true);
+  assert.deepEqual(shown, []);
+  const other = asked([2]);
+  assert.equal(await serverOpens(office, { ...deps, fetch: gone, dialog: other.dialog, opens: () => false }), false);
+  assert.equal(other.shown.length, 1, "without it: today's dialog");
+});
+
+test("only the page of a server connected by hand may keep its files, under its own address", async () => {
+  const handlers = {}, said = [], answered = [];
+  installAppFiles({ ipcMain: { handle: (channel, handler) => { handlers[channel] = handler; } }, saved: () => [office, { ...office, id: "cloud", origin: "https://my-cloud.example.test", cloud: { id: "c" } }],
+    workspaceOnly: (handler) => (event, ...args) => { if (event.other) throw new Error("not the main window"); return handler(event, ...args); },
+    copies: () => ({ opensAlone: (...args) => said.push(args), justLeft: { answered: (...args) => answered.push(args), cameBack: (origin) => origin === office.origin } }) });
+  const from = (origin, more = {}) => ({ senderFrame: { url: `${origin}/` }, ...more });
+  assert.equal(handlers["app-files:allowed"](from(office.origin)), true);
+  for (const origin of ["http://127.0.0.1:8799", "https://my-cloud.example.test"]) {
+    assert.equal(handlers["app-files:allowed"](from(origin)), false);
+    assert.equal(handlers["app-files:came-back"](from(origin)), false);
+    handlers["app-files:ready"](from(origin), true);
+    handlers["app-files:answered"](from(origin), true);
+  }
+  assert.deepEqual([said, answered], [[], []]);
+  assert.equal(handlers["app-files:came-back"](from(office.origin)), true);
+  handlers["app-files:answered"](from(office.origin), true, "https://elsewhere.example.test");
+  handlers["app-files:answered"](from(office.origin), "yes");
+  assert.deepEqual(answered, [[office.origin, true], [office.origin, false]]);
+  handlers["app-files:ready"](from(office.origin), true, "https://elsewhere.example.test");
+  handlers["app-files:ready"](from(office.origin), "yes");
+  assert.deepEqual(said, [[office.origin, true], [office.origin, false]]);
+  localOrigin.setLocalOrigin(office.origin);
+  try {
+    assert.equal(handlers["app-files:allowed"](from(office.origin)), false, "this computer's own server answers there now");
+    assert.equal(handlers["app-files:came-back"](from(office.origin)), false);
+    said.length = answered.length = 0;
+    handlers["app-files:ready"](from(office.origin), true);
+    handlers["app-files:answered"](from(office.origin), true);
+    assert.deepEqual([said, answered], [[[office.origin, false]], [[office.origin, false]]]);
+  } finally { localOrigin.setLocalOrigin(null); }
+  for (const channel of Object.keys(handlers)) assert.throws(() => handlers[channel](from(office.origin, { other: true }), true));
+});
+
+test("a page that said it opens and did not: the person is asked, and it is not believed again", async () => {
+  let believed = true;
+  const went = [], copies = { opens: () => believed, opensAlone: (_origin, ready) => { believed = ready; } };
+  const failed = (ask, active = office.id) => keptPageFailed(office, { copies, ask, active: () => active, load: () => went.push("load"), leave: () => went.push("leave") });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(keptPageFailed({ ...office, cloud: { id: "c" } }, { copies }), false, "a Cloud has its own words for this");
+  assert.equal(failed(async () => true), true);
+  assert.equal(believed, false);
+  await settled();
+  assert.equal(failed(async () => assert.fail("not asked")), false, "the usual message follows");
+  believed = true;
+  failed(async () => false);
+  await settled();
+  believed = true;
+  failed(async () => true, "another");
+  await settled();
+  assert.deepEqual(went, ["load", "leave"], "and nothing when the window went elsewhere meanwhile");
 });

@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { runningProcess } from "./testing/running-process.ts";
+
 const GATE = join(dirname(fileURLToPath(import.meta.url)), "mcp-gate.ts");
 
 /** A server behind a launcher, as `npx <package>` runs one: the launcher passes no signal on, and the server ignores the
@@ -16,10 +18,6 @@ process.stdin.resume();
 if (process.env.IGNORES_TERM === "1") process.on("SIGTERM", () => {});
 setInterval(() => {}, 60_000);
 `;
-
-const alive = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch { return false; }
-};
 
 async function until(check: () => boolean, ms: number): Promise<boolean> {
   const deadline = Date.now() + ms;
@@ -54,7 +52,7 @@ describe.skipIf(process.platform === "win32")("mcp-gate and the processes it sta
     }) as ChildProcessWithoutNullStreams;
     expect(await until(() => existsSync(pidFile), 20_000)).toBe(true);
     serverPid = Number(readFileSync(pidFile, "utf8"));
-    expect(alive(serverPid)).toBe(true);
+    expect(runningProcess(serverPid)).toBe(true);
   };
   const exited = () => gate!.exitCode !== null || gate!.signalCode !== null;
 
@@ -72,20 +70,20 @@ describe.skipIf(process.platform === "win32")("mcp-gate and the processes it sta
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(exited()).toBe(false);
     expect(await until(exited, 8_000)).toBe(true);
-    expect(await until(() => !alive(serverPid), 2_000)).toBe(true);
+    expect(await until(() => !runningProcess(serverPid), 2_000)).toBe(true);
   }, 40_000);
 
   it("stops the whole tree on SIGTERM, not only the launcher", async () => {
     await start();
     gate!.kill("SIGTERM");
     expect(await until(exited, 5_000)).toBe(true);
-    expect(await until(() => !alive(serverPid), 2_000)).toBe(true);
+    expect(await until(() => !runningProcess(serverPid), 2_000)).toBe(true);
   }, 40_000);
 
   it("kills a server that ignores SIGTERM", async () => {
     await start({ IGNORES_TERM: "1" });
     gate!.kill("SIGTERM");
     expect(await until(exited, 6_000)).toBe(true);
-    expect(await until(() => !alive(serverPid), 2_000)).toBe(true);
+    expect(await until(() => !runningProcess(serverPid), 2_000)).toBe(true);
   }, 40_000);
 });

@@ -52,6 +52,9 @@ export interface BoardCard {
    * first and are not, of those that the viewer may see. With the state needs-input, one of them failed or was stopped, and
    * a person starts this one (a move to Working) or closes it (a move to Done). */
   waitsFor?: string[];
+  /** On a hand-off that waits for the person because earlier work was not done: the titles of that work, of what the
+   * viewer may see. One can be empty, like `title`. Absent from an older server. */
+  notDone?: string[];
   /** The failure's own words, when the state is failed. */
   error?: string;
   /** What was asked for, for a handoff. */
@@ -63,6 +66,9 @@ export interface BoardCard {
   /** A tracked conversation that made no progress for BOARD_STUCK_MS; `updatedAt` is when it last did. It is in Needs you,
    * and its state is `waiting-on-you`, for an older app. */
   stuck?: true;
+  /** A conversation in Done only because it had no message for BOARD_IDLE_DONE_MS: nobody finished or closed it.
+   * `updatedAt` is that long after its last message. Absent from an older server. */
+  rested?: true;
   /** A conversation that is on the Board only because it waits on the person: nobody tracks it as work. */
   untracked?: true;
   /** The goal card that this card is a part of. The app shows it there, not as a card of its own. */

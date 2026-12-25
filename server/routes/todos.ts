@@ -1,3 +1,6 @@
+import type { IncomingMessage } from "node:http";
+import { z } from "zod";
+
 import { TODO_DONE_WINDOW_MS, type TodoDraft, type TodoMaker, type TodoPatch } from "../../shared/todo.ts";
 import { atLeast } from "../../shared/bot-access.ts";
 import type { Audience } from "../audience.ts";
@@ -6,6 +9,7 @@ import { TodoError, type TodosHost } from "../host/todos-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { TodoRunner } from "../todo-runner.ts";
 import { publicTodo, todoVisible, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
+import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface TodoRouteDeps {
@@ -34,6 +38,27 @@ export interface TodoRouteDeps {
 }
 
 const ITEM = /^\/api\/todos\/([\w-]+)(\/start|\/restore)?$/;
+
+/** The web app keeps its whole form in a browser that was opened with a phone code. Such a browser holds a cookie. */
+const fromPhoneApp = (req: IncomingMessage, auth: RequestAuth): boolean =>
+  fromPairedDevice(req, auth) && !(auth.kind === "session" && auth.via === "cookie");
+
+/** Security invariant: a phone app adds one plain todo for one bot. Any other field is refused, never dropped, so the
+ * person is not told that a todo repeats or waits when it does not. */
+const phoneTodo = z.strictObject({
+  todos: z.tuple([z.strictObject({ title: z.string(), note: z.string().optional(), botId: z.string().min(1) })]),
+});
+
+function draftsOf(body: unknown, phoneApp: boolean): TodoDraft[] {
+  if (phoneApp) {
+    const asked = phoneTodo.safeParse(body);
+    if (!asked.success) throw new TodoError(400, "From a phone, add one todo at a time, with only a title, a note and a bot.");
+    return asked.data.todos;
+  }
+  const todos = (body as { todos?: unknown } | null)?.todos;
+  if (!Array.isArray(todos)) throw new TodoError(400, "Send the todos to add.");
+  return todos as TodoDraft[];
+}
 
 function viewerOf(visible: VisibleSet) {
   return { bot: (botId: string) => visible.bot(botId), thread: (threadId: string) => visible.thread(threadId), audience: (audience: Audience) => visible.shows(audience) };
@@ -140,9 +165,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
           return json(res, 200, { todos: todos.map(publicTodo), picker: picker !== null && visible.bot(picker) ? picker : null });
         }
         if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-        const body = (await readBody(req)) as { todos?: unknown } | null;
-        if (!Array.isArray(body?.todos)) throw new TodoError(400, "Send the todos to add.");
-        const drafts = (body.todos as TodoDraft[]).map((draft) => {
+        const drafts = draftsOf(await readBody(req), fromPhoneApp(req, auth)).map((draft) => {
           if (draft?.botId) mayGive(visible, draft.botId);
           checkStart(visible, auth, draft?.start);
           const source = checkSource(visible, draft?.source);

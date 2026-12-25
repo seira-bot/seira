@@ -1,6 +1,96 @@
 {
   "format": 1,
-  "version": null,
-  "builds": {},
-  "previous": {}
+  "version": "0.1.1",
+  "builds": {
+    "linux-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-linux-x64",
+      "sha256": "a0ce72e65527f593838ba474c3a50d1eee6c4e464c6b79d553013518a53bc307",
+      "bytes": 19452288
+    },
+    "linux-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-linux-arm64",
+      "sha256": "053bdf21b0dd4c282ef883c37d58b9fe390c2c50e7afd8cacbdfb964502e3e90",
+      "bytes": 17123048
+    },
+    "linux-x64-musl": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-linux-x64-musl",
+      "sha256": "5e81b190a66080e37d2e8881cec89bca204d31826e559a2657068265fbf19a1c",
+      "bytes": 19350592
+    },
+    "linux-arm64-musl": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-linux-arm64-musl",
+      "sha256": "278a5eab5b4fc8e5cb41eb6365c366ca129bbca3a21a3aab63cc49f9575393e5",
+      "bytes": 16794720
+    },
+    "darwin-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-darwin-x64",
+      "sha256": "82ecd6b082751a7af4b68ee22645ea30ef06c322967720db8d62fe0d6cbec1b6",
+      "bytes": 18203320
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-darwin-arm64",
+      "sha256": "d92c97bec0e57a17f63916a9b90c5de89d6fb9cec7606bf3a34c5924323994fd",
+      "bytes": 16929680
+    },
+    "win32-x64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-win32-x64.exe",
+      "sha256": "7c6e2397515317fbed4ff8d27ecd04d579805da680cc1ad99faf1d3eb0693ada",
+      "bytes": 23202304
+    },
+    "win32-arm64": {
+      "url": "https://github.com/seira-bot/seira/releases/download/seira-wa-v0.1.1/seira-wa-win32-arm64.exe",
+      "sha256": "f50458e3ce806cc95957414bbad68111b4e6e1f7a82ae0344391bad5bc4d53c4",
+      "bytes": 19441664
+    }
+  },
+  "previous": {
+    "linux-x64": [
+      {
+        "version": "0.1.0",
+        "sha256": "019669c5cfec993a4edb8bd5a379d0cdbd470f356a0194fda45c1d8be81176a4"
+      }
+    ],
+    "linux-arm64": [
+      {
+        "version": "0.1.0",
+        "sha256": "0a15e91f9cb38db11ca9a5be60921ee020ad50843e6a3a0a2bff2b1a7059ecc9"
+      }
+    ],
+    "linux-x64-musl": [
+      {
+        "version": "0.1.0",
+        "sha256": "866862ef0ce257c5c0c357e6799d1516150f7bfae5d054827438e81ede5fefd5"
+      }
+    ],
+    "linux-arm64-musl": [
+      {
+        "version": "0.1.0",
+        "sha256": "79feb84cb64df698c810c479804f935e7c542f6e9759b15a701fedcd6a9089c6"
+      }
+    ],
+    "darwin-x64": [
+      {
+        "version": "0.1.0",
+        "sha256": "a21220e1b9583b97b9125737afc83c4f167e5d68d93193b5b48d35cd6126e3fd"
+      }
+    ],
+    "darwin-arm64": [
+      {
+        "version": "0.1.0",
+        "sha256": "c2f31a8c1a3e44d4134c29bb270cc114c0b99b141c81b00c45f08fa08c2d1aac"
+      }
+    ],
+    "win32-x64": [
+      {
+        "version": "0.1.0",
+        "sha256": "d7430bd14487172594bd82600c2600580056c934adee693ebf4bb1a18bcad1d7"
+      }
+    ],
+    "win32-arm64": [
+      {
+        "version": "0.1.0",
+        "sha256": "f4f6dd9d3675231f1c670fb5f595afcaa4b3acef9727b27d7c19c0d395da6cb2"
+      }
+    ]
+  }
 }

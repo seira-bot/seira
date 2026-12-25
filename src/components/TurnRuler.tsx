@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
+import { readableTop, useScrollMeasure } from "@/hooks/use-scroll-measure";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/clock-time";
 import { t } from "@/lib/i18n";
@@ -95,50 +96,29 @@ function useRulerView(
   onScrolling: (scrolling: boolean) => void,
 ): RulerView | null {
   const [view, setView] = useState<RulerView | null>(null);
-  useEffect(() => {
-    const scroller = scrollRef.current;
-    if (!scroller) return;
-    let frame = 0;
-    let idle: ReturnType<typeof setTimeout> | null = null;
-    const measure = () => {
-      frame = 0;
-      const box = scroller.getBoundingClientRect();
-      const frameEl = scroller.parentElement;
-      const glassTop = frameEl ? Number.parseFloat(getComputedStyle(frameEl).getPropertyValue("--glass-top")) || 0 : 0;
-      const viewTop = box.top + glassTop;
-      const viewHeight = Math.max(1, box.height - glassTop - bottomInset);
-      const rows = new Map<string, HTMLElement>();
-      for (const row of scroller.querySelectorAll<HTMLElement>("[data-mid]")) if (row.dataset.mid) rows.set(row.dataset.mid, row);
-      const tops = turns.map((turn) => {
-        const row = rows.get(turn.id);
-        const target = (row?.lastElementChild as HTMLElement | null) ?? null;
-        return target ? target.getBoundingClientRect().top - viewTop : null;
-      });
-      const next = rulerView(tops, viewHeight);
-      setView((current) => (sameView(current, next) ? current : next));
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(measure);
-    };
-    const onScroll = () => {
-      schedule();
-      onScrolling(true);
-      if (idle) clearTimeout(idle);
-      idle = setTimeout(() => onScrolling(false), SCROLLING_MS);
-    };
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    observer?.observe(scroller);
-    const content = scroller.firstElementChild;
-    if (content) observer?.observe(content);
-    schedule();
-    return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      observer?.disconnect();
-      if (frame) cancelAnimationFrame(frame);
-      if (idle) clearTimeout(idle);
-    };
-  }, [scrollRef, turns, bottomInset, onScrolling]);
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (idle.current) clearTimeout(idle.current);
+  }, []);
+  const measure = useCallback((scroller: HTMLElement) => {
+    const viewTop = readableTop(scroller);
+    const viewHeight = Math.max(1, scroller.getBoundingClientRect().bottom - viewTop - bottomInset);
+    const rows = new Map<string, HTMLElement>();
+    for (const row of scroller.querySelectorAll<HTMLElement>("[data-mid]")) if (row.dataset.mid) rows.set(row.dataset.mid, row);
+    const tops = turns.map((turn) => {
+      const row = rows.get(turn.id);
+      const target = (row?.lastElementChild as HTMLElement | null) ?? null;
+      return target ? target.getBoundingClientRect().top - viewTop : null;
+    });
+    const next = rulerView(tops, viewHeight);
+    setView((current) => (sameView(current, next) ? current : next));
+  }, [turns, bottomInset]);
+  const onScroll = useCallback(() => {
+    onScrolling(true);
+    if (idle.current) clearTimeout(idle.current);
+    idle.current = setTimeout(() => onScrolling(false), SCROLLING_MS);
+  }, [onScrolling]);
+  useScrollMeasure(scrollRef, measure, onScroll);
   return view;
 }
 

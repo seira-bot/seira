@@ -18,7 +18,9 @@ export const DEFAULT_BRAND: Brand = { name: "Seira" };
 /** The product's name wherever a person reads it. */
 export const PRODUCT_NAME = "Seira";
 
-let current: BrandStatus = { brand: DEFAULT_BRAND, source: "default", file: "" };
+const UNANSWERED: BrandStatus = { brand: DEFAULT_BRAND, source: "default", file: "" };
+const LAST = "seira.last-brand";
+let current = UNANSWERED;
 
 export function brand(): Brand {
   return current.brand;
@@ -107,6 +109,15 @@ function isBrandStatus(value: unknown): value is BrandStatus {
   return Boolean(v) && typeof v === "object" && typeof Reflect.get(Object(v), "name") === "string";
 }
 
+/** For a page that shows before its server has answered: the brand which that server sent this window last. Its answer still counts. */
+export function applyLastBrand(): void {
+  if (current !== UNANSWERED) return;
+  try {
+    const last: unknown = JSON.parse(sessionStorage.getItem(LAST) ?? "null");
+    if (isBrandStatus(last)) applyBrand(last);
+  } catch { }
+}
+
 export async function bootstrapBrand(fetchImpl: typeof fetch = fetch, timeoutMs = 1500): Promise<BrandStatus> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -114,7 +125,10 @@ export async function bootstrapBrand(fetchImpl: typeof fetch = fetch, timeoutMs 
     const res = await fetchImpl("/api/brand", { signal: controller.signal });
     if (!res.ok) return current;
     const body: unknown = await res.json();
-    if (isBrandStatus(body)) applyBrand(body);
+    if (isBrandStatus(body)) {
+      applyBrand(body);
+      if (window.ogb?.appFiles) sessionStorage.setItem(LAST, JSON.stringify(body));
+    }
   } catch {
   } finally {
     clearTimeout(timer);

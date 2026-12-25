@@ -6,7 +6,7 @@ import { botBodyId, type BotBodyId } from "../shared/bot-body.ts";
 import { takeImportName } from "../shared/import-name.ts";
 import { SEIRA_COLOR_NAMES } from "../shared/wire.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
-import { optionalText, requiredText } from "../shared/package-format.ts";
+import { optionalText, PackageFormatError, requiredText } from "../shared/package-format.ts";
 import { currentFormat } from "../electron/legacy-names.mjs";
 
 export const TEAM_MANIFEST_FORMAT = "seira.team" as const;
@@ -53,7 +53,7 @@ const membersSchema = z
 
 const manifestSchema = z.discriminatedUnion("version", [
   z.object({
-    format: z.literal(TEAM_MANIFEST_FORMAT, { error: "This is not a Seira team file" }),
+    format: z.literal(TEAM_MANIFEST_FORMAT),
     version: z.literal(LEGACY_TEAM_MANIFEST_VERSION),
     team: z.object({
       name: requiredText(100),
@@ -67,7 +67,7 @@ const manifestSchema = z.discriminatedUnion("version", [
     }),
   }),
   z.object({
-    format: z.literal(TEAM_MANIFEST_FORMAT, { error: "This is not a Seira team file" }),
+    format: z.literal(TEAM_MANIFEST_FORMAT),
     version: z.literal(TEAM_MANIFEST_VERSION),
     team: z.object({
       name: requiredText(100),
@@ -141,22 +141,22 @@ interface ExportableTeam {
   memberIds: string[];
 }
 
+/** Throws PackageFormatError with a sentence. */
 export function parseTeamManifest(value: TeamManifestV2): TeamManifestV2;
 export function parseTeamManifest(value: TeamManifestInput): ParsedTeamManifest;
 export function parseTeamManifest(value: TeamManifestInput): ParsedTeamManifest {
-  const format = (value as { format?: unknown } | null)?.format;
-  const parsed = manifestSchema.safeParse(value && typeof value === "object" && currentFormat(format) !== format ? { ...value, format: currentFormat(format) } : value);
+  const format = currentFormat((value as { format?: unknown } | null)?.format);
+  if (format !== TEAM_MANIFEST_FORMAT) throw new PackageFormatError("not_a_package", "This is not a Seira team file");
+  const parsed = manifestSchema.safeParse({ ...(value as object), format });
   if (!parsed.success) {
-    const formatIssue = parsed.error.issues.find((issue) => issue.path[0] === "format");
-    if (formatIssue) throw new Error(formatIssue.message);
     const versionIssue = parsed.error.issues.find((issue) => issue.path[0] === "version");
-    if (versionIssue) throw new Error("Team file version is not supported");
-    throw new Error(schemaIssue(parsed.error, "This is not a team file"));
+    if (versionIssue) throw new PackageFormatError("unsupported_version", "Team file version is not supported");
+    throw new PackageFormatError("invalid", schemaIssue(parsed.error, "This is not a team file"));
   }
 
   const seenKeys = new Set<string>();
   const members = parsed.data.team.members.map((member): TeamManifestMember => {
-    if (seenKeys.has(member.key)) throw new Error(`Duplicate member key: ${member.key}`);
+    if (seenKeys.has(member.key)) throw new PackageFormatError("invalid", `Duplicate member key: ${member.key}`);
     seenKeys.add(member.key);
     const appearance: TeamManifestMember["appearance"] = { color: member.appearance.color };
     if (member.appearance.mascotExpression) appearance.mascotExpression = member.appearance.mascotExpression;
@@ -185,7 +185,7 @@ export function parseTeamManifest(value: TeamManifestInput): ParsedTeamManifest 
     const defaultResponder = parsed.data.team.room.defaultResponder;
     if ((defaultResponder.kind === "member" || defaultResponder.kind === "auto") && defaultResponder.member !== undefined &&
       !seenKeys.has(defaultResponder.member)) {
-      throw new Error(`Unknown default responder: ${defaultResponder.member}`);
+      throw new PackageFormatError("invalid", `Unknown default responder: ${defaultResponder.member}`);
     }
     result.team.room = {
       name: parsed.data.team.room.name,

@@ -2,7 +2,9 @@
 // raw), or an older single file (a BotMRR Markdown playbook, a team or package JSON). Security: only https to github.com
 // links, fetched from raw.githubusercontent.com with no redirects, no token, a timeout and byte caps, and only the files
 // the manifest names (shared/share-folder.ts decides which paths those may be).
-import { namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
+import { namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, templateTooLarge, type ShareFolder, type ShareFolderFiles } from "../shared/share-folder.ts";
+import type { ErrorCode } from "../shared/error-codes.ts";
+import { githubTemplateFailure, templateFailureCode } from "../shared/import-error-codes.ts";
 import { PUBLIC_ERROR_MARK } from "./public-error.ts";
 
 type Fetcher = typeof fetch;
@@ -14,9 +16,11 @@ const REPOSITORY_FILES = ["bot.md", "team.md", "botmrr.md", "team.seirateam.json
 export class GithubTemplateError extends Error {
   readonly [PUBLIC_ERROR_MARK] = true;
   readonly status: number;
+  readonly errorCode: ErrorCode;
   constructor(message: string, status = 400) {
     super(message);
     this.status = status;
+    this.errorCode = templateFailureCode(githubTemplateFailure(status));
   }
 }
 
@@ -78,9 +82,9 @@ async function fetchBody(url: string, maxBytes: number, fetcher: Fetcher, binary
   }
   if (response.status === 404) return null;
   if (!response.ok) throw new GithubTemplateError(`GitHub answered with an error (${response.status}). Try again in a few minutes.`, 502);
-  if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
+  if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw templateTooLarge();
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
+  if (bytes.byteLength > maxBytes) throw templateTooLarge();
   return binary ? bytes : new TextDecoder().decode(bytes);
 }
 
