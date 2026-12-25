@@ -216,6 +216,8 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string; 
   const threads = [...privacy.threads];
   strip(snapshot.messages, (db) => {
     for (const table of ["messages", "thread_state", "chat_followups", "notification_log"]) deleteWhereIn(db, table, "thread_id", threads);
+    // A notification of a shared conversation can name a request of a private one.
+    if (db.prepare("SELECT 1 FROM pragma_table_info('notification_log') WHERE name = 'asked_in'").get()) db.exec("UPDATE notification_log SET asked_in = NULL");
     // A tool's saved answer, kept only so a retried call repeats it: nothing says whose chat it came from.
     if (hasTable(db, "command_receipts")) db.exec("DELETE FROM command_receipts");
     if (!hasTable(db, "memory_files")) return;

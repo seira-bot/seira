@@ -827,7 +827,7 @@ export function createBotLink(deps: BotLinkDeps) {
         const { thread: _thread, ...names } = inner.names(node);
         return { ...names, requester: `${work.from} (${placeName(work.peer)})`, ...(work.person ? { person: work.person } : {}) };
       },
-      park: (node, question, restored) => { if (!awayNode(node)) inner.park(node, question, restored); },
+      elsewhere: (node) => awayNode(node) || (inner.elsewhere?.(node) ?? false), park: (node, question, restored) => { if (!awayNode(node)) inner.park(node, question, restored); },
       remind: (node, closesAt) => { if (!awayNode(node)) inner.remind?.(node, closesAt); },
       levelOf: (target, source) => (owned(target.botId) ? { level: policy ? "ask" : remoteOf(target.botId)?.bot.level ?? "full" } : inner.levelOf(target, source)),
       chiefOf: (address) => (owned(address.botId) ? false : inner.chiefOf(address)),

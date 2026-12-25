@@ -65,7 +65,7 @@ from waiting for a free runner:
   the license scan, or the CI files. The other steps are short.
 - **Phone fixtures in scope.** A pull request runs the `phone fixtures` job only when
   it changes a file in `PHONE_FIXTURE_INPUTS` in `scripts/ci-heavy.mjs`: the capture
-  script, the workflow code of the server, the phone types and routes, the fake engine,
+  script, the workflow and routine code of the server, the phone types and routes, the fake engine,
   or the CI files. A draft runs it too, so its files can be read before review.
 - **Server image.** The `server image` job runs when the heavy jobs run. The
   `Dockerfile` builds the server and the web app, so any code change can break

@@ -147,12 +147,15 @@ export function ownsConversation(n: Assignment, owner: Owner): boolean {
   return false;
 }
 
-export function restartNote(n: Assignment, children: readonly Assignment[], nameOf: (child: Assignment) => string): string {
+/** `elsewhere`: a child whose bot works on another server. A restart here counts on it but cut nothing there, so it is
+ * named only when the work itself ended interrupted. */
+export function restartNote(n: Assignment, children: readonly Assignment[], nameOf: (child: Assignment) => string,
+  elsewhere: (child: Assignment) => boolean = () => false): string {
   if (!n.restart) return "";
   const own = n.restart === "rerun"
     ? "Seira restarted while your previous turn here was running and cut it off; this turn continues it. First check what that turn already did (files, commits, messages, anything sent or started) and verify anything uncertain, so nothing is done twice; then finish and report as usual. A restart alone is not a blocker."
     : n.restart === "cut" ? "Seira restarted before your previous turn here finished, after it sent work to teammates. Check what that turn already did before repeating any of it." : "";
-  const cut = children.filter(child => child.restarts > 0 || outwardInterrupted(child)).map(child => `${nameOf(child)} (${
+  const cut = children.filter(child => outwardInterrupted(child) || (child.restarts > 0 && (child.outcome === "interrupted" || !elsewhere(child)))).map(child => `${nameOf(child)} (${
     outwardInterrupted(child) ? "cut after an outward action, not resumed: see its result"
       : child.outcome === "interrupted" ? "cut again while resuming, so not resumed a second time: it may be partly done"
       : child.status === "completed" ? "resumed once in place and told to check what it had already done"

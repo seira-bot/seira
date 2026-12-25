@@ -153,11 +153,17 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["placesRail"],
   },
   {
+    id: "copy-signed-in-sites",
+    name: "Copy signed-in sites",
+    place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
+    does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Turn off New browser there first. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
+  },
+  {
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
-    releaseNotes: ["typeOffline"],
+    releaseNotes: ["savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -185,7 +191,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Power button",
     place: "The power button at the bottom of the sidebar, in the desktop app and on a self-hosted server's page",
     does: "Hold Shut down or Restart to quit or restart the app. Restart to update installs a ready update. Pause every bot stops all bot work, with Undo. On a self-hosted server's page, admins get Restart and Update for the server.",
-    releaseNotes: ["powerButton"],
+    releaseNotes: ["pauseTriesAll", "powerButton"],
   },
   {
     id: "automations",
@@ -194,7 +200,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows runs by day, week or month; drag to move one. Pick where reports go in the editor or ask the bot.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["manyThreads", "waitingCardClear", "sleepWhenIdle"],
+    releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -211,7 +217,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
     tools: ["whiteboard"],
-    releaseNotes: ["whiteboardTools", "nativeWhiteboard"],
+    releaseNotes: ["whiteboardTriangle", "whiteboardTools", "nativeWhiteboard"],
   },
   {
     id: "documents",
@@ -219,7 +225,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools at the top or /. Opens a Word .docx; downloads as .docx, PDF or Markdown. Share puts a read-only copy at a link. Bot changes have Undo; a newer edit stays.",
     tools: ["document"],
-    releaseNotes: ["documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -234,14 +240,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
     does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
-    releaseNotes: ["pageBesideChat"],
+    releaseNotes: ["documentPointing", "pageBesideChat"],
   },
   {
     id: "page-changes",
     name: "Keep or Undo on a page",
     place: "a bar on the open document, sheet or whiteboard, after a bot changed it",
     does: "Says how many places a bot changed since the person last kept the page. Keep accepts them; Undo, if offered, takes them back. The page's name or picked cells above the message box mean the next message is about them; X leaves them out.",
-    releaseNotes: ["pageChanges"],
+    releaseNotes: ["documentPointing", "pageChanges"],
   },
   {
     id: "waits",
@@ -312,7 +318,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Formatting",
     place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
     does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the format, not the marks.",
-    releaseNotes: ["formatSelected", "formatToolbar"],
+    releaseNotes: ["ownFormats", "formatSelected", "formatToolbar"],
   },
   {
     id: "bots",
@@ -327,7 +333,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -524,7 +530,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -795,7 +801,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",

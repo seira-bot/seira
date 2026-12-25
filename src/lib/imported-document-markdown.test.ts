@@ -59,6 +59,29 @@ describe("inlineMarkdown", () => {
     expect(inlineMarkdown([{ ...address, bold: true }])).toContain("](");
   });
 
+  it("links a plain address whose own signs need a backslash, and leaves other addresses as they are", () => {
+    for (const text of ["https://a.example/_next/static", "https://a.example/a_-b_?q=*", "https://a.example/~~x/_y_", "http://a.example/__init__.py"]) {
+      const spans = [{ text: `See ${text}, then go.` }];
+      const letters = shown(inlineMarkdown(spans));
+      expect(letters.map((char) => char[0]).join(""), text).toBe(`See${text},thengo.`);
+      expect(letters[3]!.length, text).toBeGreaterThan(10);
+      expect(letters.at(-1), text).toBe(".");
+    }
+    for (const text of ["https://a.example/b_c?d=1&e=2", "Go to www.example.com now", "https://a.example/(x)"]) expect(inlineMarkdown([{ text }])).toBe(text);
+  });
+
+  it("shows no backslash in an address, whatever stands in it and beside it", () => {
+    const words = ["https://a.example/", "http://b.example", "www.c.example", "x", "_", "*", "~~", "$", "&amp;", "&", "[", "]", "(", ")", "\\", "`", ".", ",", " ", "/", "?q=", "-", "é"];
+    let seed = 11;
+    const next = (count: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * count); };
+    const letters = (list: string[]) => list.map((char) => String.fromCodePoint(char.codePointAt(0)!)).join("");
+    for (let round = 0; round < 3_000; round++) {
+      const spans: TextSpan[] = Array.from({ length: 1 + next(3) }, () => ({ text: Array.from({ length: 1 + next(6) }, () => words[next(words.length)]).join(""), ...(next(4) === 0 ? { bold: true } : {}), ...(next(4) === 0 ? { italic: true } : {}) }));
+      const markdown = inlineMarkdown(spans);
+      expect(letters(shown(markdown)), JSON.stringify({ spans, markdown })).toBe(letters(meant(spans)));
+    }
+  });
+
   it("shows the same characters in the same format for mixed runs", () => {
     const words = ["a", "bc", " ", "  d", "e ", "*", "_", "**", "~", "~~", "`", "[", "]", "(", ")", "!", ".", ":", "$", "\\", "&", "<", ">", "#", "-", "1.", "\n", "\n\n", "é", "日本", "😀", "“q”", "\u00a0", "|", "=", "/"];
     let seed = 7;

@@ -14,6 +14,7 @@ const WHITESPACE = /\s/;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const REFERENCE = /^&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z0-9]{1,31});/i;
+const REFERENCE_INSIDE = /&#?[a-z0-9]+;/i;
 const blank = (char: string | undefined) => char === " " || char === "\t";
 /** CommonMark: a delimiter beside such a character does not count as standing at the edge of a word. */
 const inWord = (char: string | undefined) => char !== undefined && !WHITESPACE.test(char) && !PUNCTUATION.test(char);
@@ -53,12 +54,25 @@ function codeSpan(text: string): string {
 
 interface TextPlace { inLink: boolean; afterMark: boolean; beforeMark: boolean; dollars: boolean }
 
+/** Where to put a backslash so that a web address stays plain text: the app links an address up to the next space, and shows
+ * the backslashes and marks it takes in. Only the addresses that would take some in. */
+function plainAddresses(text: string, place: TextPlace): Set<number> {
+  return new Set([...text.matchAll(/(?:https?(?=:\/\/)|www(?=\.))[^\s<]*/gi)].flatMap((match) => {
+    const [address] = match, end = match.index + address.length;
+    const whole = escapeText(address, { ...place, inLink: true, afterMark: false, beforeMark: false }) === address && !/[[\]]/.test(address);
+    if (whole && (end < text.length || !place.beforeMark)) return [];
+    return [...address.matchAll(/https?(?=:\/\/)|www(?=\.)/gi)].map((start) => match.index + start.index + start[0].length);
+  }));
+}
+
 /** Text that Markdown reads back as the same text. A backslash before a bracket opens math in the app, so brackets are
  * never escaped in pairs. */
 function escapeText(text: string, place: TextPlace): string {
+  const plain = place.inLink ? null : plainAddresses(text, place);
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!, previous = text[i - 1], next = text[i + 1];
+    if (plain?.has(i)) { out += `\\${char}`; continue; }
     switch (char) {
       case "\\":
         if (next === undefined || "[]()\n".includes(next)) out += "&#92;";
@@ -188,6 +202,25 @@ function paragraph(spans: readonly TextSpan[], dollars: boolean): string {
   return list.map((token) => token.source).join("").split("\n").map((line) => escapeLineStart(trimEnds(line, blank)[1])).join("\n");
 }
 
+const ADDRESS = /(?<![a-z\d])https?:\/\/[\w.~:/?#@!&'*+,;=%-]+/gi;
+/** Turns a web address in plain text into a link where its own signs have to be escaped, since the app can't link it then. */
+function linkAddresses(spans: readonly TextSpan[]): TextSpan[] {
+  return spans.flatMap((span, i) => {
+    if (span.link || span.code) return [span];
+    const out: TextSpan[] = [];
+    let from = 0;
+    for (const match of span.text.matchAll(ADDRESS)) {
+      const after = span.text[match.index + match[0].length] ?? spans[i + 1]?.text[0];
+      const address = match[0].slice(0, trimEnds(match[0], (char) => "?!.,:;*_~'".includes(char))[1].length);
+      if ((after !== undefined && !/[\s)>"”’]/.test(after)) || REFERENCE_INSIDE.test(address) || !/[*_~]/.test(address)) continue;
+      if (escapeText(address, { inLink: false, afterMark: false, beforeMark: false, dollars: false }) === address) continue;
+      out.push({ ...span, text: span.text.slice(from, match.index) }, { ...span, text: address, link: address });
+      from = match.index + address.length;
+    }
+    return [...out, { ...span, text: span.text.slice(from) }];
+  });
+}
+
 const BARE_ADDRESS = /^https?:\/\/[a-z\d-]+(?:\.[a-z\d-]+)+(?:[/?#=.%+-]|[a-z\d]|(?<=[a-z\d])_(?=[a-z\d]))*$/i;
 /** An address that is its own text needs no brackets where it stands alone: the app links it as it is. */
 function bareAddresses(spans: readonly TextSpan[]): TextSpan[] {
@@ -219,7 +252,7 @@ export function inlineMarkdown(input: readonly TextSpan[]): string {
     line = [];
   };
   let dollars = 0;
-  for (const span of joinSpans(bareAddresses(joinSpans(input)))) {
+  for (const span of joinSpans(bareAddresses(joinSpans(linkAddresses(joinSpans(input)))))) {
     if (!span.code) for (const char of span.text) if (char === "$") dollars++;
     span.text.split("\n").forEach((text, n) => {
       if (n) endLine(false);

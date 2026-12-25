@@ -170,7 +170,8 @@ that use it.
   one was shown).
 - **Never** in the launch whose welcome just finished, over Seira's first-launch card, during a live call, or while a
   move to My Cloud is under way.
-- **Never on a branded build** (`brandStatus().source === "file"`), any kind, as the What's new popup.
+- **Never on a branded build** (`brandStatus().source === "file"`), any kind, as the What's new popup. The server hands out no
+  cards there and answers `branded: true`, for the phone apps, which cannot read the brand.
 - **Sponsor cards** also skip a desktop whose organization's policy limits the AI providers (company models only, or a
   list of allowed engines), and a Team Cloud's members who are not its owner or an admin
   (`SPONSOR_CARDS_FOR_TEAM_MEMBERS` in `src/lib/announcements.ts`, off).

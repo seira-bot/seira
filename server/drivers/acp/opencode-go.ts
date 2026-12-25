@@ -22,9 +22,10 @@ import {
   type OpenCodeModelSources,
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
-import { configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
+import { configureOpenCode1, configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
 import { parseJsonc } from "./opencode-jsonc.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
+import { OpenCodeProgram } from "./opencode-version.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import { engineFailureKind } from "../engine-errors.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
@@ -672,6 +673,7 @@ const support = (
   loadCatalog: OpenCodeCatalogLoader,
   ownAccess = new Map<string, boolean>(),
   sources: OpenCodeModelSources = {},
+  program = new OpenCodeProgram("opencode"),
 ): AcpSupport => {
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
@@ -726,24 +728,24 @@ const support = (
       declareLiveOpenCodeModels(env, sources.liveLists);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
     },
-    spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
-    applyTurnEnv: (env, { fullAuto, botId, cwd, folders }) => {
+    spawnFingerprint: (env, config) => `${openCodeSpawnFingerprint(env, config.cli)}#${program.madeFor1(env) ? 1 : 2}`,
+    acceptAgent: (initializeResult, env) => program.accept(initializeResult, env),
+    processStarted: (child) => program.watch(child),
+    applyTurnEnv: async (env, { fullAuto, botId, cwd, folders }) => {
+      const openCode1 = await program.startsOpenCode1(env);
       const ownFolder = seiraOwnsWorkingFolder(cwd);
       if (ownFolder || limitsFolders(folders)) withoutProjectConfig(env);
-      if (!fullAuto) {
-        allowOwnedDirectories(env, botId, cwd);
-        applyFolderGrants(env, folders, botId, cwd);
-        configureOpenCodeFolders(env, { folders, cwd, fullAuto: false, globalDir: opencodeConfigDir(env), ownFolder });
-        return;
-      }
+      if (fullAuto) {
         // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
-      env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
-        "*", "external_directory", "read", "edit", "bash", "glob", "grep",
-        "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
-        "todoread", "todowrite", "doom_loop",
-      ].map((permission) => [permission, "allow"])));
+        env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
+          "*", "external_directory", "read", "edit", "bash", "glob", "grep",
+          "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
+          "todoread", "todowrite", "doom_loop",
+        ].map((permission) => [permission, "allow"])));
+      } else allowOwnedDirectories(env, botId, cwd);
       applyFolderGrants(env, folders, botId, cwd);
-      configureOpenCodeFolders(env, { folders, cwd, fullAuto: true, globalDir: opencodeConfigDir(env), ownFolder });
+      if (openCode1) configureOpenCode1(env, { folders, cwd, ownFolder });
+      else configureOpenCodeFolders(env, { folders, cwd, fullAuto, globalDir: opencodeConfigDir(env), ownFolder });
     },
     pickAuthMethod: () => null,
     authFailure: "continue",
@@ -891,7 +893,7 @@ export function createOpenCodeDriver(
         if (disposed) throw new Error("OpenCode instance is disposed");
         return catalog;
       };
-      const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
+      const instance = await createAcpDriver(support(discover, ownAccess, schedule, new OpenCodeProgram(input.config.cli))).create(input);
       const dispose = instance.dispose.bind(instance);
       instance.dispose = async () => { disposed = true; await dispose(); };
       keepOpenCodeModelsFresh(instance, input.instanceId, schedule);

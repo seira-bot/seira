@@ -250,6 +250,26 @@ describe("GET /api/announcements", () => {
     expect(body(0).cards.map((entry) => entry.id)).toEqual(["cloud-card", "shared", "project-card"]);
     expect(body(0).updatedAt).toBe("2026-12-02T00:00:00Z");
     expect(body(1).updatedAt).toBe("2026-12-01T00:00:00Z");
+    expect(body(1)).toMatchObject({ branded: false });
+  });
+
+  it("hands out no cards on a branded build, and says that it is one", async () => {
+    vi.resetModules();
+    vi.doMock("../brand.ts", () => ({ loadBrand: () => ({ brand: { name: "Acme" }, source: "file", file: "brand.json" }) }));
+    const cardsForPage = vi.fn(async () => [card("project-card")]);
+    vi.doMock("./feed.ts", () => ({ announcementCardsForPage: cardsForPage, announcementsUpdatedAt: () => "2026-12-01T00:00:00Z", announcementStore: () => ({ disabled: false }) }));
+    try {
+      const { announcementRoutes, ANNOUNCEMENTS_PATH } = await import("../routes/announcements.ts");
+      const sent: unknown[] = [];
+      const json = ((_res: unknown, _status: number, body: unknown) => { sent.push(body); }) as never;
+      await announcementRoutes({ req: {} as never, res: {} as never, url: new URL(`http://x${ANNOUNCEMENTS_PATH}`), path: ANNOUNCEMENTS_PATH, method: "GET", auth: {} as never, json, readBody: (async () => ({})) as never });
+      expect(sent).toEqual([{ cards: [], branded: true }]);
+      expect(cardsForPage).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("../brand.ts");
+      vi.doUnmock("./feed.ts");
+      vi.resetModules();
+    }
   });
 });
 
