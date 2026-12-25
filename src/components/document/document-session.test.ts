@@ -291,6 +291,149 @@ describe("saving", () => {
     expect(lines().map(([, line]) => line)).toEqual(["one", "two"]);
   });
 
+  describe("undo beside others", () => {
+    const key = (name: string, extra = {}) => {
+      const event = new KeyboardEvent("keydown", { key: name, ctrlKey: true, ...extra });
+      const view = { state: session.state, dispatch: session.dispatch };
+      return session.state.plugins.some((plugin) => (plugin.props.handleKeyDown as ((...args: unknown[]) => boolean) | undefined)?.call(plugin, view, event));
+    };
+    /** One change of the person's: four blocks after the first. */
+    async function draft() {
+      open(text("start"));
+      const nodes = ["p1", "p2", "p3", "p4"].map((line) => session.state.schema.node("paragraph", { id: null }, session.state.schema.text(line)));
+      session.dispatch(session.state.tr.insert(session.state.doc.content.size, nodes));
+      await settle(700);
+    }
+    const idAt = (index: number) => doc.blocks[index]!.id;
+
+    it.each([["the button", () => session.undo(), () => session.redo()], ["the keys", () => key("z"), () => key("y")]])("leaves a bot's changes in a pasted draft with %s", async (_name, undo, redo) => {
+      await draft();
+      const p2 = idAt(2);
+      botWrites({ op: "update", id: p2, set: { text: "p2 by Mira" } }, { op: "insert", after: idAt(3), block: { type: "table", rows: [["a", "b"], ["c", "d"]] } });
+      session.receive(doc);
+      undo();
+      await settle(700);
+      expect(lines()).toEqual([["paragraph", "start"], ["paragraph", "p2 by Mira"], ["table", ""]]);
+      expect(idAt(1)).toBe(p2);
+      expect(shown()).toEqual(["start", "p2 by Mira", "abcd"]);
+      redo();
+      await settle(700);
+      expect(shown().toSorted()).toEqual(["abcd", "p1", "p2 by Mira", "p3", "p4", "start"]);
+      expect(shown().slice(0, 4)).toEqual(["start", "p1", "p2 by Mira", "p3"]);
+      undo();
+      await settle(700);
+      expect(shown()).toEqual(["start", "p2 by Mira", "abcd"]);
+    });
+
+    it("leaves another person's change, and a block that was moved into the draft", async () => {
+      open(text("one", "two"));
+      const nodes = ["p1", "p2", "p3", "p4"].map((line) => session.state.schema.node("paragraph", { id: null }, session.state.schema.text(line)));
+      session.dispatch(session.state.tr.insert(session.state.doc.content.size, nodes));
+      await settle(700);
+      expect(serverTakes(doc.seq, [{ op: "update", id: idAt(5), set: { text: "p4 by Ada" } }, { op: "move", id: "b1", after: idAt(3) }], { kind: "person", id: "ada" }).refused).toBeNull();
+      session.receive(doc);
+      expect(shown()).toEqual(["two", "p1", "p2", "one", "p3", "p4 by Ada"]);
+      session.undo();
+      await settle(700);
+      expect(shown()).toEqual(["two", "one", "p4 by Ada"]);
+      expect(lines().map(([, line]) => line)).toEqual(["two", "one", "p4 by Ada"]);
+    });
+
+    it("does not delete a block again that a bot changed after it came back", async () => {
+      open(text("one", "two", "three"));
+      at(0, 0, 1, 3);
+      session.dispatch(session.state.tr.deleteSelection());
+      await settle(700);
+      session.undo();
+      await settle(700);
+      botWrites({ op: "update", id: idAt(1), set: { text: "two by Mira" } });
+      session.receive(doc);
+      session.redo();
+      await settle(700);
+      expect(shown()).toContain("two by Mira");
+    });
+
+    it("loses no words when a bot changed half of a split block", async () => {
+      open(text("one two"));
+      at(0, 4); type("\n");
+      await settle(700);
+      botWrites({ op: "update", id: "b1", set: { text: "uno" } });
+      session.receive(doc);
+      session.undo();
+      expect(shown()).toEqual(["uno", "two"]);
+      session.redo();
+      expect(shown()).toEqual(["uno", "two"]);
+    });
+
+    it("does not bring back a block that a bot deleted", async () => {
+      open(text("one", "two", "three"));
+      run(moveBlock(0, 1));
+      await settle(700);
+      botWrites({ op: "delete", id: "b1" });
+      session.receive(doc);
+      session.undo();
+      expect(shown()).toEqual(["two", "three"]);
+    });
+
+    it("takes back a move and keeps what a bot wrote in the block", async () => {
+      open(text("one", "two"));
+      run(moveBlock(0, 1));
+      await settle(700);
+      botWrites({ op: "update", id: "b1", set: { text: "one by Mira" } });
+      session.receive(doc);
+      session.undo();
+      expect([...shown()].sort()).toEqual(["one by Mira", "two"]);
+    });
+
+    it("takes back what the person typed after a bot's change, up to that change", async () => {
+      await draft();
+      botWrites({ op: "update", id: idAt(2), set: { text: "p2 by Mira" } });
+      session.receive(doc);
+      at(2, 10); type("!?");
+      session.undo();
+      expect(shown()[2]).toBe("p2 by Mira");
+      session.redo();
+      expect(shown()[2]).toBe("p2 by Mira!?");
+      session.undo(); session.undo();
+      expect(shown()).toEqual(["start", "p2 by Mira"]);
+    });
+
+    it("never changes others' blocks, whatever the order", async () => {
+      for (let seed = 1; seed <= 150; seed += 1) {
+        let state = seed * 7919;
+        const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+        made = 100;
+        open(text("alpha", "beta", "gamma"));
+        /** What a bot wrote, until the person changes it by hand. */
+        const theirs = new Map<string, string>();
+        for (let step = 0; step < 40; step += 1) {
+          const index = random(session.state.doc.childCount), node = session.state.doc.child(index), deed = random(10);
+          const byHand = (...at: number[]) => { for (const one of at) if (one >= 0 && one < session.state.doc.childCount) theirs.delete(ids()[one]!); };
+          if (deed <= 1) { byHand(index); at(index, random(node.content.size + 1)); type(`w${step}e`); }
+          else if (deed === 2) { byHand(index); at(index, random(node.content.size + 1)); type("\n"); }
+          else if (deed === 3) { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; run(moveBlock(pos, random(2) ? 1 : -1)); }
+          else if (deed === 4) { let pos = 0; for (let n = 0; n < index; n += 1) pos += session.state.doc.child(n).nodeSize; session.dispatch(session.state.tr.insert(pos, [`a${step}`, `b${step}`, `c${step}`].map((line) => session.state.schema.node("paragraph", { id: null }, session.state.schema.text(line))))); }
+          else if (deed <= 6) {
+            await settle(700);
+            const block = doc.blocks[random(doc.blocks.length)]!, line = `bot${step}`;
+            if (deed === 5) botWrites({ op: "update", id: block.id, set: { text: line } });
+            else botWrites({ op: "insert", after: block.id, block: { type: "paragraph", text: line } });
+            session.receive(doc);
+            session.state.doc.forEach((one) => { if (one.textContent === line) theirs.set(one.attrs.id as string, line); });
+          } else {
+            if (random(2)) session.undo(); else session.redo();
+            const now = new Map(ids().map((id, at) => [id, shown()[at]]));
+            for (const [id, line] of theirs) expect({ seed, step, line: now.get(id) }).toEqual({ seed, step, line });
+          }
+          expect(new Set(ids()).size).toBe(ids().length);
+        }
+        await settle(700);
+        expect(lines().map(([, line]) => line).filter(Boolean)).toEqual(shown().filter(Boolean));
+        session.close();
+      }
+    });
+  });
+
   it("keeps typing in one block when a bot changes another, and shows the bot's version of the same block", async () => {
     open(text("one", "two"));
     at(0, 3); type("!");
@@ -446,6 +589,7 @@ describe("saving", () => {
         else if (deed === 6 && doc.blocks.length > 1) botWrites({ op: "move", id: doc.blocks[0]!.id, after: doc.blocks.at(-1)!.id });
         else if (deed === 7) mishaps.push(random(2) ? "lost" : "offline");
         else if (random(2)) session.undo();
+        else session.redo();
         if (random(3) === 0) { await settle(random(900)); if (random(2)) session.receive(doc); }
       }
       mishaps = [];
