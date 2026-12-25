@@ -8,9 +8,9 @@ const LOGOUT_WITHIN_MS = 10_000;
  * server then hears of it as soon as it does. */
 export async function signOutHere(): Promise<void> {
   const person = savedCopyOwner()?.person;
-  await endSavedCopies();
-  // Before it is asked: the app can be closed while a server that hangs is waited for.
+  // First of all: the app can be closed while a server that hangs is waited for.
   if (person) keepSignOut(person);
+  await endSavedCopies();
   await api("/api/auth/logout", { method: "POST", timeoutMs: LOGOUT_WITHIN_MS }).then(forgetSignOut, () => {});
   location.reload();
 }

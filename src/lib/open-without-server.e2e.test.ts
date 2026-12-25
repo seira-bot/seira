@@ -30,7 +30,7 @@ import { keepAppFiles } from "${lib}app-files.ts";
 import { readSessionOrCopy } from "${lib}open-without-server.ts";
 import { SAVED_COPY_FORMAT, savedCopyKey, savedOwnerOf } from "${lib}saved-copy.ts";
 import { endSavedCopies, openSavedCopies, savedCopyKept, showSavedCopy, writeSavedCopy } from "${lib}saved-copy-page.ts";
-import { watchServer } from "${lib}server-answer.ts";
+import { noteLiveData, watchServer } from "${lib}server-answer.ts";
 const say = (opened) => { window.opened = opened; };
 const signedIn = () => { void keepAppFiles(savedCopyKept); };
 window.signOut = endSavedCopies;
@@ -38,7 +38,8 @@ const { version } = await import("./App.tsx");
 window.version = version;
 await openSavedCopies();
 const { session, withoutServer } = await readSessionOrCopy(signedIn);
-if (withoutServer) { watchServer(); say("copy of " + withoutServer.person); }
+const live = async () => { while (!(await fetch("/api/live").then((res) => res.ok, () => false))) await new Promise((done) => setTimeout(done, 200)); noteLiveData(); };
+if (withoutServer) { watchServer(); void live(); say("copy of " + withoutServer.person); }
 else if (session.kind === "unauthenticated") { await endSavedCopies(); say("signed out"); }
 else {
   signedIn();
@@ -50,7 +51,7 @@ else {
 `;
 /** The desktop app's side: what the page told it, and one count for each page that loaded. */
 const desktop = `
-  window.ogb = { appFiles: { allowed: async () => true, ready: async (ready) => { localStorage.setItem("ready", String(ready)); } } };
+  window.ogb = { appFiles: { allowed: async () => localStorage.getItem("refuses") === null, ready: async (ready) => { localStorage.setItem("ready", String(ready)); } } };
   sessionStorage.setItem("loads", String(Number(sessionStorage.getItem("loads") ?? 0) + 1));
 `;
 
@@ -58,10 +59,13 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
   let dir = "", base = "", site: Server | null = null, port = 0;
   let browser: PipeChrome, page: ChromePage;
   let serves = "one", pageAfterMs = 0, refuses = false, status = 200;
+  let answersSession: "" | "loopback" | "502" = "";
   let sessionAfterMs = 0, scopes: string[] = [], person = "anna";
 
   const answer = (res: ServerResponse, path: string) => {
     if (status !== 200) return void res.writeHead(status).end();
+    if (path === "/api/auth/session" && answersSession === "502") return void res.writeHead(502).end();
+    if (path === "/api/auth/session" && answersSession) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ kind: "loopback" }));
     if (path === "/api/auth/session") {
       res.writeHead(refuses ? 401 : 200, { "content-type": "application/json" });
       return void res.end(JSON.stringify(refuses ? { error: "no" } : { kind: "session", id: person, environmentId: "00000000-0000-4000-8000-000000000001", scopes }));
@@ -179,6 +183,33 @@ describe.skipIf(!chrome)("a page whose server does not answer", () => {
     [scopes, person] = [[], "anna"];
     await page.navigate(base);
     await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it.each(["loopback", "502"] as const)("does not load again and again while live data comes and the session read gives %s", async (what) => {
+    await ready("true");
+    answersSession = what;
+    const before = await loads();
+    await page.navigate(base);
+    await shows("copy of session:anna", "three");
+    await new Promise((done) => { setTimeout(done, 6_000); });
+    expect(await loads()).toBe(before + 1);
+    answersSession = "";
+    await page.navigate(base);
+    await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it("opens nothing kept once the app does not allow it at this address", async () => {
+    await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+    await page.evaluate("localStorage.setItem('refuses', '1')");
+    answersSession = "loopback";
+    await page.navigate(base);
+    await expect.poll(async () => [await kept(), await workers()], { timeout: hostTimeout(15_000) }).toEqual([[], 0]);
+    answersSession = "";
+    await page.evaluate("localStorage.removeItem('refuses')");
+    await page.navigate(base);
+    await shows("server", "three");
+    await expect.poll(async () => (await kept()).includes("/app-files.json"), { timeout: hostTimeout(15_000) }).toBe(true);
+    await ready("true");
   }, hostTimeout(60_000));
 
   it("runs the server's own files while the server is there, whatever a script put in place of the kept ones", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeIndexedDb } from "@/testing/fake-indexeddb";
 import { SAVED_COPY_FORMAT, savedCopyKey, savedOwnerOf, type SavedCopy, type SavedOwner } from "./saved-copy";
 
@@ -66,6 +66,8 @@ it.each([["no answer", null], ["a page in the server's place", "<html>Sign in to
   const stop = server.watchServer();
   server.noteStreamOpen();
   server.noteLiveData();
+  says(session("anna"));
+  await vi.advanceTimersByTimeAsync(0);
   expect([reloads, signedIn]).toEqual([1, []]);
   stop();
 });
@@ -75,7 +77,51 @@ it("loads again when the live data comes before any try found the server", async
   answer(null);
   await opening;
   server.noteLiveData();
+  says(session("anna"));
+  await vi.advanceTimersByTimeAsync(0);
   expect(reloads).toBe(1);
+});
+
+it.each([["knows no sessions", () => says("{}")], ["fails", () => says("", 502)]])("does not load again for live data while the session read %s, and does once it names the person", async (_what, reply) => {
+  const opening = open();
+  reply();
+  await opening;
+  server.noteLiveData();
+  for (const wait of [0, lib.ASK_AGAIN_MS, lib.ASK_AGAIN_MS]) {
+    await vi.advanceTimersByTimeAsync(wait);
+    reply();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reloads).toBe(0);
+  }
+  await vi.advanceTimersByTimeAsync(lib.ASK_AGAIN_MS);
+  says(session("anna"));
+  await vi.advanceTimersByTimeAsync(lib.ASK_AGAIN_MS * 2);
+  expect(reloads).toBe(1);
+});
+
+describe.each([["an app from before the kept files", undefined], ["an app that does not allow them here", { allowed: async () => false, ready: async () => {} }]])("in %s", (_app, appFiles) => {
+  let dropped: string[];
+  beforeEach(() => {
+    dropped = [];
+    Object.assign(window, { ogb: { appFiles } });
+    vi.stubGlobal("caches", { keys: async () => ["seira-app-files:a"], delete: async (name: string) => dropped.push(name) });
+  });
+
+  it("removes them and never shows the copy; the next load fails as it does there", async () => {
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(0);
+    answer(null);
+    expect(await opening).toMatchObject({ session: { kind: "unreachable" } });
+    expect([dropped, reloads]).toEqual([["seira-app-files:a"], 1]);
+  });
+
+  it("removes them and goes on when the server answers", async () => {
+    const opening = open();
+    await vi.advanceTimersByTimeAsync(5_000);
+    says("{}");
+    expect(await opening).toMatchObject({ session: { kind: "loopback" } });
+    expect([dropped, reloads]).toEqual([["seira-app-files:a"], 0]);
+  });
 });
 
 it("goes on in place when the same person is named late", async () => {

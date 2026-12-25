@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import localOrigin from "./local-origin.cjs";
 import { installAppFiles, keptPageFailed, reopenSavedServer, serverAnswers, serverOpens } from "./saved-server.mjs";
 
 const office = { kind: "remote", id: "vps", name: "pro cloud", origin: "https://seira-u-gone.fly.dev" };
@@ -86,6 +87,13 @@ test("only the page of a server connected by hand may keep its files, under its 
   handlers["app-files:ready"](from(office.origin), true, "https://elsewhere.example.test");
   handlers["app-files:ready"](from(office.origin), "yes");
   assert.deepEqual(said, [[office.origin, true], [office.origin, false]]);
+  localOrigin.setLocalOrigin(office.origin);
+  try {
+    assert.equal(handlers["app-files:allowed"](from(office.origin)), false, "this computer's own server answers there now");
+    said.length = 0;
+    handlers["app-files:ready"](from(office.origin), true);
+    assert.deepEqual(said, [[office.origin, false]]);
+  } finally { localOrigin.setLocalOrigin(null); }
   for (const channel of Object.keys(handlers)) assert.throws(() => handlers[channel](from(office.origin, { other: true }), true));
 });
 

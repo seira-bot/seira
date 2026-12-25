@@ -32,7 +32,7 @@ beforeEach(async () => {
     open: async (name: string) => {
       if (!store.has(name)) store.set(name, new Map());
       const files = store.get(name)!;
-      return { match: async (path: string) => (files.has(path) ? new Response(files.get(path)) : undefined), put: async (path: string, response: Response) => { if (full) throw new DOMException("", "QuotaExceededError"); files.set(path, await response.text()); } };
+      return { match: async (path: string) => (files.has(path) ? new Response(files.get(path)) : undefined), keys: async () => [...files.keys()], delete: async (path: string) => files.delete(path), put: async (path: string, response: Response) => { if (full) throw new DOMException("", "QuotaExceededError"); files.set(path, await response.text()); } };
     },
   });
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
@@ -60,6 +60,13 @@ it("keeps the page and the files of the list, and says so once there is a saved 
   expect(paths()).toEqual(["/", "/app-files.json", ...FILES]);
   expect([said, reloads]).toEqual([[true], 0]);
   expect(asks.slice(1).map((init) => init?.redirect), "no file from where a redirect leads").toEqual(["error", "error", "error"]);
+});
+
+it("fetches everything again when the kept page is not the list's any more", async () => {
+  await keep();
+  store.get(`seira-app-files:${NEW}`)!.set("/", "changed").set("/assets/index-1.js", "changed");
+  await keep();
+  expect([...store.get(`seira-app-files:${NEW}`)!].sort().map(([, text]) => text)).toEqual([PAGE, expect.stringContaining(NEW), "js", "css"]);
 });
 
 it("a sign-out before there is a saved copy leaves none", async () => {

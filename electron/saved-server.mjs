@@ -64,8 +64,10 @@ export async function reopenSavedServer({ origin }, { saved, fetch: fetchImpl, s
  */
 export function installAppFiles({ ipcMain, workspaceOnly, saved, copies }) {
   const own = (event) => { const origin = localOrigin.senderOrigin(event); return saved().some((entry) => handSaved(entry) && entry.origin === origin) ? origin : null; };
-  ipcMain.handle("app-files:allowed", workspaceOnly((event) => own(event) !== null));
-  ipcMain.handle("app-files:ready", workspaceOnly((event, ready) => { const origin = own(event); if (origin) copies().opensAlone(origin, ready === true); }));
+  // A server added at an address where this computer's own server now answers (a tunnel that is not open) is not that server.
+  const allowed = (event) => own(event) !== null && !localOrigin.isLocalSender(event);
+  ipcMain.handle("app-files:allowed", workspaceOnly(allowed));
+  ipcMain.handle("app-files:ready", workspaceOnly((event, ready) => { const origin = own(event); if (origin) copies().opensAlone(origin, ready === true && allowed(event)); }));
 }
 
 /**

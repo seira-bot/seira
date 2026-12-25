@@ -8,7 +8,7 @@ vi.mock("./saved-copy-page", () => ({
   savedCopyOwner: () => ({ environmentId: "e", person: "session:anna", access: "" }),
   endSavedCopies: () => { order.push("wipe"); return new Promise<void>((done) => { wiped = () => { order.push("wiped"); done(); }; }); },
 }));
-const post = vi.fn(async (): Promise<void> => { order.push("logout"); throw new Error("Failed to fetch"); });
+const post = vi.fn(async (_path: string, _init: object): Promise<void> => { order.push("logout"); throw new Error("Failed to fetch"); });
 vi.mock("@/state/api", () => ({ api: post }));
 const { finishSignOut } = await import("./pending-sign-out");
 const { signOutHere } = await import("./sign-out-here");
@@ -25,10 +25,10 @@ it("signs out here first, also when the server does not answer", async () => {
   const done = signOutHere();
   await Promise.resolve();
   expect(order).toEqual(["wipe"]);
-  wiped();
-  await vi.waitFor(() => expect(order).toContain("logout"));
   expect(localStorage.getItem("seira.sign-out-pending"), "also when the app is closed now").toBe("session:anna");
+  wiped();
   await done;
+  expect(post).toHaveBeenCalledWith("/api/auth/logout", { method: "POST", timeoutMs: 10_000 });
   expect(order).toEqual(["wipe", "wiped", "logout", "reload"]);
   post.mockImplementationOnce(async () => { order.push("heard"); });
   const heard = signOutHere();

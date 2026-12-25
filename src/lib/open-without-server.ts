@@ -1,4 +1,4 @@
-import { letGoOfAppFiles, openedWithKeptFiles } from "./app-files";
+import { appFilesAllowed, letGoOfAppFiles, openedWithKeptFiles } from "./app-files";
 import { finishSignOut } from "./pending-sign-out";
 import { savedCopyKey, savedOwnerOf, type SavedOwner } from "./saved-copy";
 import { confirmSavedOwner, endSavedCopies, showCopyWithoutServer } from "./saved-copy-page";
@@ -10,6 +10,8 @@ import { noteSessionEnded } from "./session-ended";
 export const SESSION_WITHIN_MS = 1_500;
 /** The same, for a page that has no copy to show, and for one that loaded again because the server was there. */
 export const SESSION_AT_LAST_MS = 30_000;
+/** How long until a server whose data came, but that did not say who is signed in, is asked again. */
+export const ASK_AGAIN_MS = 30_000;
 const ASK_FIRST = "seira.server-was-there";
 
 /** Loads the page again for the server's own answer. That load waits for it: a server that is slow every time would
@@ -40,28 +42,46 @@ export async function readSessionOrCopy(signedIn: (session: SessionState) => voi
     let timer: ReturnType<typeof setTimeout>;
     return Promise.race([reading, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]).finally(() => clearTimeout(timer));
   };
+  /** Nothing opens here without the server. The next load is what any server that is down gives. */
+  const onlyWithServer = async (last: SessionState | null, always = false): Promise<Opening> => {
+    const answered = last !== null && last.kind !== "unreachable";
+    if (always || !answered) await letGoOfAppFiles(always || (last?.kind === "unreachable" && last.answered === true));
+    if (!answered) reload();
+    return { session: last ?? { kind: "unreachable", error: "" } };
+  };
+  if (!(await appFilesAllowed())) return onlyWithServer(await within(SESSION_AT_LAST_MS), true);
   const first = await within(serverWasThere() ? SESSION_AT_LAST_MS : SESSION_WITHIN_MS);
   // Only a page of a signed-in person keeps files, so any other 200 comes from something in the server's place.
   if (first && first.kind !== "unreachable" && first.kind !== "loopback") return { session: first };
   const owner = await showCopyWithoutServer();
-  if (!owner) {
-    const last = first ?? await within(SESSION_AT_LAST_MS);
-    if (last && last.kind !== "unreachable") return { session: last };
-    // Nothing to show without the server. The next load is what any server that is down gives.
-    await letGoOfAppFiles(last?.answered === true);
-    reload();
-    return { session: last ?? { kind: "unreachable", error: "" } };
-  }
-  const again = () => { stop(); loadForAnswer(reload); };
-  const ends = [onServerBack(again), onLiveData(again)], stop = () => { for (const end of ends) end(); };
-  void reading.then((session) => {
-    if (session.kind === "unreachable" || session.kind === "loopback") return noteServerDown();
+  if (!owner) return onlyWithServer(first ?? await within(SESSION_AT_LAST_MS));
+
+  let settled = false, asking = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => { settled = true; clearTimeout(timer); for (const end of ends) end(); };
+  const settle = (session: SessionState, inPlace: boolean): void => {
+    if (session.kind === "unreachable" || session.kind === "loopback" || settled) return;
+    stop();
     if (session.kind === "unauthenticated") return noteSessionEnded();
     const named = savedOwnerOf(session);
-    if (named && savedCopyKey(named) !== savedCopyKey(owner)) { stop(); return void endSavedCopies().then(() => loadForAnswer(reload)); }
-    if (serverDown() || !confirmSavedOwner(named)) return again();
-    stop();
+    if (named && savedCopyKey(named) !== savedCopyKey(owner)) return void endSavedCopies().then(() => loadForAnswer(reload));
+    if (!inPlace || !confirmSavedOwner(named)) return loadForAnswer(reload);
     signedIn(session);
+  };
+  // The server's data can come while it still names nobody, or something else answers in its place. The page loads again
+  // only once the session is there, or it would load again without end.
+  const back = async () => {
+    if (asking || settled) return;
+    asking = true;
+    settle(await readSessionState((url, init) => fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(SESSION_AT_LAST_MS) })).then(finishSignOut), false);
+    asking = false;
+    if (settled) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => void back(), ASK_AGAIN_MS);
+  };
+  const ends = [onServerBack(() => void back()), onLiveData(() => void back())];
+  void reading.then((session) => {
+    if (session.kind === "unreachable" || session.kind === "loopback") return noteServerDown();
+    settle(session, !serverDown());
   });
   return { withoutServer: owner };
 }

@@ -17,7 +17,11 @@ const isHtml = (response: Response) => (response.headers.get("content-type") ?? 
 const say = (ready: boolean) => bridge()?.ready(ready).catch(() => {});
 
 /** True while the kept files' worker serves this page, so it may have opened without its server. */
-export const openedWithKeptFiles = () => here() && Boolean(navigator.serviceWorker.controller) && bridge() !== undefined;
+export const openedWithKeptFiles = () => here() && Boolean(navigator.serviceWorker.controller);
+
+/** Whether the app lets this page keep files. An app from before them does not know them, and one that has another server at
+ * this address (this computer's own, where a tunnel used to end) refuses: what is still here must not open then. */
+export const appFilesAllowed = async () => (await bridge()?.allowed().catch(() => false)) === true;
 
 /** The build this page runs. */
 const runningBuild = () => document.querySelector<HTMLMetaElement>('meta[name="seira-app-files"]')?.content || null;
@@ -53,6 +57,10 @@ async function fetched(path: string): Promise<Response> {
 
 async function copyFiles(list: FileList): Promise<void> {
   const name = KEPT + list.build, files = await caches.open(name);
+  // A page that is not the list's any more was changed on this device: everything is fetched again.
+  if (await files.match(LIST) && await files.match(PAGE).then((page) => page?.text()).then((text) => sha256(text ?? "")) !== list.page) {
+    for (const request of await files.keys()) await files.delete(request);
+  }
   if (!(await files.match(LIST))) {
     // This page's own language and fonts are not in the list.
     const loaded = runningBuild() === list.build ? performance.getEntriesByType("resource").map((entry) => new URL(entry.name))
@@ -110,7 +118,7 @@ function loadBuild(build: string, reload: () => void): void {
 export async function keepAppFiles(copyKept: Promise<void>, reload: () => void = () => location.reload()): Promise<void> {
   if (ended || !here() || !bridge()) return;
   try {
-    if (!(await bridge()!.allowed())) return;
+    if (!(await appFilesAllowed())) return;
     const list = await serverList(), running = runningBuild();
     if (ended || list === undefined || !running) return;
     if (!list) {
