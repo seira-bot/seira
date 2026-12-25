@@ -307,14 +307,14 @@ export const ERROR_CODE_BY_CHECK = {
 
 export type DoctorCheckKey = keyof typeof ERROR_CODE_BY_CHECK;
 
-/** Failures with no `serverError.*` key: engine, provider, MCP, import, voice, research, GitHub and WhatsApp failures. Engine and provider failures end a turn, and the failed-turn row shows the code
+/** Failures with no `serverError.*` key: engine, provider, MCP, import, voice, research, GitHub, WhatsApp and template failures. Engine and provider failures end a turn, and the failed-turn row shows the code
  * after its sentence; an MCP failure is one failed step, and its line ends with the code. Keyed by
  * `engine.<EngineFailureKind>` (server/drivers/engine-errors.ts), `provider.<ProviderErrorCode>` (server/contracts.ts) and
  * `mcp.<McpFailureKind>` (server/mcp-failure.ts); an import that stopped shows its code after the reason, keyed as
  * shared/import-error-codes.ts lists. `voice.<OpenAiVoiceErrorCode>` (shared/openai-voice.ts) is an OpenAI readout that failed, and
  * `research.<XResearchErrorCode>` (server/x-research.ts) a failed X or research call. `github.<GithubBrokerErrorKind>`
  * (server/github/broker-client.ts) is a failed GitHub connection, and `whatsapp.<WaAgentErrorKind>` (server/whatsapp-agent/client.ts) a failed
- * connect or test of a WhatsApp agent; kinds that mean the same to a person share an entry. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
+ * connect or test of a WhatsApp agent. `template.<TemplateFailureKind>` (shared/import-error-codes.ts) is a template that could not be shared or read; kinds that mean the same to a person share an entry. Each has the English that docs/errors and `seira explain` print. The same rules hold as for `ERROR_CODE_BY_KEY`. */
 export const ERROR_CODE_BY_FAILURE = {
   "engine.credits": { code: "SEI-ENG-208", text: "The AI provider's account is out of credits. Add credits with the provider, then run it again." },
   "engine.usage_limit": { code: "SEI-ENG-303", text: "This AI account has reached its usage limit. Wait for it to reset, or switch this bot to another AI." },
@@ -389,7 +389,16 @@ export const ERROR_CODE_BY_FAILURE = {
   "whatsapp.unreachable": { code: "SEI-TOOL-308", text: "Seira could not reach WhatsApp, or could not use its answer. Check the server's connection, then try again." },
   "whatsapp.uncertain": { code: "SEI-TOOL-309", text: "WhatsApp did not confirm the message, so it may have arrived. Look in WhatsApp before you send it again." },
   "whatsapp.bad_request": { code: "SEI-TOOL-310", text: "WhatsApp refused the message that the agent sent. Try again, and if it keeps happening, make a new key in WhatsApp." },
-} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import" | "voice" | "research" | "github" | "whatsapp"}.${string}`, { code: ErrorCode; text: string }>;
+  "template.deleted": { code: "SEI-TEAM-124", text: "The template was deleted, or it is not one that you can open. Make it again, or choose another one." },
+  "template.folder_gone": { code: "SEI-TEAM-125", text: "The template's folder, or the bot.md or team.md in it, is gone. Make the template again." },
+  "template.folder_unreadable": { code: "SEI-TEAM-126", text: "Seira could not open the folder, or it is a file. Choose another folder, or let Seira read this one." },
+  "template.secret": { code: "SEI-TEAM-127", text: "Something in the template looks like a key or password, and the message says where. Remove it from the template, then try again." },
+  "template.library_full": { code: "SEI-TEAM-128", text: "The team's library has no room for another template. Remove one first." },
+  "template.bad_link": { code: "SEI-TEAM-129", text: "The link is not one to a template on GitHub that Seira can read. Paste the https link of a repository, a template folder, a bot.md or a team.md." },
+  "template.not_found": { code: "SEI-TEAM-130", text: "No template was found at the GitHub address. Check the address, and connect GitHub in Apps if the repository is private." },
+  "template.github_no_write": { code: "SEI-TEAM-202", text: "The GitHub connection may not change the repository or its branch. Get write access, or publish with a pull request." },
+  "template.github_unreachable": { code: "SEI-TEAM-301", text: "GitHub could not be reached, or did not give a usable answer. Try again in a few minutes." },
+} as const satisfies Record<`${"engine" | "provider" | "mcp" | "package" | "grok" | "import" | "voice" | "research" | "github" | "whatsapp" | "template"}.${string}`, { code: ErrorCode; text: string }>;
 
 export type ErrorFailureKey = keyof typeof ERROR_CODE_BY_FAILURE;
 

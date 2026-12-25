@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -250,7 +250,46 @@ describe("GitHub through the connection", () => {
     expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toEqual({ status: 413, body: refused });
     expect(await request(ADMIN, "POST", `/api/share/${card.id}/publish`)).toMatchObject({ status: 200, body: { status: "failed", error: "This folder is larger than 4 MB. (SEI-BOT-149)" } });
     rmSync(dir, { recursive: true });
-    expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toMatchObject({ status: 410, body: { error: "This template's folder is gone. Make the template again." } });
+    const gone = { error: "This template's folder is gone. Make the template again.", errorCode: "SEI-TEAM-125" };
+    for (const [method, path] of [["GET", ""], ["GET", "/download"], ["POST", "/library"]] as const) {
+      expect(await request(ADMIN, method, `/api/share/${card.id}${path}`), path).toEqual({ status: 410, body: gone });
+    }
+    expect(await request(ADMIN, "POST", `/api/share/${card.id}/publish`)).toMatchObject({ status: 200, body: { status: "failed", error: `${gone.error} (SEI-TEAM-125)` } });
+  });
+
+  it("answers the code of a template that is deleted, unknown or holds a possible key", async () => {
+    const { request, made } = setup();
+    const { card, dir } = made();
+    writeFileSync(join(dir, "skills", "report", "SKILL.md"), `${SKILL}\nUse ${TOKEN}.\n`);
+    const secret = await request(ADMIN, "GET", `/api/share/${card.id}`);
+    expect(secret).toMatchObject({ status: 400, body: { errorCode: "SEI-TEAM-127" } });
+    expect(JSON.stringify(secret)).not.toContain(TOKEN);
+    const deleted = { status: 404, body: { error: "This template was deleted.", errorCode: "SEI-TEAM-124" } };
+    expect((await request(ADMIN, "DELETE", `/api/share/${card.id}`)).status).toBe(200);
+    expect(await request(ADMIN, "GET", `/api/share/${card.id}`)).toEqual(deleted);
+    expect(await request(ADMIN, "POST", `/api/share/${card.id}/publish`)).toEqual(deleted);
+    expect(await request(ADMIN, "GET", "/api/share/0000000000000000")).toEqual(deleted);
+    const left = { status: 404, body: { error: "This template is no longer in the team's library.", errorCode: "SEI-TEAM-124" } };
+    expect(await request(ADMIN, "DELETE", "/api/share/library/nothing-here")).toEqual(left);
+    expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { library: "nothing-here" })).toEqual(left);
+  });
+
+  it("answers the code of a full team library", async () => {
+    const { request, made, dataDir } = setup();
+    mkdirSync(join(dataDir, "share"), { recursive: true });
+    const entry = { name: "One", scope: "bot", tagline: "", addedAt: 1 };
+    writeFileSync(join(dataDir, "share", "team-library.json"), JSON.stringify({ v: 1, templates: Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`one-${index}`, entry])) }));
+    expect(await request(ADMIN, "POST", `/api/share/${made().card.id}/library`)).toEqual({ status: 409, body: { error: "The team's library holds at most 500 templates. Remove one first.", errorCode: "SEI-TEAM-128" } });
+  });
+
+  it("answers the code of a GitHub link that can't be read", async () => {
+    const read = async (status: number) => {
+      const { request } = setup({ fetchTemplate: async () => { throw new GithubTemplateError("No.", status); } });
+      return request(ADMIN, "POST", "/api/share/import?preview=1", { url: "https://github.com/acme/private/tree/main/reporter" });
+    };
+    expect(await read(400)).toEqual({ status: 400, body: { error: "No.", errorCode: "SEI-TEAM-129" } });
+    expect(await read(502)).toEqual({ status: 502, body: { error: "No.", errorCode: "SEI-TEAM-301" } });
+    expect(await read(404)).toEqual({ status: 404, body: { error: "No. If the repository is private, connect GitHub in Apps first.", errorCode: "SEI-TEAM-130" } });
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a saved template that can't be opened keeps its place on disk out of the card after Publish", async () => {
@@ -260,7 +299,7 @@ describe("GitHub through the connection", () => {
     chmodSync(join(dir, "bot.md"), 0o000);
     const answer = await request(ADMIN, "POST", `/api/share/${card.id}/publish`);
     log.mockRestore();
-    expect(answer).toMatchObject({ status: 200, body: { status: "failed", error: "This template's folder can't be read." } });
+    expect(answer).toMatchObject({ status: 200, body: { status: "failed", error: "This template's folder can't be read. (SEI-TEAM-126)" } });
   });
 
   it("an old team file is refused with its reason and code, in the preview and in the import", async () => {

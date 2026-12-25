@@ -15,7 +15,7 @@ import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError } from "../share-github.ts";
 import { publishToRepo, readRepoFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
-import { cardText, readFolderFromDisk, ShareError, type ShareHost } from "../share.ts";
+import { cardText, readFolderFromDisk, ShareError, TEMPLATE_DELETED, type ShareHost } from "../share.ts";
 import type { TeamTemplates } from "../team-templates.ts";
 import { zipFolder } from "../share-zip.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
@@ -63,7 +63,8 @@ const NO_LIBRARY = "A team's own templates are on a Team Cloud.";
  * (`publicErrorBody`): an error that is withheld gives the generic text, and its detail goes to the server log. */
 export function refusal(error: unknown): { status: number; error: string; errorCode?: ErrorCode; errorRef?: string } | null {
   if (error instanceof ShareError || error instanceof GithubTemplateError || error instanceof PackageImportError) {
-    return { status: error.status, ...publicErrorBody(error, "share request"), ...(error instanceof PackageImportError ? { errorCode: packageFailureCode(error.code) } : {}) };
+    const errorCode = error instanceof PackageImportError ? packageFailureCode(error.code) : error.errorCode;
+    return { status: error.status, ...publicErrorBody(error, "share request"), ...(errorCode ? { errorCode } : {}) };
   }
   if (error instanceof PackageFormatError) return { status: error.code === "too_large" ? 413 : 400, error: error.message, errorCode: packageFailureCode(error.code) };
   return null;
@@ -238,7 +239,7 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const m = path.match(TEMPLATE_PATH);
     if (!m) return PASS;
     const id = m[1]!;
-    if (!mayOpen(auth, id)) return json(res, 404, { error: "This template was deleted." });
+    if (!mayOpen(auth, id)) return answer(res, json, new ShareError(TEMPLATE_DELETED, 404, "deleted"));
     try {
       if (method === "GET" && !m[2]) return json(res, 200, host.get(id));
       if (method === "DELETE" && !m[2]) {

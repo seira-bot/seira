@@ -112,6 +112,18 @@ describe("a template's chat card", () => {
     } finally { unmount(); }
   });
 
+  it("shows the code of a refused publish and of a refused download after the sentence", async () => {
+    expect(shown({ ...draft, status: "failed", error: "This template's folder is gone. Make the template again. (SEI-TEAM-125)" })).toContain("Make the template again. (SEI-TEAM-125)");
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ error: "gone", errorCode: "SEI-TEAM-125" }), { status: 410 }));
+    vi.stubGlobal("fetch", fetched);
+    const { container, unmount } = render({ ...draft, fallback: "sign_in" });
+    try {
+      [...container.querySelectorAll("button")].find((each) => /Save folder|Download/.test(each.textContent ?? ""))!.click();
+      await vi.waitFor(() => expect(container.textContent).toContain("(SEI-TEAM-125)"));
+      expect(fetched).toHaveBeenCalledWith("/api/share/tpl1/download");
+    } finally { unmount(); vi.unstubAllGlobals(); }
+  });
+
   it("saves the folder where the person picks on the desktop app", async () => {
     (window as { ogb?: unknown }).ogb = { pickFolder: async () => "/Users/sam/Desktop" };
     api.mockResolvedValueOnce({ path: "/Users/sam/Desktop/quill" });

@@ -22,7 +22,8 @@ import {
 import type { Routine, RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import { createTeamBackup, importTeamBackup } from "../team-backup.ts";
-import { fetchGithubTeam, fetchLibraryTeam, fetchTeamCatalog } from "../team-library.ts";
+import { fetchGithubTeam, fetchLibraryTeam, fetchTeamCatalog, RemoteTeamError } from "../team-library.ts";
+import { GithubTemplateError } from "../share-github.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { conversationLanguage } from "../server-lines.ts";
@@ -60,7 +61,8 @@ const SUGGESTION_PICK = z.object({
 }).strict();
 
 /** The error code of a package that could not be read; any other error has none. */
-const formatCode = (error: unknown) => (error instanceof PackageFormatError ? { errorCode: packageFailureCode(error.code) } : {});
+const formatCode = (error: unknown) => (error instanceof PackageFormatError ? { errorCode: packageFailureCode(error.code) }
+  : error instanceof RemoteTeamError || error instanceof GithubTemplateError ? { errorCode: error.errorCode } : {});
 
 export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
   const routinesFor = (auth: RequestAuth): Routine[] => {
@@ -104,7 +106,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       try {
         return json(res, 200, await fetchTeamCatalog());
       } catch (error) {
-        return json(res, 502, { error: error instanceof Error ? error.message : "The team library is unavailable" });
+        return json(res, 502, { error: error instanceof Error ? error.message : "The team library is unavailable", ...formatCode(error) });
       }
     }
     m = path.match(/^\/api\/team-library\/teams\/([a-z0-9][a-z0-9-]*)$/);

@@ -87,7 +87,8 @@ describe("making a template", () => {
     writeFileSync(join(made.dir, "skills", "triage", "SKILL.md"), `${skillText}\nUse ${KEY}.\n`);
     const card = await share.publish(made.card.id);
     expect(card.status).toBe("failed");
-    expect(card.error).toMatch(/looks like a key or password/);
+    expect(card.error).toMatch(/looks like a key or password.* \(SEI-TEAM-127\)$/);
+    expect(card.error).not.toContain(KEY);
   });
 });
 

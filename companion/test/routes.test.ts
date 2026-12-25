@@ -123,6 +123,7 @@ describe("what the app may do", () => {
     ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
     ["POST", "/api/todos"],
+    ["GET", "/api/announcements"],
     ["GET", "/api/whiteboards"],
     ["GET", "/api/whiteboards/board_1"],
     ["GET", "/api/whiteboards/board_1/changes"],
@@ -215,6 +216,18 @@ describe("what it may not", () => {
       ["PATCH", "/api/todos/t1"], ["DELETE", "/api/todos/t1"], ["GET", "/api/todos/t1"], ["POST", "/api/todos/t1"],
       ["POST", "/api/todos/t1/start"], ["POST", "/api/todos/t1/restore"], ["PUT", "/api/todos/picker"], ["POST", "/api/todos/picker"],
       ["POST", "/api/todos/"], ["POST", "//api/todos"], ["POST", "/api/todos%2F"], ["POST", "/api/todos/../todos/t1/start"], ["POST", "/api/todos\n"],
+    ] as const) {
+      expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the announcements, and gives every other announcements request no route", () => {
+    expect(ask("GET", "/api/announcements", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/announcements"], ["PUT", "/api/announcements"], ["PATCH", "/api/announcements"], ["DELETE", "/api/announcements"],
+      ["HEAD", "/api/announcements"], ["OPTIONS", "/api/announcements"], ["get", "/api/announcements"],
+      ["POST", "/api/announcements/events"], ["GET", "/api/announcements/events"],
+      ["GET", "/api/announcements/"], ["GET", "/API/announcements"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
     ] as const) {
       expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
