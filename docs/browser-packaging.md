@@ -175,7 +175,8 @@ The copy goes into the browser that the bots use on the server: the new browser,
 which is the default on a server that has a Chrome, or agent-browser. A server up
 to v0.1.240 cannot copy sign-ins into the new browser. The app finds this out
 before it reads a browser on your computer, and asks you to update Seira on the
-server.
+server. The desktop app must be newer than v0.1.240 too: an older one stops at
+every server with the new browser and asks you to turn it off.
 
 The server also needs:
 
@@ -195,10 +196,10 @@ The steps:
    provider, an email service or a bank.
 3. The app shows what goes where: the server, the sites, and each bot that uses
    the same browser as the bot you chose. When you agree, the app reads all of
-   this again. If something changed, it sends nothing and asks you again. It
+   this again. If any of it changed, it sends nothing and asks you again. It
    never adds a site. The server checks once more right before it writes. If
    another bot uses that browser by then, the bot moved to the other browser
-   engine, or bots can run outside a box, it writes nothing and the app asks you
+   engine since the app asked to send, or bots can run outside a box, it writes nothing and the app asks you
    again.
 4. The app says how many sites it copied. Copied is not the same as signed in: a
    site can still ask the bot to sign in again.
@@ -215,7 +216,9 @@ What to know before you agree:
   everywhere, sign out on the site itself.
 - The copy is in the browser engine that the bot uses at that moment. If you turn
   **New browser** on or off on the server later, it may not come along. Copy the
-  sites again then.
+  sites again then. The first copy stays in the other browser, and **Sign out**
+  reaches only the browser in use. Sign out before you switch if you do not want
+  to keep it.
 - A copied cookie ends after 30 days at the latest, unless the site renews it.
 - When the connection stops after the app sent the sign-ins, the app asks the
   server how the copy ended. If it gets no answer, it says that they may be on the
