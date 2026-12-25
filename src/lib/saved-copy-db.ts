@@ -11,6 +11,9 @@ const META = "meta", COPIES = "copies", QUEUE = "queue", EPOCH = "epoch";
  * another, can neither read nor write from then on. The epoch is checked inside the transaction that does the work. */
 export interface SavedCopyHold {
   read(owner: SavedOwner): Promise<SavedCopy | null>;
+  /** The copy of who signed in here last, for a page whose server does not answer. Never one of this computer's own
+   * workspaces, and none when more than one person has a copy: nothing here says which of them is signed in. */
+  newest(): Promise<SavedCopy | null>;
   /** False when a wipe came first; this page then saves nothing more. */
   write(copy: SavedCopy): Promise<boolean>;
   /** The messages that wait with `owner`'s copy, in the order they were typed. */
@@ -98,6 +101,19 @@ export async function holdSavedCopies(factory: IDBFactory, onLost: () => void = 
         };
       });
       return current ? copy : null;
+    },
+    async newest() {
+      let found: SavedCopy[] = [];
+      const current = await inEpoch((copies) => {
+        const all = copies.getAll();
+        all.onsuccess = () => {
+          found = (all.result as Array<Partial<SavedCopy>>).flatMap((entry) => {
+            const { environmentId, person, access } = entry;
+            return environmentId && person && access && person !== LOCAL_PERSON ? readSavedCopy(entry, { environmentId, person, access }) ?? [] : [];
+          });
+        };
+      });
+      return current && found.length === 1 ? found[0]! : null;
     },
     write: (copy) => inEpoch((copies, queue) => {
       copies.put(copy);

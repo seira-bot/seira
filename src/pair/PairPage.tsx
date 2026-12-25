@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { DesktopWorkspaceSwitcher } from "../components/DesktopWorkspaceSwitcher";
 import { productName } from "../lib/brand";
 
+import { leaveSignIn } from "../lib/leave-sign-in";
 import {
   defaultDeviceLabel,
   isConnected,
@@ -90,8 +91,7 @@ export function pairTitle(environment: EnvironmentDescriptor | null, mode: "emai
 /** After a sign-in: opens the page the link asked for, only on this origin; anything else opens the home page. */
 export function openDestination(): void {
   const destination = sameOriginDestination(pairedDestination(location.search), location.origin);
-  if (destination.origin === location.origin) location.replace(destination.href);
-  else location.replace("/");
+  leaveSignIn(destination.origin === location.origin ? destination.href : "/");
 }
 
 /** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */

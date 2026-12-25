@@ -5,7 +5,7 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 
 it("a page takes its hold on the copies before it reads the session, and ends them when it is signed out", () => {
   const main = read("../main.tsx");
-  const hold = main.indexOf("await openSavedCopies()"), session = main.indexOf("await readSessionState()"), show = main.indexOf("showSavedCopy(savedOwnerOf(session))");
+  const hold = main.indexOf("await openSavedCopies()"), session = main.indexOf("await readSessionOrCopy(signedIn)"), show = main.indexOf("showSavedCopy(savedOwnerOf(session))");
   expect(hold).toBeGreaterThan(0);
   expect(session).toBeGreaterThan(hold);
   expect(show).toBeGreaterThan(session);

@@ -135,6 +135,9 @@ const __APP_VERSION__: string;
       /** This app's own version, and whether this page is this app's own: false on a server added in the Server menu,
        * whose page carries that server's version. Absent in desktop builds before it. */
       app?: { version: string; ownPage: boolean };
+      /** Whether this page's server was connected by hand, so its app files may be kept on this device, and whether they now are,
+       * with a saved copy. Absent in desktop builds before it. */
+      appFiles?: { allowed(): Promise<boolean>; ready(ready: boolean): Promise<void> };
       organization?: import("../../electron/managed-desktop.mjs").ManagedDesktopBridge;
       cloudAccount?: import("../../electron/cloud-account.mjs").CloudAccountBridge;
       accounts?: import("../../electron/cloud-account.mjs").AccountsBridge;

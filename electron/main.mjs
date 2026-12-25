@@ -115,7 +115,7 @@ import { cloudPageSenderAllowed, cloudPlanDisk, cloudUnreachableText, createClou
 import { installCloudFiles } from "./cloud-sync-main.mjs";
 import { createCloudEntry } from "./cloud-entry.mjs"; import { installTeamJoin } from "./team-join-main.mjs";
 import { installDeleteEverything, settleReset } from "./delete-everything.mjs"; import { createLendingTarget } from "./lending-target.mjs"; import { createOpenAtLogin, installOpenAtLogin } from "./open-at-login.mjs";
-import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installServerRename } from "./server-rename.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { reopenSavedServer, serverOpens } from "./saved-server.mjs"; import { createSavedCopies } from "./saved-copies.mjs"; import { createWorkspaceStarting } from "./workspace-starting.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
+import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installServerRename } from "./server-rename.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { installAppFiles, keptPageFailed, reopenSavedServer, serverOpens } from "./saved-server.mjs"; import { createSavedCopies } from "./saved-copies.mjs"; import { createWorkspaceStarting } from "./workspace-starting.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
 import { askForMicrophone, openPrivacySettings } from "./privacy-settings.mjs";
 import { createHomeWindow, installHomeWindowIpc, HOME_SCREEN_PATH } from "./home-window.mjs";
 import { createTeamProfileSeeds } from "./team-profile-seed.mjs";
@@ -1460,7 +1460,7 @@ function environmentsFile() {
 const environmentsStore = createEnvironmentsFile({ file: environmentsFile, fs, path, log: slog }); vouchForPlainHttpServers(app.commandLine, environmentsStore.read().environments);
 
 let savedCopiesMade = null;
-const savedCopies = () => savedCopiesMade ??= createSavedCopies({ store: jsonFile(path.join(app.getPath("userData"), "saved-copies.json")), clear: origin => session.defaultSession.clearStorageData({ origin, storages: ["indexdb"] }),
+const savedCopies = () => savedCopiesMade ??= createSavedCopies({ store: jsonFile(path.join(app.getPath("userData"), "saved-copies.json")), clear: origin => session.defaultSession.clearStorageData({ origin, storages: ["indexdb", "cachestorage", "serviceworkers"] }),
   saved: () => environmentsState, localOrigin: rendererOrigin, localDir: () => runningDataDir ?? desktopDataDir(), exists: dir => fs.existsSync(dir), log: slog });
 
 function activeOrigin() {
@@ -1631,12 +1631,12 @@ async function switchEnvironment(id, stale = () => false) {
       if (!(await cloudHomeSignedIn(entry.origin))) { await openCloudSettings(); return; }
     }
   }
-  if ((entry && handSaved(entry) && !(await serverOpens(entry, { t: nativeT, fetch: (...args) => session.defaultSession.fetch(...args), dialog, forget: (gone) => forgetEnvironment(gone, false, true) }))) || stale()) return;
+  if ((entry && handSaved(entry) && !(await handSavedOpens(entry))) || stale()) return;
   persistEnvironments(withActive(environmentsState, id)); await navigateMainWindow(activeOrigin()); if (entry && handSaved(entry) && homeWindow.cloudOrigin()) homePlaces.remember({ server: id });
 }
 
 /** A place the person chose. The app's own switches (a server it can't reach) use switchEnvironment and never ask. */
-const choosePlace = async (id, stale) => (id === LOCAL_ID && ownHome?.canBringBack() ? (await localServer.ensure(), ownHome.askBringBack(confirmTeamMove)) : switchEnvironment(id, stale));
+const choosePlace = async (id, stale) => (id === LOCAL_ID && ownHome?.canBringBack() ? (await localServer.ensure(), ownHome.askBringBack(confirmTeamMove)) : switchEnvironment(id, stale)); const handSavedOpens = (entry) => serverOpens(entry, { t: nativeT, fetch: (...args) => session.defaultSession.fetch(...args), dialog, forget: (gone) => forgetEnvironment(gone, false, true), opens: savedCopies().opens });
 
 function createLocalEnvironment(name, dataDir) {
   if (!app.isPackaged) return { ok: false, error: "dev", state: environmentsState };
@@ -2011,7 +2011,7 @@ function createWindow({ deferNavigation = false } = {}) {
       origin = new URL(validatedURL).origin;
     } catch {}
     if (origin !== remote.origin) return;
-    if (homeWindow.failed(validatedURL, errorCode)) return;
+    if (homeWindow.failed(validatedURL, errorCode) || (handSaved(remote) && keptPageFailed(remote, { copies: savedCopies(), ask: handSavedOpens, active: () => activeRemote(environmentsState)?.id, load: () => navigateMainWindow(remote.origin), leave: () => workspaceMenuAction(() => switchEnvironment(LOCAL_ID)) }))) return;
     const reason = cloudUnreachableText(cloudAccount?.state(), remote.origin, nativeT) ?? `${errorDescription}.`;
     if (remoteOnly.unreachable(remote, reason)) return;
     slog(`remote server unreachable (${errorDescription}); back to Local`);
@@ -2669,7 +2669,7 @@ ipcMain.handle("environments:add-from-link", localWorkspaceOnly("environments:ad
 }));
 ipcMain.handle("environments:forget", localWorkspaceOnly("environments:forget", (_event, id, purge) => forgetEnvironment(typeof id === "string" ? id : "", purge === true)));
 const savedServerStatus = createServerStatus({ entries: () => environmentsState.environments.filter((e) => e.kind === "remote" && !e.home && !e.team && !e.cloud), check: (origin) => checkServer(origin, (...args) => session.defaultSession.fetch(...args)),
-  appVersion: app.getVersion(), onChange: () => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:status-changed"); } });
+  appVersion: app.getVersion(), onChange: () => { if (mainWindow && !mainWindow.isDestroyed() && senderIsLocal({ sender: mainWindow.webContents })) mainWindow.webContents.send("environments:status-changed"); } }); installAppFiles({ ipcMain, workspaceOnly, saved: () => environmentsState.environments.filter(handSaved), copies: savedCopies });
 installServerStatus({ ipcMain, guard: localWorkspaceOnly, status: savedServerStatus, app, powerMonitor, online: () => net.isOnline() });
 
 // A cloud page may open the native chooser, never choose a destination or edit the saved list.

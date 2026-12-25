@@ -1,17 +1,21 @@
 import { useSyncExternalStore } from "react";
 import { holdSavedCopies, wipeSavedCopies, type SavedCopyHold } from "./saved-copy-db";
-import type { SavedCopy, SavedOwner } from "./saved-copy";
+import { stopAppFiles, dropAppFiles } from "./app-files";
+import { savedCopyKey, type SavedCopy, type SavedOwner } from "./saved-copy";
 import { released, waitedTooLong, type NewQueuedMessage, type QueueAsk, type QueuedMessage } from "./saved-queue";
 
 /** How long a page waits for its saved copy before it goes on without one. */
 const WAIT_MS = 500;
+/** How long a page that signs out waits for the wipe. What it left would open again without the server. */
+const WIPE_WITHIN_MS = 3_000;
 const CHANNEL = "seira-saved-copy", QUEUE_CHANNEL = "seira-saved-queue";
 const NONE: readonly QueuedMessage[] = [];
 
-/** What this page may do with the saved copies. `owner` comes from the server's own answer to this page, never from
- * what an earlier page kept. Without `saves`, the page only sends or cancels the messages that already wait: it writes no
- * copy and takes no new message. */
-interface Page { hold: SavedCopyHold; owner: SavedOwner | null; openedAt: number; saves: boolean }
+/** What this page may do with the saved copies. `owner` comes from the server's own answer to this page; only a page that
+ * opened while its server did not answer takes it from the copy, and then `confirmed` is false: it writes no copy until the
+ * server has named the same person. Without `saves`, the page only sends or cancels the messages that already wait: it writes
+ * no copy and takes no new message. */
+interface Page { hold: SavedCopyHold; owner: SavedOwner | null; openedAt: number; saves: boolean; confirmed: boolean }
 
 let page: Page | null = null, known: SavedOwner | null = null;
 let ended = false;
@@ -19,6 +23,10 @@ let shown: SavedCopy | null = null;
 let queued = NONE;
 let channel: BroadcastChannel | null = null, queueChannel: BroadcastChannel | null = null;
 const listeners = new Set<() => void>();
+
+let copyKept = () => {};
+/** Settles when this device has a saved copy of this page's server and person. */
+export const savedCopyKept = new Promise<void>((done) => { copyKept = done; });
 
 const changed = () => { for (const listener of listeners) listener(); };
 
@@ -37,6 +45,7 @@ function showQueue(messages: readonly QueuedMessage[]): void {
 /** This page shows no copy and saves none from here on. */
 export function stopSavedCopies(): void {
   ended = true;
+  stopAppFiles();
   page?.hold.close();
   page = null;
   show(null);
@@ -45,9 +54,9 @@ export function stopSavedCopies(): void {
 
 export const savedCopiesHere = () => typeof window !== "undefined" && Boolean(window.ogb) && typeof indexedDB !== "undefined";
 
-const within = <T,>(work: Promise<T>, fallback: T) => {
+const within = <T,>(work: Promise<T>, fallback: T, ms = WAIT_MS) => {
   let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([work.catch(() => fallback), new Promise<T>((done) => { timer = setTimeout(() => done(fallback), WAIT_MS); })]).finally(() => clearTimeout(timer));
+  return Promise.race([work.catch(() => fallback), new Promise<T>((done) => { timer = setTimeout(() => done(fallback), ms); })]).finally(() => clearTimeout(timer));
 };
 
 /** Await this before the session is read (see `holdSavedCopies`). */
@@ -60,7 +69,7 @@ export async function openSavedCopies(): Promise<void> {
   const opening = holdSavedCopies(indexedDB, stopSavedCopies);
   const begin = (hold: SavedCopyHold, saves: boolean) => {
     if (ended) hold.close();
-    else page = { hold, owner: known, openedAt: Date.now(), saves };
+    else page = { hold, owner: known, openedAt: Date.now(), saves, confirmed: true };
   };
   const hold = await within(opening, null);
   if (hold) return begin(hold, true);
@@ -77,7 +86,32 @@ export async function showSavedCopy(owner: SavedOwner | null): Promise<void> {
   mine.owner = owner;
   if (!mine.saves) return void readQueue();
   const [copy] = await Promise.all([within(mine.hold.read(owner), null), within(readQueue(), NONE)]);
-  if (page === mine) show(copy);
+  if (page !== mine) return;
+  if (copy) copyKept();
+  show(copy);
+}
+
+/** For a page whose server does not answer: shows the copy of who signed in here last, and returns that person. */
+export async function showCopyWithoutServer(): Promise<SavedOwner | null> {
+  const mine = page;
+  if (!mine?.saves) return null;
+  const copy = await within(mine.hold.newest(), null);
+  if (!copy || page !== mine || known) return null;
+  const { environmentId, person, access } = copy;
+  known = { environmentId, person, access };
+  Object.assign(mine, { owner: known, confirmed: false });
+  await within(readQueue(), NONE);
+  if (page !== mine) return null;
+  show(copy);
+  return known;
+}
+
+/** The server named who is signed in. False when that is not the person whose copy this page showed without it. */
+export function confirmSavedOwner(owner: SavedOwner | null): boolean {
+  if (!page?.owner || !owner || savedCopyKey(page.owner) !== savedCopyKey(owner) || page.owner.access !== owner.access) return false;
+  page.confirmed = true;
+  copyKept();
+  return true;
 }
 
 export const dropSavedCopy = () => show(null);
@@ -88,18 +122,19 @@ export const savedCopyOpenedAt = () => page?.openedAt ?? 0;
 /** A copy that cannot be written ends saving for this page, and the messages that wait stay. One that a wipe refused ends both. */
 export async function writeSavedCopy(copy: SavedCopy): Promise<void> {
   const mine = page;
-  if (!mine?.saves) return;
+  if (!mine?.saves || !mine.confirmed) return;
   const written = await mine.hold.write(copy).catch(() => { mine.saves = false; });
+  if (written) copyKept();
   if (written === false && page === mine) stopSavedCopies();
 }
 
-/** The person signed out here, or the server ended the session: every copy this address holds goes, in every window. */
+/** The person signs out or in here, or the server ended the session: every copy this address holds goes, in every window. */
 export async function endSavedCopies(): Promise<void> {
   if (!savedCopiesHere()) return;
   stopSavedCopies();
   channel ??= typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL);
   channel?.postMessage("ended");
-  await within(wipeSavedCopies(indexedDB), undefined);
+  await within(Promise.all([wipeSavedCopies(indexedDB), dropAppFiles()]).then(() => {}), undefined, WIPE_WITHIN_MS);
 }
 
 /** The messages that wait for this page's server and person, read again from the disk. */

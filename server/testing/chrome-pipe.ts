@@ -23,6 +23,8 @@ const KEY_ANSWER_MS = 1_000;
 
 export interface ChromePage {
   navigate(url: string): Promise<{ errorText?: string }>;
+  /** Runs `script` in every document from here on, before the page's own scripts. */
+  prepare(script: string): Promise<void>;
   evaluate<T = unknown>(expression: string, timeoutMs?: number): Promise<T>;
   /** Waits until the page at `url` finished loading. */
   loaded(url: string, timeoutMs?: number): Promise<void>;
@@ -118,6 +120,7 @@ export async function launchPipeChrome(binary: string, args: string[]): Promise<
       const screenshot = async () => Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64");
       return {
         navigate: (url) => send("Page.navigate", { url }, sessionId),
+        prepare: (source) => send("Page.addScriptToEvaluateOnNewDocument", { source }, sessionId),
         evaluate,
         async loaded(url, timeoutMs = 20_000) {
           const deadline = Date.now() + timeoutMs;

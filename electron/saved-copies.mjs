@@ -6,7 +6,7 @@ export const SAVED_SERVERS_MAX = 5;
 
 const known = (value) => (Array.isArray(value?.opened) ? value.opened : []).filter((entry) =>
   entry && typeof entry.origin === "string" && Number.isFinite(entry.at) && (entry.dir === null || typeof entry.dir === "string"))
-  .map(({ origin, dir, at, listed, gone }) => ({ origin, dir, at, listed: listed === true, gone: gone === true }));
+  .map(({ origin, dir, at, listed, gone, opens }) => ({ origin, dir, at, listed: listed === true, gone: gone === true, ...(opens === true ? { opens } : {}) }));
 
 const addresses = (value) => (Array.isArray(value?.owed) ? value.owed : []).filter((origin) => typeof origin === "string" && origin !== "");
 
@@ -86,8 +86,8 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
     const cleared = entries().filter((entry) => entry.gone && entry.origin !== origin).map((entry) => entry.origin);
     let next = entries().filter((entry) => !entry.gone || entry.origin === origin);
     if (page.pathname !== "/home" && (local || saved().environments.some((entry) => entry.origin === origin))) {
-      const dir = local ? localDir() : null;
-      next = [{ origin, dir, at: now(), listed: local && listedDir(dir), gone: false }, ...next.filter((entry) => entry.origin !== origin || entry.dir !== dir)];
+      const dir = local ? localDir() : null, opens = !local && next.some((entry) => entry.origin === origin && entry.opens);
+      next = [{ origin, dir, at: now(), listed: local && listedDir(dir), gone: false, ...(opens ? { opens } : {}) }, ...next.filter((entry) => entry.origin !== origin || entry.dir !== dir)];
       while (next.length > SAVED_SERVERS_MAX) {
         const last = next.findLast((entry) => next.find((other) => other.origin === entry.origin) === entry);
         // The rest are this address's own, and its page keeps that count itself.
@@ -105,5 +105,15 @@ export function createSavedCopies({ store, clear, saved, localOrigin, localDir, 
     return settle(entries().filter((entry) => entry.origin !== localOrigin()), [localOrigin()]);
   }
 
-  return { navigated, listChanged, unpaired };
+  /** The page at `origin` said whether it has a saved copy and its app files, so that it opens while its server does not answer. */
+  function opensAlone(origin, ready) {
+    keep(entries().map((entry) => {
+      if (entry.origin !== origin || entry.dir !== null || entry.gone) return entry;
+      const { opens: _, ...rest } = entry;
+      return ready ? { ...rest, opens: true } : rest;
+    }));
+  }
+  const opens = (origin) => entries().some((entry) => entry.origin === origin && !entry.gone && entry.opens === true) && !owed.has(origin);
+
+  return { navigated, listChanged, unpaired, opensAlone, opens };
 }

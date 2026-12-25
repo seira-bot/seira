@@ -17,7 +17,7 @@ const FINE: ServerAnswer = { down: false, trying: false };
 let answer = FINE;
 let watching = false, streamOpen = false, whenShown = false, tries = 0;
 let timer: ReturnType<typeof setTimeout> | null = null, cancel: (() => void) | null = null;
-const listeners = new Set<() => void>(), backListeners = new Set<() => void>();
+const listeners = new Set<() => void>(), backListeners = new Set<() => void>(), liveListeners = new Set<() => void>();
 
 const at = <T,>(steps: readonly T[]) => steps[Math.min(tries, steps.length - 1)]!;
 
@@ -89,6 +89,21 @@ async function ask(): Promise<void> {
   if (!answer.down) return;
   cameBack();
   retryLiveEvents();
+}
+
+/** This page opened while its server did not answer. */
+export function noteServerDown(): void {
+  if (!streamOpen) set({ down: true });
+}
+
+/** The live data came. It can come before any try here found the server, and then nothing else says that it is back. */
+export function noteLiveData(): void {
+  for (const listener of liveListeners) listener();
+}
+
+export function onLiveData(listener: () => void): () => void {
+  liveListeners.add(listener);
+  return () => { liveListeners.delete(listener); };
 }
 
 /** Tries now, without waiting for the next turn. */

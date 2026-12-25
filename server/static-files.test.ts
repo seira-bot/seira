@@ -35,4 +35,11 @@ describe("serveStatic", () => {
     expect(get("/rail/more").body).toBe("app");
     expect(get("/assets/rail-1a2b.js").headers["cache-control"]).toBe("public, max-age=31536000, immutable");
   });
+
+  it("has the kept app files' list and worker asked for again each time", () => {
+    for (const file of ["app-files.json", "app-files-worker.js"]) {
+      writeFileSync(join(dir, file), "{}");
+      expect(get(`/${file}`)).toMatchObject({ body: "{}", headers: { "cache-control": "no-cache" } });
+    }
+  });
 });

@@ -1,0 +1,187 @@
+// The kept app files and their worker in a real Chrome, built as the app is built, against a server that goes away, answers
+// late, is updated and goes back to an older version.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { appFilesList } from "../../scripts/app-files-list.ts";
+import { serveStatic } from "../../server/static-files.ts";
+import { findChrome, launchPipeChrome, type ChromePage, type PipeChrome } from "../../server/testing/chrome-pipe.ts";
+import { removeTempDir } from "../../server/testing/cleanup.ts";
+import { hostTimeout } from "../../server/testing/host-timeout.ts";
+
+const chrome = findChrome();
+const lib = fileURLToPath(new URL(".", import.meta.url)), publicDir = fileURLToPath(new URL("../../public", import.meta.url));
+
+describe("the kept app files in a real browser run where CI promises it", () => {
+  it.skipIf(!process.env.CI || process.platform === "win32")("finds Chrome on this CI runner", () => {
+    expect(chrome, "Google Chrome is preinstalled on GitHub's runners").toBeTruthy();
+  });
+});
+
+const html = `<!doctype html><html><head><title>t</title></head><body><script type="module" src="/src/main.ts"></script></body></html>`;
+/** The part of src/main.tsx that opens a page, without the app. */
+const main = `
+import { keepAppFiles } from "${lib}app-files.ts";
+import { readSessionOrCopy } from "${lib}open-without-server.ts";
+import { SAVED_COPY_FORMAT, savedCopyKey, savedOwnerOf } from "${lib}saved-copy.ts";
+import { endSavedCopies, openSavedCopies, savedCopyKept, showSavedCopy, writeSavedCopy } from "${lib}saved-copy-page.ts";
+import { watchServer } from "${lib}server-answer.ts";
+const say = (opened) => { window.opened = opened; };
+const signedIn = () => { void keepAppFiles(savedCopyKept); };
+window.signOut = endSavedCopies;
+const { version } = await import("./App.tsx");
+window.version = version;
+await openSavedCopies();
+const { session, withoutServer } = await readSessionOrCopy(signedIn);
+if (withoutServer) { watchServer(); say("copy of " + withoutServer.person); }
+else if (session.kind === "unauthenticated") { await endSavedCopies(); say("signed out"); }
+else {
+  signedIn();
+  const owner = savedOwnerOf(session);
+  await showSavedCopy(owner);
+  await writeSavedCopy({ key: savedCopyKey(owner), format: SAVED_COPY_FORMAT, ...owner, openedAt: 1, savedAt: 1, sections: [], chat: null });
+  say("server");
+}
+`;
+/** The desktop app's side: what the page told it, and one count for each page that loaded. */
+const desktop = `
+  window.ogb = { appFiles: { allowed: async () => true, ready: async (ready) => { localStorage.setItem("ready", String(ready)); } } };
+  sessionStorage.setItem("loads", String(Number(sessionStorage.getItem("loads") ?? 0) + 1));
+`;
+
+describe.skipIf(!chrome)("a page whose server does not answer", () => {
+  let dir = "", base = "", site: Server | null = null, port = 0;
+  let browser: PipeChrome, page: ChromePage;
+  let serves = "one", pageAfterMs = 0, refuses = false, status = 200;
+
+  const answer = (res: ServerResponse, path: string) => {
+    if (status !== 200) return void res.writeHead(status).end();
+    if (path === "/api/auth/session") {
+      res.writeHead(refuses ? 401 : 200, { "content-type": "application/json" });
+      return void res.end(JSON.stringify(refuses ? { error: "no" } : { kind: "session", id: "anna", environmentId: "00000000-0000-4000-8000-000000000001", scopes: [] }));
+    }
+    if (path.startsWith("/api/")) return void res.writeHead(200, { "content-type": "image/png" }).end("private");
+    serveStatic(res, path, join(dir, serves));
+  };
+  const start = () => new Promise<void>((done) => {
+    site = createServer((req, res) => {
+      const path = new URL(req.url!, "http://x").pathname;
+      if (path === "/" && pageAfterMs) setTimeout(answer, pageAfterMs, res, path);
+      else answer(res, path);
+    }).listen(port, "127.0.0.1", () => { port = (site!.address() as AddressInfo).port; base = `http://127.0.0.1:${port}/`; done(); });
+  });
+  const stop = () => new Promise<void>((done) => { site!.close(() => done()); site!.closeAllConnections(); site = null; });
+  const shows = (what: string, version: string) => expect.poll(() => page.evaluate("window.opened + ' ' + window.version").catch(() => ""), { timeout: hostTimeout(15_000) }).toBe(`${what} ${version}`);
+  const ready = (value: string | null) => expect.poll(() => page.evaluate("localStorage.getItem('ready')"), { timeout: hostTimeout(15_000) }).toBe(value);
+  const loads = () => page.evaluate<string>("sessionStorage.getItem('loads')").then(Number);
+  const kept = () => page.evaluate<string[]>("(async () => { const all = []; for (const name of await caches.keys()) for (const request of await (await caches.open(name)).keys()) all.push(new URL(request.url).pathname); return all; })()");
+  const workers = () => page.evaluate<number>("navigator.serviceWorker.getRegistrations().then((all) => all.length)");
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "seira-kept-files-"));
+    const root = join(dir, "root");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "index.html"), html);
+    writeFileSync(join(root, "src/main.ts"), main);
+    for (const version of ["one", "two", "three", "old"]) {
+      writeFileSync(join(root, "src/App.tsx"), `export const version = "${version}";`);
+      await build({
+        root, configFile: false, logLevel: "silent", publicDir: version === "old" ? false : publicDir, plugins: version === "old" ? [] : [appFilesList()],
+        resolve: { alias: { "@": join(lib, "..") } }, build: { target: "esnext", outDir: join(dir, version), emptyOutDir: true, rollupOptions: { input: { index: join(root, "index.html") } } },
+      });
+    }
+    rmSync(root, { recursive: true });
+    await start();
+    browser = await launchPipeChrome(chrome!, []);
+    page = await browser.page();
+    await page.prepare(desktop);
+  }, hostTimeout(90_000));
+  afterAll(async () => {
+    await browser?.close();
+    if (site) await stop();
+    if (dir) await removeTempDir(dir);
+  });
+
+  it("opens from its saved copy, and only its own files are kept", async () => {
+    await page.navigate(base);
+    await shows("server", "one");
+    await ready("true");
+    await page.evaluate("fetch('/api/attachments/a.png').then((res) => res.text())");
+    const files = await kept();
+    expect(files).toEqual(expect.arrayContaining(["/", "/app-files.json"]));
+    expect(files.filter((path) => !/^\/(?:assets\/[\w.-]+|app-files\.json)?$/.test(path))).toEqual([]);
+    await stop();
+    await page.navigate(base);
+    await shows("copy of session:anna", "one");
+    expect(await page.evaluate("fetch('/api/attachments/a.png').then(() => 'answered', () => 'gone')")).toBe("gone");
+    expect((await page.navigate(`${base}pair`)).errorText).toContain("ERR_CONNECTION_REFUSED");
+  }, hostTimeout(60_000));
+
+  it("loads the server's new version once it is back", async () => {
+    await page.navigate(base);
+    await shows("copy of session:anna", "one");
+    const before = await loads();
+    serves = "two";
+    await start();
+    await shows("server", "two");
+    expect(await loads()).toBe(before + 1);
+    await expect.poll(async () => (await kept()).filter((path) => path === "/").length, { timeout: hostTimeout(15_000) }).toBe(1);
+  }, hostTimeout(60_000));
+
+  it("lands an update of a server whose page comes late, with one more load", async () => {
+    await ready("true");
+    serves = "three";
+    pageAfterMs = 2_500;
+    const before = await loads();
+    await page.navigate(base);
+    await shows("server", "three");
+    expect(await loads()).toBe(before + 2);
+    pageAfterMs = 0;
+  }, hostTimeout(60_000));
+
+  it("opens behind a proxy that answers 502 for it", async () => {
+    await ready("true");
+    status = 502;
+    await page.navigate(base);
+    await shows("copy of session:anna", "three");
+    status = 200;
+    await shows("server", "three");
+  }, hostTimeout(60_000));
+
+  it("leaves nothing after a sign-out, also while the server is down", async () => {
+    await ready("true");
+    await stop();
+    await page.navigate(base);
+    await shows("copy of session:anna", "three");
+    await page.evaluate("window.signOut()");
+    expect([await kept(), await workers()]).toEqual([[], 0]);
+    await ready("false");
+    expect((await page.navigate(base)).errorText).toContain("ERR_CONNECTION_REFUSED");
+    await start();
+  }, hostTimeout(60_000));
+
+  it("leaves nothing when the server ended the session", async () => {
+    await page.navigate(base);
+    await shows("server", "three");
+    await ready("true");
+    refuses = true;
+    await page.navigate(base);
+    await shows("signed out", "three");
+    expect([await kept(), await workers()]).toEqual([[], 0]);
+    refuses = false;
+  }, hostTimeout(60_000));
+
+  it("goes away with a server that went back to a version without it", async () => {
+    await page.navigate(base);
+    await shows("server", "three");
+    await ready("true");
+    serves = "old";
+    await page.navigate(base);
+    await expect.poll(async () => [await kept(), await workers()], { timeout: hostTimeout(15_000) }).toEqual([[], 0]);
+  }, hostTimeout(60_000));
+});
