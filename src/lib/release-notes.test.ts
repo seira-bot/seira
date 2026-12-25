@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.239 and its folder limits with OpenCode", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.239");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["openCodeFolders", "documentEditor", "documentPictures", "documentStart", "documentPointing", "whiteboardTriangle", "ownFormats", "boardNarrow", "openCodeLimits", "savedCopyRetry", "routineResults", "pauseTriesAll"]);
+  it("starts with 0.1.240 and its shared copies", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.240");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["shareCopy", "documentPdf", "copySites", "serverReturn", "answeredAsks", "documentSaves", "linkedRestart", "pauseMessageEnds"]);
+  });
+  it("keeps the folder limits and the document editor for 0.1.239", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.239")!.items.map(item => item.id)).toEqual(["openCodeFolders", "documentEditor", "documentPictures", "documentStart", "documentPointing", "whiteboardTriangle", "ownFormats", "boardNarrow", "openCodeLimits", "savedCopyRetry", "routineResults", "pauseTriesAll"]);
   });
   it("keeps the pages beside the chat for 0.1.238", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.238")!.items.map(item => item.id)).toEqual(["pageBesideChat", "pageChanges", "composerStop", "plusMenu", "sheetTools", "whiteboardTools", "formatSelected", "threadReply", "typeOffline", "askedAbove", "boardWaits", "tourPhone"]);

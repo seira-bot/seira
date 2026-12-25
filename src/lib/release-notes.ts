@@ -1,4 +1,4 @@
-import { Flag, Plus, BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
+import { Link, FileCheck, Flag, Plus, BookOpen, Table2, Search, Keyboard, Fingerprint, LifeBuoy, Landmark, LayoutGrid, FileText, ShieldCheck, SlidersHorizontal, Wrench, Github, Lightbulb, UserPlus, UserMinus, Mail, Activity, AppWindow, Eye, Globe, HardDrive, ListChecks, Inbox, Moon, Smile, Type, MapPin, Power, RefreshCw, Archive, ArrowRightLeft, AtSign, Bell, Bot, Bug, Building2, CircleCheck, Copy, EyeOff, FolderLock, Gauge, History, ImagePlus, KeyRound, Layers, Megaphone, MessagesSquare, Mic, Monitor, Package, Pencil, Phone, Plug, Send, Server, Shuffle, Sparkles, SquareKanban, Star, Tag, Trash2, Timer, Users, Wand2, Workflow, type LucideIcon } from "lucide-react";
 import type { LocaleKey } from "@/locales";
 import { RELEASES_URL } from "@/lib/app-links";
 
@@ -11,6 +11,16 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.240", items: [
+    { id: "shareCopy", icon: Link, kind: "new" },
+    { id: "documentPdf", icon: FileText, kind: "new" },
+    { id: "copySites", icon: Copy, kind: "new" },
+    { id: "serverReturn", icon: ArrowRightLeft, kind: "improved" },
+    { id: "answeredAsks", icon: Inbox, kind: "fixed" },
+    { id: "documentSaves", icon: FileCheck, kind: "fixed" },
+    { id: "linkedRestart", icon: Server, kind: "fixed" },
+    { id: "pauseMessageEnds", icon: Power, kind: "fixed" },
+  ] },
   { version: "0.1.239", items: [
     { id: "openCodeFolders", icon: ShieldCheck, kind: "security" },
     { id: "documentEditor", icon: FileText, kind: "improved" },
