@@ -91,6 +91,52 @@ describe("the page of a document", () => {
     expect(selected.at(-1)).toEqual(["b1", "b2"]);
   });
 
+  describe("when someone else changed the block that the person was writing in", () => {
+    const kept = () => all("[data-document-kept]"), first = () => host.querySelector<HTMLElement>("[data-document-block]")!;
+    const press = (name: string) => act(async () => { [...kept()[0]!.querySelectorAll("button")].find((one) => one.textContent === name)!.click(); });
+    const theirs = async (text: string) => {
+      current = { ...current, seq: current.seq + 1, blocks: current.blocks.map((one) => (one.id === "b1" ? { ...one, text, seq: current.seq + 1 } : one)) };
+      await act(async () => editor.session!.receive(current));
+    };
+    beforeEach(async () => {
+      current = { ...current, id: `doc_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`, blocks: [block("b1", 1, { text: "**Goal**" }), block("b2", 1, { text: "end" })] };
+      await show({ canWrite: true });
+      act(() => editor.session!.dispatch(editor.session!.state.tr.insertText(" mine", 5)));
+      await theirs("Goal theirs");
+    });
+
+    it("shows both versions, also after a third change", async () => {
+      expect(first().textContent).toBe("Goal theirs");
+      expect(kept().map((one) => one.querySelector(".doc-surface")!.innerHTML)).toEqual([expect.stringContaining("<strong>Goal mine</strong>")]);
+      expect(first().nextElementSibling!.contains(kept()[0]!)).toBe(true);
+      await theirs("Goal theirs again");
+      expect([first().textContent, kept().length]).toEqual(["Goal theirs again", 1]);
+      expect(all("[data-document-block]")).toHaveLength(2);
+    });
+
+    it("puts the person's own back, and Undo brings the newer one", async () => {
+      await press("Put back");
+      expect([first().textContent, kept().length]).toEqual(["Goal mine", 0]);
+      act(() => editor.undo());
+      expect(first().textContent).toBe("Goal theirs");
+    });
+
+    it("copies the words and leaves them there, and lets them go on Dismiss", async () => {
+      const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await press("Copy");
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("Goal mine");
+      expect(kept()[0]!.textContent).toContain("Copied");
+      await press("Dismiss");
+      expect([first().textContent, kept().length, editor.note]).toEqual(["Goal theirs", 0, null]);
+    });
+
+    it("keeps them while the document is closed, and only to copy for someone who can't write any more", async () => {
+      act(() => root.render(null));
+      await show({ canWrite: false });
+      expect([...kept()[0]!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Copy", "Dismiss"]);
+    });
+  });
+
   it("offers to open only a web or mail link", () => {
     const opens = (href: string) => {
       act(() => root.render(createElement(DocumentLink, { href, editing: false, onEdit() {}, onSave() {}, onClose() {} })));
