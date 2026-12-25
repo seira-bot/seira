@@ -110,7 +110,6 @@ function showBlocks(state: EditorState, target: readonly Node[]): Transaction | 
 export class DocumentSession {
   state: EditorState;
   note: EditorNote = null;
-  private base: SavedBlock[];
   private seq: number;
   private server: SessionServer;
   private listeners = new Set<() => void>();
@@ -129,6 +128,15 @@ export class DocumentSession {
   private closed = false;
 
   readonly documentId: string;
+  /** The pictures this document keeps, also those a person took out of it a moment ago. */
+  private pictures = new Set<string>();
+  private savedList: SavedBlock[] = [];
+  /** The saved document under the page. */
+  private get base(): SavedBlock[] { return this.savedList; }
+  private set base(blocks: SavedBlock[]) {
+    this.savedList = blocks;
+    for (const { content } of blocks) if (content.attachment) this.pictures.add(content.attachment);
+  }
 
   constructor(doc: DocumentState, server: SessionServer, options: { plugins?: Plugin[] } = {}) {
     this.server = server;
@@ -194,9 +202,7 @@ export class DocumentSession {
   changedByBots(since: number): Set<string> {
     return new Set(this.base.filter((block) => block.by?.kind === "bot" && block.seq > since).map((block) => block.id));
   }
-  /** The pictures this document keeps, also those a person took out of it a moment ago. */
-  private pictures = new Set<string>();
-  hasPicture = (attachment: string): boolean => this.pictures.has(attachment) || this.base.some((block) => block.content.attachment === attachment);
+  hasPicture = (attachment: string): boolean => this.pictures.has(attachment);
   /** Pictures on their way to the server. */
   uploading = 0;
 

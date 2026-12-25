@@ -192,6 +192,20 @@ describe("moving blocks and tables", () => {
     expect(lines()).toEqual([["paragraph", "one!?"], ["image", "**Sales** # 1."], ["paragraph", "after"], ["paragraph", "last"]]);
   });
 
+  it("cuts a saved picture and pastes it elsewhere, also after the cut is saved", async () => {
+    stored.add(PICTURE);
+    open([block("b1", 1, { type: "image", attachment: PICTURE, text: "Sales" }), ...text("a", "b").map((one, index) => ({ ...one, id: `b${index + 2}` }))]);
+    run((state, dispatch) => { dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, 0))); return true; });
+    const cut = session.state.selection.content();
+    run(deleteSelection);
+    expect(await session.save()).toBe(true);
+    expect(doc.blocks.map((one) => one.type)).toEqual(["paragraph", "paragraph"]);
+    const slice = pastedBlocks(cut, session.hasPicture);
+    run((state, dispatch) => { dispatch?.(state.tr.insert(state.doc.content.size, slice.content)); return true; });
+    expect(await session.save()).toBe(true);
+    expect(doc.blocks.at(-1)).toMatchObject({ type: "image", attachment: PICTURE, text: "Sales" });
+  });
+
   it("resizes a picture and back, and deletes it only on the second Backspace", async () => {
     stored.add(PICTURE);
     open([...text("one"), block("b2", 1, { type: "image", attachment: PICTURE, text: "Sales" }), block("b3", 1, { text: "end" })]);
