@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { forbiddenCommand } from "./cdp/testing/real-chrome.ts";
@@ -647,5 +647,114 @@ describe("browsers on one computer", () => {
     await Promise.all([closing, ...erases]);
     const { existsSync } = await import("node:fs");
     expect(existsSync(replacement.downloadDir)).toBe(true);
+  });
+});
+
+describe("a visit for the signed-in sites", () => {
+  const a = { session: "a", key: "bot:a" };
+  const opens = (backend: FakeBackend) => vi.spyOn(backend, "open");
+
+  it("uses the browser that runs, and keeps it open while it does", async () => {
+    const { service, backend } = setup({ idleMs: () => 1 });
+    await service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    await sleep(5);
+    await service.visit(a, async ({ running }) => {
+      expect(running).toBe(true);
+      expect(await service.closeUnused("a")).toBe(false);
+    });
+    expect(backend.chromes).toHaveLength(1);
+    expect(await service.closeUnused("a")).toBe(true);
+  });
+
+  it("opens a closed browser with its tabs aside, closes it, and lets nothing else start it meanwhile", async () => {
+    const { service, backend } = setup();
+    const open = opens(backend);
+    let finish: () => void = () => {};
+    const visit = service.visit(a, ({ running }) => new Promise<boolean>((resolve) => { finish = () => resolve(running); }));
+    await vi.waitFor(() => expect(backend.chromes).toHaveLength(1));
+    const call = service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    await sleep(30);
+    expect(backend.chromes).toHaveLength(1);
+    expect(service.runs("a")).toBe(false);
+    finish();
+    expect(await visit).toBe(false);
+    expect(await call).not.toHaveProperty("isError", true);
+    expect(open.mock.calls.map(([request]) => request.aside === true)).toEqual([true, false]);
+  });
+
+  it("closes the browser it opened when the work fails", async () => {
+    const { service, backend } = setup();
+    await expect(service.visit(a, () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    expect(backend.chromes[0]!.sent.map((sent) => sent.method)).toContain("Browser.close");
+    expect(await service.visit(a, async ({ running }) => running)).toBe(false);
+  });
+
+  it("remembers what a closed browser held until it runs again, and nothing when it did not close", async () => {
+    const { service, backend } = setup();
+    const found = { running: false, sites: [{ site: "shop.example", cookies: 1, storage: 0 }] };
+    const look = () => service.visit(a, async ({ remember }) => remember(found));
+    expect(await service.remembered(a)).toBeNull();
+    const looking = look();
+    expect(await service.remembered(a)).toEqual(found);
+    await looking;
+    await service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    expect(await service.remembered(a)).toBeNull();
+    await look();
+    await service.close("a");
+    expect(await service.remembered(a)).toBeNull();
+
+    const open = backend.open.bind(backend);
+    vi.spyOn(backend, "open").mockImplementation(async (request) => {
+      const opened = await open(request);
+      return Object.assign(opened, { close: async () => { opened.browser.connection.close(); throw new Error("still there"); } });
+    });
+    await expect(look()).rejects.toThrow("The browser did not close as it should. Try again.");
+    expect(await service.remembered(a)).toBeNull();
+  });
+
+  it("waits for a start under way and uses that browser", async () => {
+    const { service, backend } = setup();
+    const call = service.agentRpc(a, "tools/call", { name: "agent_browser_status", arguments: {} });
+    expect(await service.visit(a, async ({ running }) => running)).toBe(true);
+    await call;
+    expect(backend.chromes).toHaveLength(1);
+  });
+
+  it("remembers nothing of a visit that failed, or of a profile erased meanwhile", async () => {
+    const { service } = setup();
+    const found = { running: false, sites: [{ site: "shop.example", cookies: 1, storage: 0 }] };
+    const look = () => service.visit(a, async ({ remember }) => remember(found));
+    await look();
+    await expect(service.visit(a, () => Promise.reject(new Error("halfway")))).rejects.toThrow("halfway");
+    expect(await service.remembered(a)).toBeNull();
+    await look();
+    const erased = service.erase("bot:a");
+    expect(await service.remembered(a)).toBeNull();
+    await erased;
+  });
+
+  it("counts toward the browsers that run at once", async () => {
+    const { service, backend } = setup({ maxRunning: 1, capacityWaitMs: 20 });
+    let finish: () => void = () => {};
+    const visit = service.visit(a, () => new Promise<void>((resolve) => { finish = resolve; }));
+    await vi.waitFor(() => expect(backend.chromes).toHaveLength(1));
+    await expect(service.visit({ session: "b", key: "bot:b" }, async () => undefined)).rejects.toThrow("1 browsers are already open");
+    finish();
+    await visit;
+    await service.visit({ session: "b", key: "bot:b" }, async () => undefined);
+  });
+
+  it("is over before a deleted bot's profile is erased", async () => {
+    const { service, backend } = setup();
+    const order: string[] = [];
+    let finish: () => void = () => {};
+    const visit = service.visit(a, () => new Promise<void>((resolve) => { finish = resolve; })).then(() => order.push("visited"));
+    await vi.waitFor(() => expect(backend.chromes).toHaveLength(1));
+    const erased = service.erase("bot:a").then(() => order.push("erased"));
+    await sleep(20);
+    expect(order).toEqual([]);
+    finish();
+    await Promise.all([visit, erased]);
+    expect(order).toEqual(["visited", "erased"]);
   });
 });

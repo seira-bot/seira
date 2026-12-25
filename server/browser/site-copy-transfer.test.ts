@@ -7,7 +7,7 @@ import { createSiteCopyTransfers, openSiteCopy, SITE_COPY_TICKET_MS, type SiteCo
 afterEach(() => { vi.useRealTimers(); });
 
 const suite = new CipherSuite({ kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes256Gcm() });
-const about = { session: "s-owner", target: { bot: "pepper" }, origin: "https://seira.example.test", sites: ["shop.test", "news.test"], browserSession: "bot-pepper", seen: { bots: ["pepper"], boxed: true } };
+const about = { session: "s-owner", target: { bot: "pepper" }, origin: "https://seira.example.test", sites: ["shop.test", "news.test"], browserSession: "bot-pepper", engine: "agent-browser" as const, seen: { bots: ["pepper"], boxed: true } };
 
 function opening(transfers: SiteCopyTransfers, ticket: string) {
   const claim = transfers.take(ticket, "s-owner");

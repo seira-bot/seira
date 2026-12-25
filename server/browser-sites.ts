@@ -62,14 +62,14 @@ export interface BrowserSitesDeps {
   beforeWrite?: () => void;
 }
 
-interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
-interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
+export interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
+export interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
 interface SavedState { cookies: unknown[]; origins: unknown[] }
 
 const EMPTY_STATE: SavedState = { cookies: [], origins: [] };
 // Everything an origin keeps but its cookies (deleted one by one) and its
 // tabs' sessionStorage (cleared in the open pages).
-const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
+export const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
 
 function stateKey(key: string): Buffer {
   return createHash("sha256").update(key).digest();
@@ -89,7 +89,7 @@ export function encryptBrowserState(text: string, key: string): Buffer {
   return Buffer.concat([nonce, body, cipher.getAuthTag()]);
 }
 
-function isCookie(value: unknown): value is Cookie {
+export function isCookie(value: unknown): value is Cookie {
   const cookie = value as Partial<Cookie> | null;
   return typeof cookie?.name === "string" && typeof cookie.domain === "string" && typeof cookie.path === "string";
 }
@@ -98,11 +98,17 @@ function isOrigin(value: unknown): value is SavedOrigin {
   return typeof (value as Partial<SavedOrigin> | null)?.origin === "string";
 }
 
-function hostOfCookie(cookie: Cookie): string {
-  return cookie.domain.replace(/^\./u, "").toLowerCase();
+export function hostOfCookie(cookie: Cookie): string {
+  return cookie.domain.toLowerCase().replace(/^\.|^\[|\]$/gu, "");
 }
 
-function hostOfOrigin(origin: string): string | null {
+/** The web addresses of a host. An IPv6 address has its brackets only there. */
+export function originsOf(host: string): string[] {
+  const name = host.includes(":") ? `[${host}]` : host;
+  return [`https://${name}`, `http://${name}`];
+}
+
+export function hostOfOrigin(origin: string): string | null {
   try { return new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/gu, "") || null; }
   catch { return null; }
 }
@@ -122,7 +128,7 @@ function siteOf(host: string, hosts: ReadonlySet<string>): string {
   return host;
 }
 
-function inSite(host: string, site: string): boolean {
+export function inSite(host: string, site: string): boolean {
   return host === site || host.endsWith(`.${site}`);
 }
 
@@ -273,7 +279,7 @@ async function onPage<T>(cdp: Cdp, target: PageTarget, act: (sessionId: string) 
   finally { await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
 }
 
-function originOf(url: string): string | null {
+export function originOf(url: string): string | null {
   try {
     const parsed = new URL(url);
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
@@ -289,7 +295,7 @@ async function signOutLive(cdp: Cdp, site: string | null, live: SavedState): Pro
   await onPage(cdp, first, async (sessionId) => {
     const { cookies } = await cdp.send("Network.getAllCookies", {}, sessionId) as { cookies?: unknown[] };
     const doomed = (cookies ?? []).filter(isCookie).filter((cookie) => matches(hostOfCookie(cookie)));
-    for (const cookie of doomed) for (const scheme of ["https", "http"]) origins.add(`${scheme}://${hostOfCookie(cookie)}`);
+    for (const cookie of doomed) for (const origin of originsOf(hostOfCookie(cookie))) origins.add(origin);
     if (site === null) await cdp.send("Network.clearBrowserCookies", {}, sessionId);
     else {
       for (const cookie of doomed) {
@@ -411,7 +417,7 @@ async function signOutLiveState(target: BrowserSitesTarget, deps: BrowserSitesDe
   return { running: true, sites: signedInSites(after.cookies, after.origins) };
 }
 
-function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
+export function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
   const hostOnly = !cookie.domain.startsWith(".");
   return {
     name: cookie.name,

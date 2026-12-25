@@ -157,34 +157,82 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(listed.tools.map((tool) => tool.name)).toEqual(TOOL_LIST.map((tool) => tool.name));
   });
 
-  it("keeps a profile on the person's own Chrome on agent-browser: its prompt, and no sites list from either", () => {
+  it("keeps a profile on the person's own Chrome on agent-browser: its prompt, and no sites list", () => {
     const { host } = setup("chrome");
     expect(host.browserSystemPrompt(undefined)).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("work")).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(host.signedInSitesRefusal("mine")).toContain("your own Chrome");
-    expect(host.signedInSitesRefusal("work")).toContain("does not list signed-in sites yet");
+    expect(host.signedInSitesRefusal("work")).toBeNull();
+  });
+
+  it("answers the signed-in sites of the new browser without agent-browser, and starts nothing for one that never ran", async () => {
+    const { host } = setup("chrome");
+    for (const which of [{ bot: "scout" }, { profile: "work" }]) {
+      const target = await host.signedInSitesTarget(which);
+      if (!("visit" in target)) throw new Error(JSON.stringify(target));
+      expect(target.session).toBe("bot" in which ? "bot-scout" : "p-work");
+      expect(target.used()).toBe(false);
+    }
+    const before = browserProfileDirectory("p-work");
+    mkdirSync(before, { recursive: true });
+    try {
+      expect(await host.signedInSitesTarget({ profile: "work" })).toSatisfy((target: { used(): boolean }) => target.used());
+    } finally {
+      rmSync(before, { recursive: true });
+    }
+    expect(await host.signedInSitesTarget({ profile: "gone" })).toEqual({ status: 404, error: "This browser profile was removed." });
+    expect(await host.signedInSitesTarget({ profile: "mine" })).toMatchObject({ status: 409 });
+  });
+
+  it("visits the same new browser that the bot's turns use, and asks for no list of it on a Team Cloud", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const { host } = setup("chrome");
+      const browser = (await host.browserIntegration("scout", "work", turn))!;
+      await host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_status", arguments: {} });
+      const target = await host.signedInSitesTarget({ profile: "work" });
+      if (!("visit" in target)) throw new Error(JSON.stringify(target));
+      expect(await target.visit(async ({ running }) => running)).toBe(true);
+      expect(backend.chromes).toHaveLength(1);
+    } finally {
+      open.mockRestore();
+    }
+    const team = setup("chrome", { cloudHome: true, browserBox: () => null });
+    expect(team.host.signedInSitesRefusal("work")).toContain("does not list signed-in sites yet");
+    expect(await team.host.signedInSitesTarget({ profile: "work" })).toMatchObject({ status: 409 });
   });
 
   it("names every bot that uses a browser with saved sign-ins, as the settings are at that moment", () => {
     const { cfg, host, bots } = setup("agent-browser", { bots: ["scout", "pepper", "iris", "temp"], server: true });
     const at = (id: string) => bots.find((bot) => bot.id === id)! as { browserProfile?: string; browser: boolean };
     at("temp").browserProfile = "guest";
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", engine: "agent-browser", bots: ["scout"] });
     at("scout").browserProfile = at("pepper").browserProfile = "work";
     at("pepper").browser = false;
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "p-work", bots: ["scout", "pepper"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "p-work", engine: "agent-browser", bots: ["scout", "pepper"] });
     expect(host.signedInSitesUsers({ profile: "work" })?.bots).toEqual(["scout", "pepper"]);
     at("iris").browserProfile = "work";
     expect(host.signedInSitesUsers({ bot: "scout" })?.bots).toEqual(["scout", "pepper", "iris"]);
     expect(host.temporaryBrowserSessions.size, "looking starts no temporary browser").toBe(0);
 
     cfg.browserProfiles = [];
-    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", bots: ["scout"] });
+    expect(host.signedInSitesUsers({ bot: "scout" })).toEqual({ session: "bot-scout", engine: "agent-browser", bots: ["scout"] });
     expect([{ bot: "temp" }, { bot: "gone" }, { profile: "work" }].map((which) => host.signedInSitesUsers(which as { bot: string }))).toEqual([null, null, null]);
-    seiraChrome(true);
-    cfg.browserEngine = { engine: "chrome" };
-    expect(host.signedInSitesUsers({ bot: "scout" }), "the new browser takes no copy").toBeNull();
+  });
+
+  it("names the bots of the new browser under the session that a copy is written to, and none on a Team Cloud", async () => {
+    const { host, bots } = setup("chrome", { bots: ["scout", "pepper"] });
+    (bots[1] as { browserProfile?: string }).browserProfile = "work";
+    for (const [which, users] of [[{ bot: "scout" }, ["scout"]], [{ bot: "pepper" }, ["pepper"]], [{ profile: "work" }, ["pepper"]]] as const) {
+      const target = await host.signedInSitesTarget(which);
+      if (!("visit" in target)) throw new Error(JSON.stringify(target));
+      expect(host.signedInSitesUsers(which)).toEqual({ session: target.session, engine: "chrome", bots: users });
+    }
+    expect(host.signedInSitesUsers({ profile: "mine" })).toBeNull();
+    const team = setup("chrome", { cloudHome: true, browserBox: () => null });
+    expect(team.host.signedInSitesUsers({ bot: "scout" })).toBeNull();
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {

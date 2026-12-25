@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import { siteCopyAAD, SITE_COPY_INFO, SITE_COPY_MAX_BYTES, type SiteCopyBinding, type SiteCopyChange, type SiteCopyCode, type SiteCopySeen } from "../../shared/site-copy-envelope.ts";
 import { decodeBase64URL, hpkeSuite } from "../hpke.ts";
+import type { BrowserEngineKind } from "./config.ts";
 
 export const SITE_COPY_TICKET_MS = 5 * 60 * 1000;
 const MAX_OPEN = 20;
@@ -14,6 +15,8 @@ const INFO = new TextEncoder().encode(SITE_COPY_INFO);
 export interface SiteCopyTransfer extends SiteCopyBinding {
   /** The browser session the target used when the ticket was made. */
   browserSession: string;
+  /** The engine that kept its sign-ins then. */
+  engine: BrowserEngineKind;
   /** What the person agreed to, as their app sent it. */
   seen: SiteCopySeen;
   privateKey: CryptoKey;

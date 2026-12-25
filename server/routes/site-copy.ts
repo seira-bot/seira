@@ -9,12 +9,13 @@
 import type { IncomingMessage } from "node:http";
 
 import { SITE_COPY_MAX_BYTES, siteCopyTargetName, type SiteCopyChange, type SiteCopySeen } from "../../shared/site-copy-envelope.ts";
-import type { BrowserSitesTarget, ImportCookie, SignedInSites } from "../browser-sites.ts";
+import type { ImportCookie, SignedInSites } from "../browser-sites.ts";
 import { ChromeImportError } from "../browser/chrome-import/errors.ts";
+import type { BrowserEngineKind } from "../browser/config.ts";
 import { checkSiteCopy, type SiteCopyRefusal } from "../browser/site-copy-rules.ts";
 import { createSiteCopyTransfers, openSiteCopy, type SiteCopyAnswer, type SiteCopyTransfer, type SiteCopyTransfers } from "../browser/site-copy-transfer.ts";
 import { isLoopbackHost, requestOrigin, type RequestAuth } from "../request-auth.ts";
-import { browserSitesRef, type BrowserSitesRef, type BrowserSitesRouteDeps } from "./browser-sites.ts";
+import { browserSitesRef, engineOf, type BrowserSitesRef, type BrowserSitesRouteDeps, type SitesTarget } from "./browser-sites.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -24,12 +25,12 @@ export interface SiteCopyRouteDeps {
   owner(auth: RequestAuth): boolean;
   /** Whether this session is still signed in, by its id. */
   live(session: string): boolean;
-  /** The browser's session and every bot that uses it now, null when it takes no copy any more. */
-  users(which: BrowserSitesRef): { session: string; bots: readonly string[] } | null;
+  /** The browser's session, its engine and every bot that uses it now, null when it takes no copy any more. */
+  users(which: BrowserSitesRef): { session: string; engine: BrowserEngineKind; bots: readonly string[] } | null;
   /** Every bot runs in the bot box now. */
   boxed(): boolean;
   /** Calls `beforeWrite` in the same tick as the write. A throw of it passes through, and nothing is written. */
-  write(target: BrowserSitesTarget, cookies: ImportCookie[], beforeWrite: () => void): Promise<SignedInSites>;
+  write(target: SitesTarget, cookies: ImportCookie[], beforeWrite: () => void): Promise<SignedInSites>;
   transfers?: SiteCopyTransfers;
 }
 
@@ -96,9 +97,9 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
   const transfers = deps.transfers ?? createSiteCopyTransfers();
 
   /** What a copy would reach that the person did not agree to. Fewer bots and a stronger box are no reason to stop. */
-  function changes({ target, browserSession, seen }: Pick<SiteCopyTransfer, "target" | "browserSession" | "seen">): SiteCopyChange[] {
+  function changes({ target, browserSession, engine, seen }: Pick<SiteCopyTransfer, "target" | "browserSession" | "engine" | "seen">): SiteCopyChange[] {
     const now = deps.users(target);
-    if (now?.session !== browserSession) return ["bot"];
+    if (now?.session !== browserSession || now.engine !== engine) return ["bot"];
     return [...(now.bots.some((id) => !seen.bots.includes(id)) ? ["bots" as const] : []), ...(seen.boxed && !deps.boxed() ? ["box" as const] : [])];
   }
 
@@ -112,7 +113,7 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
     if (!copy.ok) return refused(REFUSED[copy.reason].status, REFUSED[copy.reason].error);
     const target = await deps.target(transfer.target, null);
     // The app asks the server again and names the reason, such as the new browser.
-    if ("error" in target || target.session !== transfer.browserSession) return changedAnswer(["bot"]);
+    if ("error" in target || target.session !== transfer.browserSession || engineOf(target) !== transfer.engine) return changedAnswer(["bot"]);
     try {
       await deps.write(target, copy.cookies, () => {
         if (!deps.live(transfer.session) || !deps.owner(auth)) throw new SiteCopyStopped(NOT_OWNER);
@@ -152,7 +153,7 @@ export function createSiteCopyRoutes(deps: SiteCopyRouteDeps): RouteHandler {
       if (!seen) return send(refused(400, "This app does not say which bots you agreed to. Update the Seira app on your computer, then start the copy again."));
       const target = await deps.target(which, null);
       if ("error" in target) return send(refused(target.status, target.error));
-      const transfer = { session, target: which, origin, sites: named.sites, browserSession: target.session, seen };
+      const transfer = { session, target: which, origin, sites: named.sites, browserSession: target.session, engine: engineOf(target), seen };
       // Compared here too, so that the person's computer does not ask for a password for a copy that can't go through.
       const changed = changes(transfer);
       if (changed.length) return send(changedAnswer(changed));

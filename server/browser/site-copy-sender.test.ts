@@ -22,7 +22,7 @@ async function copy(cookies: FakeCookie[], sites = ["shop.example.com"], change:
   const { listing } = await sender.sites("chrome:Default");
   const transfers = createSiteCopyTransfers();
   const asked = { session: "s-owner", target: { bot: "pepper" }, origin: "https://seira.example.com", sites };
-  const { ticket, publicKey } = await transfers.issue({ ...asked, browserSession: "b", seen: { bots: ["pepper"], boxed: true } });
+  const { ticket, publicKey } = await transfers.issue({ ...asked, browserSession: "b", engine: "agent-browser", seen: { bots: ["pepper"], boxed: true } });
   const sealed = await sender.seal({ listing, publicKey, binding: { ...asked, ticket }, ...change });
   const claim = transfers.take(ticket, "s-owner");
   if (claim.state !== "open") throw new Error(claim.state);
@@ -82,7 +82,7 @@ describe("the sender of a site copy", () => {
   it("uses a listing once", async () => {
     const sender = computer([sid()]);
     const { listing } = await sender.sites("chrome:Default");
-    const { publicKey } = await createSiteCopyTransfers().issue({ session: "s", target: { bot: "b" }, origin: "https://seira.example.com", sites: ["shop.example.com"], browserSession: "b", seen: { bots: ["pepper"], boxed: true } });
+    const { publicKey } = await createSiteCopyTransfers().issue({ session: "s", target: { bot: "b" }, origin: "https://seira.example.com", sites: ["shop.example.com"], browserSession: "b", engine: "agent-browser", seen: { bots: ["pepper"], boxed: true } });
     const input = { listing, publicKey, binding: { ticket: "t", session: "s", target: { bot: "b" }, origin: "https://seira.example.com", sites: ["shop.example.com"] } };
     await sender.seal(input);
     expect(await problemOf(sender.seal(input))).toBe("browser");

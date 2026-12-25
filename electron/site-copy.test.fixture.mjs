@@ -45,7 +45,7 @@ export async function remoteServer(cleanup, { answer, facts = serverFacts(), tra
   /** As readCopyServer groups them. */
   const users = ({ bot }) => {
     const { bots } = facts.bots, browser = bots.find(({ id }) => id === bot)?.browserProfile;
-    return { session: "bot-pepper", bots: bots.filter((other) => other.id === bot || (browser && other.browserProfile === browser)).map(({ id }) => id) };
+    return { session: "bot-pepper", engine: "agent-browser", bots: bots.filter((other) => other.id === bot || (browser && other.browserProfile === browser)).map(({ id }) => id) };
   };
   const routes = [createSiteCopyRoutes({ target, owner: () => true, live: () => true, transfers, users, boxed: () => facts.config.botsBoxed === true,
     write: async (_to, cookies, beforeWrite) => { beforeWrite(); written.push(...cookies); return { running: false, sites: [] }; } })];

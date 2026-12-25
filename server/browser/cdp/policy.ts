@@ -45,7 +45,6 @@ const BROWSER = new Set([
   "Storage.getCookies",
   "Storage.setCookies",
   "Storage.clearCookies",
-  "Storage.clearDataForOrigin",
 ]);
 
 const PAGE = new Set([
@@ -90,6 +89,7 @@ const PAGE = new Set([
   "Network.disable",
   "Network.getCookies",
   "Network.deleteCookies",
+  "Storage.clearDataForOrigin",
   "Network.setUserAgentOverride",
   "Log.enable",
   "Log.disable",

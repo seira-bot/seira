@@ -33,11 +33,13 @@ import {
 import { BrowserRoom, defaultBrowserRoomSize, spareForRoom } from "../browser-room.ts";
 import { BrowserSweep, browserIdleMs, type BrowserCleanupWireRequest } from "../browser-lifecycle-cleanup.ts";
 import { AudienceBrowsers, audienceBrowserSuffix } from "../browser/audience.ts";
-import type { BrowserSitesTarget } from "../browser-sites.ts";
 import { namedUploadPaths } from "../browser-upload.ts";
 import { createBrowserDaemons } from "./browser-daemons.ts";
-import type { BrowserSitesRef } from "../routes/browser-sites.ts";
+import type { BrowserSitesRef, SitesTarget } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
+import { ChromeImportError } from "../browser/chrome-import/errors.ts";
+import type { ChromeSitesTarget } from "../browser/chrome-sites.ts";
+import { profileDir, readProfileRecord } from "../browser/chrome/profile.ts";
 import { SourceStillOpen } from "../browser/chrome/seed.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage, type LauncherBox } from "../browser/chrome/wrapper.ts";
 import type { HostKind } from "../browser/chrome/flags.ts";
@@ -491,10 +493,10 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function browserSystemPrompt(profile: string | undefined): string {
     return onChrome(profile) ? CHROME_BROWSER_SYSTEM_PROMPT : BUILT_IN_BROWSER_SYSTEM_PROMPT;
   }
-  /** The signed-in sites list reads agent-browser's saved state, which My Chrome and the new browser do not keep. */
+  /** Why nobody may list or change this browser's sign-ins here. A Team Cloud never runs the new browser outside its box. */
   function signedInSitesRefusal(profile: string | undefined): string | null {
     if (usesMyChrome(profile)) return "This profile uses your own Chrome. Sign in and out of sites there.";
-    return onChrome(profile) ? "The new browser does not list signed-in sites yet. Sign out in the browser itself, or turn off New browser in Settings." : null;
+    return onChrome(profile) && browserBox ? "The new browser does not list signed-in sites yet. Sign out in the browser itself, or turn off New browser in Settings." : null;
   }
   async function closeBrowser(session: string, spec: Spec): Promise<boolean> {
     if (!chromeTarget(session, spec)) return closeBrowserSession(spec.command, browserRuntimeEnv({ ...spec.env, AGENT_BROWSER_SESSION: session }));
@@ -642,10 +644,25 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     const folder = boxed && !chrome ? join(browserProfileDirectory(session), "seira-uploads") : join(DATA_DIR, "browser-uploads");
     return namedUploadPaths(files, folder, Date.now(), { everyFile: boxed || Boolean(chrome) });
   }
+  function chromeSitesTarget(botId: string, profile: string | undefined, audience: Audience): ChromeSitesTarget {
+    const { session, spec } = chromeSpec(botId, profile, audience);
+    const target = chromeTarget(session, spec)!;
+    return {
+      session,
+      used: () => readProfileRecord(profileDir(DATA_DIR, target.key)) !== null || existsSync(browserProfileDirectory(session, DATA_DIR)),
+      remembered: () => chromeEngine.service.remembered(target),
+      visit: async (act) => {
+        const full = processRoom && !chromeEngine.service.runs(session) ? await processRoom.enter(session) : null;
+        if (full) throw new ChromeImportError(503, full);
+        return chromeEngine.service.visit(target, act);
+      },
+    };
+  }
   /** The session of a bot's or a shared profile's browser that saves sign-ins, as the settings are now. */
-  function savedSitesSession(which: BrowserSitesRef, audience: Audience): { session: string; profile: string | undefined } | { status: number; error: string } {
+  function savedSitesSession(which: BrowserSitesRef, audience: Audience): { session: string; profile: string | undefined; botId: string } | { status: number; error: string } {
     let session: string;
     let profile: string | undefined;
+    let botId = "";
     if ("profile" in which) {
       const target = browserProfilePartitionTarget(cfg, which.profile);
       if (!target) return { status: 404, error: "This browser profile was removed." };
@@ -657,24 +674,26 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       if (bot.browserProfile === "guest") return { status: 409, error: "A temporary browser saves no sign-ins." };
       session = currentBrowserSession(bot.id, bot.browserProfile, audience);
       profile = bot.browserProfile;
+      botId = bot.id;
     }
     const refusal = signedInSitesRefusal(profile);
-    return refusal ? { status: 409, error: refusal } : { session, profile };
+    return refusal ? { status: 409, error: refusal } : { session, profile, botId };
   }
   /** Every bot that uses that browser now, or null when it saves no sign-ins any more. A removed profile leaves its bots in
    * browsers of their own, and a temporary browser is nobody else's. */
-  function signedInSitesUsers(which: BrowserSitesRef): { session: string; bots: string[] } | null {
+  function signedInSitesUsers(which: BrowserSitesRef): { session: string; engine: BrowserEngineKind; bots: string[] } | null {
     const saved = savedSitesSession(which, "team");
     if ("error" in saved) return null;
-    return { session: saved.session, bots: store.bots.filter((bot) => bot.browserProfile !== "guest" && currentBrowserSession(bot.id, bot.browserProfile) === saved.session).map((bot) => bot.id) };
+    return { session: saved.session, engine: onChrome(saved.profile) ? "chrome" : "agent-browser", bots: store.bots.filter((bot) => bot.browserProfile !== "guest" && currentBrowserSession(bot.id, bot.browserProfile) === saved.session).map((bot) => bot.id) };
   }
   /** The saved sign-ins of a bot's or a shared profile's browser, for one audience. */
-  async function signedInSitesTarget(which: BrowserSitesRef, audience: Audience = "team"): Promise<BrowserSitesTarget | { status: number; error: string }> {
-    const engine = browserEngineStatus();
-    if (engine.kind !== "ready") return { status: 409, error: engine.reason };
+  async function signedInSitesTarget(which: BrowserSitesRef, audience: Audience = "team"): Promise<SitesTarget | { status: number; error: string }> {
     const saved = savedSitesSession(which, audience);
     if ("error" in saved) return saved;
-    const { session, profile } = saved;
+    const { session, profile, botId } = saved;
+    if (onChrome(profile)) return chromeSitesTarget(botId, profile, audience);
+    const engine = browserEngineStatus();
+    if (engine.kind !== "ready") return { status: 409, error: engine.reason };
     return { binaryPath: engine.binaryPath, session, env: browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session)).env, encryptionKey: browserEngineEncryptionKey() };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
