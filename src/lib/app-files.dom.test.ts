@@ -77,6 +77,12 @@ it("removes a file that is not in the list when the kept page was changed", asyn
   expect(paths()).toEqual(["/", "/app-files.json", ...FILES]);
 });
 
+it("removes a file that is not in the list when an earlier repair stopped after the list was deleted", async () => {
+  store.set(`seira-app-files:${NEW}`, new Map([["/", "changed"], ["/assets/other.js", "changed"]]));
+  await keep();
+  expect(paths()).toEqual(["/", "/app-files.json", ...FILES]);
+});
+
 it("two windows that repair at once never leave the list without its files", async () => {
   await keep();
   const name = `seira-app-files:${NEW}`, listed = ["/", ...FILES];

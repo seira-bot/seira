@@ -63,14 +63,13 @@ async function copyFiles(list: FileList): Promise<void> {
   const name = KEPT + list.build, files = await caches.open(name);
   // A page that is not the list's any more was changed on this device: everything is fetched again. The list goes first, and
   // the files of the list are replaced, not deleted: another window may be doing the same and finish in between.
-  const changed = Boolean(await files.match(LIST)) && await files.match(PAGE).then((page) => page?.text()).then((text) => sha256(text ?? "")) !== list.page;
-  if (changed) await files.delete(LIST);
+  if (await files.match(LIST) && await files.match(PAGE).then((page) => page?.text()).then((text) => sha256(text ?? "")) !== list.page) await files.delete(LIST);
   if (!(await files.match(LIST))) {
     // This page's own language and fonts are not in the list.
     const loaded = runningBuild() === list.build ? performance.getEntriesByType("resource").map((entry) => new URL(entry.name))
       .filter((url) => url.origin === location.origin && !url.search && FILE.test(url.pathname)).map((url) => url.pathname) : [];
     const wanted = new Set([PAGE, ...list.files, ...loaded]), waiting = [...wanted].filter((path) => path !== PAGE);
-    if (changed) for (const request of await files.keys()) if (!wanted.has(new URL(request.url).pathname)) await files.delete(request);
+    for (const request of await files.keys()) if (!wanted.has(new URL(request.url).pathname)) await files.delete(request);
     const next = async () => {
       for (let path = waiting.pop(); path !== undefined && !ended; path = waiting.pop()) await files.put(path, await fetched(path));
     };
