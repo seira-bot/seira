@@ -12,6 +12,7 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   { version: "0.1.239", items: [
+    { id: "openCodeFolders", icon: ShieldCheck, kind: "security" },
     { id: "documentEditor", icon: FileText, kind: "improved" },
     { id: "documentPictures", icon: ImagePlus, kind: "new" },
     { id: "documentStart", icon: BookOpen, kind: "new" },
@@ -23,7 +24,6 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "savedCopyRetry", icon: RefreshCw, kind: "improved" },
     { id: "routineResults", icon: Timer, kind: "new" },
     { id: "pauseTriesAll", icon: Power, kind: "fixed" },
-    { id: "importFailureReasons", icon: Bug, kind: "improved" },
   ] },
   { version: "0.1.238", items: [
     { id: "pageBesideChat", icon: FileText, kind: "new" },

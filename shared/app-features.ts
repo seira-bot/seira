@@ -327,7 +327,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -825,7 +825,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Move from another AI",
     place: "Settings → Import & export → Bring things in → Move from another AI",
     does: "Brings the persona, memories, skills, tools, routines and chats of ChatGPT, Claude.ai, Claude Code, Hermes or OpenClaw into Seira. Hermes on another computer makes one file from copied steps. The person reviews it first.",
-    releaseNotes: ["importFailureReasons", "importReasons", "aiImport", "hermesExport"],
+    releaseNotes: ["importReasons", "aiImport", "hermesExport"],
   },
   {
     id: "backups",
