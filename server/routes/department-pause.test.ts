@@ -9,7 +9,7 @@ import { createBotHolds } from "../host/bot-holds.ts";
 import { closeMessageDb } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
-import { Store } from "../store.ts";
+import { Store, type BotRecord } from "../store.ts";
 import { createDepartmentPauseRoutes } from "./department-pause.ts";
 import { PASS } from "./table.ts";
 
@@ -119,6 +119,7 @@ describe("a department that the phone does not see whole", () => {
   const cases = {
     "a bot out of view": ({ rook, unseen }) => { unseen.add(rook.id); },
     "an archived bot": ({ store, rook }) => { store.patchBot(rook.id, { hidden: true }); },
+    "a bot that moved away": ({ store, rook }) => { store.patchBot(rook.id, { movedTo: { team: { id: "my-cloud", name: "My Cloud" }, state: "moved", at: 1 } } as Partial<BotRecord>); },
     "a manager out of view": ({ store, unseen }) => {
       const manager = store.createBot({ section: "Office" });
       store.setChiefOfStaff(manager.id);
@@ -146,7 +147,7 @@ describe("a department that the phone does not see whole", () => {
     const { body } = await call("GET");
     expect(body.departments).toEqual([]);
     expect(Object.keys(body).sort()).toEqual(["all", "bots", "departments", "heldBots"]);
-    if (name === "a bot out of view" || name === "an archived bot") expect(JSON.stringify(body)).not.toContain(rook.id);
+    if (["a bot out of view", "an archived bot", "a bot that moved away"].includes(name)) expect(JSON.stringify(body)).not.toContain(rook.id);
   });
 
   it("applies to a phone paired with the server directly, and to a standalone companion", async () => {

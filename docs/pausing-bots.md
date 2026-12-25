@@ -59,3 +59,4 @@ resumed for each in its own place.
   department and nothing else. It answers with that state, `stopped` and `mayStillRun`. A paired phone reaches these two
   and not `/api/paused` through its computer. It must see every bot, manager and group of the department: if it does not,
   the department is left out of the `GET`, and the `POST` answers 404, as for a department that does not exist.
+  An archived bot in the department counts as one that the phone does not see.
