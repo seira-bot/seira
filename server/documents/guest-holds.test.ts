@@ -131,7 +131,9 @@ describe("a change of the owner's while guests edit", () => {
     mine([set("b2", `password: ${PASS}`), set("b3", `password: ${OTHER}`)]);
     await until(() => expect(heldTexts()?.sort()).toEqual([OTHER, PASS]));
     expect([guests.allow(id, ["something else"]), guests.allow(id, [PASS])]).toEqual([false, true]);
-    await until(() => expect(heldTexts()).toEqual([OTHER]));
+    expect(heldTexts(), "before the next check").toEqual([OTHER]);
+    await settle();
+    expect(heldTexts()).toEqual([OTHER]);
     expect(service.raw.join()).not.toContain(PASS);
     guests.allow(id, [OTHER]);
     await shown();
