@@ -8,7 +8,7 @@ import { removeDeadTempFiles, retryWhileLocked, syncFolder, writeFileDurably } f
 import { createGuestChannel, guestBlock, type FromService, type GuestChannelOptions } from "./guest-channel.ts";
 import { createGuestWrites } from "./guest-writes.ts";
 import { newSecrets, newTo, type RunSecretCheck } from "./secret-check-job.ts";
-import type { GuestsKnow, SecretFinding } from "./secret-check.ts";
+import { typedTexts, type GuestsKnow, type SecretFinding } from "./secret-check.ts";
 import type { DocumentStore } from "./store.ts";
 
 /** While this is false, no session starts and the server never dials. */
@@ -37,6 +37,8 @@ interface Session extends z.infer<typeof savedSession> {
   known: GuestsKnow;
   /** Blocks as guests wrote them after that change. */
   guestBlocks: DocumentBlock[];
+  /** Of each block, the texts that the owner last gave it and guests saw. */
+  ownerTexts: OwnerTexts;
   checking: boolean;
   /** A change of the owner's that waits for them. No version goes out, and no guest can write. */
   held: { seq: number; found: SecretFinding[]; failed: boolean } | null;
@@ -57,6 +59,14 @@ export interface GuestSessionStatus {
    * remove or allow that. */
   held?: { found: SecretFinding[]; more: number; failed: boolean };
 }
+type OwnerTexts = ReadonlyMap<string, string>;
+const textsOf = (block: DocumentBlock) => JSON.stringify(typedTexts(block));
+const byGuest = (block: DocumentBlock) => block.by.kind === "guest";
+const ownerTexts = (blocks: readonly DocumentBlock[], before: OwnerTexts = new Map()): OwnerTexts =>
+  new Map(blocks.flatMap((block): Array<[string, string]> => {
+    const texts = byGuest(block) ? before.get(block.id) : textsOf(block);
+    return texts === undefined ? [] : [[block.id, texts]];
+  }));
 const NOTHING: GuestsKnow = { title: "", blocks: [] };
 const foundShown = (found: readonly SecretFinding[]) => ({ found: found.slice(0, FOUND_SHOWN), more: Math.max(0, found.length - FOUND_SHOWN) });
 /** Names an allowed text in the file, which so holds no secret itself. */
@@ -200,8 +210,9 @@ export function createGuestSessions(deps: {
       }
       if (one.checking) return;
       // Security: what guests wrote is left out, however old it is. Next to the owner's text it could make that look like a
-      // secret, and so hold every version or test a guess.
-      const owned = { title: doc.title, blocks: doc.blocks.filter((block) => block.by.kind !== "guest") };
+      // secret, and so hold every version or test a guess. A block that a guest only moved or ticked still counts: a private
+      // key can run over blocks.
+      const owned = { title: doc.title, blocks: doc.blocks.filter((block) => !byGuest(block) || one.ownerTexts.get(block.id) === textsOf(block)) };
       const where = newTo(one.known, owned);
       if (where.length === 0) {
         clearChange(one, doc);
@@ -232,6 +243,7 @@ export function createGuestSessions(deps: {
     if (doc.seq === one.cleared) return;
     one.cleared = doc.seq;
     one.known = doc;
+    one.ownerTexts = ownerTexts(doc.blocks, one.ownerTexts);
     one.guestBlocks = one.guestBlocks.filter((block) => block.seq > doc.seq);
   }
 
@@ -334,13 +346,14 @@ export function createGuestSessions(deps: {
 
   /** What guests know of the document, for a session that goes on, or null when it doesn't. Security: whatever makes this
    * unsure answers null. */
-  function opensAgain(one: z.infer<typeof savedSession>): Pick<Session, "known" | "guestBlocks"> | null {
+  function opensAgain(one: z.infer<typeof savedSession>): Pick<Session, "known" | "guestBlocks" | "ownerTexts"> | null {
     try {
       const doc = one.ending ? null : deps.store.get(one.documentId), first = deps.store.versionBeforeGuests(one.documentId);
       if (!doc || !first || doc.seq < one.seq || !deps.store.resumeGuests(one.documentId)) return null;
       // Of a block that changed since, the text that guests know is gone, unless editing started with it.
       const known = { title: first.title, blocks: [...doc.blocks.filter((block) => block.seq <= one.cleared), ...first.blocks] };
-      return { known, guestBlocks: doc.blocks.filter((block) => block.seq > one.cleared && block.by.kind === "guest") };
+      const guestBlocks = doc.blocks.filter((block) => block.seq > one.cleared && byGuest(block));
+      return { known, guestBlocks, ownerTexts: ownerTexts(doc.blocks.filter((block) => byGuest(block) || block.seq <= one.cleared), ownerTexts(first.blocks)) };
     } catch {
       return null;
     }
@@ -357,7 +370,7 @@ export function createGuestSessions(deps: {
     const place = placeOf(deps.dataDir), here = place !== null && place === saved.place;
     for (const one of saved.sessions) {
       const open = here ? opensAgain(one) : null;
-      sessions.set(one.session, { ...one, ending: !open, ...FRESH, ...(open ?? { known: NOTHING, guestBlocks: [] }) });
+      sessions.set(one.session, { ...one, ending: !open, ...FRESH, ...(open ?? { known: NOTHING, guestBlocks: [], ownerTexts: new Map() }) });
     }
     if (saved.sessions.some((one) => !one.ending && sessions.get(one.session)!.ending)) saveEndQuietly();
   }
@@ -402,7 +415,7 @@ export function createGuestSessions(deps: {
       if (waits.length) return { ok: false, code: "secrets", ...foundShown(waits) };
       const id = () => randomBytes(16).toString("hex");
       const session = id(), allowed = [...new Set(found.map(({ text }) => print(session, text)))];
-      const one: Session = { session, document: id(), documentId, ending: false, seq: doc.seq, cleared: doc.seq, allowed, ...FRESH, known: doc, guestBlocks: [] };
+      const one: Session = { session, document: id(), documentId, ending: false, seq: doc.seq, cleared: doc.seq, allowed, ...FRESH, known: doc, guestBlocks: [], ownerTexts: ownerTexts(doc.blocks) };
       sessions.set(one.session, one);
       try {
         // In this order, a session that the next start goes on with always has the version it started from.

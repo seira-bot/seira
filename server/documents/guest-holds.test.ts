@@ -168,6 +168,8 @@ describe("a change of the owner's while guests edit", () => {
     const remove = addHeldSecretScrubber((text) => text.replaceAll("bluebird", "[hidden]"));
     try {
       await open();
+      // Beside the server, the check doesn't know this secret.
+      run = runSecretCheck;
       mine([set("b1", "The word is blue**bird**.")]);
       await until(() => expect(held()?.found).toEqual([{ block: "b1", text: expect.stringContaining("bird") }]));
     } finally { remove(); }
@@ -306,6 +308,24 @@ describe("what a guest wrote", () => {
     await until(() => expect(heldTexts()).toEqual(["hunter3abc"]));
   });
 
+  it("leaves the owner's private key a key, also when a guest moves its first line, and after a restart", async () => {
+    const [first, last] = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"], body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", next = "MIIEvgIBADANBgkqhkiG9w0BAQEFAAZZ";
+    mine([first, body, last].map(insert));
+    expect(await begin({ allow: [first, body, last] })).toEqual({ ok: true });
+    await shown();
+    const session = service.of("open").at(-1)!.session;
+    expect(await write(session, [{ op: "move", id: "b4", after: null }])).toBe(seq());
+    await shown();
+    expect(await write(session, [{ op: "move", id: "b4", after: "b3" }])).toBe(seq());
+    await shown();
+    mine([set("b5", next)]);
+    await until(() => expect(heldTexts()).toEqual([next]));
+    shut();
+    boot();
+    await until(() => expect(heldTexts()).toEqual([next]));
+    expect(service.raw.join()).not.toContain(next);
+  });
+
   it("is no finding in the owner's change either, also when both go out in one version", async () => {
     const session = await open();
     let wrote = false;
@@ -377,7 +397,7 @@ describe("the check", () => {
 
   it("counts a text as not known when that takes too long to tell", () => {
     const all = "x1 ".repeat(1_000);
-    expect([shownIn(all)("x1 x1"), shownIn(all, 1)("x1 x1 !")]).toEqual([true, false]);
+    expect([shownIn(all)("x1 x1"), shownIn(all, 1)("x1 x1")]).toEqual([true, false]);
     expect([shownIn("- !? -")("!?"), shownIn("a b")("b a"), shownIn("see (blue bird).")("blue bird"), shownIn("blue birds")("blue bird")]).toEqual([true, false, true, false]);
   });
 
