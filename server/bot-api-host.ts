@@ -7,11 +7,14 @@
 // its saved allowances, as the owner's work, and is not outside; the never-list, the safety floor and the level's own
 // holds still apply. That holds only while the key still acts as the owner and the server still allows it: otherwise the
 // thread is fenced like any other API thread, and the key can't go on in it.
+import type { IncomingMessage, ServerResponse } from "node:http";
+
 import { z } from "zod";
 
 import { redactSecretsInText } from "../shared/redact.ts";
 import { BOT_API_UPGRADE, botApiEndpoint, type BotApiReply } from "../shared/bot-api.ts";
 import type { AdminActionRow } from "./admin-activity.ts";
+import type { BotApiAutomationRunner } from "./bot-api-automations.ts";
 import { BOT_API_MAX_MESSAGE_CHARS, BOT_API_MAX_PENDING, BotApiManager, botApiOwnerPrompt, botApiPrompt, withoutAttachedImages, type BotApiAttempt, type BotApiStatus } from "./bot-api.ts";
 import { personKey } from "./person-key.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -27,6 +30,9 @@ export const BOT_API_DEFAULT_WAIT_MS = 50_000;
 const BOT_API_MAX_WAIT_MS = 5 * 60_000;
 const POLL_MS = 250;
 const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
+/** A call that runs one of the bot's saved automations, and one that reads such a run back. */
+const AUTOMATION_RUN_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/automations\/([\w-]{1,128})\/run$/;
+const AUTOMATION_READ_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/automations\/([\w-]{1,128})\/runs\/([\w-]{1,128})$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner))?$/;
 
 const callSchema = z.object({
@@ -36,6 +42,7 @@ const callSchema = z.object({
   wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional(),
 });
 const switchSchema = z.object({ enabled: z.boolean() });
+const automationSchema = z.object({ wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional() });
 
 type TurnOutcome = { ok: boolean; text: string; cards?: unknown };
 
@@ -79,6 +86,8 @@ export interface BotApiHostDeps {
     /** Why this person may not mark a key; null for the owner. */
     refusal(auth: RequestAuth): string | null;
   };
+  /** The bot's saved automations: a key that acts as the owner may run one and read the run back. */
+  automations?: BotApiAutomationRunner;
   manager?: BotApiManager;
   waitMs?: number;
 }
@@ -100,6 +109,8 @@ const CAPPED = "This bot has reached a usage cap its owner set, so it takes no n
 const CANNOT_CONFINE = "This bot's AI can't take Bot API calls. Choose another AI for this bot.";
 const NO_LONGER_OWNER = "This thread was opened with a key that acted as the bot's owner, and the key no longer does. Start a new thread.";
 const ACTS_AS_OWNER_NEVER = "A key can't act as the owner here.";
+/** A run does the bot's real work, so only a key that acts as the owner may start one. */
+const OWNER_KEY_ONLY = "Running an automation needs a key that acts as the bot's owner.";
 
 function detailOf(error: unknown): string {
   const parsed = z.object({ detail: z.string() }).safeParse(error);
@@ -218,10 +229,52 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return { status: 200, body: { reply: replyText(after()), thread: threadId } };
   }
 
+  /** A call that runs one of the bot's saved automations, or reads such a run back. */
+  async function automationCall(req: IncomingMessage, res: ServerResponse, botId: string, automationId: string, runId: string | undefined): Promise<boolean> {
+    const runner = deps.automations;
+    if (!runner) { json(res, 404, { error: "no such automation" }); return true; }
+    if (req.method === "GET") {
+      const answer = runner.read(botId, automationId, runId ?? "");
+      json(res, answer.status, answer.body);
+      return true;
+    }
+    let wait: number | undefined;
+    try {
+      const raw = await readRawBody(req);
+      if (raw.trim() !== "") {
+        const parsed = automationSchema.safeParse(parseJson(raw));
+        if (!parsed.success) fail(400, schemaIssue(parsed.error, "Send {\"wait\": 30}"));
+        wait = parsed.data.wait;
+      }
+    } catch (error) {
+      const status = statusOf(error);
+      const message = status === 500 ? "The body isn't valid JSON" : callerWords(error);
+      manager.record(botId, { outcome: "rejected", statusCode: status === 500 ? 400 : status, reason: message });
+      json(res, status === 500 ? 400 : status, { error: message });
+      return true;
+    }
+    if (!manager.admit(botId)) {
+      manager.record(botId, { outcome: "rejected", statusCode: 429, reason: "Rate limit exceeded" });
+      json(res, 429, { error: "Too many calls: this key takes 10 a minute" });
+      return true;
+    }
+    try {
+      const answer = await runner.run(botId, automationId, wait);
+      manager.record(botId, { outcome: "accepted", statusCode: answer.status, reason: answer.status === 202 ? "Automation still working" : "Ran an automation" });
+      json(res, answer.status, answer.body);
+    } catch (error) {
+      manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: detailOf(error) });
+      json(res, statusOf(error), { error: callerWords(error) });
+    }
+    return true;
+  }
+
   const door: IngressDoor = async (req, res, url) => {
     const match = PUBLIC_PATH.exec(url.pathname);
-    if (!match) return false;
-    const botId = match[1]!;
+    const runPath = AUTOMATION_RUN_PATH.exec(url.pathname);
+    const readPath = AUTOMATION_READ_PATH.exec(url.pathname);
+    if (!match && !runPath && !readPath) return false;
+    const botId = (match ?? runPath ?? readPath)![1]!;
     if (req.method !== "POST" && req.method !== "GET") { json(res, 405, { error: "The Bot API takes POST and GET" }); return true; }
     let claim: (() => void) | undefined;
     try {
@@ -250,6 +303,17 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         return true;
       }
       const keyAsOwner = asOwner(botId);
+      // An automation run does the bot's real work with its tools and its access level, so only a key that acts as the
+      // owner may start one; a plain key is refused, as it is for anything else only the owner may do.
+      const automationId = runPath?.[2] ?? readPath?.[2];
+      if (automationId !== undefined) {
+        if (!keyAsOwner) {
+          manager.recordRefused(botId, 403, OWNER_KEY_ONLY);
+          json(res, 403, { error: OWNER_KEY_ONLY });
+          return true;
+        }
+        return automationCall(req, res, botId, automationId, readPath?.[3]);
+      }
       // A key acting as the owner opens threads that run unconfined; a thread it continues that was opened fenced still
       // runs confined, and an AI that can't be is refused when its turn starts.
       if (!keyAsOwner && !deps.canConfine(botId)) {
