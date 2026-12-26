@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { DOCUMENT_LIMITS as L, laterSave, type DocumentAuthor, type DocumentBlock, type DocumentBlockContent, type DocumentSave, type DocumentState, type DocumentSummary } from "../../shared/document.ts";
+import { DATA_FORMAT } from "../data-format.ts";
+import { applyGuestOps } from "./guest-ops.ts";
 import { applyDocumentOps, type Refusal } from "./ops.ts";
 import { followUndo, keepWrite, takeBack, type KeptWrite, type TitleState } from "./undo.ts";
 
@@ -22,7 +24,9 @@ CREATE TABLE IF NOT EXISTS documents (
   title_seq INTEGER NOT NULL DEFAULT 0,
   title_by TEXT NOT NULL DEFAULT 'null',
   writers TEXT NOT NULL DEFAULT '[]',
-  guest_wrote INTEGER NOT NULL DEFAULT 0
+  guest_wrote INTEGER NOT NULL DEFAULT 0,
+  guest_writers TEXT NOT NULL DEFAULT '[]',
+  guest_changes INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS documents_thread ON documents(thread_id, created_at);
 CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at);
@@ -33,10 +37,27 @@ CREATE TABLE IF NOT EXISTS document_writes (
   seq INTEGER NOT NULL,
   kept TEXT NOT NULL,
   undone INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  own_seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS document_writes_run ON document_writes(run_id);
 CREATE INDEX IF NOT EXISTS document_writes_document ON document_writes(document_id, seq);
+CREATE TABLE IF NOT EXISTS document_guest_writes (
+  document_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  guest TEXT NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL,
+  kept TEXT NOT NULL,
+  PRIMARY KEY (document_id, seq)
+);
+CREATE TABLE IF NOT EXISTS document_versions (
+  document_id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  blocks TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS document_pictures (
   document_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -50,6 +71,14 @@ CREATE TABLE IF NOT EXISTS document_pending_pictures (
 );
 `;
 
+/** Columns that came after their table. Each has a default, so a version that does not know it still writes. */
+const LATER_COLUMNS = [
+  ["documents", "guest_wrote", "INTEGER NOT NULL DEFAULT 0"],
+  ["documents", "guest_writers", "TEXT NOT NULL DEFAULT '[]'"],
+  ["documents", "guest_changes", "INTEGER NOT NULL DEFAULT 0"],
+  ["document_writes", "own_seq", "INTEGER"],
+] as const;
+
 export type DocumentWrite =
   | { ok: true; state: DocumentState; seen: number | null; writeId: string | null; added: string[]; changed: string[]; removed: string[] }
   | { ok: false; code: "document_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
@@ -57,6 +86,12 @@ export type DocumentWrite =
 export type DocumentUndo =
   | { ok: true; state: DocumentState; restored: number; skipped: number; changed: boolean }
   | { ok: false; code: "document_not_found" | "already_undone" | "document_too_big" };
+/** `seq` is the change that the write became, also when the answer is to a repeat of it. */
+export type DocumentGuestWrite =
+  | { ok: true; state: DocumentState; seq: number; added: string[] }
+  | { ok: false; code: "document_not_found" } | { ok: false; code: "refused"; refused: Refusal[] };
+/** The document as it was when editing by guests last started. */
+export interface DocumentVersion { seq: number; title: string; blocks: DocumentBlock[]; createdAt: number }
 export type DocumentCreated = { ok: true; state: DocumentState } | { ok: false; code: "document_limit" } | { ok: false; code: "refused"; refused: Refusal[] };
 
 /** One write, newest last: [seq, author kind, author id], then for a save with a key [key, added blocks]. Versions
@@ -66,17 +101,33 @@ type Writer = [seq: number, kind: DocumentAuthor["kind"], id: string, key?: stri
 const same = (a: DocumentAuthor, b: DocumentAuthor) => a.kind === b.kind && a.id === b.id;
 const savesOf = (writers: readonly Writer[], author: DocumentAuthor): DocumentSave[] =>
   writers.flatMap(([, kind, id, key, added]) => (key && added && kind === author.kind && id === author.id ? [{ key, added }] : []));
-/** Security: this version reads what a guest wrote and writes none (data format 3), so no document gets a guest's words
- * without its mark. */
-const noGuest = (author: DocumentAuthor): void => { if (author.kind === "guest") throw new Error("A guest cannot write in documents yet."); };
-const refuse = (refusal: Refusal): DocumentWrite => ({ ok: false, code: "refused", refused: [refusal] });
+/** Security: a guest's words come in through `guestWrite` alone, which marks the document and has the rules for guests. */
+const noGuest = (author: DocumentAuthor): void => { if (author.kind === "guest") throw new Error("A guest can only write with guestWrite."); };
+const refuse = (refusal: Refusal): { ok: false; code: "refused"; refused: Refusal[] } => ({ ok: false, code: "refused", refused: [refusal] });
+/** What the document's earlier saves say about one with this key: the same save again, or a refusal. */
+function earlierSave(writers: readonly Writer[], author: DocumentAuthor, key: string, base: number): { again: Writer } | { refused: Refusal } | null {
+  const own = writers.filter(([, kind, id, saved]) => saved && kind === author.kind && id === author.id);
+  const again = own.find(([, , , saved]) => saved === key);
+  if (again) return { again };
+  // The page gave this save up and sent what it held again in a later one, so its text is older than the document's.
+  if (own.some(([, , , saved]) => laterSave(saved!, key))) return { refused: { index: -1, code: "late_save", message: "A later save of the same page is already in the document." } };
+  // The page sent this save before it knew that an earlier one of its own had arrived, so both hold the same new blocks.
+  if (own.some(([at, , , saved]) => at > base && laterSave(key, saved!))) {
+    return { refused: { index: -1, code: "unseen_save", message: "An earlier save of the same page arrived after your last read. Read the document again." } };
+  }
+  return null;
+}
 
 /** Documents, one SQLite file in the data folder. Every write is one transaction, so a document is never half changed. */
 export function openDocumentStore(dataDir: string, options: {
   now?: () => number;
   /** Pictures wait for release after a later change. Read `pendingReleases()` for their names, also after the store opens. */
   onReleased?: () => void;
+  /** Whether guests can write. Not before the version that writes data format 3: the one before it must read the mark. */
+  guestsWrite?: boolean;
 } = {}) {
+  const guestsWrite = options.guestsWrite ?? DATA_FORMAT.writes >= 3;
+  const guestsAllowed = () => { if (!guestsWrite) throw new Error("A guest cannot write in documents yet."); };
   const now = options.now ?? Date.now;
   const file = dataDir === ":memory:" ? ":memory:" : join(dataDir, "documents.db");
   if (file !== ":memory:") {
@@ -88,11 +139,15 @@ export function openDocumentStore(dataDir: string, options: {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec(SCHEMA);
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'guest_wrote'").get()) db.exec("ALTER TABLE documents ADD COLUMN guest_wrote INTEGER NOT NULL DEFAULT 0");
+  for (const [table, column, type] of LATER_COLUMNS) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
   // An older version of the app does not know these rows, so a document it deleted left them behind. The conversation of
   // its pictures is no longer known, so they wait for release without one.
   db.exec(`BEGIN IMMEDIATE;
     DELETE FROM document_writes WHERE document_id NOT IN (SELECT id FROM documents);
+    DELETE FROM document_guest_writes WHERE document_id NOT IN (SELECT id FROM documents);
+    DELETE FROM document_versions WHERE document_id NOT IN (SELECT id FROM documents);
     INSERT OR IGNORE INTO document_pending_pictures (name, thread_id)
       SELECT name, '' FROM document_pictures WHERE name NOT IN (SELECT p.name FROM document_pictures p JOIN documents d ON d.id = p.document_id);
     DELETE FROM document_pictures WHERE document_id NOT IN (SELECT id FROM documents);
@@ -106,17 +161,34 @@ export function openDocumentStore(dataDir: string, options: {
     update: db.prepare("UPDATE documents SET title = ?, title_seq = ?, title_by = ?, seq = ?, next_b = ?, block_count = ?, blocks = ?, writers = ?, updated_at = ? WHERE id = ? AND seq = ?"),
     remove: db.prepare("DELETE FROM documents WHERE id = ?"),
     dropWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ?"),
-    putWrite: db.prepare("INSERT INTO document_writes (write_id, run_id, document_id, seq, kept, created_at) VALUES (?, ?, ?, ?, ?, ?)"),
+    putWrite: db.prepare("INSERT INTO document_writes (write_id, run_id, document_id, seq, kept, created_at, own_seq) VALUES (?, ?, ?, ?, ?, ?, ?)"),
     run: db.prepare("SELECT document_id, kept, undone FROM document_writes WHERE run_id = ? ORDER BY seq DESC"),
     runDocument: db.prepare("SELECT document_id FROM document_writes WHERE run_id = ? LIMIT 1"),
     joinRun: db.prepare("UPDATE document_writes SET run_id = ? WHERE write_id = ? AND undone = 0 AND EXISTS (SELECT 1 FROM document_writes AS first WHERE first.run_id = ? AND first.undone = 0 AND first.document_id = document_writes.document_id)"),
     markUndone: db.prepare("UPDATE document_writes SET undone = 1 WHERE run_id = ?"),
     open: db.prepare("SELECT write_id, kept FROM document_writes WHERE document_id = ? AND undone = 0"),
     keep: db.prepare("UPDATE document_writes SET kept = ? WHERE write_id = ?"),
-    pruneWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ? AND run_id NOT IN (SELECT run_id FROM document_writes WHERE document_id = ? AND seq > ?)"),
+    pruneWrites: db.prepare("DELETE FROM document_writes WHERE document_id = ? AND run_id NOT IN (SELECT run_id FROM document_writes WHERE document_id = ? AND COALESCE(own_seq, seq) > ?)"),
     // A run is dropped whole, and only once its newest write is past the limit.
     pruneBytes: db.prepare(`DELETE FROM document_writes WHERE document_id = ?1 AND run_id NOT IN (
       SELECT run_id FROM (SELECT run_id, SUM(LENGTH(CAST(kept AS BLOB))) OVER (ORDER BY seq DESC) AS total FROM document_writes WHERE document_id = ?1) WHERE total <= ?2)`),
+    guestWrote: db.prepare("UPDATE documents SET guest_wrote = 1, guest_changes = guest_changes + 1, guest_writers = ? WHERE id = ?"),
+    putGuestWrite: db.prepare("INSERT INTO document_guest_writes (document_id, seq, guest, bytes, kept) VALUES (?, ?, ?, ?, ?)"),
+    guestWrites: db.prepare("SELECT seq, guest, kept FROM document_guest_writes WHERE document_id = ? ORDER BY seq DESC"),
+    guestUnseen: db.prepare("SELECT COUNT(*) AS writes, COALESCE(SUM(bytes), 0) AS bytes FROM document_guest_writes WHERE document_id = ? AND seen = 0"),
+    seeGuestWrites: db.prepare("UPDATE document_guest_writes SET seen = 1 WHERE document_id = ? AND seq <= ? AND seen = 0"),
+    skippedGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ?, seen = 1 WHERE document_id = ? AND seq = ?"),
+    keepGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ? WHERE document_id = ? AND seq = ?"),
+    dropGuestWrite: db.prepare("DELETE FROM document_guest_writes WHERE document_id = ? AND seq = ?"),
+    dropGuestWrites: db.prepare("DELETE FROM document_guest_writes WHERE document_id = ?"),
+    // Only what the person has looked at makes room, the oldest first.
+    pruneGuestWrites: db.prepare(`DELETE FROM document_guest_writes WHERE document_id = ?1 AND seen = 1 AND seq NOT IN (
+      SELECT seq FROM (SELECT seq, SUM(bytes) OVER newest AS total, COUNT(*) OVER newest AS writes FROM document_guest_writes WHERE document_id = ?1 WINDOW newest AS (ORDER BY seq DESC))
+      WHERE total <= ?2 AND writes <= ?3)`),
+    putVersion: db.prepare("INSERT OR REPLACE INTO document_versions (document_id, seq, title, blocks, created_at) SELECT id, seq, title, blocks, ? FROM documents WHERE id = ?"),
+    version: db.prepare("SELECT seq, title, blocks, created_at FROM document_versions WHERE document_id = ?"),
+    hasVersion: db.prepare("SELECT 1 AS found FROM document_versions WHERE document_id = ?"),
+    dropVersion: db.prepare("DELETE FROM document_versions WHERE document_id = ?"),
     ofThread: db.prepare("SELECT id FROM documents WHERE thread_id = ?"),
     notePicture: db.prepare("INSERT OR IGNORE INTO document_pictures (document_id, name) VALUES (?, ?)"),
     pictures: db.prepare("SELECT name FROM document_pictures WHERE document_id = ? ORDER BY rowid"),
@@ -146,14 +218,21 @@ export function openDocumentStore(dataDir: string, options: {
       throw error;
     }
   };
+  /** The newest writes: those of guests, or those of people and bots. */
+  const writersOf = (row: Record<string, unknown>, guests: boolean) => JSON.parse((guests ? row.guest_writers : row.writers) as string) as Writer[];
+  /** Which change of people and bots this is. Those of guests don't count, so they push no bot's write out of reach of an undo. */
+  const ownSeq = (row: Record<string, unknown>, seq: number) => seq - (row.guest_changes as number);
   /** Saves the blocks and title as change `seq` of the document, and forgets the writes that are too old to take back. */
   const save = (row: Record<string, unknown>, author: DocumentAuthor, next: { title: TitleState; nextB: number; blocks: string; blockCount: number }, kept?: DocumentSave): DocumentState => {
-    noGuest(author);
-    const id = row.id as string, seq = (row.seq as number) + 1;
+    const id = row.id as string, seq = (row.seq as number) + 1, guest = author.kind === "guest";
     const writer: Writer = kept ? [seq, author.kind, author.id, kept.key, kept.added] : [seq, author.kind, author.id];
-    const writers = [...(JSON.parse(row.writers as string) as Writer[]), writer].slice(-L.keptWriters);
-    q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, JSON.stringify(writers), now(), id, row.seq as number);
-    if (seq > L.keptChanges) q.pruneWrites.run(id, id, seq - L.keptChanges);
+    const writers = JSON.stringify([...writersOf(row, guest), writer].slice(-L.keptWriters));
+    q.update.run(next.title.title, next.title.seq, JSON.stringify(next.title.by), seq, next.nextB, next.blockCount, next.blocks, guest ? row.writers as string : writers, now(), id, row.seq as number);
+    if (guest) q.guestWrote.run(writers, id);
+    else {
+      const own = ownSeq(row, seq);
+      if (own > L.keptChanges) q.pruneWrites.run(id, id, own - L.keptChanges);
+    }
     return stateOf(q.get.get(id) as Record<string, unknown>);
   };
   const picturesOf = (id: string): string[] => q.pictures.all(id).map((row) => (row as { name: string }).name);
@@ -177,7 +256,8 @@ export function openDocumentStore(dataDir: string, options: {
   const keepPictures = (id: string, threadId: string, names: readonly string[], blocks: readonly DocumentBlock[]) => {
     for (const name of names) q.notePicture.run(id, name);
     const kept = picturesOf(id);
-    const shown = new Set(blocks.map((block) => block.attachment));
+    const saved = q.version.get(id) as { blocks: string } | undefined;
+    const shown = new Set([...blocks, ...(saved ? JSON.parse(saved.blocks) as DocumentBlock[] : [])].map((block) => block.attachment));
     let over = kept.length - L.pictureFiles;
     for (const name of kept) {
       if (over <= 0) break;
@@ -189,6 +269,8 @@ export function openDocumentStore(dataDir: string, options: {
   const erase = (id: string, threadId: string): boolean => {
     for (const name of picturesOf(id)) letGo(id, threadId, name);
     q.dropWrites.run(id);
+    q.dropGuestWrites.run(id);
+    q.dropVersion.run(id);
     return q.remove.run(id).changes > 0;
   };
   const title = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, L.title) || "Untitled document";
@@ -202,6 +284,32 @@ export function openDocumentStore(dataDir: string, options: {
     return stateOf(q.get.get(id) as Record<string, unknown>);
   };
 
+  /** Takes writes back as one change by `author`. `done` gets what was skipped of them, unless the document has no room. */
+  const takeBackWrites = (row: Record<string, unknown>, writes: readonly KeptWrite[], author: DocumentAuthor, done: (left: readonly KeptWrite[]) => void): DocumentUndo => {
+    noGuest(author);
+    const seq = (row.seq as number) + 1;
+    const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
+    const back = takeBack({ blocks: JSON.parse(row.blocks as string) as DocumentBlock[], title: titled }, writes, L.blocks);
+    const restored = back.restored.size + (back.titleRestored ? 1 : 0);
+    if (restored === 0) {
+      done(back.left);
+      return { ok: true, state: stateOf(row), restored, skipped: back.skipped, changed: false };
+    }
+    const blocks = JSON.stringify(back.blocks.map((block) => (back.restored.has(block.id) ? { ...block, seq, by: author } : block)));
+    if (blocks.length > L.bytes) return { ok: false, code: "document_too_big" };
+    done(back.left);
+    const state = save(row, author, { title: back.titleRestored ? { title: back.title.title, seq, by: author } : titled, nextB: row.next_b as number, blocks, blockCount: back.blocks.length });
+    const were = new Map(back.blocks.filter((block) => back.restored.has(block.id)).map((block) => [block.id, block.seq]));
+    // The version that comes back can be a bot's or a guest's, whoever wrote over it.
+    const follow = (kept: string, keep: (text: string) => void) => {
+      const write = JSON.parse(kept) as KeptWrite;
+      if (followUndo(write, were, back.titleRestored ? back.title.seq : null, seq)) keep(JSON.stringify(write));
+    };
+    for (const { write_id: writeId, kept } of q.open.all(state.id) as Array<{ write_id: string; kept: string }>) follow(kept, (text) => q.keep.run(text, writeId));
+    for (const { seq: at, kept } of q.guestWrites.all(state.id) as Array<{ seq: number; kept: string }>) follow(kept, (text) => q.keepGuestWrite.run(text, Buffer.byteLength(text), state.id, at));
+    return { ok: true, state, restored, skipped: back.skipped, changed: true };
+  };
+
   return {
     /** The conversation already has as many documents as it may. */
     full,
@@ -209,7 +317,7 @@ export function openDocumentStore(dataDir: string, options: {
     get(id: string, reader?: DocumentAuthor): DocumentState | null {
       const row = q.get.get(id) as Record<string, unknown> | undefined;
       if (!row) return null;
-      return { ...stateOf(row), ...(reader ? { saves: savesOf(JSON.parse(row.writers as string) as Writer[], reader) } : {}) };
+      return { ...stateOf(row), ...(reader ? { saves: savesOf(writersOf(row, false), reader) } : {}) };
     },
     summary(id: string): DocumentSummary | null {
       const row = q.get.get(id) as Record<string, unknown> | undefined;
@@ -244,6 +352,7 @@ export function openDocumentStore(dataDir: string, options: {
      * one that arrives after a later save of the same page is refused, and so is one that was made without an earlier save
      * of the same page that is in the document. */
     write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; key?: string; pictureOk?(name: string): boolean }): DocumentWrite {
+      noGuest(input.author);
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
@@ -252,16 +361,10 @@ export function openDocumentStore(dataDir: string, options: {
         const base = input.base ?? -1;
         if (base > current) return refuse({ index: -1, code: "bad_seq", message: `seq ${base} is newer than the document (${current}). Read it again.` });
         const author = input.author;
-        const writers = JSON.parse(row.writers as string) as Writer[];
-        const key = input.key, saves = key ? savesOf(writers, author) : [];
-        const again = saves.find((one) => one.key === key);
-        if (again) return { ok: true, state: stateOf(row), seen: input.base, writeId: null, added: again.added, changed: [], removed: [] } as const;
-        // The page gave this save up and sent what it held again in a later one, so its text is older than the document's.
-        if (key && saves.some((one) => laterSave(one.key, key))) return refuse({ index: -1, code: "late_save", message: "A later save of the same page is already in the document." });
-        // The page sent this save before it knew that an earlier one of its own had arrived, so both hold the same new blocks.
-        if (key && writers.some(([at, kind, who, saved]) => at > base && kind === author.kind && who === author.id && saved && laterSave(key, saved))) {
-          return refuse({ index: -1, code: "unseen_save", message: "An earlier save of the same page arrived after your last read. Read the document again." });
-        }
+        const writers = writersOf(row, false);
+        const earlier = input.key ? earlierSave(writers, author, input.key, base) : null;
+        if (earlier && "again" in earlier) return { ok: true, state: stateOf(row), seen: input.base, writeId: null, added: earlier.again[4] ?? [], changed: [], removed: [] } as const;
+        if (earlier) return refuse(earlier.refused);
         const renamed = input.title === undefined ? null : title(input.title);
         const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
         if (renamed !== null && renamed !== titled.title && titled.seq > base && titled.by && !same(titled.by, author)) {
@@ -283,14 +386,74 @@ export function openDocumentStore(dataDir: string, options: {
         if (author.kind === "bot") {
           writeId = `dw_${randomBytes(12).toString("hex")}`;
           const kept = keepWrite({ seq, before, ops: input.ops, added: applied.added, changed: applied.changed, removed: applied.removed, title: titleChanged ? titled : null });
-          q.putWrite.run(writeId, writeId, id, seq, JSON.stringify(kept), now());
+          q.putWrite.run(writeId, writeId, id, seq, JSON.stringify(kept), now(), ownSeq(row, seq));
           q.pruneBytes.run(id, L.keptBytes);
         }
         // What the writer has now seen: everything, unless someone else wrote after its base. Then it keeps its base, so
         // its next write is still checked against the change it never read.
         const oldest = writers[0]?.[0] ?? 1;
-        const othersWrote = (base + 1 < oldest && current > base) || writers.some(([at, kind, who]) => at > base && (kind !== author.kind || who !== author.id));
+        const othersWrote = (base + 1 < oldest && current > base) || [...writers, ...writersOf(row, true)].some(([at, kind, who]) => at > base && (kind !== author.kind || who !== author.id));
         return { ok: true, state, seen: input.base === null ? null : othersWrote ? input.base : seq, writeId, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
+      });
+    },
+    /** Saves the document as it is now, in place of an earlier saved version. Guests can write from then on. */
+    startGuests(id: string): boolean {
+      guestsAllowed();
+      return q.putVersion.run(now(), id).changes > 0;
+    },
+    versionBeforeGuests(id: string): DocumentVersion | null {
+      const row = q.version.get(id) as { seq: number; title: string; blocks: string; created_at: number } | undefined;
+      return row ? { seq: row.seq, title: row.title, blocks: JSON.parse(row.blocks) as DocumentBlock[], createdAt: row.created_at } : null;
+    },
+    /** Applies the ops of a guest, all or nothing, and once for each `key`. The caller limits how often and how much. */
+    guestWrite(id: string, input: { guest: string; key: string; base: number; ops: unknown }): DocumentGuestWrite {
+      guestsAllowed();
+      return transaction(() => {
+        const row = q.get.get(id) as Record<string, unknown> | undefined;
+        if (!row) return { ok: false, code: "document_not_found" } as const;
+        if (!q.hasVersion.get(id)) return refuse({ index: -1, code: "guest_closed", message: "This document is not open for editing." });
+        const author: DocumentAuthor = { kind: "guest", id: input.guest }, seq = (row.seq as number) + 1;
+        const writers = writersOf(row, true);
+        const earlier = earlierSave(writers, author, input.key, input.base);
+        if (earlier && "again" in earlier) return { ok: true, state: stateOf(row), seq: earlier.again[0], added: earlier.again[4] ?? [] } as const;
+        if (earlier) return refuse(earlier.refused);
+        // This key can be of a write that is no longer among the writers, and would then count twice.
+        if (writers.length >= L.keptWriters && input.base + 1 < writers[0]![0]) return refuse({ index: -1, code: "late_save", message: "The document has changed too often since. Read it again." });
+        let nextB = row.next_b as number;
+        const before = JSON.parse(row.blocks as string) as DocumentBlock[];
+        const applied = applyGuestOps(before, input.ops, { guest: input.guest, seq, base: input.base, newId: () => `b${(nextB++).toString(36)}` });
+        if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
+        const kept = JSON.stringify(keepWrite({ seq, before, ops: input.ops as unknown[], added: applied.added, changed: applied.changed, removed: applied.removed, title: null }));
+        const bytes = Buffer.byteLength(kept), unseen = q.guestUnseen.get(id) as { writes: number; bytes: number };
+        if (unseen.writes >= L.guestKeptWrites || unseen.bytes + bytes > L.guestKeptBytes) {
+          return refuse({ index: -1, code: "guest_undo_full", message: "The owner has to look at the latest changes before guests can write again." });
+        }
+        const title: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
+        const state = save(row, author, { title, nextB, blocks: JSON.stringify(applied.blocks), blockCount: applied.blocks.length }, { key: input.key, added: applied.added });
+        q.putGuestWrite.run(id, seq, input.guest, bytes, kept);
+        q.pruneGuestWrites.run(id, L.guestKeptBytes, L.guestKeptWrites);
+        return { ok: true, state, seq, added: applied.added } as const;
+      });
+    },
+    /** The person has looked at the document as it was at change `seq`: guests' writes up to it no longer hold up new ones. */
+    sawGuests(id: string, seq: number): void {
+      q.seeGuestWrites.run(id, seq);
+    },
+    /** Takes back what guests wrote, or one of them, as one change by `author`. What anyone changed after them stays,
+     * and what they wrote under it stays on the list as looked at, for when that change is undone. */
+    undoGuests(id: string, author: DocumentAuthor, guest?: string): DocumentUndo {
+      return transaction(() => {
+        const row = q.get.get(id) as Record<string, unknown> | undefined;
+        if (!row) return { ok: false, code: "document_not_found" } as const;
+        const writes = (q.guestWrites.all(id) as Array<{ seq: number; guest: string; kept: string }>).filter((write) => guest === undefined || write.guest === guest);
+        return takeBackWrites(row, writes.map((write) => JSON.parse(write.kept) as KeptWrite), author, (left) => {
+          const skipped = new Map(left.map((write) => [write.seq, JSON.stringify(write)]));
+          for (const write of writes) {
+            const kept = skipped.get(write.seq);
+            if (kept === undefined) q.dropGuestWrite.run(id, write.seq);
+            else q.skippedGuestWrite.run(kept, Buffer.byteLength(kept), id, write.seq);
+          }
+        });
       });
     },
     /** Counts a bot's write with the run of writes named by `runId`, so one undo takes all of them back. False when that
@@ -311,24 +474,7 @@ export function openDocumentStore(dataDir: string, options: {
         const row = writes[0] && (q.get.get(writes[0].document_id) as Record<string, unknown> | undefined);
         if (!row) return { ok: false, code: "document_not_found" } as const;
         if (writes.some((write) => write.undone === 1)) return { ok: false, code: "already_undone" } as const;
-        const seq = (row.seq as number) + 1;
-        const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
-        const back = takeBack({ blocks: JSON.parse(row.blocks as string) as DocumentBlock[], title: titled }, writes.map((write) => JSON.parse(write.kept) as KeptWrite), L.blocks);
-        const restored = back.restored.size + (back.titleRestored ? 1 : 0);
-        if (restored === 0) {
-          q.markUndone.run(runId);
-          return { ok: true, state: stateOf(row), restored, skipped: back.skipped, changed: false } as const;
-        }
-        const blocks = JSON.stringify(back.blocks.map((block) => (back.restored.has(block.id) ? { ...block, seq, by: author } : block)));
-        if (blocks.length > L.bytes) return { ok: false, code: "document_too_big" } as const;
-        q.markUndone.run(runId);
-        const state = save(row, author, { title: back.titleRestored ? { title: back.title.title, seq, by: author } : titled, nextB: row.next_b as number, blocks, blockCount: back.blocks.length });
-        const were = new Map(back.blocks.filter((block) => back.restored.has(block.id)).map((block) => [block.id, block.seq]));
-        for (const { write_id: writeId, kept } of q.open.all(state.id) as Array<{ write_id: string; kept: string }>) {
-          const write = JSON.parse(kept) as KeptWrite;
-          if (followUndo(write, were, back.titleRestored ? back.title.seq : null, seq)) q.keep.run(JSON.stringify(write), writeId);
-        }
-        return { ok: true, state, restored, skipped: back.skipped, changed: true } as const;
+        return takeBackWrites(row, writes.map((write) => JSON.parse(write.kept) as KeptWrite), author, () => q.markUndone.run(runId));
       });
     },
     /** With `untouched`, only a document that nobody wrote in, renamed or gave a picture. */

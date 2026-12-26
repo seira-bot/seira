@@ -47,6 +47,13 @@ export const DOCUMENT_LIMITS = {
   guestBytes: 64 * 1024,
   /** The part of `blocks` and `bytes` that guests can fill. The rest is the owner's. */
   guestShare: 0.9,
+  /** Writes in a minute: of one guest, and of all guests of a document. */
+  guestWritesPerMinute: 30,
+  documentGuestWritesPerMinute: 120,
+  /** Guests' writes to one document that wait for the person to look, as a count and as what an undo of them keeps. At
+   * either limit guests can't write. */
+  guestKeptWrites: 2_000,
+  guestKeptBytes: 8_000_000,
 } as const;
 
 export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;

@@ -117,13 +117,15 @@ function teamData(root: string): void {
       boards.write(board.id, { ops: [{ op: "add", element: { id: "n1", type: "sticky", x: 0, y: 0, w: 100, h: 80, text, color: "yellow" } }, { op: "add", element: image }] }, { kind: "person", id: "p" }, { attachmentOk: () => true });
     }
   } finally { boards.close(); }
-  const documents = openDocumentStore(root);
+  const documents = openDocumentStore(root, { guestsWrite: true });
   try {
     for (const [threadId, text, picture] of [["main", "team plan", "teamdoc.png"], ["bob-chat", "Bob plan secret", "bobdoc.png"]] as const) {
       const doc = documents.create({ threadId, title: text, creator: { kind: "person", id: "p" } })!;
       documents.write(doc.id, { ops: [{ op: "insert", block: { type: "paragraph", text } }], author: { kind: "person", id: "p" }, base: 0 });
       documents.write(doc.id, { ops: [{ op: "delete", id: "b1" }], author: { kind: "bot", id: "bot" }, base: 1 });
       documents.addPicture(doc.id, picture);
+      documents.startGuests(doc.id);
+      documents.guestWrite(doc.id, { guest: "g1", key: `a-page-of-guest-${threadId}_1`, base: 2, ops: [{ op: "insert", block: { type: "paragraph", text: `${text} of a guest` } }] });
     }
     documents.dropPicture("bob-chat", "bobdropped.png");
   } finally { documents.close(); }
@@ -302,7 +304,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM documents").map((row) => row.id)).toEqual(["main"]);
     expect(table(join(team.data, "documents.db"), "SELECT name FROM document_pictures UNION SELECT name FROM document_pending_pictures").map((row) => row.name)).toEqual(["teamdoc.png"]);
     expect(table(join(team.data, "documents.db"), "SELECT thread_id AS id FROM sheets").map((row) => row.id)).toEqual(["main"]);
-    expect(table(join(team.data, "documents.db"), "SELECT document_id FROM document_writes")).toHaveLength(1);
+    for (const name of ["document_writes", "document_guest_writes", "document_versions"]) expect(table(join(team.data, "documents.db"), `SELECT document_id FROM ${name}`)).toHaveLength(1);
     expect(table(join(team.data, "documents.db"), "SELECT write_id FROM sheet_writes")).toHaveLength(1);
     expect(existsSync(join(team.data, "documents.db-wal"))).toBe(false);
     expect(textOf(join(team.data, "documents.db")).toLowerCase()).not.toContain("secret");
