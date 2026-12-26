@@ -2,7 +2,7 @@
 // shows: no script, nothing loaded from anywhere, no formulas, and no names or ids of who wrote it.
 import { APP_THEME_STYLE } from "../../shared/app-frame/helper.ts";
 import type { DocumentBlockContent, DocumentState } from "../../shared/document.ts";
-import { parseInline, type InlineMark } from "../../shared/document-inline.ts";
+import type { InlineMark } from "../../shared/document-inline.ts";
 import { PAGE_MAX_BYTES } from "../../shared/published-page.ts";
 import { alignsRight, shownCell } from "../../shared/sheet-format.ts";
 import { createEvaluator } from "../../shared/sheet-formula.ts";
@@ -14,14 +14,13 @@ import { xml } from "../office-xml.ts";
 import { serverLine } from "../server-lines.ts";
 import type { PageFile } from "./bundle.ts";
 import { hideSecrets, type Piece, type ShownText } from "./copy-secrets.ts";
+import { asTyped, readDocument, type DocumentTexts } from "./document-texts.ts";
 
 export class CopyTooBig extends Error {}
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 /** The printed page shows pictures too, all of them inside it. */
 export const PRINT_CSP = `${CSP}; img-src data:`;
-/** Reading formatted text holds up everyone on this server, so past this many milliseconds the rest shows as it was typed. */
-const PARSE_MS = 1_000;
 const COLUMN_WIDTH = 104;
 /** Room for one character of a number, and for a cell's padding, in pixels. */
 const DIGIT_WIDTH = 9, CELL_PADDING = 22;
@@ -64,28 +63,6 @@ function link(address: string, inside: string): string {
 }
 
 const TAG: Record<InlineMark, string> = { bold: "strong", italic: "em", strike: "s", code: "code" };
-
-/** The texts of each block: a table's are rows of cells. */
-type DocumentTexts = ReadonlyArray<ShownText | ShownText[][]>;
-
-const asTyped = (text: string, col = 0): ShownText => ({ text, pieces: [{ text, marks: [] }], col });
-const FORMATTED: ReadonlySet<string> = new Set(["heading", "paragraph", "bullet", "numbered", "todo", "quote"]);
-
-function readDocument(blocks: readonly DocumentBlockContent[]): DocumentTexts {
-  const until = performance.now() + PARSE_MS;
-  const read = (source: string, col: number): ShownText => {
-    if (performance.now() > until) return asTyped(source, col);
-    const pieces = parseInline(source).map((one): Piece => {
-      if ("text" in one) return one;
-      const picture = /^!\[(.*)\]\(/s.exec(one.raw);
-      // A formula and an HTML tag show as they were typed.
-      return picture ? { text: picture[1]!, marks: [], picture: true } : { text: one.raw, marks: [] };
-    });
-    return { text: pieces.map((one) => one.text).join(""), pieces, col };
-  };
-  return blocks.map((block) => (block.type === "table" ? (block.rows ?? []).map((row) => row.map(read))
-    : FORMATTED.has(block.type) ? read(block.text ?? "", 0) : asTyped(block.text ?? "")));
-}
 
 /** How a table fits on a printed page, which can't scroll: the least width of each column, in characters of its longest
  * word. A word breaks only when there is no room for it, and before many do, the whole table gets smaller letters. */

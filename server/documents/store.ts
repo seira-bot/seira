@@ -367,7 +367,7 @@ export function openDocumentStore(dataDir: string, options: {
         return { ok: true, state: stateOf(q.get.get(made.id) as Record<string, unknown>) } as const;
       });
     },
-    /** Applies a batch of ops, and a new title, as one change. The same author's write with the same `key` counts once, and
+    /** Applies a batch of ops, and a new title, as one change. A bot can't while guests can write. The same author's write with the same `key` counts once, and
      * one that arrives after a later save of the same page is refused, and so is one that was made without an earlier save
      * of the same page that is in the document. */
     write(id: string, input: { ops: readonly unknown[]; author: DocumentAuthor; base: number | null; title?: string; key?: string; pictureOk?(name: string): boolean }): DocumentWrite {
@@ -375,6 +375,8 @@ export function openDocumentStore(dataDir: string, options: {
       return releasing(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
+        // Security: a guest's text could make a bot write something of the chat into a page that guests read.
+        if (input.author.kind === "bot" && openToGuests.has(id)) return refuse({ index: -1, code: "guests_editing", message: "People from outside edit this document now, so a bot can't change it. Read it, and tell the person what you would change." });
         const current = row.seq as number, seq = current + 1;
         // Security: a base above the document's own change would make every block look already read.
         const base = input.base ?? -1;

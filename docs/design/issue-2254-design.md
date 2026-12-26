@@ -53,7 +53,11 @@ does not start while the check finds something: the person removes it, or allows
 version before it sends it. When the owner's change adds a finding, it holds the version, asks the person, and refuses
 all guest writes with one fixed answer. What counts is who made the change, not whose block it is. Text that guests
 can see, or that a guest wrote, is never a new finding, also when both changes go out in one version, and a guest's own change
-never holds a version. Otherwise a guest could test a guess by typing it.
+never holds a version. Otherwise a guest could test a guess by typing it. For the same reason the check leaves out blocks that a
+guest wrote last: the owner's words next to a guest's "Password:", or between key lines that a guest typed, are looked at
+alone. A block that a guest only moved or ticked stays in the check, but after a restart of the server not one that the owner
+wrote since editing started. One more limit: when a guest typed the right text before the owner did, it goes out without a
+question, and a wrong guess gets the fixed answer.
 
 ## 4. What a bot sees
 

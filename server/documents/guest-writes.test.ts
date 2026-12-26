@@ -35,6 +35,13 @@ const set = (block: string, text: string) => ({ op: "update", id: block, set: { 
 const key = (page = "page-of-some-guest") => `${page}_${++count}`;
 const write = (author: DocumentAuthor, ops: unknown[], more: { key?: string; base?: number } = {}) => store.write(id, { author, base: seq(), ops, ...more });
 const guest = (ops: unknown, more: { guest?: string; key?: string; base?: number } = {}) => store.guestWrite(id, { guest: "g1", key: key(), base: seq(), ops, ...more });
+/** A bot can change the document only while guests can't. */
+const writeAsBot = (ops: unknown[]) => {
+  store.stopGuests(id);
+  const outcome = write(BOT, ops);
+  if (store.versionBeforeGuests(id)) store.resumeGuests(id);
+  return outcome;
+};
 const code = (outcome: DocumentGuestWrite | DocumentWrite) => (outcome.ok ? "ok" : outcome.code === "refused" ? outcome.refused[0]!.code : outcome.code);
 /** As if the guests' undo list held this much more than it does. */
 const fill = (bytes: number) => raw((db) => db.prepare("UPDATE document_guest_writes SET bytes = bytes + ? WHERE document_id = ? AND seq = (SELECT MIN(seq) FROM document_guest_writes)").run(bytes, id));
@@ -101,11 +108,11 @@ describe("taking back what guests wrote", () => {
 
   it("finds its work again after a bot that wrote over it was undone, and the other way round", () => {
     guest([set("b1", "guest's")]);
-    const bot = write(BOT, [set("b1", "bot's")]);
+    const bot = writeAsBot([set("b1", "bot's")]);
     store.undo(bot.ok ? bot.writeId! : "", ADA);
     expect(texts()[0]).toBe("b1:guest's");
     expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 1 });
-    const first = write(BOT, [set("b2", "bot's")]);
+    const first = writeAsBot([set("b2", "bot's")]);
     guest([set("b2", "guest's")]);
     store.undoGuests(id, ADA);
     expect(texts()).toEqual(["b1:a", "b2:bot's", "b3:c"]);
@@ -122,7 +129,7 @@ describe("taking back what guests wrote", () => {
     expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 2, skipped: 0 });
     expect(texts()).toEqual(["b1:a", "b2:b", "b3:c"]);
     guest([set("b2", "guest's")]);
-    const bot = write(BOT, [{ op: "delete", id: "b2" }]);
+    const bot = writeAsBot([{ op: "delete", id: "b2" }]);
     expect(store.undoGuests(id, ADA)).toMatchObject({ skipped: 1 });
     store.undo(bot.ok ? bot.writeId! : "", ADA);
     expect(texts()[1]).toBe("b2:guest's");
@@ -188,7 +195,7 @@ describe("the guests' undo list", () => {
       const now = store.get(id);
       expect([code(guest([insert("more")])), code(guest([insert("more")], { guest: "g3" }))]).toEqual(["guest_undo_full", "guest_undo_full"]);
       expect(store.get(id)).toEqual(now);
-      expect([code(write(ADA, [insert("mine")])), code(write(BOT, [insert("bot's")]))]).toEqual(["ok", "ok"]);
+      expect([code(write(ADA, [insert("mine")])), code(writeAsBot([insert("bot's")]))]).toEqual(["ok", "ok"]);
       store.sawGuests(id, -L.guestKeptWrites);
       expect(code(guest([insert("more")]))).toBe("guest_undo_full");
       store.sawGuests(id, looked);
@@ -253,6 +260,21 @@ describe("the guests' undo list", () => {
 });
 
 describe("guests' writes and those of people and bots", () => {
+  it("come from guests and people alone while guests can write: a bot's change, or new title, is refused", () => {
+    const before = writeAsBot([set("b1", "bot's")]);
+    store.startGuests(id);
+    const now = store.get(id);
+    expect(code(write(BOT, [set("b1", "again")]))).toBe("guests_editing");
+    expect(code(store.write(id, { author: BOT, base: seq(), ops: [], title: "Bot's" }))).toBe("guests_editing");
+    expect(store.get(id)).toEqual(now);
+    expect(code(write(ADA, [set("b3", "mine")]))).toBe("ok");
+    expect(store.undo(before.ok ? before.writeId! : "", ADA)).toMatchObject({ ok: true, restored: 1 });
+    const other = store.create({ threadId: "t1", title: "", creator: BOT })!.id;
+    expect(code(store.write(other, { author: BOT, base: 0, ops: [insert("x")] }))).toBe("ok");
+    store.stopGuests(id);
+    expect(code(write(BOT, [set("b1", "again")]))).toBe("ok");
+  });
+
   beforeEach(() => void store.startGuests(id));
   /** As if guests had changed the document this often since. */
   const manyGuests = (changes: number) => raw((db) => db.prepare("UPDATE documents SET seq = seq + ?, guest_changes = guest_changes + ? WHERE id = ?").run(changes, changes, id));
@@ -272,7 +294,7 @@ describe("guests' writes and those of people and bots", () => {
   });
 
   it("keep a bot's undo within reach however often guests wrote", () => {
-    const bot = write(BOT, [set("b1", "bot's")]);
+    const bot = writeAsBot([set("b1", "bot's")]);
     manyGuests(L.keptChanges * 2);
     // One more change of a person or bot would put it out of reach.
     raw((db) => db.prepare("UPDATE documents SET seq = seq + ? WHERE id = ?").run(L.keptChanges - 2, id));
@@ -282,7 +304,7 @@ describe("guests' writes and those of people and bots", () => {
   });
 
   it("work in a file from before them, and a bot's write in it can still be undone", () => {
-    const bot = write(BOT, [set("b1", "bot's")]);
+    const bot = writeAsBot([set("b1", "bot's")]);
     store.close();
     raw((db) => {
       for (const [table, column] of [["documents", "guest_wrote"], ["documents", "guest_writers"], ["documents", "guest_changes"], ["document_writes", "own_seq"]]) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);

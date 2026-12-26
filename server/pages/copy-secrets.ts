@@ -213,10 +213,9 @@ const decoded = (address: string): string => {
   try { return decodeURIComponent(address); } catch { return address; }
 };
 
-/** Hides, in place, what looks like a password or a key. `parts`: everything the page shows, in the order it is read.
- * `masked`: something was hidden. `cut`: a private key has no last line, so all that follows it was. `check`: nothing was,
- * and still a password is mentioned. */
-export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut: boolean; check: boolean } {
+/** Where what looks like a password or a key stands. `parts`: everything the page shows, in the order it is read. A web
+ * address that holds one is in `hidden` too, by its entry in `addresses`. */
+function locate(parts: readonly ShownPart[]) {
   const tables = parts.map(rowsOf), texts = tables.flatMap((rows) => rows.flat()), hidden = new Map<ShownText, Span[]>();
   const hide = (one: ShownText, place: Span) => {
     const places = hidden.get(one);
@@ -254,6 +253,14 @@ export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut
   const all = [...texts.flatMap((one) => [...readings(one)]), ...[...addresses.values()].flatMap((one) => [one.text, decoded(one.text)].map((text) => ({ one, text, from: 0 })))];
   look(all, SEPARATOR, (whole) => (scrubHeldSecrets(whole) === whole ? givenAway(whole) : joinSpans([...givenAway(whole), ...heldIn(all)])));
 
+  return { texts, hidden, addresses, cut };
+}
+
+/** Hides, in place, what looks like a password or a key. `parts`: everything the page shows, in the order it is read.
+ * `masked`: something was hidden. `cut`: a private key has no last line, so all that follows it was. `check`: nothing was,
+ * and still a password is mentioned. */
+export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut: boolean; check: boolean } {
+  const { texts, hidden, addresses, cut } = locate(parts);
   for (const one of texts) {
     const places = joinSpans(hidden.get(one) ?? []);
     if (one.pieces) one.pieces = safePieces(one, places, (address) => hidden.has(addresses.get(address)!));
@@ -262,3 +269,16 @@ export function hideSecrets(parts: readonly ShownPart[]): { masked: boolean; cut
   const masked = hidden.size > 0;
   return { masked, cut, check: !masked && texts.some(({ text }) => MENTION.test(text) || /\bPIN\b/.test(text)) };
 }
+
+/** What `hideSecrets` would hide, as it is written, and the text it stands in. A web address counts whole. */
+export function findSecrets(parts: readonly ShownPart[]): Array<{ one: ShownText; found: string }> {
+  const { texts, hidden, addresses } = locate(parts);
+  return texts.flatMap((one) => [
+    ...joinSpans(hidden.get(one) ?? []).map(([from, to]) => one.text.slice(from, to)),
+    ...(one.pieces ?? []).flatMap(({ href }) => (href !== undefined && hidden.has(addresses.get(href)!) ? [href] : [])),
+  ].filter((found) => found.trim()).map((found) => ({ one, found })));
+}
+
+/** Each way a text is read for secrets, the web addresses in it included. */
+export const waysToRead = (one: ShownText): string[] =>
+  [...new Set([...[...readings(one)].map(({ text }) => text), ...(one.pieces ?? []).flatMap(({ href }) => (href === undefined ? [] : [href, decoded(href)]))])];
