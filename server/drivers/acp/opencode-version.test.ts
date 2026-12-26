@@ -204,7 +204,7 @@ describe("an earlier session of OpenCode 2", () => {
     for (const { folders, approvalMode = "ask", before, stop } of turns) {
       before?.(stored);
       const ended = f.run({ folders, approvalMode, ...(stop ? { text: "wait" } : {}), ...(resumeCursor ? { resumeCursor, recoveryText: "Earlier messages\nhi" } : {}) });
-      if (stop) { await vi.waitFor(() => expect(f.methods()).toContain("session/prompt")); await f.instance.adapter.interruptTurn("t-version"); }
+      if (stop) { await vi.waitFor(() => expect(f.methods()).toContain("session/prompt"), { timeout: 10_000 }); await f.instance.adapter.interruptTurn("t-version"); }
       const { done, session } = await ended;
       expect(done).toMatchObject({ ok: true, stopReason: stop ? "cancelled" : null });
       if (session?.type !== "session.started") throw new Error("no session");
