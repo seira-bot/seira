@@ -10,7 +10,7 @@ type Of<T extends ToService["type"]> = Extract<ToService, { type: T }>;
 /** A stand-in for the service that hosts the page where guests edit. It takes one credential and records all it gets. */
 export async function startFakeGuestService(credential: string) {
   const got: ToService[] = [], raw: string[] = [], dials: IncomingHttpHeaders[] = [];
-  let socket: WebSocket | null = null, confirms = true, refuses = false, pongs = true;
+  let socket: WebSocket | null = null, confirms = true, refuses = false, pongs = true, pinged = 0;
   const server = new WebSocketServer({
     autoPong: false, port: 0, host: "127.0.0.1", path: GUEST_CHANNEL_PATH, handleProtocols: (offered) => (offered.has(GUEST_CHANNEL_PROTOCOL) ? GUEST_CHANNEL_PROTOCOL : false),
     verifyClient: ({ req }: { req: { headers: IncomingHttpHeaders } }) => {
@@ -21,7 +21,7 @@ export async function startFakeGuestService(credential: string) {
   await once(server, "listening");
   server.on("connection", (mine) => {
     socket = mine;
-    mine.on("ping", (data) => { if (pongs) mine.pong(data); });
+    mine.on("ping", (data) => { pinged += 1; if (pongs) mine.pong(data); });
     mine.on("message", (data) => {
       const message = JSON.parse(String(data)) as ToService;
       raw.push(String(data));
@@ -34,6 +34,7 @@ export async function startFakeGuestService(credential: string) {
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     got, raw, dials, of,
+    pings: () => pinged,
     isConnected: () => socket !== null,
     send(message: FromService | object | string | Buffer): void {
       socket!.send(typeof message === "string" || Buffer.isBuffer(message) ? message : JSON.stringify(message));

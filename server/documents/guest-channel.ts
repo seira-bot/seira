@@ -111,9 +111,6 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     timer.unref();
   };
 
-  /** The service answers. What fails after this is a new outage. */
-  const works = () => { failures = 0; out = false; };
-
   /** Security: the log never says why, because the error of a file that can't be parsed can quote it. */
   const credentialNow = () => {
     try {
@@ -140,6 +137,7 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     mine.on("open", () => {
       if (socket !== mine) return;
       heartbeat = setInterval(() => {
+        if (socket !== mine) return clearInterval(heartbeat);
         if (missed >= MISSED_MAX) return mine.terminate();
         missed += 1;
         mine.ping();
@@ -149,14 +147,15 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     });
     mine.on("pong", () => {
       if (socket !== mine) return;
-      missed = 0;
-      works();
+      missed = failures = 0;
+      // The connection held for a beat, so what fails after this is a new outage. One that drops sooner is still the old one.
+      out = false;
     });
     mine.on("message", (data, binary) => {
       if (socket !== mine) return;
       const message = read(data, binary);
       if (message) {
-        works();
+        failures = 0;
         return deps.message(message);
       }
       if (!unread) deps.log?.("document guests: the service sent a message that this version cannot read");
@@ -178,7 +177,8 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     start(): void {
       if (wanted) return;
       wanted = true;
-      works();
+      failures = 0;
+      out = false;
       dial();
     },
     stop(): void {

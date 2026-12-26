@@ -679,8 +679,9 @@ describe("the channel", () => {
   it("says once for each outage that there is no connection", async () => {
     const beat = { origin: service.origin, credential: () => credential, retryMs: 5, retryMaxMs: 10, heartbeatMs: 20 };
     ({ store, guests } = (stops.shift()!(), boot(dir, { channel: beat })));
-    const session = await open(), line = (why: string) => `document guests: no connection to the service (${why}), trying again`;
-    const answered = async () => { service.send({ type: "editors", session, count: 1 }); await until(() => expect(guests.status(id)!.editors).toBe(1)); };
+    await open();
+    const line = (why: string) => `document guests: no connection to the service (${why}), trying again`;
+    const answered = async () => { const before = service.pings(); await until(() => expect(service.pings()).toBeGreaterThan(before + 1)); };
     await answered();
     service.refuse(true);
     const dials = service.dials.length;
@@ -695,6 +696,44 @@ describe("the channel", () => {
     guests.stop(id);
     await until(() => expect(guests.status(id)).toBeNull());
     expect(logs).toHaveLength(2);
+  });
+
+  it("counts connections that drop at once as one outage, also when the service says something on each", async () => {
+    ({ store, guests } = (stops.shift()!(), boot(dir, { channel: { origin: service.origin, credential: () => credential, retryMs: 5, retryMaxMs: 10, heartbeatMs: 60_000 } })));
+    const session = await open();
+    for (let round = 1; round <= 5; round += 1) {
+      service.send({ type: "editors", session, count: round });
+      await until(() => expect(guests.status(id)!.editors).toBe(round));
+      service.drop();
+      await until(() => expect([service.dials.length, service.isConnected(), guests.status(id)]).toEqual([round + 1, true, expect.objectContaining({ connected: true, editors: 0 })]));
+    }
+    expect(logs).toHaveLength(1);
+  });
+
+  it("counts the unanswered pings of each connection for itself", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let up = 0;
+    const channel = createGuestChannel({ origin: service.origin, credential: () => credential, connected: () => { up += 1; }, disconnected() {}, message() {}, retryMs: 5, retryMaxMs: 10, heartbeatMs: 1_000 });
+    stops.push(() => channel.stop());
+    try {
+      service.answer(false);
+      channel.start();
+      await until(() => expect(up).toBe(1));
+      vi.advanceTimersByTime(5_000);
+      await until(() => expect(up).toBe(2));
+      expect(channel.answers()).toBe(true);
+      // The old connection waits for a goodbye that does not come, while the new one is up.
+      service.pause();
+      channel.stop();
+      channel.start();
+      await until(() => expect(up).toBe(3));
+      vi.advanceTimersByTime(1_000);
+      expect(channel.answers()).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      expect(channel.answers()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says why the first connection fails", async () => {
