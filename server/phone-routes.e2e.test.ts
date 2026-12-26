@@ -53,6 +53,25 @@ describe("phone routes", () => {
     expect(stranger.text).not.toContain(TAILNET);
   }, 60_000);
 
+  it("gives a phone paired here the list of phones, and without the admin scope only itself", async () => {
+    const pair = async (scopes: string[], label: string) => {
+      const { code } = JSON.parse((await call("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes, device: "phone" }) })).text) as { code: string };
+      const paired = await call("/api/auth/pair", { method: "POST", body: JSON.stringify({ code, label }) });
+      return { authorization: `Bearer ${(JSON.parse(paired.text) as { token: string }).token}` };
+    };
+    const admin = await pair(["admin", "client"], "List owner phone");
+    const client = await pair(["client"], "List guest phone");
+    const read = async (headers: Record<string, string>) => {
+      const answer = await call("/api/companion/devices", { headers });
+      expect(answer.status, answer.text).toBe(200);
+      return JSON.parse(answer.text) as { devices: Array<{ name: string; you: boolean }> };
+    };
+    expect((await read(admin)).devices).toEqual(expect.arrayContaining([expect.objectContaining({ name: "List owner phone", you: true }), expect.objectContaining({ name: "List guest phone", you: false })]));
+    expect(await read(client)).toEqual({ devices: [{ name: "List guest phone", pairedAt: expect.any(Number), lastSeenAt: expect.any(Number), you: true }] });
+    expect((await call("/api/companion/devices")).status).toBe(404);
+    expect((await call("/api/companion/devices", { headers: { "x-forwarded-for": "203.0.113.9" } })).status).toBe(403);
+  }, 60_000);
+
   it("gives a verified desktop companion the single-person reader key", async () => {
     const owner = randomBytes(32).toString("base64url");
     const companion = randomBytes(32).toString("base64url");

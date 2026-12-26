@@ -48,6 +48,7 @@ describe("what the app may do", () => {
     ["POST", "/api/instances/claude.work/claude-update"],
     ["GET", "/api/team-map"],
     ["GET", "/api/companion/endpoints"],
+    ["GET", "/api/companion/devices"],
     ["GET", "/api/bots"],
     ["POST", "/api/bots"],
     ["POST", "/api/bots/bot_123/duplicate"],
@@ -450,6 +451,20 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/companion/endpoints")).toBeNull();
     expect(ask("POST", "/api/companion/endpoints")?.status).toBe(403);
     expect(ask("GET", "/api/companion/endpoints/extra")?.status).toBe(403);
+  });
+
+  it("lets a paired phone read the list of paired phones, and nothing else under those paths", () => {
+    expect(ask("GET", "/api/companion/devices", false)?.status).toBe(401);
+    expect(ask("GET", "/api/companion/devices")).toBeNull();
+    const refused = { status: 403, error: "Remote access settings are managed on the host computer" };
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(ask(method, "/api/companion/devices"), method).toEqual(refused);
+    for (const path of [
+      "/api/companion", "/api/companion/", "/api/companion/devices/", "/api/companion/devices/d1", "/api/companion/devices/d1/routes",
+      "/api/companion/devices%2Fd1", "/api/companion/pairing", "/api/companion/state", "/api/companion/routes",
+      "/api/devices", "/api/devices/", "/api/devices/d1", "/api/devices/d1/browser-control",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual(refused);
+    }
   });
 
   it("keeps every change to a workflow on the computer", () => {

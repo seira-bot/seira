@@ -479,6 +479,22 @@ Allowed in the first release:
   conversation for good (`DELETE …/permanent`) cannot be undone and stays closed
   to a phone that connects through the computer. An older computer answers 404
   to the list: show no Trash then.
+- Read the list of paired phones (`GET /api/companion/devices`, no query).
+  `devices` holds one entry per phone: `name`, `pairedAt` and `lastSeenAt` in
+  epoch milliseconds (`lastSeenAt` is saved at most once a minute), and `you`,
+  true for the phone that asks. `ways` says which ways in are on: `wifi` (Same
+  Wi-Fi) and `anywhere` (Seira Relay, or an HTTPS address of the computer). The
+  answer never holds a device id, a token, a pairing code, a key, an address or
+  a permission. The companion answers it itself, and each phone gets the whole
+  list, because a phone that connects through the computer has the admin scope.
+  A phone that is paired with a server directly gets the phones paired with that
+  server, without `ways`; without the admin scope it gets only itself. A server
+  counts each device that signed in with a pairing code outside a browser, unless
+  the code was made for a computer, and a phone paired before servers marked
+  phones gets 404 until it pairs again. Pairing,
+  removing a phone and every permission stay on the computer. An older computer
+  answers 403, and an older server 404, or 403 without the admin scope: show no
+  list then.
 - Change a bot's backup models and prompt cache (`PATCH /api/bots/:id/model`).
   `fallback` is the whole list in order, up to five `{"instanceId","model"}`
   entries; `[]` clears it, and an entry that repeats is saved once.
@@ -536,7 +552,8 @@ Intentionally refused:
 - Reading credentials, arbitrary credential targets, and general provider
   configuration. The only credential write is the exact pending-card envelope
   above, and it feeds the existing desktop OS-encrypted save path.
-- Pairing, device revocation, or companion lifecycle control.
+- Pairing, device revocation, or companion lifecycle control. The list of
+  paired phones is to read only.
 - Local VM lifecycle, webhooks, connector service setup and removal, changes to
   a workflow, team import/export, and internal peer-agent routes.
 - Cloud computer provisioning, sleep, and shell execution.

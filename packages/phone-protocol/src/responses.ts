@@ -17,6 +17,23 @@ export interface CompanionEndpointsSnapshot {
   e2e?: CompanionE2EDescriptor;
 }
 
+/** GET /api/companion/devices: the paired phones, to read only. A phone with the admin scope gets every one, and any
+ * other phone gets only itself. It names no id, address or permission. */
+export interface PairedPhoneList {
+  devices: Array<{
+    name: string;
+    /** Epoch milliseconds. */
+    pairedAt: number;
+    /** Epoch milliseconds. A computer or a server saves it at most once a minute. */
+    lastSeenAt: number;
+    /** The phone that asks. */
+    you: boolean;
+  }>;
+  /** Which ways in are on: Same Wi-Fi, and Anywhere (the relay or the computer's HTTPS address). A server has no such
+   * switches and leaves it out. */
+  ways?: { wifi: boolean; anywhere: boolean };
+}
+
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
 export interface PairedDevice {
   id: string;

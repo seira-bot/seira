@@ -98,6 +98,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/team-map$/ },
   // Sidecar-owned: the proxy answers it locally.
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },
+  // Sidecar-owned too, read only: names and times of the paired phones. Pairing, removal and every permission stay with the host.
+  { method: "GET", path: /^\/api\/companion\/devices$/ },
 
   { method: "GET", path: /^\/api\/bots$/ },
   { method: "POST", path: /^\/api\/bots$/ },

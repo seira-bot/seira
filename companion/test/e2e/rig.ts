@@ -77,7 +77,7 @@ export async function spawnRelay(publicKey: Buffer, port: number): Promise<Relay
 }
 
 export interface State {
-  devices: Array<{ id: string; route: string | null; routes: string; e2eAt?: number }>;
+  devices: Array<{ id: string; name: string; createdAt: number; route: string | null; routes: string; e2eAt?: number }>;
   e2e: { enabled: boolean; relay: string; descriptor: { k: string; h?: string; r?: string[] } | null };
   token?: string;
 }
