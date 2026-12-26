@@ -158,7 +158,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Copy signed-in sites",
     place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
     does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Keep both up to date. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
-    releaseNotes: ["copySites"],
+    releaseNotes: ["newBrowserSites", "copySites"],
   },
   {
     id: "saved-server-view",
@@ -227,7 +227,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools or /. Opens .docx; downloads .docx, PDF, Markdown. Share puts a read-only copy at a link. Bot changes have Undo. Your words stay when another edit wins.",
     tools: ["document"],
-    releaseNotes: ["documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["ownVersion", "paragraphOnce", "markdownNumbers", "documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -660,9 +660,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "computers",
     name: "Computers",
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
-    does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
+    does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM. Signed-in sites there shows an owner or admin where its browser is signed in, with Sign out.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
