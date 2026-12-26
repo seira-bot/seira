@@ -635,6 +635,8 @@
   "releaseNotes.items.newBrowserSites.body": "With New browser on (the default), an owner or admin can now open Signed-in sites on a bot's Computer tab to see where it is signed in and sign out. Import from Chrome works too, on your own Linux computer or Mac. So does Copy signed-in sites, once the desktop app and your server have this version.",
   "releaseNotes.items.paragraphOnce.title": "A new paragraph no longer appears twice in a document",
   "releaseNotes.items.paragraphOnce.body": "When a bad connection cut several saves in a row and one of them arrived late, a new paragraph could be in the document twice. Seira now recognizes every save of its own that arrives late, so the paragraph is there once.",
+  "releaseNotes.items.chatgptCredits.title": "See the spend limit and credits of a ChatGPT account",
+  "releaseNotes.items.chatgptCredits.body": "When your ChatGPT account has a monthly limit of its own or a credit balance, Settings → Spending now shows how much is used and what is left. A bot can read this too. On a server that others can use, the bot gets only the percent.",
   "releaseNotes.items.tailscaleOff.title": "Seira tells you when Tailscale may be off",
   "releaseNotes.items.tailscaleOff.body": "When a saved server on Tailscale didn't answer, the desktop app offered only to try again or remove it. Now it says when Tailscale is off on this computer, or may be, so you can check that before you remove a server that still works.",
   "releaseNotes.items.markdownNumbers.title": "Numbered lists stay right in the Markdown download",

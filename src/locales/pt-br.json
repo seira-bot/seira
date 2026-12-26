@@ -611,6 +611,8 @@
   "releaseNotes.items.newBrowserSites.body": "Com Novo navegador ativado (o padrão), o dono ou um administrador agora abre Sites com login na aba Computador de um bot para ver onde ele tem login e sair. Importar do Chrome também funciona, no seu próprio Linux ou Mac. E Copiar sites com login também, com o app e o servidor nesta versão.",
   "releaseNotes.items.paragraphOnce.title": "Um parágrafo novo não aparece mais duas vezes",
   "releaseNotes.items.paragraphOnce.body": "Quando uma conexão ruim cortava vários salvamentos seguidos e um deles chegava atrasado, um parágrafo novo podia ficar duas vezes no documento. Agora o Seira reconhece todos os próprios salvamentos atrasados, e o parágrafo fica uma vez só.",
+  "releaseNotes.items.chatgptCredits.title": "Veja o limite de gastos e os créditos de uma conta ChatGPT",
+  "releaseNotes.items.chatgptCredits.body": "Quando sua conta ChatGPT tem um limite mensal próprio ou um saldo de créditos, Configurações → Gastos agora mostra quanto foi usado e quanto resta. Um bot também pode ler isso. Em um servidor que outras pessoas podem usar, o bot recebe só a porcentagem.",
   "releaseNotes.items.tailscaleOff.title": "O Seira avisa quando o Tailscale pode estar desativado",
   "releaseNotes.items.tailscaleOff.body": "Quando um servidor salvo no Tailscale não respondia, o app para computador só oferecia tentar de novo ou remover. Agora ele diz quando o Tailscale está desativado neste computador, ou pode estar, para você verificar isso antes de remover um servidor que ainda funciona.",
   "releaseNotes.items.markdownNumbers.title": "Listas numeradas ficam certas no download em Markdown",

@@ -582,7 +582,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages (with an AI check), every run, CSV.",
-    releaseNotes: ["annoyedMessages", "usageCapDeleted", "spendingOverview"],
+    releaseNotes: ["chatgptCredits", "annoyedMessages", "usageCapDeleted", "spendingOverview"],
   },
   {
     id: "run-review",

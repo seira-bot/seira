@@ -16,6 +16,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "openCodeAsks", icon: Hand, kind: "improved" },
     { id: "ownVersion", icon: FileText, kind: "improved" },
     { id: "newBrowserSites", icon: KeyRound, kind: "improved" },
+    { id: "chatgptCredits", icon: Gauge, kind: "improved" },
     { id: "paragraphOnce", icon: FileCheck, kind: "fixed" },
     { id: "markdownNumbers", icon: ListChecks, kind: "fixed" },
     { id: "tailscaleOff", icon: Server, kind: "improved" },
