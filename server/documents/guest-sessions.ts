@@ -199,8 +199,9 @@ export function createGuestSessions(deps: {
         saveSeq(one, doc.seq);
       }
       if (one.checking) return;
-      // Security: what a guest wrote since is left out, so a guest's change holds nothing and can't be used to test a guess.
-      const owned = { title: doc.title, blocks: doc.blocks.filter((block) => block.by.kind !== "guest" || block.seq <= one.cleared) };
+      // Security: what guests wrote is left out, however old it is. Next to the owner's text it could make that look like a
+      // secret, and so hold every version or test a guess.
+      const owned = { title: doc.title, blocks: doc.blocks.filter((block) => block.by.kind !== "guest") };
       const where = newTo(one.known, owned);
       if (where.length === 0) {
         clearChange(one, doc);

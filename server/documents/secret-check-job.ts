@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 
 import type { DocumentBlock } from "../../shared/document.ts";
 import { heldSecretSpans, scrubHeldSecrets } from "../../shared/redact.ts";
-import { typedTexts, unknown, type GuestsKnow, type SecretCheck, type SecretCheckReply, type SecretFinding } from "./secret-check.ts";
+import { once, typedTexts, type GuestsKnow, type SecretCheck, type SecretCheckReply, type SecretFinding } from "./secret-check.ts";
 
 const CHECK_MS = 15_000;
 const MEMORY_MB = 512;
@@ -57,8 +57,8 @@ export function newTo(know: GuestsKnow, doc: { title: string; blocks: readonly D
 /** What looks like a password or a key in `where`, except what guests know already. Security: the secrets this server holds
  * have no look, and only this thread knows them. */
 export async function newSecrets(know: GuestsKnow, doc: { title: string; blocks: readonly DocumentBlock[] }, where: ReadonlyArray<string | null>, run: RunSecretCheck = runSecretCheck): Promise<SecretFinding[]> {
-  const { found, texts, known } = await run({ ...doc, where, known: know }), together = texts.map(({ text }) => text).join("\n");
+  const { found, texts } = await run({ title: doc.title, blocks: doc.blocks, where, known: know }), together = texts.map(({ text }) => text).join("\n");
   if (scrubHeldSecrets(together) === together) return found;
   const held = texts.flatMap(({ block, text }) => heldSecretSpans(text).map(([from, to]) => ({ block, text: text.slice(from, to) })));
-  return unknown([...found, ...held], known);
+  return once([...found, ...(await run({ title: "", blocks: [], where: [], known: know, compare: held })).found]);
 }

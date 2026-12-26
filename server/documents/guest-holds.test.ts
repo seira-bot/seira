@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +8,8 @@ import { addHeldSecretScrubber } from "../../shared/redact.ts";
 import { startFakeGuestService, type FakeGuestService } from "../testing/fake-guest-service.ts";
 import { newGuestCredential } from "./guest-channel.ts";
 import { createGuestSessions, GUEST_SESSIONS_FILE, type GuestSessions } from "./guest-sessions.ts";
-import { runSecretCheck, type RunSecretCheck } from "./secret-check-job.ts";
-import { checkSecrets } from "./secret-check.ts";
+import { newSecrets, runSecretCheck, type RunSecretCheck } from "./secret-check-job.ts";
+import { checkSecrets, shownIn } from "./secret-check.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
 const ADA: DocumentAuthor = { kind: "person", id: "ada" };
@@ -207,6 +207,70 @@ describe("a change of the owner's while guests edit", () => {
   });
 });
 
+describe("checks that take their time", () => {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it("run one at a time for a document, and what changed during one goes out after it without another change", async () => {
+    await open();
+    await settle();
+    let running = 0, most = 0;
+    run = async (input) => {
+      most = Math.max(most, ++running);
+      await wait(120);
+      running--;
+      return here(input);
+    };
+    mine([set("b1", "one")]);
+    await until(() => expect(running).toBe(1));
+    mine([set("b2", "two")]);
+    mine([set("b3", "three")]);
+    await shown();
+    expect([most, latest()!.blocks.map((block) => block.text)]).toEqual([1, ["one", "two", "three"]]);
+  });
+
+  it("send nothing and hold nothing once the server shuts down", async () => {
+    await open();
+    await settle();
+    let done = () => {};
+    run = async (input) => { await new Promise<void>((resolve) => { done = resolve; }); return here(input); };
+    const starting = store.create({ threadId: "t1", title: "Other", creator: ADA })!.id;
+    mine([set("b1", `password: ${PASS}`)]);
+    await until(() => expect(checks).toBe(2));
+    const finish = done, second = guests.start(starting, { seq: 0, may: () => true });
+    shut();
+    finish();
+    done();
+    expect(await second).toEqual({ ok: false, code: "cancelled" });
+    await settle();
+    expect([told, logs, service.raw.join().includes(PASS)]).toEqual([[], [], false]);
+    boot();
+  });
+});
+
+describe("what is named and allowed", () => {
+  it("is 50 texts at most, with the number of the others", async () => {
+    mine([{ op: "insert", block: { type: "table", rows: [["Password"], ...Array.from({ length: 53 }, (_, row) => [`bird${row}x`])] } }]);
+    const answer = await begin();
+    expect(answer).toMatchObject({ code: "secrets", more: 3 });
+    expect(answer.ok || answer.code !== "secrets" ? 0 : answer.found.length).toBe(50);
+  });
+
+  it("stays held when the permission can't be saved", async () => {
+    await open();
+    mine([set("b2", `password: ${PASS}`)]);
+    await until(() => expect(heldTexts()).toEqual([PASS]));
+    await settle();
+    const file = join(dir, GUEST_SESSIONS_FILE);
+    rmSync(file);
+    mkdirSync(join(file, "in the way"), { recursive: true });
+    expect(() => guests.allow(id, [PASS])).toThrow();
+    rmSync(file, { recursive: true });
+    mine([set("b3", "more")]);
+    await settle();
+    expect([heldTexts(), service.raw.join().includes(PASS)]).toEqual([[PASS], false]);
+  });
+});
+
 describe("a bot", () => {
   it("can't change the document from the start of editing until it stops, also over a restart", async () => {
     const change = () => store.write(id, { author: { kind: "bot", id: "mira" }, base: seq(), ops: [set("b1", "bot's")] });
@@ -227,6 +291,19 @@ describe("what a guest wrote", () => {
     expect(await write(session, [set("b1", `password: ${PASS}`)])).toBe(seq());
     await shown();
     expect([checks, held()]).toEqual([0, undefined]);
+  });
+
+  it("does not make the owner's words around it look like a secret, however old it is", async () => {
+    const session = await open();
+    expect(await write(session, [{ op: "insert", after: null, block: { type: "paragraph", text: "-----BEGIN PRIVATE KEY-----" } }, insert("password: marigold77"), insert("password: 77sunrise")])).toBe(seq());
+    await shown();
+    mine([set("b2", "lunch at noon")]);
+    await shown();
+    mine([set("b3", "The room is marigold77sunrise today")]);
+    await shown();
+    expect(told).toEqual([]);
+    mine([set(latest()!.blocks[0]!.id, "password: hunter3abc")]);
+    await until(() => expect(heldTexts()).toEqual(["hunter3abc"]));
   });
 
   it("is no finding in the owner's change either, also when both go out in one version", async () => {
@@ -274,6 +351,40 @@ describe("the check", () => {
     await expect(runSecretCheck(input, { ms: 1 })).rejects.toThrow("too long");
     expect((await runSecretCheck({ ...input, known: { title: "", blocks: [block(`x ${PASS}.`)] } })).found).toEqual([]);
   }, 30_000);
+
+  it("runs one at a time, and refuses more than 12", async () => {
+    const input = { title: "Plan", blocks: [], where: [], known: { title: "", blocks: [] } }, order: number[] = [];
+    const all = await Promise.allSettled(Array.from({ length: 14 }, (_, index) => runSecretCheck(input).then(() => order.push(index))));
+    expect(all.map((one) => one.status)).toEqual([...Array(12).fill("fulfilled"), "rejected", "rejected"]);
+    expect(order).toEqual(Array.from({ length: 12 }, (_, index) => index));
+  }, 60_000);
+
+  // Each of these took 8 to 15 seconds or stopped the server for 4 when every hit in what guests wrote was tried.
+  it("ends in time whatever guests wrote", async () => {
+    const fill = (text: string) => Array.from({ length: 40 }, (_, index) => block(`${index} ${text}`, `g${index}`));
+    const table = (name: string, cells: string[]) => ({ id: name, type: "table" as const, rows: [["Password"], ...cells.map((cell) => [cell])], seq: 1, by: ADA });
+    const as = Array.from({ length: 320 }, (_, index) => "a".repeat(index + 1)), digits = Array.from({ length: 3_900 }, (_, index) => `x${100_000 + index}`);
+    const quick = async (know: ReturnType<typeof fill>, mineNow: ReturnType<typeof table>) => {
+      const from = performance.now();
+      const found = await newSecrets({ title: "", blocks: know }, { title: "", blocks: [mineNow] }, [mineNow.id]);
+      expect(performance.now() - from).toBeLessThan(12_000);
+      return found.map((one) => one.text);
+    };
+    expect(await quick([...fill("a".repeat(19_900)), table("t", as) as never], table("t", ["blue bird", ...as]))).toEqual(["blue bird"]);
+    expect(await quick(fill("a-".repeat(9_900)), table("t", ["blue bird"]))).toEqual(["blue bird"]);
+    expect((await quick(fill("x1 ".repeat(6_600)), table("t", digits))).length).toBe(digits.length);
+  }, 60_000);
+
+  it("counts a text as not known when that takes too long to tell", () => {
+    const all = "x1 ".repeat(1_000);
+    expect([shownIn(all)("x1 x1"), shownIn(all, 1)("x1 x1 !")]).toEqual([true, false]);
+    expect([shownIn("- !? -")("!?"), shownIn("a b")("b a"), shownIn("see (blue bird).")("blue bird"), shownIn("blue birds")("blue bird")]).toEqual([true, false, true, false]);
+  });
+
+  it("knows what guests see in the title, and in formatted text", () => {
+    const found = (known: { title: string; blocks: ReturnType<typeof block>[] }) => checkSecrets({ title: "", blocks: [block("password: catapult9")], where: ["b1"], known }).found.length;
+    expect([found({ title: "Plan", blocks: [] }), found({ title: "On catapult9", blocks: [] }), found({ title: "", blocks: [block("cata**pult9**")] })]).toEqual([1, 0, 0]);
+  });
 
   it("counts a text as known only where it stands alone, and reads what guests get as it was typed", () => {
     const found = (text: string, known: string) => checkSecrets({ title: "", blocks: [block(text)], where: ["b1"], known: { title: "", blocks: [block(known)] } }).found.map((one) => one.text);
