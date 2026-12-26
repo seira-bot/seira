@@ -10,6 +10,7 @@ import { parseToolScope, toolScopeWidens } from "../../shared/tool-scope.ts";
 import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
 import { isSeiraColor, SEIRA_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
+import { addsBackupModel, checkedBackupModels, checkedCacheKeepWarm } from "../bot-backup-models.ts";
 import { checkBrowserProfileChange, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { validateFolderAccess } from "../folder-access.ts";
@@ -335,21 +336,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (section !== undefined) patch.section = section ?? undefined;
       if (body.chiefOfStaff === false) patch.chiefOfStaff = false;
       if (body.fallback !== undefined) {
-        if (!Array.isArray(body.fallback) || body.fallback.length > 5) {
-          return json(res, 400, { error: "fallback must be a list of up to five { instanceId, model } entries" });
-        }
-        const chain: Array<{ instanceId: string; model: string }> = [];
-        for (const entry of body.fallback as unknown[]) {
-          const row = entry && typeof entry === "object" ? (entry as { instanceId?: unknown; model?: unknown }) : null;
-          if (!row || typeof row.instanceId !== "string" || !/^[\w.-]+$/.test(row.instanceId) || typeof row.model !== "string" || !row.model.trim() || row.model.length > 500) {
-            return json(res, 400, { error: "fallback must be a list of up to five { instanceId, model } entries" });
-          }
-          if (!registry.get(row.instanceId)) return json(res, 400, { error: `fallback engine "${row.instanceId}" is not available` });
-          const model = row.model.trim();
-          if (chain.some((seen) => seen.instanceId === row.instanceId && seen.model === model)) continue;
-          chain.push({ instanceId: row.instanceId, model });
-        }
-        patch.fallback = chain;
+        const checked = checkedBackupModels(body.fallback, registry);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        patch.fallback = checked.chain;
       }
       // null clears back to every connected app.
       if (body.connectorScopes !== undefined) {
@@ -478,10 +467,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
         patch.memoryUpkeep = body.memoryUpkeep;
       }
-      // true/false overrides the workspace, null follows it.
       if (body.cacheKeepWarm !== undefined) {
-        if (body.cacheKeepWarm !== null && typeof body.cacheKeepWarm !== "boolean") return json(res, 400, { error: "cacheKeepWarm must be true, false or null" });
-        patch.cacheKeepWarm = body.cacheKeepWarm ?? undefined;
+        const checked = checkedCacheKeepWarm(body.cacheKeepWarm);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        patch.cacheKeepWarm = checked.value;
       }
       if (body.helperModel !== undefined) {
         if (typeof body.helperModel !== "boolean") return json(res, 400, { error: "helperModel must be true or false" });
@@ -746,8 +735,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         const after = phoneAppsFor({ ...existingBot, phoneApps: (patch as Pick<Partial<BotRecord>, "phoneApps">).phoneApps });
         if (Object.entries(after).some(([cap, grant]) => !before[cap as keyof typeof before] || (grant === "write" && before[cap as keyof typeof before] === "read"))) loosened.push("phoneApps");
       }
-      if (body.fallback !== undefined && trustPatch.fallback?.some(candidate =>
-          !existingBot?.fallback?.some(previous => previous.instanceId === candidate.instanceId && previous.model === candidate.model))) loosened.push("fallback");
+      if (body.fallback !== undefined && addsBackupModel(existingBot?.fallback, trustPatch.fallback)) loosened.push("fallback");
       if (Array.isArray(patch.managedSections) && patch.managedSections.some(section => !(existingBot?.managedSections ?? []).includes(section))) {
         loosened.push("managedSections");
       }

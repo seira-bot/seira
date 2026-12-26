@@ -5,7 +5,9 @@ import type { WireBot } from "../../shared/wire.ts";
 import { deleteAttachment, saveImage } from "../attachments.ts";
 import { MAX_ALWAYS_ALLOW, withAlwaysAllowKey } from "../always-allow.ts";
 import { avatarGenerationRequestSchema, avatarGenerationStateMatches, generateAvatarImage, snapshotAvatarGenerationState } from "../avatar-image.ts";
+import { addsBackupModel, checkedBackupModels, checkedCacheKeepWarm } from "../bot-backup-models.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
+import type { CacheKeepWarm } from "../cache-keepwarm.ts";
 import { commandAllowlistCandidate, type CommandAllowlistStore } from "../command-allowlist.ts";
 import type { AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
@@ -14,9 +16,11 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { requestSource, type RequestAuth } from "../request-auth.ts";
+import type { SessionRegistry } from "../sessions.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
+import { companionAccessCurrent } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { sawThread } from "../thread-presence.ts";
@@ -28,6 +32,9 @@ export interface BotSettingsRouteDeps {
   store: Store;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get">;
+  sessions: Pick<SessionRegistry, "isLive">;
+  cacheKeepWarm: Pick<CacheKeepWarm, "refresh">;
+  desktopManaged: boolean;
   commandAllowlist: Pick<CommandAllowlistStore, "add" | "remove">;
   commandAllowlistDrivers: ReadonlySet<string>;
   cloudHome: boolean;
@@ -58,9 +65,11 @@ export interface BotSettingsRouteDeps {
   personMarkThread?(auth: RequestAuth, threadId: string, unread: boolean): boolean;
 }
 
+const MODEL_FIELDS: ReadonlySet<string> = new Set(["instanceId", "model", "effort", "variant"]);
+
 export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandler {
   const {
-    store, cfg, registry, commandAllowlist,
+    store, cfg, registry, sessions, cacheKeepWarm, desktopManaged: DESKTOP_MANAGED, commandAllowlist,
     commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, cloudHome: CLOUD_HOME, cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
     hostedModels, supportsApprovalMode, directTurnBots, broadcast, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
     requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
@@ -127,21 +136,61 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     m = path.match(/^\/api\/bots\/([\w-]+)\/model$/);
     if (m && method === "PATCH") {
       const body = await readBody(req);
+      let selectionBody: unknown = body;
+      let extras: { fallback?: unknown; cacheKeepWarm?: unknown } = {};
       if (body && typeof body === "object" && !Array.isArray(body)) {
-        const unsupported = Object.keys(body).find(
-          (key) => key !== "instanceId" && key !== "model" && key !== "effort" && key !== "variant",
-        );
+        const unsupported = Object.keys(body).find((key) => !MODEL_FIELDS.has(key) && key !== "fallback" && key !== "cacheKeepWarm");
         if (unsupported) return json(res, 400, { error: `unsupported model field: ${unsupported}` });
+        const { fallback, cacheKeepWarm: keepWarm, ...selection } = body;
+        selectionBody = selection;
+        extras = { ...(fallback === undefined ? {} : { fallback }), ...(keepWarm === undefined ? {} : { cacheKeepWarm: keepWarm }) };
       }
+      const extrasSent = Object.keys(extras).length > 0;
       const existing = store.bot(m[1]);
       if (!existing) return json(res, 404, { error: "no such bot" });
+      const extrasPatch: Partial<Pick<BotRecord, "fallback" | "cacheKeepWarm">> = {};
+      let loosenedLocally = false;
+      const extrasSaved = () => {
+        if (loosenedLocally) console.warn(`bot ${existing.id}: fallback loosened by ${requestSource(req)} through the local API with no paired session`);
+        if (extras.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
+      };
+      if (extrasSent) {
+        // Security: both fields can raise costs, so they need the admin scope even if the route opens to other sessions.
+        if (!auth.scopes.includes("admin")) return json(res, 403, { error: "Only an admin can change a bot's backup models or prompt cache." });
+        if ((auth.kind === "session" && !sessions.isLive(auth.session.id)) || (auth.kind === "loopback" && auth.companionDevice && !companionAccessCurrent(req, auth))) {
+          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+        }
+        if (extras.fallback !== undefined) {
+          const checked = checkedBackupModels(extras.fallback, registry);
+          if (!checked.ok) return json(res, 400, { error: checked.error });
+          // Security: a shell can forge an Origin or companion header, so a local caller that proves neither adds a model only while no bot works.
+          if (addsBackupModel(existing.fallback, checked.chain) && auth.kind === "loopback" && !DESKTOP_MANAGED) {
+            if (store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
+              return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
+            }
+            loosenedLocally = true;
+          }
+          extrasPatch.fallback = checked.chain;
+        }
+        if (extras.cacheKeepWarm !== undefined) {
+          const checked = checkedCacheKeepWarm(extras.cacheKeepWarm);
+          if (!checked.ok) return json(res, 400, { error: checked.error });
+          extrasPatch.cacheKeepWarm = checked.value;
+        }
+        if (Object.keys(selectionBody as object).length === 0) {
+          const bot = store.patchBot(existing.id, extrasPatch);
+          if (!bot) return json(res, 404, { error: "no such bot" });
+          extrasSaved();
+          return json(res, 200, { bot: wireBot(bot) });
+        }
+      }
       requirePinnedClientThread(existing.id, undefined);
       const selected = requestedTaskBot(existing.id, undefined);
       if (existing.approvalGrant) {
         return json(res, 409, { error: "wait for the approval-level change to finish before changing models" });
       }
       const checked = checkedModelSelection(
-        body,
+        selectionBody,
         { selection: selected.modelSelection, busy: threadBusy(selected.id, selected.threadId) },
         true,
       );
@@ -159,8 +208,9 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
           error: "Changing providers with elevated permissions requires choosing Ask first",
         });
       }
-      const bot = store.patchBot(existing.id, { modelSelection: checked.selection });
+      const bot = store.patchBot(existing.id, { ...extrasPatch, modelSelection: checked.selection });
       if (!bot) return json(res, 404, { error: "no such bot" });
+      extrasSaved();
       store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(selected.modelSelection, checked.selection) });
       return json(res, 200, { bot: wireBot(bot) });
