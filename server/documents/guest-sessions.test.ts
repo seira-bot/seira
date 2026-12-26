@@ -83,6 +83,8 @@ const mine = (ops: unknown[], from = store) => from.write(id, { author: ADA, bas
 /** Turns editing on, for the document as it is now. */
 const begin = (one = id) => guests.start(one, { seq: store.summary(one)?.seq ?? 0, may: () => true });
 const texts = (from = store) => from.get(id)!.blocks.map((block) => block.text);
+/** The sessions that the service was told to close. A server says it again until the service confirms, so on a busy machine more than once. */
+const closes = () => [...new Set(service.of("close").map((one) => JSON.stringify(one)))].map((one) => JSON.parse(one) as unknown);
 const latest = () => service.of("version").at(-1);
 const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
 const savedSeq = () => JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions[0].seq as number;
@@ -119,7 +121,7 @@ describe("the messages between a server and the service", () => {
     await write(session, [set("b1", "g")]);
     await write(session, [set("nope", "g")]);
     guests.stop(id);
-    await until(() => expect(service.of("close")).toHaveLength(1));
+    await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     const all = service.raw.join("\n") + JSON.stringify(service.dials);
     for (const secret of ["ada@", "holiday", "t1", id, "guest-1", "threadId", "createdBy", root]) expect(all, secret).not.toContain(secret);
     expect(service.got.map((one) => Object.keys(one).sort().join())).toEqual(expect.arrayContaining(["document,session,type", "blocks,seq,session,title,type", "seq,session,type,writeId", "code,session,type,writeId", "session,type"]));
@@ -474,7 +476,7 @@ describe("a session", () => {
     const session = await open();
     store.dropThread("t1");
     expect(ended).toEqual([id]);
-    await until(() => expect(service.of("close")).toEqual([{ type: "close", session }]));
+    await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     await until(() => expect(guests.status(id)).toBeNull());
   });
 
