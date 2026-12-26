@@ -321,14 +321,14 @@ describe("container images", () => {
     }
   });
 
-  it("passes SEIRA_LOOPBACK_TRUST from .env to the server alone, in every compose file", () => {
+  it.each(["SEIRA_LOOPBACK_TRUST", "SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM"])("passes %s from .env to the server alone, in every compose file", (setting) => {
     for (const file of ["../compose.yaml", "../deploy/docker-compose.yml", "../deploy/podman/compose.yaml"]) {
       const { services } = parse(readFileSync(new URL(file, import.meta.url), "utf8"));
-      // No value, or an empty default: unset, the server picks its own trust.
-      expect(services.seira.environment, file).toHaveProperty("SEIRA_LOOPBACK_TRUST");
-      expect([null, "${SEIRA_LOOPBACK_TRUST:-}"], file).toContain(services.seira.environment.SEIRA_LOOPBACK_TRUST);
+      // No value, or an empty default: unset, the server behaves as if the setting were not there.
+      expect(services.seira.environment, file).toHaveProperty(setting);
+      expect([null, `\${${setting}:-}`], file).toContain(services.seira.environment[setting]);
       for (const [name, service] of Object.entries<{ environment?: object }>(services)) {
-        if (name !== "seira") expect(Object.keys(service.environment ?? {}), `${file} ${name}`).not.toContain("SEIRA_LOOPBACK_TRUST");
+        if (name !== "seira") expect(Object.keys(service.environment ?? {}), `${file} ${name}`).not.toContain(setting);
       }
     }
   });
