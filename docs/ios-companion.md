@@ -488,7 +488,10 @@ Allowed in the first release:
   a permission. The companion answers it itself, and each phone gets the whole
   list, because a phone that connects through the computer has the admin scope.
   A phone that is paired with a server directly gets the phones paired with that
-  server, without `ways`; without the admin scope it gets only itself. Pairing,
+  server, without `ways`; without the admin scope it gets only itself. A server
+  counts each device that signed in with a pairing code outside a browser, unless
+  the code was made for a computer, and a phone paired before servers marked
+  phones gets 404 until it pairs again. Pairing,
   removing a phone and every permission stay on the computer. An older computer
   answers 403, and an older server 404, or 403 without the admin scope: show no
   list then.

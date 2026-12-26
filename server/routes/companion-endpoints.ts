@@ -17,8 +17,11 @@ export function createCompanionEndpointRoutes(deps: {
       if (method !== "GET") return json(res, 405, { error: "Use GET." });
       // A phone's own sign-in only: a local caller has no phone to answer as, and a browser has the device list.
       if (auth.kind !== "session" || auth.via !== "bearer" || !isPairedDeviceSession(auth.session)) return json(res, 404, { error: `no route: ${method} ${path}` });
-      const asker = auth.session.id;
-      const shown = auth.scopes.includes("admin") ? deps.sessions.list().map((session) => session.id) : [asker];
+      // Read again: the sign-in may have ended while this request waited.
+      const current = deps.sessions.record(auth.session.id);
+      if (!current) return json(res, 401, { error: "unauthorized: this session has expired or was revoked; pair this device again" });
+      const asker = current.id;
+      const shown = current.scopes.includes("admin") ? deps.sessions.list().map((session) => session.id) : [asker];
       // Security: each field is named here, so a field added to a session later never reaches a phone by itself.
       const devices = shown.flatMap((id) => {
         const record = deps.sessions.record(id);

@@ -62,9 +62,11 @@ describe("the paired phones a phone may read from the server it is paired with",
     expect(await ask(as(phone), "GET", "/api/companion/devices/d1")).toBe(PASS);
   });
 
-  it("leaves out a phone whose pairing was removed", async () => {
+  it("leaves out a phone whose pairing was removed, and answers it nothing", async () => {
     const mine = pair("My phone", ADMIN);
-    sessions.revoke(pair("Lost phone", ADMIN).id);
+    const lost = pair("Lost phone", ADMIN);
+    sessions.revoke(lost.id);
     expect(await ask(as(mine))).toMatchObject({ body: { devices: [{ name: "My phone" }] } });
+    expect(await ask(as(lost)), "a request that was let in before the removal").toMatchObject({ status: 401 });
   });
 });
