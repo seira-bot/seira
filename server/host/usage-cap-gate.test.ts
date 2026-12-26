@@ -43,6 +43,25 @@ describe("the usage cap gate", () => {
     expect([notices, log]).toEqual([[], []]);
   });
 
+  it("holds off the next turn of unattended work at a reached cap, and never work a person started or just answered", async () => {
+    caps = { bots: { a: { dailyUsd: 5 } } };
+    const open = gate();
+    const outside = { botId: "a", origin: { kind: "outside" as const } };
+    await spend("2026-09-15T08:00:00.000Z", "a", 4);
+    expect(open.heldOff(outside, false)).toBeUndefined();
+    await spend("2026-09-15T09:00:00.000Z", "a", 1);
+    const why = `Ada’s daily usage cap ($5.00) is reached; this goes on after ${capResets(Date.UTC(2026, 8, 16))}`;
+    expect(open.heldOff(outside, false)).toBe(why);
+    expect(open.heldOff({ ...outside, answer: "yes", answeredBy: { kind: "bot", botId: "b" } }, false)).toBe(why);
+    expect(open.heldOff({ ...outside, answer: "yes" }, false)).toBeUndefined();
+    expect(open.heldOff(outside, true)).toBeUndefined();
+    expect(open.heldOff({ botId: "a", origin: { kind: "user" } }, false)).toBeUndefined();
+    expect(open.heldOff({ botId: "a" }, false)).toBeUndefined();
+    expect(open.heldOff({ ...outside, botId: "b" }, false)).toBeUndefined();
+    now = new Date("2026-09-16T00:00:01Z");
+    expect(open.heldOff(outside, false)).toBeUndefined();
+  });
+
   it("says one line in the log at 80%, and one notice when the cap is reached, however often it is asked", async () => {
     caps = { server: { dailyUsd: 10 } };
     const open = gate();

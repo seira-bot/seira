@@ -3903,7 +3903,7 @@ const goalDone = createGoalDone({ store, fromRoutine: (runId) => Boolean(routine
     standingThreadOf: botId => botMainThread(botId) ?? store.bot(botId)?.threadId,
     botOfThread: threadId => store.botByThread(threadId)?.id,
   },
-  host: botLink.link.host({ ended: goalDone, holdReason: (node) => queuedStatus(node), statusReply: (requester, prompt, signal) => sideJobs.text("status-reply", requester)?.generateText(prompt, { signal, timeoutMs: STATUS_REPLY_TIMEOUT_MS }) ?? Promise.resolve(undefined),
+  host: botLink.link.host({ ended: goalDone, holdReason: (node) => queuedStatus(node), heldOff: (node) => usageCapGate.heldOff(node, activeRoutineRunForThread(coordinator.node(node.rootId)?.threadId ?? node.threadId)?.byPerson === true), statusReply: (requester, prompt, signal) => sideJobs.text("status-reply", requester)?.generateText(prompt, { signal, timeoutMs: STATUS_REPLY_TIMEOUT_MS }) ?? Promise.resolve(undefined),
     validate: (node, parent) => node.mode === "notify" && node.status !== "queued" ? undefined
       : !node.parentId && node.groupId ? roomRootProblem(node)
       : roomHandoffProblem(node, parent),
@@ -7336,7 +7336,7 @@ async function beginTurn(
     /** A one-on-one goal step: a card continuation that is still its own turn, as a room goal step is. */
     goalRunId?: string;
     coordination?: { id: string; resumed: boolean; settle: (outcome: HostTurnResult) => void };
-    /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it (usage-caps.ts). */ continuesRun?: boolean;
+    /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it, they hold it before it is dispatched. */ continuesRun?: boolean;
     /** A person's own send: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean; /** How many rows of this turn the proven owner sent from a source that may teach the rhythm, counted once when this call starts the turn. A row that never starts a turn is not counted, and a recovery, retry or replay passes none. */ ownerRows?: number;
   },
 ) {

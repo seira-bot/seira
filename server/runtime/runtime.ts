@@ -277,7 +277,7 @@ export class Runtime {
     if (!this.opened) this.open();
     if (this.reportDue.size > 0) return "busy";
     const live = this.store.all({ nonTerminal: true });
-    if (live.some(n => n.status === "resume" || ((n.status === "queued" || n.status === "running") && !this.away(n) && !this.stillWaits(n)))) return "busy";
+    if (live.some(n => (n.status === "resume" || ((n.status === "queued" || n.status === "running") && !this.away(n) && !this.stillWaits(n))) && this.heldOff(n) === undefined)) return "busy";
     if ([...this.turns.keys()].some(id => !live.some(n => n.id === id))) return "busy";
     return live.length > 0 ? "parked" : "idle";
   }
@@ -294,10 +294,10 @@ export class Runtime {
     }
   }
 
-  /** When each node was last seen held for a place that could not be reached, queued for it or running there, or first
-   * seen with that place back: no window counts time up to then. */
+  /** When each node was last seen held off, or held for a place that could not be reached, queued for it or running there,
+   * or first seen free of that: no window counts time up to then. */
   private readonly heldAway = new Map<string, number>();
-  /** The nodes whose place was away when last asked. */
+  /** The nodes held off, or whose place was away, when last asked. */
   private readonly awayNow = new Set<string>();
 
   private elsewhere(n: Assignment): boolean {
@@ -306,15 +306,22 @@ export class Runtime {
 
   private away(n: Assignment): boolean {
     if ((n.status !== "queued" && n.status !== "running") || this.runner.away === undefined) return false;
-    if (this.safe("away", () => this.runner.away!(n)) !== true) {
-      // The place is back: its windows start when that is first seen, not when it was last seen away. However long this
-      // look took to come (a slow disk, a busy host), the node is not expired by the look that finds its place again.
-      if (this.awayNow.delete(n.id)) this.heldAway.set(n.id, this.clock.now());
-      return false;
-    }
+    return this.withoutWindows(n, this.safe("away", () => this.runner.away!(n)) === true);
+  }
+
+  private heldOff(n: Assignment): string | undefined {
+    if ((n.status !== "queued" && n.status !== "resume") || n.executions === 0 || this.runner.heldOff === undefined) return undefined;
+    const why = this.safe("heldOff", () => this.runner.heldOff!(n));
+    this.withoutWindows(n, why !== undefined);
+    return why;
+  }
+
+  /** A node set free starts its windows when that is first seen, not when it was last seen held. However long this look took
+   * to come (a slow disk, a busy host), the node is not expired by the look that finds it free. */
+  private withoutWindows(n: Assignment, held: boolean): boolean {
+    if (held) this.awayNow.add(n.id); else if (!this.awayNow.delete(n.id)) return false;
     this.heldAway.set(n.id, this.clock.now());
-    this.awayNow.add(n.id);
-    return true;
+    return held;
   }
 
   private tickBody(): void {
@@ -326,7 +333,7 @@ export class Runtime {
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
-      if (n.status === "queued" && !n.continuation && !this.away(n) && !this.stillWaits(n)
+      if (n.status === "queued" && !n.continuation && !this.away(n) && this.heldOff(n) === undefined && !this.stillWaits(n)
         && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0, n.waitsFor ? earlierOf(this.store, n).lastDoneAt : 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
       } else if (n.status === "needs_input" && this.inputExpires(n)) {
@@ -354,7 +361,7 @@ export class Runtime {
       const anchor = Math.max(this.since(root.lastActivityAt), this.rootActivity.get(rootId) ?? 0);
       if (now - anchor <= this.limits.stallMs) continue;
       const tree = this.store.all({ rootId });
-      if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && (n.continuation !== undefined || this.away(n) || this.waitsElsewhere(n))) || (n.status === "running" && this.away(n)))) continue;
+      if (tree.some(n => n.status === "needs_input" || this.heldOff(n) !== undefined || (n.status === "queued" && (n.continuation !== undefined || this.away(n) || this.waitsElsewhere(n))) || (n.status === "running" && this.away(n)))) continue;
       if (now - Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0)) <= this.limits.stallMs) continue;
       this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(now - anchor)}` });
       this.cancelTree(root, `no progress for ${duration(this.limits.stallMs)}`, "failed", "stalled");
@@ -402,6 +409,7 @@ export class Runtime {
       const parent = n.parentId ? this.store.get(n.parentId) : undefined;
       const group = n.assignee.destination.groupId;
       if (parent?.status === "running" && group !== undefined && parent.assignee.destination.groupId === group) { this.heldBehindTurn(n, "its requester's turn in the room is running"); continue; }
+      const heldOff = this.heldOff(n); if (heldOff !== undefined) { this.held(n.id, heldOff); continue; }
       const rerun = n.restart === "rerun";
       if (rerun && this.clock.monotonic() < this.nextRerunAt) { this.held(n.id, RERUN_HELD); busyThreads.add(thread); continue; }
       const resumed = n.status === "resume";
