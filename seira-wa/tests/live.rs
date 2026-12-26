@@ -199,7 +199,12 @@ impl Rig {
     fn holds(&self, text: &str) -> bool {
         let files = fs::read_dir(self.folder.path()).unwrap();
         files
-            .map(|file| fs::read(file.unwrap().path()).unwrap())
+            .filter_map(|file| match fs::read(file.unwrap().path()) {
+                Ok(bytes) => Some(bytes),
+                // SQLite can remove its temporary file after this folder was listed.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => panic!("{error}"),
+            })
             .any(|bytes| {
                 bytes
                     .windows(text.len())
