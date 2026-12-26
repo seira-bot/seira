@@ -64,6 +64,10 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\bnpm_[A-Za-z0-9]{20,}/g,
+  /\bya29\.(?=[A-Za-z0-9_.-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g, // google access tokens
+  /\b1(?:\\?\/|%2[Ff]){2}(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{28,}/g, // google refresh tokens, also escaped in JSON or a query; the floor keeps `1//` comments
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // google oauth client secrets
+  /\b4(?:\\?\/|%2[Ff])0(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{20,}/g, // google sign-in codes; mixed case keeps `4/0` fractions and hex paths
 ];
 const KEY_VALUE_PAIR =
   /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
@@ -83,7 +87,8 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
-  out = out.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => {
+  // A redaction mark holds spaces, so a URL reads it as one piece.
+  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
     return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")

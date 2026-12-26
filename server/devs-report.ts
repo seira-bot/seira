@@ -104,7 +104,8 @@ export interface DevsReportInput {
   contactEmail?: string;
 }
 
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>«»]+/gi;
+// A redaction mark holds spaces, so a URL reads it as one piece.
+const URL_IN_TEXT = /\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>«»])+/gi;
 const URL_MASK = "«redacted URL parameters»";
 
 /** A URL keeps its scheme, host and path: credentials before the host, and its query and fragment, are masked. */
@@ -134,7 +135,7 @@ export function redactReportText(text: string, secrets: readonly string[] = envi
     held.set(token, mask(secret));
     out = out.split(secret).join(token);
   }
-  out = out.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  out = out.replace(URL_IN_TEXT, redactUrl);
   out = maskPrivateAddresses(redactForExternalText(out));
   for (const [token, masked] of held) out = out.split(token).join(masked);
   return out;

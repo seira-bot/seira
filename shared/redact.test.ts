@@ -254,3 +254,49 @@ describe("redactForPublicText", () => {
     expect(out).toBe("SMTP_PASS=«redacted 11 chars» at «private address» in ~/x, public 198.51.100.7 and https://example.com/a?b=1");
   });
 });
+
+describe("Google credential shapes", () => {
+  // Fake values, joined here so that no line of this file has the shape of a real credential.
+  const filler = "FakeValue0123456789_fake-Value";
+  const access = `${"ya29"}.${filler}`;
+  const refresh = `${"1/"}/0${filler}`;
+  const client = `${"GOCSPX"}-${filler}`;
+  const code = `${"4/"}0A${filler}`;
+
+  it.each([["access token", access], ["refresh token", refresh], ["client secret", client], ["sign-in code", code]])(
+    "masks a %s in a sentence, in JSON, in a query and after a command",
+    (_name, value) => {
+      const masked = mask(value);
+      expect(redactSecretsInText(`got ${value}. Next`)).toBe(`got ${masked}. Next`);
+      expect(redactSecretsInText(`{"value":"${value}"}`)).toBe(`{"value":"${masked}"}`);
+      expect(redactSecretsInText(`https://example.test/cb?v=${value}&state=x`)).toBe(`https://example.test/cb?v=${masked}&state=x`);
+      expect(redactSecretsInText(`run ${value}\n`)).toBe(`run ${masked}\n`);
+      expect(holdsCredential(`got ${value}`)).toBe(true);
+    },
+  );
+
+  it("masks a slash escaped in a query or in JSON", () => {
+    for (const value of [`${"4%2F"}0A${filler}`, `${"4\\/"}0A${filler}`, `${"1%2F"}%2f0${filler}`, `${"1\\/"}\\/0${filler}`]) {
+      expect(redactSecretsInText(`v=${value}&x=1`)).toBe(`v=${mask(value)}&x=1`);
+    }
+  });
+
+  it("masks a dotted access token whole", () => {
+    const dotted = `${"ya29"}.c.${filler}.${filler}`;
+    expect(redactSecretsInText(`got ${dotted}.`)).toBe(`got ${mask(dotted)}.`);
+  });
+
+  it.each([
+    "const half = total 1// 2 rounds down",
+    "x = 1//divisor_without_any_digit_in_its_long_name",
+    "1//short1",
+    "the score was 4/0 and then 4/0.5",
+    "see objects/4/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+    `v4/0A${filler}`,
+    "ya29.short",
+    "set GOCSPX-<your-secret> here",
+  ])("keeps ordinary text: %s", (text) => {
+    expect(redactSecretsInText(text)).toBe(text);
+    expect(holdsCredential(text)).toBe(false);
+  });
+});

@@ -103,6 +103,13 @@ describe("a @devs report's redaction", () => {
     expect(redactReportText(`upstream said ${HELD}!`, secrets)).toBe(`upstream said «redacted ${HELD.length} chars»!`);
   });
 
+  it("masks the whole query of a URL that already holds a redaction mark, in the query or the path", () => {
+    expect(redactReportText("see https://example.test/cb?code=«redacted 27 chars»&other=private-tail now", []))
+      .toBe("see https://example.test/cb?«redacted URL parameters» now");
+    expect(redactReportText("see https://example.test/«redacted 27 chars»/cb?other=private-tail now", []))
+      .toBe("see https://example.test/«redacted 27 chars»/cb?«redacted URL parameters» now");
+  });
+
   it("is stable: redacting a redacted text changes nothing", () => {
     const once = redactReportText(`see https://u:p@h.example/x?y=1 and Cookie: a=b and Authorization: Basic Zm9vOmJhcg== and ${ANTHROPIC}`, []);
     expect(redactReportText(once, [])).toBe(once);

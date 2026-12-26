@@ -62,6 +62,20 @@ describe("masking an engine's diagnostic lines", () => {
     expect(masked).toContain("private auth code: «redacted");
   });
 
+  it("masks the whole query of a link that already holds a redaction mark, in the query or the path", () => {
+    const code = `4/${"0AbCdEfGhIjKlMnOpQrStUvWx"}`;
+    for (const line of [
+      `GET https://example.test/cb?code=${code}&other=private-tail done`,
+      "GET https://example.test/cb?code=«redacted 27 chars»&other=private-tail done",
+      "GET https://example.test/«redacted 27 chars»/cb?other=private-tail done",
+    ]) {
+      const masked = maskDiagnosticLine(line);
+      expect(masked, line).not.toContain("private-tail");
+      expect(masked, line).not.toContain("chars» chars»");
+      expect(masked, line).toMatch(/\?«redacted \d+ chars» done$/u);
+    }
+  });
+
   it("caps a long line", () => {
     expect(maskDiagnosticLine(`fatal: ${"word ".repeat(200)}`).length).toBeLessThanOrEqual(301);
   });
