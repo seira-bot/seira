@@ -1,12 +1,15 @@
-// What a bot may read about the usage limits of the AI accounts it can run on: percent used, reset time and when that was
-// checked, per account. Rows are built field by field from the plan-usage report, so no token, account id, sign-in folder
-// or address can reach a model. Security: an account kept in another person's engine home is never listed to a turn.
+// What a bot may read about the usage limits of the AI accounts it can run on: percent used, a budget's amounts, reset time
+// and when that was checked, per account. Rows are built field by field from the plan-usage report, so no token, account id,
+// sign-in folder or address can reach a model. Security: an account kept in another person's engine home is never listed to
+// a turn. Security: amounts are given only on a server that nobody else can reach. The Usage page shows them to admins alone,
+// and a member can read the owner's own conversations, where the bot's answer lands.
 import { join, relative, isAbsolute } from "node:path";
 
 import { audienceMember, type Audience } from "./audience.ts";
 import type { InstanceConfig, InstanceConfigMap, ProviderSnapshot } from "./contracts.ts";
 import { audienceHomeKey, baseHomeKey, engineHomesRoot } from "./engine-homes/layout.ts";
-import type { PlanProviderRow, PlanUsageReport, PlanWindow } from "./plan-usage.ts";
+import type { PlanCreditBalance } from "./plan-spend.ts";
+import type { PlanExtra, PlanProviderRow, PlanUsageReport, PlanWindow } from "./plan-usage.ts";
 import { ANTIGRAVITY_USAGE_LIMITS } from "./drivers/antigravity-usage-limits.ts";
 
 export interface EngineLimitWindow {
@@ -14,6 +17,10 @@ export interface EngineLimitWindow {
   usedPercent: number;
   /** ISO time, or null when the account did not say. */
   resetsAt: string | null;
+  /** The amounts behind the percent, on a budget: in `unit`, a currency code or "credits". */
+  used?: number;
+  limit?: number;
+  unit?: string;
 }
 
 /** `ok`: `windows` hold what the account reported. `unknown`: it reports limits, but there is no data right now (`why` says
@@ -26,6 +33,10 @@ export interface EngineLimitAccount {
   /** When the numbers were read from the provider; the same read may serve calls for up to a minute. Null when never asked. */
   checkedAt: string | null;
   windows: EngineLimitWindow[];
+  /** Credits left. Not a share of anything: it says nothing about how close the account is to a limit. */
+  creditBalance?: PlanCreditBalance;
+  /** Set when the account reported amounts that are left out, and says why. */
+  amounts?: string;
   why?: string;
 }
 
@@ -40,6 +51,7 @@ const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", 
 const ANTIGRAVITY = "antigravityAgent";
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
 const NO_WINDOWS_WHY = "The account answered but reported no usage windows.";
+const AMOUNTS_HIDDEN = "Amounts are not given here, because other people may read this server's chats. An admin sees them in Settings → Spending.";
 const NOT_CHECKED_WHY = "Usage could not be checked just now. Try again later.";
 
 function under(root: string, path: string): string | null {
@@ -66,14 +78,19 @@ export function accountReadableFrom(entry: InstanceConfig | undefined, turn: Aud
 
 const percent = (value: number) => Math.round(value * 10) / 10;
 
+function budgetAmounts({ spend, creditUse }: PlanExtra): Pick<EngineLimitWindow, "used" | "limit" | "unit"> {
+  if (spend) return { used: spend.usedMinor / 10 ** spend.exponent, limit: spend.limitMinor / 10 ** spend.exponent, unit: spend.currency };
+  return creditUse ? { ...creditUse, unit: "credits" } : {};
+}
+
 /** `lead` names whose allowance an account's two leading windows are, when its models do not all share them. */
-function rowWindows(row: PlanProviderRow, lead = ""): EngineLimitWindow[] {
+function rowWindows(row: PlanProviderRow, amounts: boolean, lead = ""): EngineLimitWindow[] {
   const line = (name: string, window: PlanWindow): EngineLimitWindow[] => window.available && window.usedPercent !== null
     ? [{ name: `${lead}${name}`, usedPercent: percent(window.usedPercent), resetsAt: window.resetsAt }] : [];
   return [
     ...line("5-hour", row.fiveHour),
     ...line("weekly", row.weekly),
-    ...row.extra.map((extra) => ({ name: extra.label, usedPercent: percent(extra.usedPercent), resetsAt: extra.resetsAt })),
+    ...row.extra.map((extra) => ({ name: extra.label, usedPercent: percent(extra.usedPercent), resetsAt: extra.resetsAt, ...(amounts ? budgetAmounts(extra) : {}) })),
     ...row.models.flatMap((model) => model.windows.map((entry) => ({ name: `${model.name} ${entry.label}`, usedPercent: percent(entry.usedPercent), resetsAt: entry.resetsAt }))),
   ];
 }
@@ -91,9 +108,11 @@ export function engineLimitsFor(input: {
   /** Null when the read failed. */
   report: PlanUsageReport | null;
   turn: Audience;
+  /** Whether amounts of money and credits may be in the answer. */
+  amounts: boolean;
   dataDir: string;
 }): EngineLimitAccount[] {
-  const { report } = input;
+  const { report, amounts } = input;
   const seen = new Map<string, number>();
   return input.instances.flatMap((instance): EngineLimitAccount[] => {
     const snapshot = input.status(instance.instanceId);
@@ -114,10 +133,12 @@ export function engineLimitsFor(input: {
     if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: UNSUPPORTED_WHY }];
     if (!row.ok) return [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     // Antigravity's leading windows are Gemini's own; its other models draw on the allowances listed after them.
-    const windows = rowWindows(row, instance.driverKind === ANTIGRAVITY ? "Gemini " : "");
+    const windows = rowWindows(row, amounts, instance.driverKind === ANTIGRAVITY ? "Gemini " : "");
     const plan = row.plan ? { plan: row.plan } : {};
-    return [windows.length
-      ? { ...base, ...plan, status: "ok", checkedAt: report.fetchedAt, windows }
-      : { ...base, ...plan, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: NO_WINDOWS_WHY }];
+    const credits = amounts && row.creditBalance !== undefined ? { creditBalance: row.creditBalance } : {};
+    const hidden = !amounts && (row.creditBalance !== undefined || row.extra.some((extra) => extra.spend || extra.creditUse)) ? { amounts: AMOUNTS_HIDDEN } : {};
+    return [windows.length || "creditBalance" in credits
+      ? { ...base, ...plan, status: "ok", checkedAt: report.fetchedAt, windows, ...credits, ...hidden }
+      : { ...base, ...plan, status: "unknown", checkedAt: report.fetchedAt, windows: [], ...hidden, why: NO_WINDOWS_WHY }];
   });
 }
