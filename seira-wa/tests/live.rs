@@ -197,19 +197,24 @@ impl Rig {
 
     /// If a file of the helper has this text.
     fn holds(&self, text: &str) -> bool {
-        let files = fs::read_dir(self.folder.path()).unwrap();
-        files
-            .filter_map(|file| match fs::read(file.unwrap().path()) {
-                Ok(bytes) => Some(bytes),
-                // SQLite can remove its temporary file after this folder was listed.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        loop {
+            let files: io::Result<Vec<_>> = fs::read_dir(self.folder.path())
+                .unwrap()
+                .map(|file| fs::read(file.unwrap().path()))
+                .collect();
+            match files {
+                Ok(files) => {
+                    return files.iter().any(|bytes| {
+                        bytes
+                            .windows(text.len())
+                            .any(|part| part == text.as_bytes())
+                    });
+                }
+                // SQLite moved its write-ahead log into the database, which may already be read. Start again.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => panic!("{error}"),
-            })
-            .any(|bytes| {
-                bytes
-                    .windows(text.len())
-                    .any(|part| part == text.as_bytes())
-            })
+            }
+        }
     }
 
     /// Waits until the client has ended its connection.
