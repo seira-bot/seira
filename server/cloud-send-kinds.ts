@@ -81,9 +81,8 @@ function rebased<T extends object>(value: T, from: string, to: string): T {
 }
 const definitionHash = (value: object, names: readonly string[], dataDir: string) => hashOf(rebased(pick(value, names), dataDir, SHARED_ROOT));
 
-function finishedRuns(routines: Pick<RoutineManager, "listRuns">, routineId: string): RoutineRun[] {
-  return routines.listRuns().filter((run) => run.routineId === routineId && FINISHED.has(run.status) && run.triggerSource !== "webhook");
-}
+const finishedRuns = (routines: Pick<RoutineManager, "listRuns">): RoutineRun[] =>
+  routines.listRuns().filter((run) => FINISHED.has(run.status) && run.triggerSource !== "webhook");
 
 /** An imported skill's files as they are kept here, SKILL.md apart. */
 function importedSkillFiles(name: string): { skillMd: string; files: Array<{ path: string; content: string; executable: boolean }> } | null {
@@ -152,10 +151,11 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   const add = (kind: MoveKind, id: string, label: string, parts: Record<string, string>, bot?: string) =>
     items.push({ key: itemKey.moved(kind, id), kind, label: label.slice(0, 200), id, ...(bot ? { bot } : {}), parts });
   const routines = deps.routines();
+  const runs = Map.groupBy(routines ? finishedRuns(routines) : [], (run) => run.routineId);
   for (const routine of routines?.listRoutines() ?? []) {
     if (!bots.has(routine.botId) || (only && (routine.botId !== only.id || routine.target !== "bot"))) continue;
     add("routine", routine.id, routine.name, { def: definitionHash(routine, ROUTINE_FIELDS, deps.dataDir),
-      runs: hashOf(finishedRuns(routines!, routine.id).map((run) => run.id).sort()) }, routine.botId);
+      runs: hashOf((runs.get(routine.id) ?? []).map((run) => run.id).sort()) }, routine.botId);
   }
   if (only) {
     const uses = new Set(only.assignedSkills ?? []);
@@ -217,7 +217,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
     const routines = deps.routines();
     const routine = routines?.listRoutines().find((candidate) => candidate.id === id);
     // Its switch goes along for the switch that turns on there what was on here; My Cloud takes it switched off.
-    return routine ? { record: { id, ...pick(routine, ROUTINE_FIELDS), enabled: routine.enabled }, runs: finishedRuns(routines!, id), changedAt: routine.updatedAt } : null;
+    return routine ? { record: { id, ...pick(routine, ROUTINE_FIELDS), enabled: routine.enabled }, runs: finishedRuns(routines!).filter((run) => run.routineId === id), changedAt: routine.updatedAt } : null;
   }
   if (kind === "call") { const call = deps.calls()?.list().find((candidate) => candidate.id === id); return call ? { record: call } : null; }
   if (kind === "webhook") { const webhook = deps.webhooks()?.list().find((candidate) => candidate.id === id); return webhook ? { record: webhook } : null; }

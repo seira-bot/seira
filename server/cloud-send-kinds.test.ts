@@ -66,6 +66,26 @@ describe("what a move compares", () => {
     expect([ranAgain.parts.def, ranAgain.parts.runs === mine!.parts.runs]).toEqual([mine!.parts.def, false]);
   });
 
+  it("reads the runs once for all routines, and counts each routine's own finished runs in any order", () => {
+    const count = 700;
+    const routines = Array.from({ length: count }, (_, at) => routine({ id: `r${at}` }));
+    const runs = routines.flatMap(({ id }, at) => [run(`z-${at}`, "completed", { routineId: id }), run(`a-${at}`, "failed", { routineId: id })]);
+    const held = routinesHeld(routines, runs);
+    let reads = 0;
+    const items = moveItems(deps(HERE, { routines: () => ({ ...held, listRuns: () => { reads += 1; return held.listRuns(); } }) }), new Set(["b1"]));
+    expect(items).toHaveLength(count);
+    expect(reads).toBe(1);
+    const hashAlone = (kept: RoutineRun[], id = "r5") => moveItems(deps(HERE, { routines: () => routinesHeld([routine({ id })], kept) }), new Set(["b1"]))[0]!.parts.runs;
+    const own = runs.filter((one) => one.routineId === "r5");
+    expect(items[5]!.parts.runs).toBe(hashAlone(own));
+    expect(hashAlone([...own].reverse())).toBe(hashAlone(own));
+    expect(hashAlone([...own, run("now", "running", { routineId: "r5" }), run("hook", "completed", { routineId: "r5", triggerSource: "webhook" }), run("gone", "completed", { routineId: "deleted" })])).toBe(hashAlone(own));
+    expect(hashAlone(own)).not.toBe(hashAlone([]));
+    // The other server may run an older version, and both compare this value.
+    expect(hashAlone(own)).toBe("900fb33def7caa28f23a0611");
+    expect(hashAlone([])).toBe("4f53cda18c2baa0c0354bb5f");
+  });
+
   it("tells the move whether a routine is on here, for the switch that turns it on there", () => {
     const record = (enabled: boolean) => kindRecord(deps(HERE, { routines: () => routinesHeld([routine({ enabled })]) }), "routine", "r1")!.record as { enabled?: boolean };
     expect([record(true).enabled, record(false).enabled]).toEqual([true, false]);
