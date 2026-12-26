@@ -491,8 +491,9 @@ Allowed in the first release:
   without the desktop app, a phone that connects through the companion cannot
   prove which device it is, so adding a backup model gets 409 while any bot
   works: try again when every bot is idle. An older computer answers 400
-  (`unsupported model field: fallback`): say then that the computer needs an
-  update. `PATCH /api/bots/:id` still takes only how a bot looks.
+  (`unsupported model field:` and the first field it does not know): say then
+  that the computer needs an update. `PATCH /api/bots/:id` still refuses both
+  fields from a phone.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and

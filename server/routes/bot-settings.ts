@@ -149,6 +149,11 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const existing = store.bot(m[1]);
       if (!existing) return json(res, 404, { error: "no such bot" });
       const extrasPatch: Partial<Pick<BotRecord, "fallback" | "cacheKeepWarm">> = {};
+      let loosenedLocally = false;
+      const extrasSaved = () => {
+        if (loosenedLocally) console.warn(`bot ${existing.id}: fallback loosened by ${requestSource(req)} through the local API with no paired session`);
+        if (extras.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
+      };
       if (extrasSent) {
         // Security: both fields can raise costs, so they need the admin scope even if the route opens to other sessions.
         if (!auth.scopes.includes("admin")) return json(res, 403, { error: "Only an admin can change a bot's backup models or prompt cache." });
@@ -163,7 +168,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
             if (store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
               return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
             }
-            console.warn(`bot ${existing.id}: fallback loosened by ${requestSource(req)} through the local API with no paired session`);
+            loosenedLocally = true;
           }
           extrasPatch.fallback = checked.chain;
         }
@@ -175,7 +180,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         if (Object.keys(selectionBody as object).length === 0) {
           const bot = store.patchBot(existing.id, extrasPatch);
           if (!bot) return json(res, 404, { error: "no such bot" });
-          if (extras.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
+          extrasSaved();
           return json(res, 200, { bot: wireBot(bot) });
         }
       }
@@ -205,7 +210,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       }
       const bot = store.patchBot(existing.id, { ...extrasPatch, modelSelection: checked.selection });
       if (!bot) return json(res, 404, { error: "no such bot" });
-      if (extras.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
+      extrasSaved();
       store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(selected.modelSelection, checked.selection) });
       return json(res, 200, { bot: wireBot(bot) });
