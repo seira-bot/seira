@@ -19,8 +19,15 @@ export interface AcpDriverHooks {
   /** The agent's initialize answer, with the environment its process started with, before any session. A throw refuses
    * the process for every thread; with `acpSessionFailure` on the error, the turn also closes it. */
   acceptAgent?(initializeResult: unknown, env: Record<string, string | undefined>): void;
-  /** Extra session/new, session/load and session/resume parameters, from the agent's initialize answer. */
-  sessionSetupParams?(initializeResult: unknown): Record<string, unknown>;
+  /** Called before an earlier session opens, with the environment of its process. What it returns joins the parameters. A
+   * throw opens a new session instead. */
+  acceptSession?(session: { sessionId: string; cwd: string }, env: Record<string, string | undefined>,
+    ask: (method: string, params: unknown) => Promise<unknown>): Promise<Record<string, unknown>>;
+  /** Called at the end of a turn, before its last events. `byItself`: nobody stopped it, and it did not fail. */
+  turnEnded?(sessionId: string, byItself: boolean): void;
+  /** Extra session/new, session/load and session/resume parameters, from the agent's initialize answer and the environment
+   * of its process. */
+  sessionSetupParams?(initializeResult: unknown, env: Record<string, string | undefined>, cwd: string): Record<string, unknown>;
   /** The `clientInfo` of initialize, for an agent that reads it; the app's own name when unset or undefined. */
   clientInfo?(instanceId: string): { name: string; version: string } | undefined;
   /** Called before each session/prompt. The check it returns gets that prompt's result and names the failure the agent

@@ -87,7 +87,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   /** Rules of the author's own, asked for each block an op names or makes: `before` as it stood, `next` as the op leaves
    * it, null when the op only moves or deletes it. */
   forbidden?(before: DocumentBlockContent | null, next: DocumentBlockContent | null): Pick<Refusal, "code" | "message"> | null;
-  /** Also checks the author's own changes after `base`: one guest can have two pages open. */
+  /** Also checks the author's own changes after `base`: one person or guest can have two pages open. */
   checksOwn?: boolean;
   /** The part of a document's blocks and bytes this author can fill, 1 when absent. */
   share?: number;

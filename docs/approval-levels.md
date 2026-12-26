@@ -361,7 +361,7 @@ multi-question card renders its structured form on current apps instead.
 | Cursor | Native default | not offered | Native `--auto-review` | Native `--force` |
 | Antigravity | Not run: the turn stops before the prompt | Not run: the turn stops before the prompt | Legacy `auto` behaves as Ask; UI Auto selects Full access | Most permissive session mode (`yolo`, else `auto`) plus automatic approval of remaining tool-permission requests; shown as Auto |
 | Grok Build | Native `default` | Native `acceptEdits` | Native `--permission-mode auto`; availability of Grok's reviewer depends on its feature rollout | Native `bypassPermissions` plus automatic approval of remaining tool-permission requests |
-| OpenCode | Ask | not offered | Ask | Approve individual ACP permission requests, never task questions |
+| OpenCode | A question before each command, each file change and each folder outside the project, unless your own OpenCode rules answer it ([details](#opencodes-own-permission-rules)). OpenCode 1 starts no helper agents here, because it cannot pass on their questions | not offered | Ask (no reviewer) | Approve individual ACP permission requests, never task questions |
 | Qwen Code | Native `default` | Native `--approval-mode auto-edit` | Native `--approval-mode auto` (Qwen's LLM classifier approves safe actions, blocks risky ones) | `--yolo`, plus automatic approval of remaining ACP permission requests |
 | Gemini CLI | Native `default` | Native `--approval-mode auto_edit` | Ask (no reviewer) | `--yolo`, plus automatic approval of remaining ACP permission requests |
 | Cline | `--auto-approve false`, you review | not offered | Ask (no reviewer) | Approve individual ACP permission requests, never task questions |
@@ -375,6 +375,36 @@ to a different provider while on Custom requires leaving Custom first;
 choose Ask. Switching models within Antigravity keeps the selected level.
 Native modes require a CLI version that supports them; Seira does not
 silently substitute unrestricted access when a mode is rejected.
+
+### OpenCode's own permission rules
+
+At the Ask levels, OpenCode asks before each command, each file change and each
+folder outside the project. The rules in OpenCode's settings still count:
+
+- Your own rules, and the rules of an administrator, can allow or refuse an
+  action without a question.
+- The rules of a project can refuse a command, a file change or a folder outside
+  the project, or ask where you allow it. They cannot allow one. OpenCode can
+  still follow a project's rules for other actions. The Ask levels help against
+  mistakes; they do not protect you from a project that you don't trust.
+- The agents `plan` and `explore` still change no files, unless your own rules
+  let them. `plan` asks before it writes its plan file.
+- When Seira cannot read the settings of a project for certain, the turn runs
+  without them. One example is a rule that depends on a variable, another is a
+  project with hundreds of agents that have rules. The project's `AGENTS.md` or
+  `CLAUDE.md` files still count.
+- OpenCode 2 reads its settings and instruction files once for each turn. A
+  change in them, also one that the bot makes, counts from your next message.
+- OpenCode 2 runs without its tools for its own sessions, worktrees and planned
+  runs, because Seira shows no question of another session. A conversation
+  starts a new OpenCode session, with the earlier messages, when it went on in
+  another folder at Full access, or when its last turn at Full access was
+  stopped, failed or ran before Seira last started.
+- OpenCode 1 does not ask in every case that OpenCode 2 asks in. Prefer
+  OpenCode 2.
+
+Seira does not see the rules that a company's OpenCode server sends, or a policy
+in the Windows registry. An action that these refuse asks first.
 
 ### Read-only integration tools
 

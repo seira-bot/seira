@@ -110,6 +110,7 @@ describe("a model that takes a limited number of tools", () => {
   it("retries a refused turn once with every server's list trimmed to fit, then starts the next turn trimmed", async () => {
     const f = await open(createOpenCodeDriver(async () => ({ default: "", options: [] })), "opencodeGo", (scratch) => ({
       FAKE_ACP_MODELS: "opencode/beam-free", FAKE_ACP_TOOL_LIMIT: "30", FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl"),
+      FAKE_ACP_SESSIONS_FILE: join(scratch, "sessions.json"),
     }));
     const custom = { big: toolsFile(f.scratch, "big", 40), small: toolsFile(f.scratch, "small", 10) };
     const first = await f.run("t-limit", { model: "opencode/beam-free", integrations: { custom } });

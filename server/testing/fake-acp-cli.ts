@@ -19,7 +19,8 @@
 //       MCP; FAKE_ACP_REDELEGATE_FILE, FAKE_ACP_TASKID_FILE; a hand-off result wake gets a fixed line)
 //     | echo-gated (echo the whole prompt; hold until FAKE_ACP_GATE_FILE exists) | safe-agent-reads
 //     | stall-after-text | stall-after-tool (then silent forever) | slow-tool (silent for FAKE_ACP_TOOL_MS, or until
-//       FAKE_ACP_TOOL_GATE exists when set; FAKE_ACP_TOOL_OUTPUT is the text its running call shows meanwhile)
+//       FAKE_ACP_TOOL_GATE exists when set; FAKE_ACP_TOOL_OUTPUT is the text its running call shows meanwhile, FAKE_ACP_TOOL_CALL
+//       JSON fields of the call)
 //     | quiet-then-answer (silent for FAKE_ACP_QUIET_MS; with QWEN_HOME, append FAKE_ACP_QWEN_LOG lines to
 //       Qwen's debug log every FAKE_ACP_LOG_EVERY_MS; with XDG_DATA_HOME, append FAKE_ACP_OPENCODE_LOG lines once to
 //       OpenCode's shared log, {session} replaced by the session id) | mcp-tools (list each mcpServers entry's tools with
@@ -44,6 +45,8 @@
 //   FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT  emit text and a tool result before failing
 //   FAKE_ACP_RPC_FAILURE_AFTER_USAGE  emit the scripted usage updates and FAKE_ACP_UPDATES_FILE's before failing
 //   FAKE_ACP_LOAD_ERROR  JSON-RPC error returned by session/load
+//   FAKE_ACP_SESSIONS_FILE  the sessions that session/list gives, two on a page. As in OpenCode 2, a session
+//     stays in the folder where it began, and takes the additionalDirectories of each session/new and session/load
 //   FAKE_ACP_MODELS  model ids: opencode-shaped configOptions and set_config_option (-32602 for others);
 //     a new session starts on AGY_ACP_DEFAULT_MODEL when set, taken unchecked as agy_acp_server 1.1.1 does
 //   FAKE_ACP_MODELS_FILE  the same list, read once at startup, as `opencode acp` never re-reads a login
@@ -588,6 +591,15 @@ async function listMcpTools(entry: AnyMcpEntry, handshake: unknown): Promise<str
   });
 }
 let liveSession: string | null = null;
+type StoredSession = { cwd: string; additionalDirectories?: string[] };
+const storedSessions = (): Record<string, StoredSession> => {
+  const file = process.env.FAKE_ACP_SESSIONS_FILE;
+  return file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+};
+const storeSession = (id: string, { cwd, additionalDirectories }: StoredSession) => {
+  const all = storedSessions();
+  if (process.env.FAKE_ACP_SESSIONS_FILE) writeFileSync(process.env.FAKE_ACP_SESSIONS_FILE, JSON.stringify({ ...all, [id]: { cwd: all[id]?.cwd ?? cwd, additionalDirectories } }));
+};
 let sessionsOpened = 0;
 let rpcFailure: unknown = null;
 function emitSessionReports(): void {
@@ -923,6 +935,7 @@ function handle(msg: any) {
       sessionsOpened += 1;
       const firstSession = process.env.FAKE_ACP_SESSION_ID ?? "fake-acp-session";
       liveSession = sessionsOpened === 1 ? firstSession : `${firstSession}-${sessionsOpened}`;
+      storeSession(liveSession, msg.params);
       resultAndConfigUpdates(msg.id, {
         sessionId: liveSession,
         ...(opts ? { configOptions: opts } : {}),
@@ -939,6 +952,15 @@ function handle(msg: any) {
     case "session/delete":
       result(msg.id, {});
       break;
+    case "session/list": {
+      const from = Number(msg.params?.cursor ?? 0);
+      const found = Object.entries(storedSessions());
+      result(msg.id, {
+        sessions: found.slice(from, from + 2).map(([sessionId, session]) => ({ sessionId, ...session })),
+        ...(from + 2 < found.length ? { nextCursor: String(from + 2) } : {}),
+      });
+      break;
+    }
     case "session/load": {
       if (process.env.FAKE_ACP_LOAD_ERROR) {
         out({ jsonrpc: "2.0", id: msg.id, error: JSON.parse(process.env.FAKE_ACP_LOAD_ERROR) });
@@ -970,6 +992,7 @@ function handle(msg: any) {
       const opts = configOptions();
       const mdls = sessionModels();
       liveSession = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : liveSession;
+      if (liveSession) storeSession(liveSession, msg.params);
       resultAndConfigUpdates(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}) }, "session/load", msg.params.sessionId);
       if (mode === "hermes-steer") advertiseHermesCommands(msg.params.sessionId);
       break;
@@ -1228,7 +1251,7 @@ function handle(msg: any) {
         const tool = (update: Record<string, unknown>) =>
           out({ jsonrpc: "2.0", method: "session/update", params: { update: { toolCallId: "tc-slow", ...update } } });
         // ACP's default status is pending: this tool_call carries none.
-        tool({ sessionUpdate: "tool_call", title: "sleep", kind: "execute", rawInput: { command: "sleep 45 && echo done" } });
+        tool({ sessionUpdate: "tool_call", title: "sleep", kind: "execute", rawInput: { command: "sleep 45 && echo done" }, ...JSON.parse(process.env.FAKE_ACP_TOOL_CALL ?? "{}") });
         const printed = process.env.FAKE_ACP_TOOL_OUTPUT;
         tool({ sessionUpdate: "tool_call_update", status: "in_progress", ...(printed ? { content: [{ type: "content", content: { type: "text", text: printed } }] } : {}) });
         const finish = () => tool({ sessionUpdate: "tool_call_update", status: "completed", rawOutput: { output: "done" } });

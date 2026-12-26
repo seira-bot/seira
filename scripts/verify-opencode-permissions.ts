@@ -1,7 +1,7 @@
 // Real OpenCode, disposable home, deterministic loopback model. No user data,
 // real credentials or external model requests are used.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,6 +24,14 @@ process.env = {
 };
 let calls = 0;
 let readSucceeded = false;
+// OpenCode 1 and 2 give a tool and its file argument other names; each ignores an argument it does not know.
+const byCommand = join(workspace, "by-command.txt"), byWrite = join(workspace, "by-write.txt");
+const ACTIONS = {
+  read: { names: ["read"], arguments: { filePath: external, path: external }, done: () => readSucceeded },
+  command: { names: ["bash", "shell"], arguments: { command: "echo done > by-command.txt", description: "Write a file" }, done: () => existsSync(byCommand) },
+  change: { names: ["write"], arguments: { filePath: byWrite, path: byWrite, content: "done" }, done: () => existsSync(byWrite) },
+};
+let action: keyof typeof ACTIONS = "read";
 let failNextRequest = false;
 let failedRequests = 0;
 const server = createServer(async (req, res) => {
@@ -40,18 +48,23 @@ const server = createServer(async (req, res) => {
   const payload = JSON.parse(body);
   const toolResult = payload.messages.at(-1)?.role === "tool";
   readSucceeded ||= toolResult && JSON.stringify(payload.messages.at(-1)).includes("SEIRA_EXTERNAL_READ_RECEIPT");
-  const tool = { index: 0, id: `read-${++calls}`, type: "function", function: { name: "read", arguments: JSON.stringify({ filePath: external }) } };
+  const offered = (payload.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+  const name = ACTIONS[action].names.find(name => offered.includes(name));
+  const answered = toolResult || !name;
+  const tool = { index: 0, id: `call-${++calls}`, type: "function", function: { name, arguments: JSON.stringify(ACTIONS[action].arguments) } };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   const chunk = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({id:`fixture-${calls}`,object:"chat.completion.chunk",created:0,model:"fixture",choices:[{index:0,delta,finish_reason}]})}\n\n`;
-  res.end(chunk(toolResult ? {role:"assistant",content:"Fixture complete."} : {role:"assistant",tool_calls:[tool]}, null)
-    + chunk({}, toolResult ? "stop" : "tool_calls") + "data: [DONE]\n\n");
+  res.end(chunk(answered ? {role:"assistant",content:"Fixture complete."} : {role:"assistant",tool_calls:[tool]}, null)
+    + chunk({}, answered ? "stop" : "tool_calls") + "data: [DONE]\n\n");
 });
 await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 const port = (server.address() as {port:number}).port;
-writeFileSync(join(workspace, "opencode.json"), JSON.stringify({
+// In the person's own settings, as a person has it. No key for OpenCode's own models: 2.6.7 then offers those alone.
+mkdirSync(join(home, "config", "opencode"), { recursive: true });
+writeFileSync(join(home, "config", "opencode", "opencode.json"), JSON.stringify({
   enabled_providers: ["fixture"], autoupdate: false, share: "disabled",
   provider: { fixture: { npm: "@ai-sdk/openai-compatible", name: "Offline fixture", options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: "fixture-only" }, models: { fixture: { name: "Fixture", limit: {context:32000,output:1000} } } } },
-  model: "fixture/fixture", permission: { external_directory: "ask" },
+  model: "fixture/fixture",
 }));
 const { ensureDirs, NATIVE_DIR } = await import("../server/config.ts");
 const { createOpenCodeDriver } = await import("../server/drivers/acp/opencode-go.ts");
@@ -59,27 +72,28 @@ const { recordEvents } = await import("../server/testing/events.ts");
 ensureDirs();
 const instance = await createOpenCodeDriver(async () => ({ default:"fixture/fixture", options:[{id:"fixture/fixture",label:"Fixture"}] })).create({
   instanceId:"permission-fixture", displayName:"Fixture", enabled:true,
-  environment:{OPENCODE_API_KEY:"fixture-only"}, config:{cli,fullAuto:false},
+  environment:{}, config:{cli,fullAuto:false},
 });
 const recorder = recordEvents(instance.adapter);
+const seen = (turnId: string) => JSON.stringify(recorder.events.filter(e => e.turnId === turnId && (e.type === "runtime.error" || e.type === "turn.completed")));
 try {
   let resumeCursor: string | undefined;
-  for (const approvalMode of ["full", "ask", "full"] as const) {
+  for (const [approvalMode, next] of [["full","read"],["ask","read"],["ask","command"],["ask","change"],["full","command"],["full","change"],["full","read"]] as const) {
+    action = next;
     readSucceeded = false;
-    const {turnId} = await instance.adapter.sendTurn({threadId:"fixture",text:"Read the receipt outside the workspace.",cwd:workspace,model:"fixture/fixture",approvalMode,resumeCursor});
+    const {turnId} = await instance.adapter.sendTurn({threadId:"fixture",text:`Do the next step: ${action}.`,cwd:workspace,model:"fixture/fixture",approvalMode,resumeCursor});
     if (approvalMode === "ask") {
       const opened = await recorder.until(e => e.turnId === turnId && e.type === "request.opened", 30000);
       await instance.adapter.respondToRequest("fixture", opened.requestId!, {behavior:"deny"});
     }
     const completed = await recorder.until(e => e.turnId === turnId && e.type === "turn.completed", 30000);
-    assert.equal(completed.type, "turn.completed", JSON.stringify(completed));
-    assert.ok(completed.type === "turn.completed" && completed.ok, JSON.stringify(completed));
-    assert.equal(readSucceeded, approvalMode === "full", "Actual external read must follow the current mode");
+    assert.ok(completed.type === "turn.completed" && completed.ok, seen(turnId));
+    assert.equal(ACTIONS[action].done(), approvalMode === "full", `The actual ${action} must follow the current mode`);
     if (approvalMode === "full") assert.equal(recorder.events.some(e => e.turnId === turnId && e.type === "request.opened"), false);
     const started = recorder.events.find(e => e.turnId === turnId && e.type === "session.started");
     resumeCursor = started?.type === "session.started" ? started.sessionId ?? undefined : undefined;
     assert.ok(resumeCursor, "The next turn must exercise session resumption");
-    console.log(JSON.stringify({approvalMode,readSucceeded,resumed:true}));
+    console.log(JSON.stringify({approvalMode,action,done:ACTIONS[action].done(),resumed:true}));
   }
 
   // Use the real provider's ACP error path, then retry explicitly in the same
