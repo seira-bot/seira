@@ -17,7 +17,7 @@
  *   of the page they type in, and `writeId` is `<tab>_<count>`, counted up by the page. `base` is the `seq` of the version
  *   the page showed. A page sends one write at a time and waits for the version that shows it. A write without an
  *   answer comes again as it was: the server applies a `writeId` once, and answers a repeat the same way or as too old. After
- *   `guest_rate` and `failed`, the page can send the same write again later.
+ *   `guest_rate`, `failed` and `not_ready` (no version went out since the server started), the same write can come again later.
  * - `editors {session, count}` says how many people edit now.
  * - `closed {session}` answers `close`, or says that the service ended the session. It never opens that session again.
  *
@@ -38,6 +38,8 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const MESSAGE_MAX_BYTES = 4 * L.guestBytes;
 /** Room for a version of each open document. A service that lets more wait does not read. */
 const WAITING_MAX_BYTES = 32 * 1024 * 1024;
+/** On a slow connection a ping waits behind a large version, so one late answer does not end it. */
+const MISSED_MAX = 4;
 
 export type GuestBlock = Pick<DocumentBlockContent, "type" | "text" | "level" | "indent" | "checked" | "language" | "rows"> & { id: string };
 export type ToService =
@@ -106,29 +108,34 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     timer.unref();
   };
 
+  const credentialNow = () => {
+    try {
+      return deps.credential();
+    } catch {
+      return null;
+    }
+  };
+
   function dial(): void {
-    const credential = deps.credential();
+    const credential = credentialNow();
     if (!credential || !GUEST_CREDENTIAL.test(credential)) return again();
     const mine = new WebSocket(url, GUEST_CHANNEL_PROTOCOL, {
       headers: { authorization: `Bearer ${credential}` }, followRedirects: false, perMessageDeflate: false, maxPayload: MESSAGE_MAX_BYTES, handshakeTimeout: 10_000,
     });
     socket = mine;
-    let alive = true, unread = false, waited = 0;
+    let missed = 0, unread = false;
     let heartbeat: NodeJS.Timeout | undefined;
     mine.on("open", () => {
       if (socket !== mine) return;
       heartbeat = setInterval(() => {
-        // The ping can wait behind a large version on a slow connection.
-        const waits = mine.bufferedAmount, moves = waits < waited;
-        waited = waits;
-        if (!alive && !moves) return mine.terminate();
-        alive = false;
+        if (missed >= MISSED_MAX) return mine.terminate();
+        missed += 1;
         mine.ping();
       }, heartbeatMs);
       heartbeat.unref();
       deps.connected();
     });
-    mine.on("pong", () => { alive = true; failures = 0; });
+    mine.on("pong", () => { missed = 0; failures = 0; });
     mine.on("message", (data, binary) => {
       if (socket !== mine) return;
       const message = read(data, binary);

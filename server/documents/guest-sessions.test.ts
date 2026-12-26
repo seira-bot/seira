@@ -12,6 +12,16 @@ import { createGuestChannel, newGuestCredential } from "./guest-channel.ts";
 import { createGuestSessions, GUEST_EDITING, GUEST_SESSIONS_FILE, placeOfFile, type GuestSessions } from "./guest-sessions.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
+let diskTellsTime = true;
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const statSync = (path: string, options?: object) => {
+    const stat = real.statSync(path, options) as unknown as import("node:fs").BigIntStats;
+    if (!diskTellsTime && path.endsWith("documents.db")) stat.birthtimeNs = 0n;
+    return stat;
+  };
+  return { ...real, statSync };
+});
 vi.mock("../atomic.ts", async (original) => {
   const real = await original<typeof import("../atomic.ts")>();
   return { ...real, writeFileDurably: vi.fn(real.writeFileDurably), syncFolder: vi.fn(real.syncFolder) };
@@ -55,6 +65,10 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  diskTellsTime = true;
+  const real = await vi.importActual<typeof import("../atomic.ts")>("../atomic.ts");
+  vi.mocked(writeFileDurably).mockImplementation(real.writeFileDurably);
+  vi.mocked(syncFolder).mockImplementation(real.syncFolder);
   for (const stop of stops) stop();
   stops = [];
   await service.stop();
@@ -67,6 +81,7 @@ const mine = (ops: unknown[], from = store) => from.write(id, { author: ADA, bas
 const texts = (from = store) => from.get(id)!.blocks.map((block) => block.text);
 const latest = () => service.of("version").at(-1);
 const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
+const savedSeq = () => JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions[0].seq as number;
 /** Turns editing on and waits for the first version. The id of the session. */
 async function open(): Promise<string> {
   const before = service.of("version").length;
@@ -121,14 +136,23 @@ describe("the messages between a server and the service", () => {
     expect(texts()).toEqual(["g", "b", "c", "new"]);
   });
 
-  it("take no base after a restart before the page was sent a version", async () => {
-    const session = await open();
+  it("ask for a write again when no version went out since the restart, also one that landed before it", async () => {
+    const session = await open(), landed = writing(session, [insert("once")]);
+    service.send(landed);
+    await until(() => expect(service.of("result")).toHaveLength(1));
     mine([set("b1", "mine")]);
     stops.shift()!();
     ({ store, guests } = boot(dir));
-    vi.spyOn(store, "get").mockImplementation(() => { throw new Error("not yet"); });
+    const broken = vi.spyOn(store, "get").mockImplementation(() => { throw new Error("not yet"); });
     await until(() => expect(service.of("open")).toHaveLength(2));
-    expect(await write(session, [set("b1", "g")], { base: 2 })).toBe("bad_seq");
+    expect(await write(session, [set("b1", "g")], { base: 3 })).toBe("not_ready");
+    service.send(landed);
+    await until(() => expect(service.of("result").at(-1)).toMatchObject({ writeId: landed.writeId, code: "not_ready" }));
+    broken.mockRestore();
+    await until(() => expect(latest()!.seq).toBe(3));
+    service.send(landed);
+    await until(() => expect(service.of("result").at(-1)).toMatchObject({ writeId: landed.writeId, seq: 2 }));
+    expect(texts()).toEqual(["mine", "b", "c", "once"]);
   });
 
   it("refuse a page that names a change it was not sent", async () => {
@@ -176,6 +200,46 @@ describe("the messages between a server and the service", () => {
     let opened = 0;
     await open();
     expect(service.got.map((one) => one.type)).toEqual(["open", "version"]);
+  });
+
+  it("show every open document at once after a restart, also one that changed before the connection was up", async () => {
+    const other = store.create({ threadId: "t1", title: "Other", creator: ADA })!.id;
+    await open();
+    guests.start(other);
+    await until(() => expect(service.of("version")).toHaveLength(2));
+    stops.shift()!();
+    ({ store, guests } = boot(dir, { versionMs: 60_000 }));
+    mine([set("b1", "changed first")]);
+    let sent = 0;
+    const real = WebSocket.prototype.send;
+    vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, ...input: unknown[]) { sent += 1; return Reflect.apply(real, this, input); });
+    vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockImplementation(() => sent);
+    await until(() => expect(service.of("version")).toHaveLength(4));
+    expect(service.of("version")[2]!.blocks[0]!.text).toBe("changed first");
+  });
+
+  it("wait while the connection still sends an earlier version, and count the change meanwhile", async () => {
+    await open();
+    const waiting = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockReturnValue(1);
+    mine([set("b1", "next")]);
+    await until(() => expect(savedSeq()).toBe(2));
+    await new Promise((done) => setTimeout(done, 120));
+    expect(service.of("version")).toHaveLength(1);
+    waiting.mockRestore();
+    await until(() => expect(latest()!.blocks[0]!.text).toBe("next"));
+  });
+
+  it("hold a version back until how new it is could be saved", async () => {
+    await open();
+    let fails = true;
+    const { writeFileDurably: real } = await vi.importActual<typeof import("../atomic.ts")>("../atomic.ts");
+    vi.mocked(writeFileDurably).mockImplementation((...input) => { if (fails) throw new Error("disk is full"); real(...input); });
+    mine([set("b1", "next")]);
+    await new Promise((done) => setTimeout(done, 150));
+    expect([service.of("version").length, savedSeq(), logs]).toEqual([1, 1, ["document guests: a version could not be sent (disk is full)"]]);
+    fails = false;
+    await until(() => expect(latest()!.blocks[0]!.text).toBe("next"));
+    expect(savedSeq()).toBe(2);
   });
 
   it("show the document again after a reconnect, also when nothing changed", async () => {
@@ -467,11 +531,33 @@ describe("a server that is a copy", () => {
     service.drop();
     await until(() => expect(guests.status(id)!.connected).toBe(false));
     mine([set("b1", "after the backup")]);
-    await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions[0].seq).toBe(2));
+    await until(() => expect(savedSeq()).toBe(2));
     stops.shift()!();
     const { ino } = statSync(live);
     writeFileSync(live, readFileSync(backup));
     expect(statSync(live).ino).toBe(ino);
+    await closedOn(dir);
+  });
+
+  it("starts with editing off after a backup was written over the file, also when the last change came just before the shutdown", async () => {
+    ({ store, guests } = (stops.shift()!(), boot(dir, { versionMs: 60_000 })));
+    await open();
+    stops.shift()!();
+    const backup = readFileSync(join(dir, "documents.db"));
+    ({ store, guests } = boot(dir, { versionMs: 60_000 }));
+    mine([set("b1", "one")]);
+    mine([set("b1", "two")]);
+    expect(savedSeq()).toBe(2);
+    stops.shift()!();
+    expect(savedSeq()).toBe(3);
+    writeFileSync(join(dir, "documents.db"), backup);
+    await closedOn(dir);
+  });
+
+  it("starts with editing off on a disk that does not say when a file was made", async () => {
+    diskTellsTime = false;
+    await open();
+    stops.shift()!();
     await closedOn(dir);
   });
 

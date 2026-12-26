@@ -25,11 +25,12 @@ interface Session extends z.infer<typeof savedSession> {
   /** The version that went out on this connection, or null. */
   sent: number | null;
   sentAt: number;
+  savedAt: number;
   editors: number;
   timer?: NodeJS.Timeout;
 }
 
-const FRESH = { shown: -1, sent: null, sentAt: Number.NEGATIVE_INFINITY, editors: 0 } as const;
+const FRESH = { shown: -1, sent: null, sentAt: Number.NEGATIVE_INFINITY, savedAt: Number.NEGATIVE_INFINITY, editors: 0 } as const;
 
 export type GuestStart = { ok: true } | { ok: false; code: "unavailable" | "document_not_found" | "guest_limit" };
 export interface GuestSessionStatus { state: "open" | "ending"; connected: boolean; editors: number }
@@ -37,7 +38,8 @@ export interface GuestSessionStatus { state: "open" | "ending"; connected: boole
 /** Names a file on its disk, or null when the disk doesn't say when it was made. */
 export const placeOfFile = ({ ino, birthtimeNs }: Pick<BigIntStats, "ino" | "birthtimeNs">): string | null => (birthtimeNs > 0n ? `${ino}-${birthtimeNs}` : null);
 /** Which file documents.db is. Security: a copy of the data folder has another one. A backup that is written over the same
- * file is told by the `seq` of a session: its documents are older. A copy of the whole disk can't be told. */
+ * file is told by the `seq` of a session, when its document is older. Not told are a copy of the whole disk, and a backup of the
+ * last seconds before a crash, whose changes were not counted here yet. */
 function placeOf(dataDir: string): string | null {
   try {
     return placeOfFile(statSync(join(dataDir, "documents.db"), { bigint: true }));
@@ -67,7 +69,7 @@ export function createGuestSessions(deps: {
   const file = join(deps.dataDir, GUEST_SESSIONS_FILE);
   const sessions = new Map<string, Session>();
   const writes = createGuestWrites({ store: deps.store, now });
-  let connected = false, endUnsaved = false;
+  let connected = false, endUnsaved = false, failing = false;
   let saveTimer: NodeJS.Timeout | undefined;
 
   const ofDocument = (documentId: string) => [...sessions.values()].find((one) => one.documentId === documentId && !one.ending);
@@ -82,9 +84,10 @@ export function createGuestSessions(deps: {
     message: (message) => receive(message),
     connected() {
       connected = true;
+      const clear = channel.clear();
       for (const one of sessions.values()) {
         if (one.ending) sayClose(one);
-        else sayOpen(one);
+        else sayOpen(one, clear);
       }
     },
     disconnected() {
@@ -145,46 +148,47 @@ export function createGuestSessions(deps: {
     later(one, againMs, () => sayClose(one));
   }
 
-  function sayOpen(one: Session): void {
+  function sayOpen(one: Session, clear: boolean): void {
     one.sent = null;
-    const clear = channel.clear();
     channel.send({ type: "open", session: one.session, document: one.document });
-    showVersion(one, clear);
+    showChange(one, clear);
   }
 
-  /** Sends the document as it is now, or later when it is too soon for that. */
-  function showVersion(one: Session, clear = channel.clear()): void {
+  /** Saves how new the document is, and sends it as it is now. Each comes later when it is too soon for it.
+   * Security: the change is saved before a guest sees it, or an older backup could pass for this document. */
+  function showChange(one: Session, clear = channel.clear()): void {
     if (one.ending) return;
-    const again = (ms: number) => later(one, ms, () => showVersion(one));
-    const wait = one.sentAt + versionMs - now();
-    if (wait > 0) return again(wait);
-    if (connected && !clear) return again(versionMs);
+    const again = (ms: number) => later(one, ms, () => showChange(one));
     try {
-      sendVersion(one);
+      const doc = deps.store.get(one.documentId);
+      if (!doc) return;
+      if (doc.seq !== one.seq) {
+        const wait = one.savedAt + versionMs - now();
+        if (wait > 0) return again(wait);
+        saveSeq(one, doc.seq);
+      }
+      if (!connected || doc.seq === one.sent) return;
+      const wait = clear ? one.sentAt + versionMs - now() : versionMs;
+      if (wait > 0) return again(wait);
+      if (channel.send({ type: "version", session: one.session, seq: doc.seq, title: doc.title, blocks: doc.blocks.map(guestBlock) })) Object.assign(one, { sent: doc.seq, shown: doc.seq, sentAt: now() });
+      failing = false;
     } catch (error) {
-      log(`document guests: a version could not be sent (${error instanceof Error ? error.message : "unknown"})`);
+      if (!failing) log(`document guests: a version could not be sent (${error instanceof Error ? error.message : "unknown"})`);
+      failing = true;
       again(versionMs);
     }
   }
 
-  function sendVersion(one: Session): void {
-    const doc = deps.store.get(one.documentId);
-    if (!doc) return;
-    if (doc.seq !== one.seq) {
-      const before = one.seq;
-      one.seq = doc.seq;
-      one.sentAt = now();
-      try {
-        save();
-      } catch (error) {
-        one.seq = before;
-        throw error;
-      }
+  function saveSeq(one: Session, seq: number): void {
+    const before = one.seq;
+    one.seq = seq;
+    try {
+      save();
+      one.savedAt = now();
+    } catch (error) {
+      one.seq = before;
+      throw error;
     }
-    if (doc.seq === one.sent || !channel.send({ type: "version", session: one.session, seq: doc.seq, title: doc.title, blocks: doc.blocks.map(guestBlock) })) return;
-    one.sent = doc.seq;
-    one.shown = doc.seq;
-    one.sentAt = now();
   }
 
   function end(one: Session): void {
@@ -209,6 +213,7 @@ export function createGuestSessions(deps: {
     if (!one || one.ending) return { code: "guest_closed" };
     const { tab, writeId, base, ops } = message;
     const count = writeId.slice(tab.length + 1);
+    if (one.shown < 0) return { code: "not_ready" };
     if (!/^\d{1,15}$/.test(count) || writeId !== documentSaveKey(tab, Number(count))) return { code: "bad_op" };
     try {
       // Security: a page that names a change it was never sent could write over that change unseen.
@@ -283,7 +288,7 @@ export function createGuestSessions(deps: {
         saveEndQuietly();
         throw error;
       }
-      if (connected) sayOpen(one);
+      if (connected) sayOpen(one, channel.clear());
       dialAsNeeded();
       return { ok: true };
     },
@@ -292,7 +297,7 @@ export function createGuestSessions(deps: {
     stop(documentId: string): boolean {
       const one = ofDocument(documentId);
       if (one) end(one);
-      else if (endUnsaved) saveEnd();
+      else if (endUnsaved && [...sessions.values()].some((other) => other.documentId === documentId)) saveEnd();
       else return false;
       return true;
     },
@@ -300,7 +305,7 @@ export function createGuestSessions(deps: {
     changed(documentId: string): void {
       const one = ofDocument(documentId);
       if (!one) return;
-      if (deps.store.summary(documentId)) return showVersion(one);
+      if (deps.store.summary(documentId)) return showChange(one);
       try {
         end(one);
       } catch {
@@ -313,9 +318,17 @@ export function createGuestSessions(deps: {
       const one = ofDocument(documentId) ?? [...sessions.values()].find((other) => other.documentId === documentId);
       return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors } : null;
     },
-    /** Ends the connection for a shutdown. The sessions stay, and the next start goes on with them. */
+    /** Ends the connection for a shutdown, while the store is still open. The sessions stay, and the next start goes on with them. */
     close(): void {
-      for (const one of sessions.values()) clearTimeout(one.timer);
+      for (const one of sessions.values()) {
+        clearTimeout(one.timer);
+        try {
+          const seq = one.ending ? undefined : deps.store.summary(one.documentId)?.seq;
+          if (seq !== undefined && seq !== one.seq) saveSeq(one, seq);
+        } catch {
+          log("document guests: the newest change of an open document could not be saved");
+        }
+      }
       clearTimeout(saveTimer);
       channel.stop();
       connected = false;
