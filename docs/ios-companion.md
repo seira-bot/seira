@@ -498,19 +498,21 @@ Allowed in the first release:
 - Read who can sign in (`GET /api/people/summary`, no query). `state` says
   whether there is a list: `listed` (this server keeps it), `managedElsewhere`
   (an organization's Admin keeps it, and `people` holds who signed in here), or,
-  with an empty `people`, `notShared` (a computer that is not shared), `myCloud`
-  and `teamCloud`. Show no list for a `state` that the phone does not know.
-  `people` holds one entry per person: `entry` (an address, or an `@domain`
-  entry that lets in everyone there), `role` (`admin` or `member`), `lastSeenAt`
-  in epoch milliseconds or `null`, `devices` (how many are signed in now), and
-  `via`, the `@domain` entry that let in a person whom the list does not name.
-  `places` holds `used` and `limit`, which is `null` for no limit; it is absent
-  where no plan applies. The answer never holds a session id, a device name, a
-  cost, Premium key data, an invite link or who is trusted with full access. It
-  needs the admin scope: a phone that is paired with a server directly gets 403
-  without it. Inviting, removing and every other change to people stay on the
-  computer. An older computer or server answers 404: show no list then. Keep
-  nothing of the answer after the page closes.
+  with an empty `people`, `notShared` (a computer that is not shared, or whose
+  sharing is not running now), `myCloud` (a personal Cloud, which only its owner
+  uses) and `teamCloud` (a Team Cloud, whose people are managed elsewhere). Show
+  no list for a `state` that the phone does not know. `people` holds one entry
+  per person: `entry` (an address, or an `@domain` entry that lets in everyone
+  there), `role` (`admin` or `member`), `lastSeenAt` in epoch milliseconds or
+  `null`, `devices` (how many are signed in now), and `via`, the `@domain` entry
+  that let in a person whom the list does not name. `places` holds `used` and
+  `limit`, which is `null` for no limit; it is absent where no plan applies. The
+  answer never holds a session id, a device name, a cost, Premium key data, an
+  invite link or who is trusted with full access. It needs the admin scope: a
+  phone that is paired with a server directly gets 403 without it, from an older
+  server too. Inviting, removing and every other change to people stay on the
+  computer. To an admin's phone, an older computer or server answers 404: show
+  no list then. Keep nothing of the answer after the page closes.
 - Change a bot's backup models and prompt cache (`PATCH /api/bots/:id/model`).
   `fallback` is the whole list in order, up to five `{"instanceId","model"}`
   entries; `[]` clears it, and an entry that repeats is saved once.
