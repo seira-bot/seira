@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 
 import type { RequestAuth } from "../request-auth.ts";
-import { companionDeviceOf, fromPairedDevice } from "./paired-device.ts";
+import { companionDeviceOf, fromPairedDevice, fromPairedPhone } from "./paired-device.ts";
 
 const req = (headers: Record<string, string> = {}) => ({ headers }) as unknown as IncomingMessage;
 const PHONE_HEADERS = { "x-seira-companion": "1", "x-seira-companion-device": "phone-1" };
@@ -24,6 +24,17 @@ describe("fromPairedDevice", () => {
     expect(fromPairedDevice(req(), session())).toBe(false);
     expect(fromPairedDevice(req(), session({ membershipAuthority: "team" }))).toBe(false);
     expect(fromPairedDevice(req({ "x-seira-companion": "0" }), local)).toBe(false);
+  });
+});
+
+describe("fromPairedPhone", () => {
+  it("is a phone through the companion or with its own sign-in, never a browser's cookie or the computer itself", () => {
+    expect(fromPairedPhone(req(), proven)).toBe(true);
+    expect(fromPairedPhone(req(PHONE_HEADERS), local)).toBe(true);
+    expect(fromPairedPhone(req(), session({ pairedDevice: true }))).toBe(true);
+    expect(fromPairedPhone(req(), { ...session({ pairedDevice: true }), via: "cookie" } as RequestAuth)).toBe(false);
+    expect(fromPairedPhone(req(), session())).toBe(false);
+    expect(fromPairedPhone(req(), local)).toBe(false);
   });
 });
 

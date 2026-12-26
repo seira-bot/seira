@@ -448,6 +448,20 @@ Allowed in the first release:
   the computer. An older computer answers 404. A phone that is paired with a
   server directly needs the admin scope for this and for the spending totals;
   it gets 403 without it.
+- Read the names in the Vault (`GET /api/vault`, no query). `logins` holds one
+  entry per saved login: `site`, `hasTotp` (a 2FA key is saved), `source`
+  (`card`, `settings`, `1password` or `bitwarden`) and `bots`. `secrets` holds
+  `name` and `bots` of each saved secret. `bots` is `all`, or a list of bot ids;
+  leave out an id that the phone does not know. `onePassword` and `bitwarden`
+  hold only `connected`, and `bitwarden` is absent on a server that cannot link
+  it. The answer never holds a password, a secret's value, a 2FA key, a
+  username, an account or server address, an error text or an item id. Show a
+  `source` that the phone does not know without a label, and keep nothing of the
+  answer after the page closes. A phone that is paired with a server directly
+  gets the same answer, and needs the admin scope: it gets 403 without it.
+  Adding, changing and deleting stay on the computer. An older computer answers
+  404. An older server that a phone is paired with directly answers with more
+  fields: ignore them.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and

@@ -11,6 +11,11 @@ export const fromPairedDevice = (req: IncomingMessage, auth: RequestAuth): boole
   (auth.kind === "session" ? isPairedDeviceSession(auth.session) : Boolean(auth.companionDevice)) ||
   req.headers["x-seira-companion"] === "1";
 
+/** The phone app, through the companion or paired with this server directly. A browser holds its session in a cookie, so
+ * a pairing code that a browser used is not one. */
+export const fromPairedPhone = (req: IncomingMessage, auth: RequestAuth): boolean =>
+  fromPairedDevice(req, auth) && (auth.kind !== "session" || auth.via === "bearer");
+
 /** Only the server's pairing record can identify a paired admin. A companion header cannot grant it. */
 export function isPairedAdmin(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.session.pairedDevice === true && auth.scopes.includes("admin");

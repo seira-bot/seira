@@ -392,6 +392,30 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect((await device("POST", "/api/storage/tmp/clear", { body: {} })).status).toBe(404);
   });
 
+  it("lets a device read the names in the Vault, without usernames or ids, and change nothing", async () => {
+    const add = async (path: string, body: unknown) => {
+      const res = await fetch(`${HARNESS}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return await res.json() as { login?: { id: string }; secret?: { id: string } };
+    };
+    const login = (await add("/api/logins", { site: "example.com", username: "alice@example.com", password: "fake-proxy-login-pass" })).login!.id;
+    const secret = (await add("/api/vault/secrets", { name: "Stripe secret key", value: "fake-proxy-secret-value" })).secret!.id;
+
+    const listed = await device("GET", "/api/vault");
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(listed.body.logins).toEqual([{ site: "example.com", hasTotp: false, source: "settings", bots: "all" }]);
+    expect(listed.body.secrets).toEqual([{ name: "Stripe secret key", bots: "all" }]);
+    expect(listed.body.onePassword).toEqual({ connected: false });
+    expect(JSON.stringify(listed.body)).not.toMatch(/alice|fake-proxy/u);
+    expect((await device("GET", "/api/vault", { token: null })).status).toBe(401);
+
+    for (const [method, path] of [["GET", "/api/logins"], ["POST", "/api/vault/secrets"], ["PATCH", `/api/vault/secrets/${secret}`], ["DELETE", `/api/vault/secrets/${secret}`]] as const) {
+      expect(await device(method, path, method === "GET" ? {} : { body: {} }), `${method} ${path}`).toMatchObject({ status: 404, body: { error: `no route: ${method} ${path}` } });
+    }
+    expect((await fetch(`${HARNESS}/api/vault/secrets/${secret}`, { method: "DELETE" })).status).toBe(200);
+    expect((await fetch(`${HARNESS}/api/logins/${login}`, { method: "DELETE" })).status).toBe(200);
+  });
+
   it("lets a device answer an approval, and manage its own chats", async () => {
     // The harness's own "no such pending request" proves the route arrived.
     const { body } = await device("GET", "/api/bots");
