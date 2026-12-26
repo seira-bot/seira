@@ -41,6 +41,8 @@ const MESSAGE_MAX_BYTES = 4 * L.guestBytes;
 const WAITING_MAX_BYTES = 32 * 1024 * 1024;
 /** On a slow connection a ping waits behind a large version, so one late answer does not end it. */
 const MISSED_MAX = 4;
+/** With one ping unanswered for a whole beat, the service counts as out of reach, though the connection may still recover. */
+const QUIET_MISSED = 2;
 
 export type GuestBlock = Pick<DocumentBlockContent, "type" | "text" | "level" | "indent" | "checked" | "language" | "rows"> & { id: string };
 export type ToService =
@@ -98,7 +100,7 @@ export interface GuestChannelOptions {
 /** The one connection to the service. It dials between `start` and `stop`, and again after every loss. */
 export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heartbeatMs = 30_000, ...deps }: GuestChannelOptions) {
   const url = channelUrl(deps.origin);
-  let wanted = false, socket: WebSocket | null = null, failures = 0;
+  let wanted = false, socket: WebSocket | null = null, failures = 0, missed = 0, out = false, unreadable = false;
   let timer: NodeJS.Timeout | undefined;
 
   const again = () => {
@@ -109,10 +111,18 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     timer.unref();
   };
 
+  /** The service answers. What fails after this is a new outage. */
+  const works = () => { failures = 0; out = false; };
+
+  /** Security: the log never says why, because the error of a file that can't be parsed can quote it. */
   const credentialNow = () => {
     try {
-      return deps.credential();
+      const credential = deps.credential();
+      unreadable = false;
+      return credential;
     } catch {
+      if (!unreadable) deps.log?.("document guests: the credential for the service could not be read");
+      unreadable = true;
       return null;
     }
   };
@@ -124,7 +134,8 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
       headers: { authorization: `Bearer ${credential}` }, followRedirects: false, perMessageDeflate: false, maxPayload: MESSAGE_MAX_BYTES, handshakeTimeout: 10_000,
     });
     socket = mine;
-    let missed = 0, unread = false;
+    let unread = false, reason = "";
+    missed = 0;
     let heartbeat: NodeJS.Timeout | undefined;
     mine.on("open", () => {
       if (socket !== mine) return;
@@ -136,22 +147,28 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
       heartbeat.unref();
       deps.connected();
     });
-    mine.on("pong", () => { missed = 0; failures = 0; });
+    mine.on("pong", () => {
+      if (socket !== mine) return;
+      missed = 0;
+      works();
+    });
     mine.on("message", (data, binary) => {
       if (socket !== mine) return;
       const message = read(data, binary);
       if (message) {
-        failures = 0;
+        works();
         return deps.message(message);
       }
       if (!unread) deps.log?.("document guests: the service sent a message that this version cannot read");
       unread = true;
     });
-    mine.on("error", () => {});
-    mine.on("close", () => {
+    mine.on("error", (error: NodeJS.ErrnoException) => { reason = error.code ?? error.message; });
+    mine.on("close", (code) => {
       clearInterval(heartbeat);
       if (socket !== mine) return;
       socket = null;
+      if (!out) deps.log?.(`document guests: no connection to the service (${reason || `closed with ${code}`}), trying again`);
+      out = true;
       deps.disconnected();
       again();
     });
@@ -161,7 +178,7 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     start(): void {
       if (wanted) return;
       wanted = true;
-      failures = 0;
+      works();
       dial();
     },
     stop(): void {
@@ -181,6 +198,8 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
       socket.send(JSON.stringify(message), () => {});
       return true;
     },
+    /** The connection is open, and the service answered lately. */
+    answers: (): boolean => socket?.readyState === WebSocket.OPEN && missed < QUIET_MISSED,
     /** Nothing waits to be sent on an open connection. */
     clear: (): boolean => socket?.readyState === WebSocket.OPEN && socket.bufferedAmount === 0,
   };
