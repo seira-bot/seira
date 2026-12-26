@@ -335,7 +335,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["openCodeUpdate", "openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -532,7 +532,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeAsks", "openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
