@@ -119,11 +119,23 @@ describe("a document", () => {
     expect(save(documentSaveKey(pages[0], 9), "older", ADA, 1)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "late_save" })] });
     expect([text(), store.get(doc.id)!.seq]).toEqual(["newer", 2]);
     expect(save(documentSaveKey(pages[0], 10), "again")).toMatchObject({ ok: true, state: { seq: 2 } });
-    expect(save(documentSaveKey(pages[1], 1), "other tab", ADA, 1).ok).toBe(true);
+    expect(save(documentSaveKey(pages[1], 1), "other tab").ok).toBe(true);
     expect(save(pages[0], "older app").ok).toBe(true);
     expect(save(documentSaveKey(pages[0], 1), "someone else", { kind: "person", id: "grace" }).ok).toBe(true);
     expect(text()).toBe("someone else");
     expect(DOCUMENT_SAVE_KEY_PATTERN.test(documentSaveKey(pages[0], 999_999))).toBe(true);
+  });
+
+  it("refuses a save over what the same person wrote in another window meanwhile, but not one of an older app that names no saves", () => {
+    const { store, doc } = fresh();
+    const pages = ["0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002"] as const;
+    const save = (words: string, base: number, key?: string) => store.write(doc.id, { author: ADA, base, ...(key ? { key } : {}), ops: [{ op: "update", id: "b1", set: { text: words } }] });
+    store.write(doc.id, { author: ADA, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    expect(save("first window", 1, documentSaveKey(pages[0], 1)).ok).toBe(true);
+    expect(save("second window", 1, documentSaveKey(pages[1], 1))).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ id: "b1", code: "document_changed" })] });
+    expect(store.get(doc.id)!.blocks[0]!.text).toBe("first window");
+    expect(save("second window", 2, documentSaveKey(pages[1], 2)).ok).toBe(true);
+    expect(save("older app", 1).ok).toBe(true);
   });
 
   it("refuses a save made without an earlier one of the same page that is in the document, so no block is there twice", () => {
