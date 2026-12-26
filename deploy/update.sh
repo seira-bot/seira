@@ -688,6 +688,8 @@ services:
       # docker compose exec seira seira login --relay
       SEIRA_CONTROL_PLANE_URL:
       SEIRA_PHONE_RELAY:
+      # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
+      SEIRA_LOOPBACK_TRUST:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
       interval: 30s
@@ -755,6 +757,8 @@ services:
       SEIRA_CONTROL_PLANE_URL:
       SEIRA_TUNNEL_HOST_SUFFIX:
       SEIRA_CLOUD_ORIGIN:
+      # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
+      SEIRA_LOOPBACK_TRUST:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
       interval: 30s
