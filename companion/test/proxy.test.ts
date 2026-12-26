@@ -364,6 +364,34 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(await device("POST", path, { body: { id: "any-card", action: "shown" } })).toMatchObject({ status: 404, body: { error: `no route: POST ${path}` } });
   });
 
+  it("lets a device read the spending totals and the space bots use, by bot and by model only", async () => {
+    const { bots } = (await device("GET", "/api/bots")).body as { bots: Array<{ id: string }> };
+    const storage = await device("GET", "/api/storage");
+    expect(storage.status, JSON.stringify(storage.body)).toBe(200);
+    expect(storage.body).toMatchObject({ updaterBytes: expect.any(Number), tmpBytes: expect.any(Number), measuredAt: expect.any(Number) });
+    expect(storage.body.bots.map((bot: { botId: string }) => bot.botId)).toEqual(expect.arrayContaining(bots.map((bot) => bot.id)));
+
+    for (const groupBy of ["bot", "model"]) {
+      const usage = await device("GET", `/api/usage?from=2026-09-01&to=2026-09-30&groupBy=${groupBy}`);
+      expect(usage.status, JSON.stringify(usage.body)).toBe(200);
+      expect(usage.body).toMatchObject({ from: "2026-09-01T00:00:00.000Z", groupBy, groups: [], total: { turns: 0, costUsd: null }, budget: null, notBilled: { usd: 0, turns: 0 } });
+    }
+    expect((await device("GET", "/api/usage?groupBy=bot&splitBy=model")).status).toBe(200);
+    for (const query of [
+      ...["user", "day", "engine", "routine", "department", "source", "thread"].map((groupBy) => `groupBy=${groupBy}`),
+      "groupBy=thread&splitBy=model", "groupBy=%74hread", "splitBy=source", "groupBy=model&splitBy=source",
+    ]) {
+      expect(await device("GET", `/api/usage?${query}`), query).toMatchObject({ status: 403, body: { error: "A phone gets spending by bot and by model only" } });
+      expect((await fetch(`${HARNESS}/api/usage?${query}`)).status, query).toBe(200);
+    }
+
+    for (const path of ["/api/usage", "/api/storage"]) expect((await device("GET", path, { token: null })).status).toBe(401);
+    for (const path of ["/api/usage.csv", "/api/usage/traces", "/api/usage/caps", "/api/storage/history", "/api/storage/bot"]) {
+      expect(await device("GET", path), path).toMatchObject({ status: 404, body: { error: `no route: GET ${path}` } });
+    }
+    expect((await device("POST", "/api/storage/tmp/clear", { body: {} })).status).toBe(404);
+  });
+
   it("lets a device answer an approval, and manage its own chats", async () => {
     // The harness's own "no such pending request" proves the route arrived.
     const { body } = await device("GET", "/api/bots");

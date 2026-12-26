@@ -185,6 +185,12 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
+    // Security invariant: a companion's request carries the computer's own rights, not a person's, so no check here can
+    // narrow what it names. It gets the totals by bot and by model, never people, routines or chats. The header only
+    // ever takes something away.
+    if (req.headers["x-seira-companion"] === "1" && ((groupBy !== "bot" && groupBy !== "model") || (splitBy !== null && splitBy !== "model"))) {
+      return json(res, 403, { error: "A phone gets spending by bot and by model only" });
+    }
     res.setHeader("cache-control", "no-store");
     const summary = summarizeUsage(rows, groupBy, prices, splitBy);
     if (groupBy === "thread") summary.groups = nameChats(summary.groups, deps.chat ?? (() => null), deps.canSee(auth));
