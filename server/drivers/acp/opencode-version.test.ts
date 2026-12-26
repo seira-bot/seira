@@ -244,6 +244,11 @@ describe("an earlier session of OpenCode 2", () => {
     expect((await conversation(ASK, { ...FULL, before, notice: rebuiltSessionNotice }))[1]).toEqual(["rebuilt", "session/load", "session/new"]);
   });
 
+  it("makes way for a new one, with the earlier messages, when OpenCode no longer has it", async () => {
+    const before = change((sessions) => ({ other: Object.values(sessions)[0] }));
+    expect((await conversation(ASK, { folders: LIMITED, before, notice: rebuiltSessionNotice }))[1]).toEqual(REBUILT);
+  });
+
   it("makes way for a new one at Ask after a turn with Full access that was stopped, and no other", async () => {
     const STOPPED = { ...FULL, stop: true } as const;
     expect(await conversation(STOPPED, ASK)).toEqual([NEW, REBUILT]);

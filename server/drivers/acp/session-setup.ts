@@ -65,6 +65,7 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
   async function open(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void) {
     const deadline = performance.now() + timeout;
     if (getSession && typeof params.sessionId === "string") {
+      left = false;
       const more = await support.acceptSession?.({ sessionId: params.sessionId, cwd: String(params.cwd) }, getSession().env,
         (name, asked) => request(name, asked, Math.max(1, Math.ceil(deadline - performance.now()))));
       params = { ...params, ...more };
