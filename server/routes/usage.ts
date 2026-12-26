@@ -180,6 +180,9 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `groupBy must be one of ${USAGE_GROUPINGS.join(", ")}` });
     }
     const groupBy = requested as UsageGroupBy;
+    // Security invariant: a companion's request carries the computer's own rights, not a person's, so the check on which
+    // chats the viewer may see would pass every one of them. The header only ever takes this grouping away.
+    if (groupBy === "thread" && req.headers["x-seira-companion"] === "1") return json(res, 403, { error: "Spending by chat is shown on the computer only" });
     const requestedSplit = url.searchParams.get("splitBy");
     if (requestedSplit !== null && !USAGE_SPLITS.includes(requestedSplit as UsageSplitBy)) {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
