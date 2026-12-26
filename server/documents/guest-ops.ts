@@ -84,7 +84,7 @@ export function applyGuestOps(current: readonly DocumentBlock[], ops: unknown, c
   if (misshapen.length) return refuse(misshapen);
   const open = current.some(({ type, text = "" }) => type !== "code" && (FENCE.test(text) || OPEN_HTML.test(text)));
   return applyDocumentOps(current, ops, {
-    author: { kind: "guest", id: context.guest }, seq: context.seq, base: context.base, newId: context.newId, share: L.guestShare,
+    author: { kind: "guest", id: context.guest }, seq: context.seq, base: context.base, newId: context.newId, share: L.guestShare, checksOwn: true,
     forbidden: (before, next) => {
       if (before?.type === "image" || next?.type === "image") return PICTURE;
       return !next || sameText(before, next) ? null : blockProblem(next, open);

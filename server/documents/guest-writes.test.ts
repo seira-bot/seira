@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor } from "../../shared/document.ts";
 import { createGuestWrites } from "./guest-writes.ts";
@@ -199,7 +199,40 @@ describe("the guests' undo list", () => {
     guest([set("b1", "g")]);
     fill(L.guestKeptBytes - 2_000);
     write(ADA, [insert("x".repeat(3_000))]);
-    expect([code(guest([{ op: "delete", id: "b4" }])), code(guest([set("b2", "g")]))]).toEqual(["guest_undo_full", "ok"]);
+    expect([code(guest([{ op: "delete", id: "b4" }], { guest: "g2" })), code(guest([set("b2", "g")], { guest: "g2" }))]).toEqual(["guest_undo_full", "ok"]);
+  });
+
+  it.each([["size", (one: string) => raw((db) => db.prepare("UPDATE document_guest_writes SET bytes = ? WHERE guest = ?").run(L.guestKeptBytes / 2, one))], ["count", (one: string) => raw((db) => db.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO document_guest_writes (document_id, seq, guest, bytes, kept) SELECT ?, -i - 5000 * unicode(substr(?, 2)), ?, 1, '{}' FROM n").run(L.guestKeptWrites / 2 - 1, id, one, one))]] as const)(
+    "gives one guest half of its %s, so that one alone does not stop the others", (_, half) => {
+      guest([set("b1", "g")]);
+      half("g1");
+      expect([code(guest([insert("more")])), code(guest([insert("more")], { guest: "g2" }))]).toEqual(["guest_undo_full", "ok"]);
+      half("g2");
+      expect(code(guest([insert("more")], { guest: "g3" }))).toBe("guest_undo_full");
+    });
+
+  it("drops what the person has looked at, also under a newer write that was skipped, and nothing newer", () => {
+    guest([insert("old")]);
+    guest([set("b1", "skipped")], { guest: "g2" });
+    write(ADA, [set("b1", "mine")]);
+    store.undoGuests(id, ADA, "g2");
+    store.sawGuests(id, seq());
+    raw((db) => db.prepare("UPDATE document_guest_writes SET bytes = ? WHERE guest = 'g2'").run(L.guestKeptBytes - 5_000));
+    raw((db) => db.prepare("UPDATE document_guest_writes SET bytes = 5000 WHERE guest = 'g1'").run());
+    guest([insert("new")], { guest: "g3" });
+    expect(raw((db) => db.prepare("SELECT guest FROM document_guest_writes ORDER BY seq").all().map((row) => row.guest))).toEqual(["g2", "g3"]);
+    expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 1 });
+    expect(texts()).toEqual(["b1:mine", "b2:b", "b3:c", "b4:old"]);
+  });
+
+  it("keeps a deleted block that finds no room, for when there is some", () => {
+    guest([{ op: "delete", id: "b2" }]);
+    const room = () => L.blocks - store.get(id)!.blocks.length;
+    while (room() > 0) write(ADA, Array.from({ length: Math.min(room(), L.opsPerWrite) }, () => insert("x")));
+    expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 0, skipped: 1, changed: false });
+    write(ADA, [{ op: "delete", id: "b4" }]);
+    expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 1, skipped: 0 });
+    expect(texts().slice(0, 3)).toEqual(["b1:a", "b2:b", "b3:c"]);
   });
 
   it("goes on after an undo, and drops only writes that the person has looked at, the oldest first", () => {
@@ -272,6 +305,34 @@ describe("guests' writes and those of people and bots", () => {
   });
 });
 
+describe("the word that a document changed", () => {
+  it("comes once each change is saved, for no change that failed, and a listener that fails stops nothing", () => {
+    store.close();
+    const heard: Array<[string, number | null]> = [];
+    let breaks = false;
+    store = openDocumentStore(dir, { guestsWrite: true, onChanged: (one) => {
+      heard.push([one, store.get(one)?.seq ?? null]);
+      if (breaks) throw new Error("no listener");
+    } });
+    raw((db) => db.exec("CREATE TRIGGER broken BEFORE INSERT ON document_guest_writes BEGIN SELECT RAISE(ABORT, 'broken'); END"));
+    store.startGuests(id);
+    expect(() => guest([set("b1", "g")])).toThrow("broken");
+    expect(store.list("t1")).toHaveLength(1);
+    write(ADA, [{ op: "update", id: "gone", set: {} }]);
+    store.create({ threadId: "t2", title: "", creator: ADA });
+    expect(heard).toEqual([]);
+    raw((db) => db.exec("DROP TRIGGER broken"));
+    guest([set("b1", "g")]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    breaks = true;
+    const other = store.create({ threadId: "t1", title: "", creator: ADA })!.id;
+    expect(code(write(ADA, [set("b2", "mine")]))).toBe("ok");
+    store.dropThread("t1");
+    warn.mockRestore();
+    expect(heard).toEqual([[id, 2], [id, 3], [id, null], [other, null]]);
+  });
+});
+
 describe("a guest's save", () => {
   beforeEach(() => void store.startGuests(id));
 
@@ -283,6 +344,26 @@ describe("a guest's save", () => {
     guest([insert("g")], { key: one, base });
     expect(texts()).toEqual(["b1:a", "b2:b", "b3:c"]);
     expect(guest([insert("g")], { guest: "g2", key: one })).toMatchObject({ ok: true, added: ["b5"] });
+  });
+
+  it("does not write over what the same guest wrote in another tab and this tab has not seen", () => {
+    const base = seq(), other = key("another-page-of-g1");
+    guest([set("b1", "first tab"), insert("new")], { base });
+    for (const ops of [[set("b1", "second tab")], [{ op: "delete", id: "b1" }], [{ op: "move", id: "b1", after: null }]]) expect(code(guest(ops, { key: other, base }))).toBe("document_changed");
+    expect(texts()[0]).toBe("b1:first tab");
+    expect([code(guest([set("b2", "second tab"), set("b2", "twice")], { key: other, base })), code(guest([set("b1", "second tab")], { key: key("another-page-of-g1") }))]).toEqual(["ok", "ok"]);
+  });
+
+  it("is refused once editing has stopped, and in a store that opens again, until editing is on there", () => {
+    guest([set("b1", "g")]);
+    store.stopGuests(id);
+    expect(code(guest([set("b1", "late")]))).toBe("guest_closed");
+    store.startGuests(id);
+    store.close();
+    store = openDocumentStore(dir, { guestsWrite: true });
+    expect(code(guest([set("b1", "late")]))).toBe("guest_closed");
+    const bare = store.create({ threadId: "t1", title: "", creator: ADA })!.id;
+    expect([store.resumeGuests(bare), store.resumeGuests("doc_0000000000000000"), store.resumeGuests(id), code(guest([set("b1", "back")]))]).toEqual([false, false, true, "ok"]);
   });
 
   it("is refused when it is older than what the document remembers, or came out of order", () => {
@@ -304,8 +385,7 @@ describe("the way in for guests' writes", () => {
     store.startGuests(id);
     door = createGuestWrites({ store, now: () => now });
   });
-  const bytes = (body: unknown) => Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
-  const send = (who = "g1", body: unknown = { key: key(), base: seq(), ops: [set("b1", `${count}`)] }) => code(door.write(id, who, bytes(body)));
+  const send = (guest = "g1", input: { base?: unknown; ops?: unknown } = {}) => code(door.write(id, { guest, key: key(), base: seq(), ops: [set("b1", `${count}`)], ...input }));
   const times = (n: number, who?: string) => Array.from({ length: n }, () => send(who)).filter((one) => one === "ok").length;
 
   it("takes 30 writes a minute from one guest", () => {
@@ -321,26 +401,39 @@ describe("the way in for guests' writes", () => {
     expect(send("g5")).toBe("guest_rate");
     id = store.create({ threadId: "t1", title: "", creator: ADA })!.id;
     store.startGuests(id);
-    expect(send("g5", { key: key(), base: 0, ops: [insert("x")] })).toBe("ok");
+    expect(send("g5", { ops: [insert("x")] })).toBe("ok");
+  });
+
+  it("stays quick and small under many names", () => {
+    expect(times(L.guestWritesPerMinute)).toBe(30);
+    for (let i = 0; i < 90; i += 1) expect(send(`a${i}`, { ops: [] })).toBe("bad_op");
+    const before = performance.now();
+    for (let i = 0; i < 20_000; i += 1) door.write(id, { guest: `b${i}`, key: "k", base: 0, ops: [] });
+    expect(performance.now() - before).toBeLessThan(2_000);
+    now = 60_000;
+    expect(send("new")).toBe("ok");
+  });
+
+  it("does not let one guest's refused writes stop the others", () => {
+    for (let i = 0; i < 200; i += 1) send("g1");
+    expect(send("g2")).toBe("ok");
   });
 
   it("counts a refused write too", () => {
-    for (let i = 0; i < 30; i += 1) expect(send("g1", "{")).toBe("bad_op");
+    for (let i = 0; i < 30; i += 1) expect(send("g1", { ops: "x" })).toBe("bad_op");
     expect(send()).toBe("guest_rate");
   });
 
-  it("refuses a large write before it reads it, and more than 50 ops", () => {
-    expect(send("g1", "x".repeat(L.guestBytes + 1025))).toBe("too_big");
-    expect(send("g1", "x".repeat(L.guestBytes + 1024))).toBe("bad_op");
-    const some = (length: number) => ({ key: key(), base: seq(), ops: Array.from({ length }, () => insert("x")) });
+  it("refuses a large write, and more than 50 ops", () => {
+    expect(send("g1", { ops: [insert("x".repeat(L.guestBytes))] })).toBe("too_big");
+    const some = (length: number) => ({ ops: Array.from({ length }, () => insert("x")) });
     expect([send("g1", some(51)), send("g1", some(50))]).toEqual(["bad_op", "ok"]);
   });
 
-  it("refuses anything but a key, a base and ops, and no such write changes the document", () => {
-    const ops = [insert("x")], before = store.get(id);
-    for (const body of ["", "null", "[]", { base: 1, ops }, { key: "short", base: 1, ops }, { key: key(), base: "1", ops }, { key: key(), base: -1, ops }, { key: key(), base: 1, ops: {} }, { key: key(), base: 1, ops, author: ADA },
-      `{"key":"${key()}","base":1,"ops":[${"[".repeat(20_000)}${"]".repeat(20_000)}]}`]) expect(send("g1", body)).toBe("bad_op");
-    expect(send("g1", { key: key(), base: seq() + 1, ops })).toBe("bad_seq");
+  it("refuses a base or ops of another shape, and no such write changes the document", () => {
+    const before = store.get(id);
+    for (const base of ["1", -1, 1.5, null, undefined, seq() + 1]) expect(send("g1", { base })).toBe("bad_seq");
+    for (const ops of [null, {}, [], [null], JSON.parse(`${"[".repeat(20_000)}${"]".repeat(20_000)}`)]) expect(send("g1", { ops })).toBe("bad_op");
     expect(store.get(id)).toEqual(before);
   });
 });

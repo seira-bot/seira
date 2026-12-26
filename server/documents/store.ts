@@ -123,10 +123,14 @@ export function openDocumentStore(dataDir: string, options: {
   now?: () => number;
   /** Pictures wait for release after a later change. Read `pendingReleases()` for their names, also after the store opens. */
   onReleased?: () => void;
+  /** After a change to this document is saved, also when the change is that it is gone. */
+  onChanged?: (id: string) => void;
   /** Whether guests can write. Not before the version that writes data format 3: the one before it must read the mark. */
   guestsWrite?: boolean;
 } = {}) {
   const guestsWrite = options.guestsWrite ?? DATA_FORMAT.writes >= 3;
+  /** Security: where guests can write now. Only in memory, so a copy, a restored backup and every new start begin with none. */
+  const openToGuests = new Set<string>();
   const guestsAllowed = () => { if (!guestsWrite) throw new Error("A guest cannot write in documents yet."); };
   const now = options.now ?? Date.now;
   const file = dataDir === ":memory:" ? ":memory:" : join(dataDir, "documents.db");
@@ -175,7 +179,7 @@ export function openDocumentStore(dataDir: string, options: {
     guestWrote: db.prepare("UPDATE documents SET guest_wrote = 1, guest_changes = guest_changes + 1, guest_writers = ? WHERE id = ?"),
     putGuestWrite: db.prepare("INSERT INTO document_guest_writes (document_id, seq, guest, bytes, kept) VALUES (?, ?, ?, ?, ?)"),
     guestWrites: db.prepare("SELECT seq, guest, kept FROM document_guest_writes WHERE document_id = ? ORDER BY seq DESC"),
-    guestUnseen: db.prepare("SELECT COUNT(*) AS writes, COALESCE(SUM(bytes), 0) AS bytes FROM document_guest_writes WHERE document_id = ? AND seen = 0"),
+    guestUnseen: db.prepare("SELECT guest, COUNT(*) AS writes, SUM(bytes) AS bytes FROM document_guest_writes WHERE document_id = ? AND seen = 0 GROUP BY guest"),
     seeGuestWrites: db.prepare("UPDATE document_guest_writes SET seen = 1 WHERE document_id = ? AND seq <= ? AND seen = 0"),
     skippedGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ?, seen = 1 WHERE document_id = ? AND seq = ?"),
     keepGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ? WHERE document_id = ? AND seq = ?"),
@@ -207,16 +211,28 @@ export function openDocumentStore(dataDir: string, options: {
     createdBy: JSON.parse(row.creator as string) as DocumentAuthor, ...(row.guest_wrote ? { guestWrote: true as const } : {}), createdAt: row.created_at as number, updatedAt: row.updated_at as number,
   });
   const stateOf = (row: Record<string, unknown>): DocumentState => ({ ...summaryOf(row), blocks: JSON.parse(row.blocks as string) as DocumentBlock[] });
+  const touched = new Set<string>();
   const transaction = <T>(run: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
+    let result: T;
     try {
-      const result = run();
+      result = run();
       db.exec("COMMIT");
-      return result;
     } catch (error) {
+      touched.clear();
       db.exec("ROLLBACK");
       throw error;
     }
+    const ids = [...touched];
+    touched.clear();
+    for (const id of ids) {
+      try {
+        options.onChanged?.(id);
+      } catch (error) {
+        console.warn("documents: a saved change could not be passed on", error);
+      }
+    }
+    return result;
   };
   /** The newest writes: those of guests, or those of people and bots. */
   const writersOf = (row: Record<string, unknown>, guests: boolean) => JSON.parse((guests ? row.guest_writers : row.writers) as string) as Writer[];
@@ -233,6 +249,7 @@ export function openDocumentStore(dataDir: string, options: {
       const own = ownSeq(row, seq);
       if (own > L.keptChanges) q.pruneWrites.run(id, id, own - L.keptChanges);
     }
+    touched.add(id);
     return stateOf(q.get.get(id) as Record<string, unknown>);
   };
   const picturesOf = (id: string): string[] => q.pictures.all(id).map((row) => (row as { name: string }).name);
@@ -271,6 +288,8 @@ export function openDocumentStore(dataDir: string, options: {
     q.dropWrites.run(id);
     q.dropGuestWrites.run(id);
     q.dropVersion.run(id);
+    openToGuests.delete(id);
+    touched.add(id);
     return q.remove.run(id).changes > 0;
   };
   const title = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, L.title) || "Untitled document";
@@ -396,10 +415,25 @@ export function openDocumentStore(dataDir: string, options: {
         return { ok: true, state, seen: input.base === null ? null : othersWrote ? input.base : seq, writeId, added: applied.added, changed: applied.changed, removed: applied.removed } as const;
       });
     },
-    /** Saves the document as it is now, in place of an earlier saved version. Guests can write from then on. */
+    /** Saves the document as it is now, in place of an earlier saved version. Guests can write from then on, until
+     * `stopGuests` or until the store closes. */
     startGuests(id: string): boolean {
       guestsAllowed();
-      return q.putVersion.run(now(), id).changes > 0;
+      if (q.putVersion.run(now(), id).changes === 0) return false;
+      openToGuests.add(id);
+      return true;
+    },
+    /** Lets guests write again after a restart, over the version saved when editing started. False when there is none.
+     * Security: the caller knows that this is the server where the person turned editing on, and no copy of it. */
+    resumeGuests(id: string): boolean {
+      guestsAllowed();
+      if (!q.hasVersion.get(id)) return false;
+      openToGuests.add(id);
+      return true;
+    },
+    /** No guest's write lands from here on. What guests wrote can still be undone. */
+    stopGuests(id: string): void {
+      openToGuests.delete(id);
     },
     versionBeforeGuests(id: string): DocumentVersion | null {
       const row = q.version.get(id) as { seq: number; title: string; blocks: string; created_at: number } | undefined;
@@ -411,7 +445,7 @@ export function openDocumentStore(dataDir: string, options: {
       return transaction(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
-        if (!q.hasVersion.get(id)) return refuse({ index: -1, code: "guest_closed", message: "This document is not open for editing." });
+        if (!openToGuests.has(id)) return refuse({ index: -1, code: "guest_closed", message: "This document is not open for editing." });
         const author: DocumentAuthor = { kind: "guest", id: input.guest }, seq = (row.seq as number) + 1;
         const writers = writersOf(row, true);
         const earlier = earlierSave(writers, author, input.key, input.base);
@@ -424,8 +458,10 @@ export function openDocumentStore(dataDir: string, options: {
         const applied = applyGuestOps(before, input.ops, { guest: input.guest, seq, base: input.base, newId: () => `b${(nextB++).toString(36)}` });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const kept = JSON.stringify(keepWrite({ seq, before, ops: input.ops as unknown[], added: applied.added, changed: applied.changed, removed: applied.removed, title: null }));
-        const bytes = Buffer.byteLength(kept), unseen = q.guestUnseen.get(id) as { writes: number; bytes: number };
-        if (unseen.writes >= L.guestKeptWrites || unseen.bytes + bytes > L.guestKeptBytes) {
+        const bytes = Buffer.byteLength(kept), unseen = q.guestUnseen.all(id) as Array<{ guest: string; writes: number; bytes: number }>;
+        const isFull = (ofGuests: typeof unseen, share: number) =>
+          ofGuests.reduce((sum, one) => sum + one.writes, 0) >= L.guestKeptWrites * share || ofGuests.reduce((sum, one) => sum + one.bytes, bytes) > L.guestKeptBytes * share;
+        if (isFull(unseen, 1) || isFull(unseen.filter((one) => one.guest === input.guest), L.guestOwnShare)) {
           return refuse({ index: -1, code: "guest_undo_full", message: "The owner has to look at the latest changes before guests can write again." });
         }
         const title: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
