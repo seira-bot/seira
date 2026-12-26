@@ -809,6 +809,16 @@ const leadRunning = async (f: any, launches = 1) => {
   await expect.poll(() => f.launches(f.lead.id).length, { timeout: 15_000 }).toBe(launches);
 };
 const cursor = (f: any) => Object.values(f.task().resumeCursors)[0];
+// The registry file lands a moment after the message that a chat already shows: wait until its record names the current session.
+const savedRecords = async (f: any, replaced?: unknown): Promise<any[]> => {
+  let saved: any;
+  await expect.poll(() => {
+    saved = f.task();
+    const session = Object.values(saved.resumeCursors ?? {})[0];
+    return session !== undefined && session !== replaced && (Object.values(saved.handedMessages ?? {})[0] as any)?.session === session;
+  }, { timeout: 15_000 }).toBe(true);
+  return Object.values(saved.handedMessages);
+};
 // A terminal message is published before the driver releases its turn: wait, or a loaded runner reaches the previous turn.
 const sourceWaiting = (f: any) => expect.poll(async () => (await f.api("/api/bots")).bots
   .find((bot: any) => bot.id === f.chief.id).tasks
@@ -880,11 +890,8 @@ it("gives a replacement session an earlier round's result that its rebuild could
   expect(recovery).toContain("could not be resumed");
   expect(count(recovery, "ROUND_ONE_RESULT_TOKEN")).toBe(0);
 
-  const replacement = cursor(f);
-  expect(replacement).not.toBe(original);
-  const records = Object.values(f.handed()) as any[];
+  const records = await savedRecords(f, original);
   expect(records).toHaveLength(1);
-  expect(records[0].session).toBe(replacement);
   const order = await history();
   expect(records[0].ids).not.toContain(resultMessage.id);
   expect(order.indexOf(records[0].omitted)).toBeGreaterThanOrEqual(order.indexOf(resultMessage.id));
@@ -1267,8 +1274,7 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   expect(f.launches().at(-1).resume).toBeNull();
   expect(f.prompt(returned)).toContain("received an update outside your provider session");
   expect(count(f.prompt(returned), "SETUP_SOUL_RESULT")).toBe(1);
-  const record = Object.values(f.handed())[0] as any;
-  expect(record.session).toBe(Object.values(f.task().resumeCursors)[0]);
+  const [record] = await savedRecords(f);
   expect(record.omitted).toBeUndefined();
   expect(record.through).toBeTruthy();
 
