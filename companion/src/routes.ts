@@ -100,6 +100,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },
   // Sidecar-owned too, read only: names and times of the paired phones. Pairing, removal and every permission stay with the host.
   { method: "GET", path: /^\/api\/companion\/devices$/ },
+  // Who can sign in, to read only: addresses, roles, last seen and device counts. Every change to people stays with the host.
+  { method: "GET", path: /^\/api\/people\/summary$/ },
 
   { method: "GET", path: /^\/api\/bots$/ },
   { method: "POST", path: /^\/api\/bots$/ },

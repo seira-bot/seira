@@ -72,6 +72,39 @@ describe("phone routes", () => {
     expect((await call("/api/companion/devices", { headers: { "x-forwarded-for": "203.0.113.9" } })).status).toBe(403);
   }, 60_000);
 
+  it("gives an admin's phone who can sign in, and refuses a phone without the admin scope", async () => {
+    // A server of its own: a sign-in list makes a server shared, which changes what other tests here read.
+    const listed = await launchVerificationServer({ SEIRA_PUBLIC_URL: TUNNEL });
+    try {
+      const ask = async (path: string, init: RequestInit = {}) => {
+        const response = await fetch(listed.info.url + path, { ...init, headers: { "content-type": "application/json", origin: listed.info.url, ...init.headers }, signal: AbortSignal.timeout(30_000) });
+        return { status: response.status, text: await response.text() };
+      };
+      const pair = async (scopes: string[]) => {
+        const { code } = JSON.parse((await ask("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes, device: "phone" }) })).text) as { code: string };
+        const paired = await ask("/api/auth/pair", { method: "POST", body: JSON.stringify({ code, label: "People phone" }) });
+        return { authorization: `Bearer ${(JSON.parse(paired.text) as { token: string }).token}` };
+      };
+      const saved = await ask("/api/config", { method: "PUT", body: JSON.stringify({ signIn: { admins: ["boss@corp.test"], members: ["@corp.test"] } }) });
+      expect(saved.status, saved.text).toBe(200);
+      const answer = await ask("/api/people/summary", { headers: await pair(["admin", "client"]) });
+      expect(answer.status, answer.text).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual({
+        state: "listed",
+        people: [
+          { entry: "boss@corp.test", role: "admin", lastSeenAt: null, devices: 0 },
+          { entry: "@corp.test", role: "member", lastSeenAt: null, devices: 0 },
+        ],
+        places: { used: 1, limit: 5 },
+      });
+      const refused = await ask("/api/people/summary", { headers: await pair(["client"]) });
+      expect(refused.status).toBe(403);
+      expect(refused.text).not.toContain("corp.test");
+    } finally {
+      await listed.close();
+    }
+  }, 60_000);
+
   it("gives a verified desktop companion the single-person reader key", async () => {
     const owner = randomBytes(32).toString("base64url");
     const companion = randomBytes(32).toString("base64url");
@@ -103,6 +136,12 @@ describe("phone routes", () => {
       });
       expect(ambiguous.status).toBe(200);
       expect(await ambiguous.json()).not.toHaveProperty("reader");
+      // This computer is not shared, so its phone is told of nobody, whatever the sign-in list still holds.
+      const people = await fetch(desktop.info.url + "/api/people/summary", {
+        headers: { "x-seira-companion": "1", "x-seira-companion-device": "phone-test", "x-seira-companion-auth": companion },
+      });
+      expect(people.status).toBe(200);
+      expect(await people.json()).toEqual({ state: "notShared", people: [] });
     } finally {
       await desktop.close();
     }

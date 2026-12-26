@@ -285,6 +285,7 @@ it("boots without anyone else's session: the chat-only device is signed out, and
   const viewer = (await api("GET", "/api/auth/session", { token: owner })).body;
   expect(viewer.speaker).toMatch(/^p_/);
   expect(viewer).not.toHaveProperty("reactor");
+  expect(await api("GET", "/api/people/summary", { token: owner })).toEqual({ status: 200, body: { state: "myCloud", people: [] } });
   const devices = (await api("GET", "/api/auth/sessions", { token: owner })).body.sessions as { scopes: string[] }[];
   expect(devices.length).toBe(2);
   for (const device of devices) expect(device.scopes).toContain("admin");
