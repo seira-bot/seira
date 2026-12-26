@@ -23,6 +23,7 @@ import {
   type ServiceInfo,
 } from "./mdns.ts";
 import { notifyDeviceRevoked } from "./harness-notice.ts";
+import { pairedPhoneList } from "./paired-phones.ts";
 import { createProxyHandler } from "./proxy.ts";
 import { parseE2EMessage, parseRelayConfig, relayBaseUrlOverride, standaloneTransportKey, type RelayConfig } from "./e2e/config.ts";
 import { b64u } from "./e2e/credentials.ts";
@@ -163,6 +164,7 @@ const proxy = createProxyHandler({
     version: process.env.SEIRA_APP_VERSION,
     hosts: () => hostCandidates(),
     endpoints: () => companionEndpointCandidates(COMPANION_PORT, undefined, undefined, hostedUrl),
+    pairedPhones: (deviceId) => pairedPhoneList(devices.records(), deviceId, { wifi: directRoutes().wifi, anywhere: relay !== null || hostedUrl !== null }),
     connected: connectedDevices.open,
     e2eDescriptor: (deviceId) => e2e.descriptor(deviceId),
     e2ePaired: (context, deviceId) => e2e.paired(context, deviceId),

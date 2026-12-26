@@ -23,6 +23,7 @@ import {
   isMessageFileDownload,
 } from "./routes.ts";
 import { createJsonScrubber } from "./json-scrub.ts";
+import { PAIRED_PHONES_PATH, type PairedPhoneList } from "./paired-phones.ts";
 import { answerWorkspaces, workspaceRoute, type WorkspaceChannel } from "./workspaces.ts";
 import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
 import { CompanionViewerRelay, requestTarget } from "./viewer-relay.ts";
@@ -53,6 +54,8 @@ export interface ProxyOptions {
   hosts?: () => string[];
   /** Complete connection URLs for mobile clients. */
   endpoints?: () => CompanionEndpoint[];
+  /** The paired phones, as the phone `deviceId` may see them. */
+  pairedPhones?: (deviceId: string) => PairedPhoneList;
   /** Register one authenticated, live event stream. The tracker can terminate
    * it synchronously on revoke; the returned disposer is called exactly once. */
   connected?: (deviceId: string, disconnect: () => void) => () => void;
@@ -569,6 +572,11 @@ export function createProxyHandler(options: ProxyOptions) {
     // checks, never sent to the harness.
     if (method === "GET" && path === "/api/companion/endpoints") {
       return sendJson(res, 200, endpointsFor(device?.id ?? null, device?.routes));
+    }
+
+    if (method === "GET" && path === PAIRED_PHONES_PATH) {
+      if (!device?.id || !options.pairedPhones) return sendJson(res, 404, { error: `no route: ${method} ${path}` });
+      return sendJson(res, 200, options.pairedPhones(device.id));
     }
 
     const workspaces = workspaceRoute(method, path);

@@ -227,6 +227,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/cloud/team/admin
 /api/cloud/team/member-left
 /api/cloud/team/policy-changed
+/api/companion/devices
 /api/companion/endpoints
 /api/computers/vps
 /api/computers/vps/:id/remove

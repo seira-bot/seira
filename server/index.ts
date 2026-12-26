@@ -828,7 +828,7 @@ function savedCustomDomain(): string | null {
   try { return normalizeCustomDomain(cfg.customDomain); }
   catch { return null; }
 }
-const currentPhoneRoutes = () => phoneRoutes({ publicUrl: publicUrl(), tailnetOrigin: tailnetShare.origin(), customDomain: savedCustomDomain(), extra: phoneRoutesFromEnv(process.env) }); ROUTES.push(createCompanionEndpointRoutes({ snapshot: () => ({ serverName: cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, endpoints: currentPhoneRoutes().endpoints, version: serverVersion() }) })); function publicUrl(): string | null { return savedCustomDomain() ?? FALLBACK_PUBLIC_URL ?? tailnetShare.origin() ?? lanUrl(PORT); }
+const currentPhoneRoutes = () => phoneRoutes({ publicUrl: publicUrl(), tailnetOrigin: tailnetShare.origin(), customDomain: savedCustomDomain(), extra: phoneRoutesFromEnv(process.env) }); ROUTES.push(createCompanionEndpointRoutes({ snapshot: () => ({ serverName: cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label, endpoints: currentPhoneRoutes().endpoints, version: serverVersion() }), sessions })); function publicUrl(): string | null { return savedCustomDomain() ?? FALLBACK_PUBLIC_URL ?? tailnetShare.origin() ?? lanUrl(PORT); }
 function customDomainStatus() {
   return {
     customDomain: savedCustomDomain(), publicUrl: invitePublicUrl(), fallbackUrl: FALLBACK_PUBLIC_URL,
