@@ -87,7 +87,8 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
-  out = out.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => {
+  // A redaction mark holds spaces, so a URL reads it as one piece.
+  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
     return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")

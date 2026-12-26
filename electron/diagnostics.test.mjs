@@ -152,6 +152,13 @@ describe("buildDiagnosticsReport", () => {
     expect(report.indexOf(desktopLogTail)).toBeLessThan(report.indexOf("server ready"));
   });
 
+  it("strips the whole query of a URL that already holds a redaction mark, in the query or the path", () => {
+    expect(redactSecretsInLine("GET https://example.test/cb?code=«redacted 27 chars»&other=private-tail done"))
+      .toBe("GET https://example.test/cb?«redacted URL parameters» done");
+    expect(redactSecretsInLine("GET https://example.test/«redacted 27 chars»/cb?other=private-tail done"))
+      .toBe("GET https://example.test/«redacted 27 chars»/cb?«redacted URL parameters» done");
+  });
+
   it("redacts desktop crash lines again before exporting them", () => {
     const report = buildDiagnosticsReport({
       appInfo,
