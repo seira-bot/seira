@@ -158,14 +158,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Copy signed-in sites",
     place: "The desktop app on Linux or macOS: right-click a server you connected yourself in the list of places at the left edge, or open the Server menu while that server is on screen",
     does: "Copies sign-ins of sites you choose from a browser on your computer to a bot on your own https server. Keep both up to date. Not for Cloud, shared servers, or identity, email or bank sites. Sign out there deletes only the copy.",
-    releaseNotes: ["copySites"],
+    releaseNotes: ["newBrowserSites", "copySites"],
   },
   {
     id: "saved-server-view",
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
-    releaseNotes: ["serverReturn", "savedCopyRetry", "typeOffline"],
+    releaseNotes: ["tailscaleOff", "serverReturn", "savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",
@@ -227,7 +227,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools or /. Opens .docx; downloads .docx, PDF, Markdown. Share puts a read-only copy at a link. Bot changes have Undo. Your words stay when another edit wins.",
     tools: ["document"],
-    releaseNotes: ["documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["ownVersion", "paragraphOnce", "markdownNumbers", "documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -335,7 +335,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Folder access",
     place: "a bot's panel, Other folders; Advanced bot settings, Access; the menu of a department on the map, Folders",
     does: "An admin picks which folders a bot or a whole department may use, each read-only or Can change, and can limit a bot to only those folders, which on Linux its commands obey too. A bot gets its department's folders plus its own.",
-    releaseNotes: ["openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
+    releaseNotes: ["openCodeUpdate", "openCodeFolders", "boxedBotUpdate", "boxedBotSignIn", "chosenFolders", "apiBotFileTools"],
   },
   {
     id: "people-access",
@@ -532,7 +532,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeAsks", "openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -582,7 +582,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages (with an AI check), every run, CSV.",
-    releaseNotes: ["annoyedMessages", "usageCapDeleted", "spendingOverview"],
+    releaseNotes: ["chatgptCredits", "annoyedMessages", "usageCapDeleted", "spendingOverview"],
   },
   {
     id: "run-review",
@@ -660,9 +660,9 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "computers",
     name: "Computers",
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
-    does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM.",
+    does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM. Signed-in sites there shows an owner or admin where its browser is signed in, with Sign out.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
