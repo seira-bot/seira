@@ -308,11 +308,12 @@ posixOnly("who may answer a card on a shared workspace", () => {
     await waitForExit(child, { signal: "SIGTERM" });
     // As a server without the rule left them: every ask answered above, still unread.
     const feed = new DatabaseSync(join(home, ".seira", "messages.db"));
-    const stale = feed.prepare("UPDATE notification_log SET read = 0 WHERE kind = 'approval'").run().changes;
+    const stale = feed.prepare("UPDATE notification_log SET read = 0 WHERE kind = 'approval' RETURNING id").all().map(({ id }) => id);
     feed.close();
-    expect(Number(stale)).toBeGreaterThan(3);
+    expect(stale.length).toBeGreaterThan(3);
     await start({ SEIRA_LOOPBACK_TRUST: "service" });
-    await expect.poll(async () => (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => entry.kind === "approval" && !entry.read), { timeout: 10_000 }).toEqual([]);
+    // The restart also takes up the conversation whose turn it cut off, and that one can ask again right away.
+    await expect.poll(async () => (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => stale.includes(entry.id) && !entry.read), { timeout: 10_000 }).toEqual([]);
     expect(log).toContain("local requests: service trust (SEIRA_LOOPBACK_TRUST)");
     const requestId = await cardFrom(bot, bot.threadId, ADA);
 
