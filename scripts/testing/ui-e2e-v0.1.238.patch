@@ -1,0 +1,444 @@
+diff --git a/scripts/testing/automations-journey.ui.e2e.test.ts b/scripts/testing/automations-journey.ui.e2e.test.ts
+index c1302c9..fa1d8ab 100644
+--- a/scripts/testing/automations-journey.ui.e2e.test.ts
++++ b/scripts/testing/automations-journey.ui.e2e.test.ts
+@@ -138,7 +138,14 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+   const openAutomations = async () => {
+     // A narrow window keeps the sidebar behind its menu button.
+     await evaluate(`document.querySelector('button[aria-label="Open bot list"]')?.click(); true`);
+-    await expect.poll(() => evaluate(`(() => { const entry = [...document.querySelectorAll("nav button")].find((button) => button.textContent.trim() === "Automations"); entry?.click(); return Boolean(entry); })()`)).toBe(true);
++    await expect.poll(() => evaluate(`(() => {
++      const entry = document.querySelector('[data-sidebar-automations], [data-tour="nav-automations"]');
++      if (entry) { entry.click(); return true; }
++      // A phone keeps Automations in the Tools menu of its sidebar bar.
++      const tools = document.querySelector('[data-sidebar-phone-bar] [data-tour="tools"]');
++      if (tools?.getAttribute("aria-expanded") !== "true") tools?.click();
++      return false;
++    })()`)).toBe(true);
+     await expect.poll(() => text("main h1"), { timeout: 15_000 }).toBe("Automations");
+   };
+   /** Opens a bot's chat; with `thread`, that conversation, as a person would from the bot's thread list. */
+diff --git a/scripts/testing/cline-ui.e2e.test.ts b/scripts/testing/cline-ui.e2e.test.ts
+index cc55939..5606db6 100644
+--- a/scripts/testing/cline-ui.e2e.test.ts
++++ b/scripts/testing/cline-ui.e2e.test.ts
+@@ -4,6 +4,7 @@ import { closeBrowserSession } from "../../server/browser-engine.ts";
+ import { launchVerificationServer, runControlSeira } from "../control-seira.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
+ import { mountPreview } from "./preview-fixture.ts";
++import { saveScreens } from "./ui-failure-evidence.ts";
+ 
+ const enabled = process.env.SEIRA_UI_E2E === "1";
+ 
+@@ -54,6 +55,7 @@ const enabled = process.env.SEIRA_UI_E2E === "1";
+     }, { timeout: 15_000 }).toBe(true);
+     expect((await browser("console")).messages).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "error" })]));
+   } finally {
++    await saveScreens("close");
+     await closeBrowserSession(tools.binary, env);
+     await preview?.close();
+     await fixture.close();
+diff --git a/scripts/testing/cloud-send-fixture.ts b/scripts/testing/cloud-send-fixture.ts
+index 0e6723c..4e264c7 100644
+--- a/scripts/testing/cloud-send-fixture.ts
++++ b/scripts/testing/cloud-send-fixture.ts
+@@ -274,7 +274,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
+       cwd: join(SERVER_DIR, ".."),
+       env: { PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), HOME: home, USERPROFILE: home, SEIRA_DATA_DIR: dataDir,
+         SEIRA_PORT: String(port), SEIRA_WEBHOOK_PORT: String(port + 1), SEIRA_DUCKDB_DIR: fakeOnePassword(join(home, "native"), acceptedToken, onePasswordItems), SEIRA_BOT_BOX: "0",
+-        SEIRA_BROWSER_ENGINE_DEFAULT: "agent-browser", ...env, ...own },
++        SEIRA_BROWSER_ENGINE_DEFAULT: "agent-browser", SEIRA_DISABLE_ANNOUNCEMENTS: "1", ...env, ...own },
+       stdio: ["ignore", "pipe", "pipe", ...(ipc ? ["ipc" as const] : [])],
+     });
+     children.add(child);
+diff --git a/scripts/testing/control-seira-ui.e2e.test.ts b/scripts/testing/control-seira-ui.e2e.test.ts
+index cf7dbb2..f5f9164 100644
+--- a/scripts/testing/control-seira-ui.e2e.test.ts
++++ b/scripts/testing/control-seira-ui.e2e.test.ts
+@@ -101,6 +101,21 @@ const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =
+     .filter(([, element]) => element.name === name && (!role || element.role === role))
+     .map(([id]) => `@${id}`);
+ 
++/** A message's author head has the same name as the chat header's pill, so take the header's own. */
++const openHeaderProfile = (handle: string) => expect.poll(async () => (await ui("eval", handle, "--js",
++  `(() => { const pill = document.querySelector('[data-look="chat-header"] button[aria-label="Open Pepper\\'s profile"]'); pill?.click(); return Boolean(pill); })()`,
++)).result, { timeout: 5_000 }).toBe(true);
++
++/** The account menu's entry shares its name with another button, so take the menu item's own ref. */
++const clickMenuItem = async (handle: string, name: string) => {
++  let ref: string | undefined;
++  await expect.poll(async () => {
++    [ref] = refsNamed(await ui("snapshot", handle, "--interactive"), name, "menuitem");
++    return ref;
++  }, { timeout: 5_000 }).toBeDefined();
++  await ui("click", handle, "--ref", ref!);
++};
++
+ describe("control-seira ui drives the real renderer", () => {
+   let launched: Launched | undefined;
+ 
+@@ -118,7 +133,7 @@ describe("control-seira ui drives the real renderer", () => {
+     await ui("press", info.ui, "--keys", "Enter");
+     await ui("wait-settle", info.ui, "--timeout", "60");
+     // The chat's ⋯ items live in the bot panel, which the chat header's pill opens.
+-    await ui("click", info.ui, "--name", "Open Pepper's profile");
++    await openHeaderProfile(info.ui);
+     await ui("click", info.ui, "--name", "Find in conversation");
+     await ui("type", info.ui, "--name", "Find in this conversation", "--text", "zebra");
+     const highlighted = async () => (await ui("eval", info.ui, "--js", "[...CSS.highlights.get('search-result-text') ?? []][0]?.toString() ?? null")).result;
+@@ -196,7 +211,7 @@ describe("control-seira ui drives the real renderer", () => {
+       return true;
+     })()`);
+     await click("You");
+-    await click("Settings");
++    await clickMenuItem(info.ui, "Settings");
+     // Settings is a lazy chunk: it paints once the chunk arrives. Keys sit on the AI page, under Other services.
+     await expect.poll(() => evaluate(`(() => {
+       document.querySelector('[data-settings-page="ai"]')?.click();
+@@ -347,7 +362,7 @@ describe("control-seira ui drives the real renderer", () => {
+     expect(png.length).toBeGreaterThan(1_000);
+     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+ 
+-    await ui("click", info.ui, "--name", "Open Pepper's profile");
++    await openHeaderProfile(info.ui);
+     await ui("click", info.ui, "--name", "Inspector");
+     // A local page fetches a screen when it opens, so the panel arrives just after the click.
+     const inspected = await vi.waitFor(async () => {
+diff --git a/scripts/testing/control-seira-ui.ts b/scripts/testing/control-seira-ui.ts
+index de7523d..65ac8e7 100644
+--- a/scripts/testing/control-seira-ui.ts
++++ b/scripts/testing/control-seira-ui.ts
+@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
+ import { dirname, extname, join, resolve } from "node:path";
+ import { fileURLToPath } from "node:url";
+ 
++import { forgetScreen, saveScreens, watchScreen } from "./ui-failure-evidence.ts";
+ import {
+   ControlSeiraError,
+   HELP_UI,
+@@ -34,7 +35,7 @@ export const ENABLE_ADVANCED_UI = `(() => {
+   window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode", storageArea: localStorage }));
+   return true;
+ })()`;
+-/** The sidebar's Tools section starts open, and a click on its header closes it. */
++/** Opens the sidebar's Tools section when it is closed; an open one is left alone. */
+ export const OPEN_SIDEBAR_TOOLS = "(() => { document.querySelector('[data-tour=tools] button[aria-expanded=false]')?.click(); return true; })()";
+ 
+ const ENTRIES = {
+@@ -95,9 +96,38 @@ export function sessionEnv(handle: SessionEnv, parentEnv: NodeJS.ProcessEnv = pr
+   return env;
+ }
+ 
++/** Lets a failed UI run keep this session's last picture and page text. */
++function watchBrowser(key: string, binary: string, env: NodeJS.ProcessEnv): void {
++  // A verb on a dead daemon would launch a fresh blank browser, so ask first.
++  const run = async (args: string[]) => {
++    const { sessions } = await runAgentBrowser(binary, env, ["session", "list"], 5_000);
++    if (!Array.isArray(sessions) || !sessions.includes(env.AGENT_BROWSER_SESSION)) throw new Error("the browser session is gone");
++    return runAgentBrowser(binary, env, args, 5_000);
++  };
++  watchScreen(key, {
++    screenshot: (file) => run(["screenshot", file]),
++    content: async () => String((await run(["snapshot"])).snapshot),
++  });
++}
++
++export async function agentBrowser(
++  binary: string,
++  env: NodeJS.ProcessEnv,
++  args: string[],
++  timeoutMs = 30_000,
++): Promise<Record<string, unknown>> {
++  const key = `${env.HOME} ${env.AGENT_BROWSER_SESSION}`;
++  if (args[0] === "open") watchBrowser(key, binary, env);
++  if (args[0] === "close") {
++    await saveScreens("close", key);
++    forgetScreen(key);
++  }
++  return runAgentBrowser(binary, env, args, timeoutMs);
++}
++
+ /** Run one agent-browser verb with --json and return its `data`. The binary's
+  * stderr is never surfaced: it can echo paths and environment. */
+-export function agentBrowser(
++function runAgentBrowser(
+   binary: string,
+   env: NodeJS.ProcessEnv,
+   args: string[],
+@@ -512,6 +542,7 @@ export async function launchUi(
+     process.off("SIGINT", requestStop);
+     process.off("SIGTERM", requestStop);
+     if (opened) {
++      await saveScreens("close");
+       // closeBrowserSession waits until the daemon is really gone; a plain
+       // `close` only acknowledges. Both are scoped to this fixture's HOME.
+       if (!await closeBrowserSession(opened.binary, opened.env)) {
+diff --git a/scripts/testing/included-hosting-ui.e2e.test.ts b/scripts/testing/included-hosting-ui.e2e.test.ts
+index 8994b69..a02c17f 100644
+--- a/scripts/testing/included-hosting-ui.e2e.test.ts
++++ b/scripts/testing/included-hosting-ui.e2e.test.ts
+@@ -19,7 +19,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
+ // @ts-expect-error the skill's helper is plain JavaScript with no types
+ import { publish } from "../../skills/publish-to-netlify/deploy.mjs";
+ import { runControlSeira } from "../control-seira.ts";
+-import { agentBrowser, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
++import { agentBrowser, OPEN_SIDEBAR_TOOLS, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
+ import { fixtureApi } from "./preview-fixture.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+@@ -95,7 +95,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+     mkdirSync(evidenceDir, { recursive: true });
+     await viewport(1280, 860);
+     await evaluate(`localStorage.setItem("seira-advanced-mode", "1"); window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode" })); true`);
+-    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Estates entry");
++    await until(async () => { await evaluate(OPEN_SIDEBAR_TOOLS); return evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`); }, "the Tools section's Estates entry");
+ 
+     // Nothing published yet: the page already says what the plan includes.
+     await openPage();
+diff --git a/scripts/testing/one-workspace-fixture.ts b/scripts/testing/one-workspace-fixture.ts
+index ff1e606..6da6091 100644
+--- a/scripts/testing/one-workspace-fixture.ts
++++ b/scripts/testing/one-workspace-fixture.ts
+@@ -44,6 +44,7 @@ import { NOTICES } from "../../src/lib/notices.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import type { CloudSendFixture } from "./cloud-send-fixture.ts";
+ import { REPO_ROOT } from "./preview-fixture.ts";
++import { forgetScreen, watchScreen } from "./ui-failure-evidence.ts";
+ 
+ const PRELOAD = readFileSync(join(REPO_ROOT, "electron", "preload.cjs"), "utf8");
+ const MAIN = readFileSync(join(REPO_ROOT, "electron", "main.mjs"), "utf8").replace(/\r\n/g, "\n");
+@@ -54,6 +55,8 @@ const PROXIED = ["/api", "/.well-known/seira/environment", "/.well-known/openmau
+ 
+ type Cdp = Awaited<ReturnType<typeof connectCdp>>;
+ type Handler = (params: any, sessionId?: string) => void;
++/** These edges answer over http, so a cookie loses Secure here; a __Host- cookie is refused without it, so it keeps it. */
++const overHttp = (cookie: string) => (cookie.startsWith("__Host-") ? cookie : cookie.replace(/;\s*Secure/giu, ""));
+ 
+ async function connectCdp(url: string) {
+   const socket = new WebSocket(url);
+@@ -118,6 +121,7 @@ export class TabWindow extends EventEmitter {
+     contents.executeJavaScript = (code: string) => this.evaluate(code);
+     contents.reload = () => { void cdp.request("Page.reload", {}, sessionId).catch(() => {}); };
+     this.webContents = contents;
++    watchScreen(sessionId, { screenshot: (file) => this.screenshot(file), content: () => this.evaluate<string>("`${location.href}\\n${document.body?.innerText ?? ''}`") });
+     cdp.on("Page.frameNavigated", ({ frame }, from) => {
+       if (from !== sessionId || frame.parentId) return;
+       this.url = `${frame.url}${frame.urlFragment ?? ""}`;
+@@ -177,6 +181,7 @@ export class TabWindow extends EventEmitter {
+   destroy() {
+     if (this.destroyed) return;
+     this.destroyed = true;
++    forgetScreen(this.sessionId);
+     void this.cdp.request("Target.closeTarget", { targetId: this.targetId }).catch(() => {});
+     this.emit("closed");
+   }
+@@ -348,7 +353,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
+     configure: (proxy: EventEmitter) => {
+       proxy.on("proxyRes", (proxyRes: IncomingMessage) => {
+         const cookies = proxyRes.headers["set-cookie"];
+-        if (cookies) proxyRes.headers["set-cookie"] = cookies.map((cookie) => cookie.replace(/;\s*Secure/giu, ""));
++        if (cookies) proxyRes.headers["set-cookie"] = cookies.map(overHttp);
+       });
+     },
+   }])));
+@@ -361,7 +366,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
+     configure: (proxy: EventEmitter) => {
+       proxy.on("proxyRes", (proxyRes: IncomingMessage) => {
+         const cookies = proxyRes.headers["set-cookie"];
+-        if (cookies) proxyRes.headers["set-cookie"] = cookies.map((cookie) => cookie.replace(/;\s*Secure/giu, ""));
++        if (cookies) proxyRes.headers["set-cookie"] = cookies.map(overHttp);
+       });
+     },
+   }])));
+@@ -543,7 +548,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
+       const name = pair.slice(0, at), cookieUrl = new URL(url).origin + path;
+       // A cookie the answer clears (Max-Age=0) is deleted, never kept with an empty value, as Electron's session does.
+       if (attributes.some((part) => /^max-age=(0|-\d+)$/i.test(part))) await cdp.request("Network.deleteCookies", { name, url: cookieUrl }, win.sessionId);
+-      else await cdp.request("Network.setCookie", { name, value: pair.slice(at + 1), url: cookieUrl, path, httpOnly: attributes.some((part) => /^httponly$/i.test(part)) }, win.sessionId);
++      else await cdp.request("Network.setCookie", { name, value: pair.slice(at + 1), url: cookieUrl, path, httpOnly: attributes.some((part) => /^httponly$/i.test(part)), secure: attributes.some((part) => /^secure$/i.test(part)) }, win.sessionId);
+     }
+     return response;
+   };
+diff --git a/scripts/testing/published-apps-ui.e2e.test.ts b/scripts/testing/published-apps-ui.e2e.test.ts
+index ed54bfc..c28cc52 100644
+--- a/scripts/testing/published-apps-ui.e2e.test.ts
++++ b/scripts/testing/published-apps-ui.e2e.test.ts
+@@ -18,7 +18,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
+ // @ts-expect-error the skill's helper is plain JavaScript with no types
+ import { publish } from "../../skills/publish-to-netlify/deploy.mjs";
+ import { runControlSeira } from "../control-seira.ts";
+-import { agentBrowser, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
++import { agentBrowser, OPEN_SIDEBAR_TOOLS, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
+ import { fixtureApi } from "./preview-fixture.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+@@ -112,7 +112,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+     await evaluate(`localStorage.setItem("seira-advanced-mode", "1"); window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode" })); true`);
+ 
+     // Nothing published yet: the page says what it is and how to get the first app.
+-    await until(() => evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`), "the Tools section's Estates entry");
++    await until(async () => { await evaluate(OPEN_SIDEBAR_TOOLS); return evaluate(`Boolean(document.querySelector('[data-sidebar-nav="published-apps"]'))`); }, "the Tools section's Estates entry");
+     await shot("tools-menu-desktop");
+     await openPage();
+     expect(await cards()).toEqual([]);
+diff --git a/scripts/testing/rail-profile-ui.e2e.test.ts b/scripts/testing/rail-profile-ui.e2e.test.ts
+index 152c9b9..fe537d7 100644
+--- a/scripts/testing/rail-profile-ui.e2e.test.ts
++++ b/scripts/testing/rail-profile-ui.e2e.test.ts
+@@ -19,6 +19,9 @@ import { launchCloudSendFixture, type CloudSendFixture } from "./cloud-send-fixt
+ import { ensureUiBrowser, UI_TOOLS_DIR } from "./control-seira-ui.ts";
+ import { launchHomeWorld, shotsDir, welcomed, type HomeWorld } from "./one-workspace-fixture.ts";
+ import { decodePng, encodePng } from "./png.ts";
++import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++
++keepScreensOnFailure();
+ 
+ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
+ if (!enabled) console.info("skipping the rail workspaces UI e2e: set SEIRA_UI_E2E=1 to install the pinned browser");
+diff --git a/scripts/testing/routine-run-feedback-ui.e2e.test.ts b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
+index f724f00..39f832b 100644
+--- a/scripts/testing/routine-run-feedback-ui.e2e.test.ts
++++ b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
+@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
+ import { afterAll, expect, it } from "vitest";
+ import { runControlSeira } from "../control-seira.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
++import { ENABLE_ADVANCED_UI } from "./control-seira-ui.ts";
+ 
+ let child: ChildProcess | undefined;
+ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+@@ -22,6 +23,8 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+   const response = await fetch(`${fixture!.url}/api/routines`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Feedback fixture", prompt: "Reply with the fixture response.", botId: fixture!.botId, enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } }) });
+   expect(response.ok).toBe(true);
+   const { routine } = await response.json();
++  // The Tools section exists in Advanced mode only.
++  await ui("eval", "--js", ENABLE_ADVANCED_UI);
+   await click("Tools"); await click("Automations"); await click("List");
+   await expect.poll(() => evaluate('!!document.querySelector(\'article[aria-label="Feedback fixture"] button\')')).toBe(true);
+   await evaluate('document.querySelector(\'article[aria-label="Feedback fixture"] button\').click()');
+diff --git a/scripts/testing/team-conversation-share-ui.e2e.test.ts b/scripts/testing/team-conversation-share-ui.e2e.test.ts
+index e9dd203..7aae1ed 100644
+--- a/scripts/testing/team-conversation-share-ui.e2e.test.ts
++++ b/scripts/testing/team-conversation-share-ui.e2e.test.ts
+@@ -16,6 +16,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
+ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "./cloud-send-fixture.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
+ import { mountPreview, REPO_ROOT } from "./preview-fixture.ts";
++import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++
++keepScreensOnFailure();
+ 
+ const enabled = process.env.SEIRA_UI_E2E === "1";
+ if (!enabled) console.info("skipping the conversation sharing UI e2e: set SEIRA_UI_E2E=1");
+diff --git a/scripts/testing/team-private-default-ui.e2e.test.ts b/scripts/testing/team-private-default-ui.e2e.test.ts
+index 9fb1ce1..c9c0256 100644
+--- a/scripts/testing/team-private-default-ui.e2e.test.ts
++++ b/scripts/testing/team-private-default-ui.e2e.test.ts
+@@ -18,6 +18,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
+ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "./cloud-send-fixture.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
+ import { mountPreview, REPO_ROOT } from "./preview-fixture.ts";
++import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++
++keepScreensOnFailure();
+ 
+ const enabled = process.env.SEIRA_UI_E2E === "1";
+ if (!enabled) console.info("skipping the private-until-shared UI e2e: set SEIRA_UI_E2E=1");
+diff --git a/scripts/testing/team-side-switch-ui.e2e.test.ts b/scripts/testing/team-side-switch-ui.e2e.test.ts
+index 2d86051..418f7d1 100644
+--- a/scripts/testing/team-side-switch-ui.e2e.test.ts
++++ b/scripts/testing/team-side-switch-ui.e2e.test.ts
+@@ -15,6 +15,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
+ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "./cloud-send-fixture.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
+ import { mountPreview, REPO_ROOT } from "./preview-fixture.ts";
++import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++
++keepScreensOnFailure();
+ 
+ const enabled = process.env.SEIRA_UI_E2E === "1";
+ if (!enabled) console.info("skipping the Just me / Team UI e2e: set SEIRA_UI_E2E=1");
+diff --git a/scripts/testing/ui-failure-evidence.ts b/scripts/testing/ui-failure-evidence.ts
+new file mode 100644
+index 0000000..2589eef
+--- /dev/null
++++ b/scripts/testing/ui-failure-evidence.ts
+@@ -0,0 +1,42 @@
++// Keeps what a browser showed when a UI run fails: a picture and the page's text under
++// SEIRA_UI_EVIDENCE_DIR/screens, which a failed run uploads. Without that variable nothing is
++// read or written. It asserts nothing and swallows its own errors, so no result depends on it.
++import { mkdirSync, writeFileSync } from "node:fs";
++import { join, resolve } from "node:path";
++
++export interface Screen {
++  screenshot(file: string): Promise<unknown>;
++  content(): Promise<string>;
++}
++
++const CAPTURE_MS = 5_000;
++const screens = new Map<string, Screen>();
++let saved = 0;
++
++export const watchScreen = (key: string, screen: Screen): void => void screens.set(key, screen);
++export const forgetScreen = (key: string): void => void screens.delete(key);
++
++const within = <T>(work: Promise<T>) => new Promise<T>((done, fail) => {
++  const timer = setTimeout(() => fail(new Error(`no answer within ${CAPTURE_MS}ms`)), CAPTURE_MS);
++  work.then(done, fail).finally(() => clearTimeout(timer));
++});
++
++/** One text file and one picture for the screen named `key`, or for every screen still open. */
++export async function saveScreens(label: string, key?: string): Promise<void> {
++  const root = process.env.SEIRA_UI_EVIDENCE_DIR;
++  if (!root) return;
++  const open = [...screens].filter(([name]) => key === undefined || name === key);
++  await Promise.all(open.map(async ([, screen]) => {
++    try {
++      const folder = join(resolve(root), "screens");
++      mkdirSync(folder, { recursive: true });
++      const at = new Date().toISOString();
++      const file = join(folder, `${at.replace(/[:.]/g, "-")}-${process.pid}-${++saved}-${label.replace(/[^\w-]+/g, "-").slice(0, 80)}`);
++      const content = await within(screen.content()).catch((error: Error) => `could not read the page: ${error.message}`);
++      writeFileSync(`${file}.txt`, `${label}\n${at}\n\n${content}\n`);
++      await within(screen.screenshot(`${file}.png`)).catch(() => {});
++    } catch {
++      // The test's own failure stays the report.
++    }
++  }));
++}
+diff --git a/scripts/testing/ui-failure-hook.ts b/scripts/testing/ui-failure-hook.ts
+new file mode 100644
+index 0000000..b549995
+--- /dev/null
++++ b/scripts/testing/ui-failure-hook.ts
+@@ -0,0 +1,10 @@
++import { afterEach } from "vitest";
++
++import { saveScreens } from "./ui-failure-evidence.ts";
++
++/** After a failed test, keeps what every browser still open in this file was showing. */
++export const keepScreensOnFailure = (): void => {
++  afterEach(async ({ task }) => {
++    if (task.result?.state === "fail") await saveScreens(task.name);
++  }, 30_000);
++};
+diff --git a/scripts/testing/workspace-backup-ui.e2e.test.ts b/scripts/testing/workspace-backup-ui.e2e.test.ts
+index f7db89e..e8192ac 100644
+--- a/scripts/testing/workspace-backup-ui.e2e.test.ts
++++ b/scripts/testing/workspace-backup-ui.e2e.test.ts
+@@ -93,7 +93,14 @@ describe("full backup Settings in the real renderer", () => {
+     await expect.poll(snapshot).toContain('button "Close templates"');
+     await click("Close templates");
+     await click("You");
+-    await click("Settings");
++    // The account menu's entry shares its name with another button, so take the menu item's own ref.
++    let settings: string | undefined;
++    await expect.poll(async () => {
++      const refs = (await ui("snapshot")).refs as Record<string, { name: string; role: string }>;
++      settings = Object.entries(refs).find(([, element]) => element.name === "Settings" && element.role === "menuitem")?.[0];
++      return settings;
++    }, { timeout: 5_000 }).toBeDefined();
++    await ui("click", "--ref", `@${settings}`);
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain('button "Import & export"');
+     await click("Import & export");
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain("Export full backup");

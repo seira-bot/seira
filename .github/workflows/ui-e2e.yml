@@ -2,6 +2,7 @@ name: UI e2e
 
 # Runs the opt-in browser tests (SEIRA_UI_E2E=1) on the source of one release, and checks the upgrade from the
 # release before it. Disposable fixtures only. Both tested commits are pinned below, not the head of the pull request.
+# The UI job also applies this pull request's fixes to the test scripts (scripts/testing only, no product code).
 on:
   pull_request:
     paths:
@@ -17,6 +18,9 @@ concurrency:
 jobs:
   ui:
     name: UI e2e (v0.1.238, shard ${{ matrix.shard }}/4)
+    # Off: any push to this pull request starts the workflow, and another UI run is not approved yet.
+    # Remove this line to turn the job back on.
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -29,6 +33,15 @@ jobs:
           # v0.1.238
           ref: 68f852db7ca61e834eceabeea08af9ef7546fb18
           persist-credentials: false
+      # The pull request's own tree, for the patch to the test scripts. Removed again so vitest does not see its tests.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+          persist-credentials: false
+      - name: Apply the test script fixes
+        run: |
+          git apply --verbose harness/scripts/testing/ui-e2e-v0.1.238.patch
+          rm -rf harness
       # Test harness of this throwaway checkout only: Linux caps a socket path at 108 bytes, and Chrome's
       # profile socket in a test home under the long temp folder name passes it. No product code changes.
       - name: Shorten the test temp folder name
