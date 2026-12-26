@@ -872,7 +872,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const settings = (text: string) => [...text.matchAll(/^ {6}(SEIRA_[A-Z_]+:.*)$/gm)].map((match) => match[1]);
     expect(settings(written)).toEqual(settings(manual));
     // The sign-in lists and mail server are passed only when .env sets them: an empty one would still be set.
-    for (const name of ["SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM", "SEIRA_CONTROL_PLANE_URL", "SEIRA_PHONE_RELAY"]) expect(settings(written)).toContain(`${name}:`);
+    for (const name of ["SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM", "SEIRA_CONTROL_PLANE_URL", "SEIRA_PHONE_RELAY", "SEIRA_LOOPBACK_TRUST"]) expect(settings(written)).toContain(`${name}:`);
     for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
       "- edge:/run/seira", "type: tmpfs"]) {
       expect(written).toContain(line);
@@ -1177,7 +1177,7 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(result.status, result.all).toBe(0);
     const compose = readFileSync(join(result.install, "compose.yaml"), "utf8");
     expect(compose).toContain("hostname: ${SEIRA_HOSTNAME:-seira}");
-    for (const name of ["SEIRA_CONTROL_PLANE_URL", "SEIRA_TUNNEL_HOST_SUFFIX", "SEIRA_CLOUD_ORIGIN"]) expect(compose).toContain(`      ${name}:\n`);
+    for (const name of ["SEIRA_CONTROL_PLANE_URL", "SEIRA_TUNNEL_HOST_SUFFIX", "SEIRA_CLOUD_ORIGIN", "SEIRA_LOOPBACK_TRUST"]) expect(compose).toContain(`      ${name}:\n`);
     const env = readFileSync(join(result.install, ".env"), "utf8");
     expect(env).toContain("SEIRA_TUNNEL_HOST_SUFFIX=tunnels.example.test\n");
     expect(env).toContain("SEIRA_CLOUD_ORIGIN=https://cloud.example.test\n");
