@@ -118,3 +118,25 @@ Invited people change the text blocks of one document at its link. Pictures show
 6. S: the editor keeps the words that lost. Useful now, needs nothing.
 7. NSR: the service's side and its page. Needs this contract and sharing with invited people (#2132). The constant turns on
    only when this is live and reviewed.
+
+## 7. Text for the docs
+
+`apps/docs/content/docs/features/documents.mdx` gets this section in the change that turns the constant on. Until then a test keeps
+it out, because the docs show what people have now.
+
+> ## Let people edit
+>
+> People you invite can edit one document at a link of its own, without a Seira of their own. Only an admin can turn it on, for a
+> document in a chat with one bot. A bot can't, and a document in a room can't be opened.
+>
+> 1. Click **Share** at the top of the document, then **Let people edit**.
+> 2. Seira looks for passwords and keys first. If it finds something, remove it from the document, or allow exactly that text.
+> 3. Click **Stop editing** when you are done. Guests can't write from that moment. The page may still show until the service
+>    confirms it.
+>
+> - The hosting service can read the document, and passes the changes on while your Seira runs.
+> - Bots can read what guests write, but can't change the document while editing is on. A guest's words could try to steer a bot,
+>   and a bot with Full access keeps it. On a Team Cloud, once a bot reads a guest's words, bots in that chat can no longer change
+>   documents.
+> - When a change of yours adds what looks like a password or key, it waits, and guests can't write until you remove or allow it.
+>   Remove a private key instead of allowing its first line.

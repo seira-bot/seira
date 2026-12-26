@@ -17,6 +17,7 @@ import { useStore } from "@/state/store";
 import { unpublishPage } from "../app/app-api";
 import { PublishRefusal } from "../app/PublishRefusal";
 import { Select } from "../Select";
+import { GuestEditingSection } from "./GuestEditing";
 
 interface ShareCopyProps {
   origin: CopyOrigin;
@@ -176,6 +177,7 @@ function ShareCopyDialog({ origin, title, seq, filtered, onChange, onClose }: Sh
               </button>
             </div>
           )}
+          {origin.kind === "document" && <GuestEditingSection documentId={origin.id} seq={seq} />}
         </div>
       </div>
     </div>,

@@ -8,6 +8,7 @@ import { closePage, describePage, onPageOpened, openPage, openPageFor } from "@/
 import { useDocument } from "@/state/documents";
 import { DocumentBody } from "./DocumentBody";
 import { exportPdf, pdfWay } from "./document-pdf";
+import { GuestEditingLine } from "../page/GuestEditing";
 import { PageBar } from "../page/PageBar";
 import { PageChangeBar } from "../page/PageChangeBar";
 import { ShareCopy } from "../page/ShareCopy";
@@ -76,6 +77,7 @@ export function DocumentPane({ threadId, documentId, canWrite, onClose }: { thre
             ]} />
         )}
       </PageBar>
+      {doc && canWrite && <GuestEditingLine documentId={documentId} />}
       {(editor.note || pdf) && (
         <div role="status" data-document-note className="flex items-center gap-2 border-b border-hairline/40 bg-raised px-4 py-1.5 text-[13px] leading-[18px] text-ink">
           <span className="flex-1">{editor.note ? t(`document.note.${editor.note}`) : t(`document.pdf.${pdf!}`)}</span>

@@ -1,5 +1,6 @@
 // What in a document looks like a password or a key, before its text goes to guests.
 import type { DocumentBlock } from "../../shared/document.ts";
+import type { SecretFinding } from "../../shared/document-guests.ts";
 import { findSecrets, waysToRead, type ShownPart, type ShownText } from "../pages/copy-secrets.ts";
 import { readDocument } from "../pages/document-texts.ts";
 
@@ -20,8 +21,6 @@ export interface SecretCheckReply {
   /** Every way to read the texts in `where`. */
   texts: SecretFinding[];
 }
-/** `text` is exactly as the document has it. `block` is null for the title. */
-export interface SecretFinding { block: string | null; text: string }
 
 /** Formatting that takes longer to read is looked at as it was typed only. */
 const PARSE_MS = 4_000;

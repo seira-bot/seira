@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 
 import type { DocumentBlock } from "../../shared/document.ts";
+import type { SecretFinding } from "../../shared/document-guests.ts";
 import { heldSecretSpans, scrubHeldSecrets } from "../../shared/redact.ts";
-import { once, typedTexts, type GuestsKnow, type SecretCheck, type SecretCheckReply, type SecretFinding } from "./secret-check.ts";
+import { once, typedTexts, type GuestsKnow, type SecretCheck, type SecretCheckReply } from "./secret-check.ts";
 
 const CHECK_MS = 15_000;
 const MEMORY_MB = 512;

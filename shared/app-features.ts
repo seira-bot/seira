@@ -1,3 +1,4 @@
+import { GUEST_EDITING } from "./document-guests.ts";
 import { GITHUB_APP_TOOL_NAMES } from "./github-app.ts";
 
 /** One thing the app offers, in the words the person sees. A bot reads this catalog (app_settings action=features)
@@ -977,4 +978,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "A bot answers in the WhatsApp chats it handles, and there it reaches only that chat. When you ask in its own chat, it can also list, read and search its chats, send one message and hand a chat to another bot. New chats have a daily limit.",
     tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
   },
+  ...(GUEST_EDITING ? [{
+    id: "document-guests",
+    name: "Let people edit a document",
+    place: "Share on an open document, then Let people edit",
+    does: "Invited people edit one document of a chat with one bot at its own link. Only an admin turns it on or off, never a bot. Seira first looks for passwords and keys. Bots can't change the document meanwhile. Stop editing ends it at once.",
+  }] : []),
 ];

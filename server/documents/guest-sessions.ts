@@ -3,16 +3,15 @@ import { readFileSync, rmSync, statSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { GUEST_EDITING, type GuestSessionStatus, type SecretFinding } from "../../shared/document-guests.ts";
 import { DOCUMENT_LIMITS as L, documentSaveKey, type DocumentBlock, type DocumentState } from "../../shared/document.ts";
 import { removeDeadTempFiles, retryWhileLocked, syncFolder, writeFileDurably } from "../atomic.ts";
 import { createGuestChannel, guestBlock, type FromService, type GuestChannelOptions } from "./guest-channel.ts";
 import { createGuestWrites } from "./guest-writes.ts";
 import { newSecrets, newTo, type RunSecretCheck } from "./secret-check-job.ts";
-import { typedTexts, type GuestsKnow, type SecretFinding } from "./secret-check.ts";
+import { typedTexts, type GuestsKnow } from "./secret-check.ts";
 import type { DocumentStore } from "./store.ts";
 
-/** While this is false, no session starts and the server never dials. */
-export const GUEST_EDITING = false;
 /** In the data folder, and in no backup. */
 export const GUEST_SESSIONS_FILE = "document-guests.json";
 const AGAIN_MS = 30_000;
@@ -53,12 +52,6 @@ export type GuestStart =
    * may not start it any more. */
   | { ok: false; code: "unavailable" | "document_not_found" | "guest_limit" | "document_changed" | "cancelled" | "check_failed" }
   | { ok: false; code: "secrets"; found: SecretFinding[]; more: number };
-export interface GuestSessionStatus {
-  state: "open" | "ending"; connected: boolean; editors: number;
-  /** The owner's change adds what looks like a password or key, or could not be checked (`failed`). It waits until they
-   * remove or allow that. */
-  held?: { found: SecretFinding[]; more: number; failed: boolean };
-}
 type OwnerTexts = ReadonlyMap<string, string>;
 const textsOf = (block: DocumentBlock) => JSON.stringify(typedTexts(block));
 const byGuest = (block: DocumentBlock) => block.by.kind === "guest";

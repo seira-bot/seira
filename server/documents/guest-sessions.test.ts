@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor } from "../../shared/document.ts";
+import { GUEST_EDITING } from "../../shared/document-guests.ts";
 import { syncFolder, writeFileDurably } from "../atomic.ts";
 import { newEstateCredential } from "../pages/estate-service.ts";
 import { startFakeGuestService, type FakeGuestService } from "../testing/fake-guest-service.ts";
 import { createGuestChannel, newGuestCredential } from "./guest-channel.ts";
-import { createGuestSessions, GUEST_EDITING, GUEST_SESSIONS_FILE, placeOfFile, type GuestSessions } from "./guest-sessions.ts";
+import { createGuestSessions, GUEST_SESSIONS_FILE, placeOfFile, type GuestSessions } from "./guest-sessions.ts";
 import { checkSecrets } from "./secret-check.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
