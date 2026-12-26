@@ -1,7 +1,7 @@
 // Before connecting, the Connect sheet asks the address who it is: the server's public descriptor names it, and a
 // failure is sorted into one thing the person can fix.
 import { EXAMPLE_ADDRESS, isLoopbackHost, parseServerInput, serverTransport } from "./server-address.mjs";
-import { inTailscaleRange, isTailnetName } from "./tailnet.mjs";
+import { bareAddress, inTailscaleRange, isTailnetName } from "./tailnet.mjs";
 import { sentWireName } from "./phone-wire-names.mjs";
 import { isPlainOriginText } from "./pair-link.mjs";
 
@@ -49,8 +49,23 @@ function tailnetProblem(kind, platform, tailnet, magicDnsOff) {
   return "tailnetSilent";
 }
 
+/**
+ * The tailnet problem behind a request to `hostname` that failed as `kind` (failureKind), or null when the address does not
+ * prove a tailnet. `tailnet()`: whether this computer is on one; `magicDns()`: whether that tailnet has MagicDNS on (null: unknown).
+ */
+export async function tailnetCause({ hostname, kind, platform = process.platform, tailnet, magicDns }) {
+  const bare = bareAddress(hostname);
+  const named = isTailnetName(bare);
+  const connected = tailnet();
+  // A bare 100.64/10 address counts only on a computer that is on a tailnet: carrier NAT and other VPNs use that range.
+  if (!named && !(inTailscaleRange(bare) && connected)) return null;
+  // Names under .ts.net only resolve through MagicDNS, so a tailnet with it off cannot find them at all.
+  const magicDnsOff = named && kind === "dns" && connected && (await Promise.resolve().then(magicDns).catch(() => null)) === false;
+  return tailnetProblem(kind, platform, connected, magicDnsOff);
+}
+
 /** Chromium's net errors (Electron 43 `session.fetch`) and Node's (undici) for the same causes. */
-function failureKind(error) {
+export function failureKind(error) {
   const text = `${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""} ${error?.name ?? ""}`;
   if (/NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN|EAI_NONAME/i.test(text)) return "dns";
   if (/ERR_CERT|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i.test(text)) return "certificate";
@@ -132,12 +147,8 @@ export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnv
       const blockedOnMac = platform === "darwin" && serverTransport(origin) === "private-http" && (kind === "unreachable" || kind === "timeout");
       // Once a candidate turned out to be another computer's desktop app, that's the problem to report.
       if (failure?.problem === "desktopApp") continue;
-      // A bare 100.64/10 address counts only on a computer that is on a tailnet: carrier NAT and other VPNs use that range.
-      const bare = hostname.replace(/^\[|\]$/g, "");
-      const tailnetHost = (isTailnetName(bare) || (inTailscaleRange(bare) && tailnet())) && found.kind !== "certificate" && found.kind !== "notSeira";
-      // Names under .ts.net only resolve through MagicDNS, so a tailnet with it off cannot find them at all.
-      const magicDnsOff = tailnetHost && found.kind === "dns" && isTailnetName(bare) && tailnet() && (await Promise.resolve().then(magicDns).catch(() => null)) === false;
-      const problem = loopback ? { problem: "loopback", host } : tailnetHost ? { problem: tailnetProblem(found.kind, platform, tailnet(), magicDnsOff), host } : blockedOnMac ? { problem: "localNetwork", host }
+      const onTailnet = loopback || found.kind === "certificate" || found.kind === "notSeira" ? null : await tailnetCause({ hostname, kind: found.kind, platform, tailnet, magicDns });
+      const problem = loopback ? { problem: "loopback", host } : onTailnet ? { problem: onTailnet, host } : blockedOnMac ? { problem: "localNetwork", host }
         : { problem: kind === "refused" || kind === "timeout" ? "unreachable" : kind, host, ...(kind === "refused" || kind === "timeout" ? { reason: kind } : {}) };
       // A later guess at a tailnet name that just didn't answer says less than whatever an earlier one said.
       if (!(failure && problem.problem === "tailnetSilent")) failure = problem;
