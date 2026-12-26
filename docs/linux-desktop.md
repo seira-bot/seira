@@ -89,8 +89,20 @@ For a downloaded release AppImage, use `Seira.AppImage` in place of the versione
 
 ### Arch Linux and EndeavourOS
 
-Arch-based distributions are not an official target. The release AppImage runs there, or you can build a native
-`.pacman` package yourself.
+Arch-based distributions are not an official target. The AUR package `seira-bin` installs the release build, the
+release AppImage runs there, or you can build a native `.pacman` package yourself.
+
+#### AUR package (`seira-bin`)
+
+`seira-bin` repacks the Debian package of a GitHub release and checks it against the release's checksum. It needs an
+AUR helper such as `yay` or `paru`:
+
+```sh
+yay -S seira-bin
+```
+
+On Omarchy, open the menu with **Super + Alt + Space**, choose **Install → AUR** and search for `seira-bin`. pacman
+updates the app (`yay -Syu`); Seira does not offer its own update button there.
 
 #### Native pacman package
 Releases and CI do not build this package and nothing tests it. Removing it cleans up the launcher and browser
@@ -175,6 +187,8 @@ The app checks for updates in the background and downloads them by itself. Nothi
   and opening a terminal, and says why. Set `SEIRA_UPDATE_INSTALL=terminal` to always use the terminal.
 - **AppImage.** The update replaces the AppImage when you restart; no password is needed.
 - **rpm and pacman packages** still use the terminal hand-off.
+- **AUR package (`seira-bin`).** pacman updates the app with the rest of the system. Seira does not check, download
+  or install updates itself, and Settings says so.
 - **Snap and Flatpak.** The store updates the app. Seira does not check, download or install updates itself, and
   Settings says so instead of showing an update button.
 
@@ -367,7 +381,8 @@ Cua's Hyprland plugin turned on. The plugin gives bots two seats of their own in
 keyboard. Every other Wayland desktop (GNOME, KDE, Sway, or Hyprland without the plugin) keeps the safety gate above.
 Support is experimental, like the plugin itself, which Omarchy leaves off by default and outside its normal installer.
 
-1. Install and start the AppImage as in [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros-appimage).
+1. Install Seira from the AUR as in [AUR package](#aur-package-seira-bin): **Install → AUR → `seira-bin`** in the
+   Omarchy menu, or `yay -S seira-bin`. The AppImage also works, as in [Portable AppImage](#portable-appimage).
 2. Install Omarchy's Cua packages, `cua-driver-bin` and `cua-hyprland-plugin`, and turn the plugin on as
    [Cua's Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In Omarchy's Lua configuration that is
    `hl.config({plugin = {cua = {enabled = true}}})`; in a legacy configuration, `plugin:cua:enabled = true`. Then run
