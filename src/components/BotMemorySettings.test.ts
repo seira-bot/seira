@@ -108,13 +108,12 @@ describe("BotMemorySettings", () => {
     render();
     type("4");
     blur();
-    await settle();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Too much");
+    // React draws the failure in a task of its own, which a busy machine can run after a zero timer.
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Too much"));
     fixture.api.mockRejectedValueOnce("x");
     type("5");
     blur();
-    await settle();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save the memory limit. Try again.");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save the memory limit. Try again."));
   });
 
   it("disables the field and explains it when the limit was fixed at start", () => {
