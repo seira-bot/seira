@@ -32,6 +32,9 @@ services:
       SEIRA_PHONE_RELAY: ${SEIRA_PHONE_RELAY:-}
       # Empty: Seira's push relay for alerts to a closed phone app (docs/phone-push.md).
       SEIRA_PUSH_RELAY_URL: ${SEIRA_PUSH_RELAY_URL:-}
+      # Who a request from inside the container acts as: "service" or "owner" (docs/self-hosting.md, SEIRA_LOOPBACK_TRUST).
+      # Unset, or left empty in .env, the server picks its own default.
+      SEIRA_LOOPBACK_TRUST: ${SEIRA_LOOPBACK_TRUST:-}
     healthcheck:
       test:
         - CMD

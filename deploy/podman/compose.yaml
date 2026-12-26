@@ -29,6 +29,9 @@ services:
       SEIRA_WEBHOOK_PORT: ${SEIRA_WEBHOOK_PORT:-8800}
       SEIRA_PUBLIC_URL: ${SEIRA_PUBLIC_URL:-http://localhost:8080}
       SEIRA_WEBHOOK_PUBLIC_URL: ${SEIRA_PUBLIC_URL:-http://localhost:8080}
+      # Who a request from inside the container acts as: "service" or "owner" (docs/self-hosting.md, SEIRA_LOOPBACK_TRUST).
+      # Unset, or left empty in .env, the server picks its own default.
+      SEIRA_LOOPBACK_TRUST: ${SEIRA_LOOPBACK_TRUST:-}
     healthcheck:
       test: [CMD-SHELL, 'curl -fsS http://127.0.0.1:$$SEIRA_PORT/api/health | grep -q -e seira -e openmausbot']
       interval: 15s

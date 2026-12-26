@@ -321,6 +321,18 @@ describe("container images", () => {
     }
   });
 
+  it("passes SEIRA_LOOPBACK_TRUST from .env to the server alone, in every compose file", () => {
+    for (const file of ["../compose.yaml", "../deploy/docker-compose.yml", "../deploy/podman/compose.yaml"]) {
+      const { services } = parse(readFileSync(new URL(file, import.meta.url), "utf8"));
+      // No value, or an empty default: unset, the server picks its own trust.
+      expect(services.seira.environment, file).toHaveProperty("SEIRA_LOOPBACK_TRUST");
+      expect([null, "${SEIRA_LOOPBACK_TRUST:-}"], file).toContain(services.seira.environment.SEIRA_LOOPBACK_TRUST);
+      for (const [name, service] of Object.entries<{ environment?: object }>(services)) {
+        if (name !== "seira") expect(Object.keys(service.environment ?? {}), `${file} ${name}`).not.toContain("SEIRA_LOOPBACK_TRUST");
+      }
+    }
+  });
+
   it("keeps an earlier install's data volume when .env names its old project, as the update note says", () => {
     const { name, volumes } = parse(readFileSync(new URL("../compose.yaml", import.meta.url), "utf8"));
     expect(name).toBe("${COMPOSE_PROJECT_NAME:-seira}");
