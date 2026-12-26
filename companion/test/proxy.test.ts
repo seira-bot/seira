@@ -392,6 +392,38 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect((await device("POST", "/api/storage/tmp/clear", { body: {} })).status).toBe(404);
   });
 
+  it("lets a device bring back a conversation it deleted, and never remove one for good", async () => {
+    const botId = (await device("GET", "/api/bots")).body.bots[0].id as string;
+    const room = (await device("POST", "/api/groups", { body: { name: "Launch", memberIds: [botId] } })).body.group.id as string;
+    const trash = async () => {
+      const answer = await device("GET", "/api/trash");
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      return answer.body.threads as Array<{ kind: string; ownerId: string; ownerName: string; purgeAt: number; task: { threadId: string; title: string } }>;
+    };
+    expect((await device("GET", "/api/trash", { token: null })).status).toBe(401);
+    for (const [kind, owner, id] of [["bot", "bots", botId], ["room", "groups", room]] as const) {
+      const made = await device("POST", `/api/${owner}/${id}/tasks`, { body: { title: `Notes of a ${kind}` } });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const threadId = made.body.task.threadId as string;
+      const task = `/api/${owner}/${id}/tasks/${threadId}`;
+      expect((await device("DELETE", task)).status).toBe(200);
+      const row = (await trash()).find((entry) => entry.task.threadId === threadId);
+      expect(row).toMatchObject({ kind, ownerId: id, ownerName: expect.any(String), task: { title: `Notes of a ${kind}` } });
+      expect(row!.purgeAt).toBeGreaterThan(Date.now());
+      expect(JSON.stringify(row)).not.toMatch(/resumeCursor|purgingAt|purgeSessions|purgeUploads/);
+
+      expect(await device("DELETE", `${task}/permanent`)).toMatchObject({ status: 404, body: { error: `no route: DELETE ${task}/permanent` } });
+      expect((await device("POST", `${task}/restore`, { token: null })).status).toBe(401);
+      expect((await trash()).map((entry) => entry.task.threadId)).toContain(threadId);
+
+      const restored = await device("POST", `${task}/restore`);
+      expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+      expect(restored.body.task.threadId).toBe(threadId);
+      expect((await trash()).map((entry) => entry.task.threadId)).not.toContain(threadId);
+      expect(await device("POST", `${task}/restore`)).toMatchObject({ status: 404, body: { error: "no such thread in the Trash" } });
+    }
+  });
+
   it("lets a device answer an approval, and manage its own chats", async () => {
     // The harness's own "no such pending request" proves the route arrived.
     const { body } = await device("GET", "/api/bots");

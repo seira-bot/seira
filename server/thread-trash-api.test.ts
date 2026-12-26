@@ -93,3 +93,39 @@ it("refuses a bot's own turn bearer on every Trash route", async () => {
   }
   expect(await trashIds(bob)).toContain(threadId);
 });
+
+it("shows and restores on a member's phone only their own conversations, of a bot and of a room", async () => {
+  const code = await team.as(bob, "POST", "/api/team/phone-pairing", {});
+  expect(code.status, JSON.stringify(code.body)).toBe(200);
+  const redeemed = await fetch(`${team.base}/api/auth/pair`, { method: "POST", headers: { ...fx.edge, "content-type": "application/json" }, body: JSON.stringify({ code: code.body.code, label: "Bob's phone" }) });
+  const phone = ((await redeemed.json()) as { token: string }).token;
+  const newRoom = async (token: string, name: string) => {
+    const made = await team.as(token, "POST", "/api/groups", { name, memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body.group.id as string;
+  };
+  const rooms = { bob: await newRoom(bob, "Bob's room"), carl: await newRoom(carl, "Carl's room") };
+  const deleted: Record<string, string> = {};
+  for (const [who, token] of [["bob", bob], ["carl", carl]] as const) {
+    for (const [kind, base] of [["bot", `/api/bots/${botId}`], ["room", `/api/groups/${rooms[who]}`]] as const) {
+      const made = await team.as(token, "POST", `${base}/tasks`, { title: `${who} ${kind}` });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const task = `${base}/tasks/${made.body.task.threadId}`;
+      expect((await team.as(token, "DELETE", task)).status).toBe(200);
+      deleted[`${who} ${kind}`] = task;
+    }
+  }
+  const titles = async (token: string) => ((await team.as(token, "GET", "/api/trash")).body.threads as Array<{ kind: string; task: { title: string } }>).map((entry) => `${entry.kind}: ${entry.task.title}`);
+  expect(await titles(phone)).toEqual(await titles(bob));
+  expect(await titles(phone)).toEqual(expect.arrayContaining(["bot: bob bot", "room: bob room"]));
+  expect((await titles(phone)).join()).not.toContain("carl");
+  for (const kind of ["bot", "room"]) {
+    expect([403, 404], kind).toContain((await team.as(phone, "POST", `${deleted[`carl ${kind}`]}/restore`)).status);
+    const restored = await team.as(phone, "POST", `${deleted[`bob ${kind}`]}/restore`);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    expect(restored.body.task.title).toBe(`bob ${kind}`);
+    expect(JSON.stringify(restored.body)).not.toContain("carl ");
+  }
+  expect((await titles(phone)).join()).not.toMatch(/bob (?:bot|room)/);
+  expect(await titles(carl)).toEqual(expect.arrayContaining(["bot: carl bot", "room: carl room"]));
+});

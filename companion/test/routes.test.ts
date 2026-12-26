@@ -85,6 +85,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/tasks/th_1"],
     ["PATCH", "/api/bots/bot_123/tasks/th_1"],
     ["DELETE", "/api/bots/bot_123/tasks/th_1"],
+    ["GET", "/api/trash"],
+    ["POST", "/api/bots/bot_123/tasks/th_1/restore"],
+    ["POST", "/api/groups/room-1/tasks/th_1/restore"],
     ["PATCH", "/api/bots/bot_123/profile"],
     ["PATCH", "/api/bots/bot_123/model"],
     ["POST", "/api/bots/bot_123/avatar/generate"],
@@ -233,6 +236,24 @@ describe("what it may not", () => {
       ["GET", "/api/announcements/"], ["GET", "/API/announcements"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
     ] as const) {
       expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the Trash and restore from it, and never remove a conversation for good", () => {
+    const restores = ["/api/bots/bot_123/tasks/th_1/restore", "/api/groups/room-1/tasks/th_1/restore"];
+    for (const [allowed, path] of [["GET", "/api/trash"], ...restores.map((path) => ["POST", path])] as Array<[string, string]>) {
+      expect(ask(allowed, path, false)?.status).toBe(401);
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", allowed.toLowerCase()]) {
+        if (method !== allowed) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+      }
+    }
+    for (const path of [
+      "/api/bots/bot_123/tasks/th_1/permanent", "/api/groups/room-1/tasks/th_1/permanent",
+      "/api/trash/", "/api/trash\n", "/API/trash", "/api/trash/th_1", "/api/sync/trash", "/api/sync/trash/restore",
+      ...restores.flatMap((path) => [`${path}/`, `${path}\n`, `${path}/permanent`, path.replace("/th_1", "/th_1%2F..")]),
+      "/api/rooms/room-1/tasks/th_1/restore",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
   });
 
