@@ -1,10 +1,12 @@
 // No answer ever carries a saved value: a saved secret is only ever replaced. A Team Cloud member sees and deletes only
 // the secrets of their own; an admin, only the team's and their own.
-import { SECRET_VALUE_MAX_BYTES, VAULT_SECRET_NAME_MAX, type LinkedSecret } from "../../shared/vault.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { SECRET_VALUE_MAX_BYTES, VAULT_SECRET_NAME_MAX, type LinkedSecret, type VaultNames, type VaultSecret } from "../../shared/vault.ts";
+import type { BitwardenStatus, LoginSummary, OnePasswordStatus } from "../../shared/logins.ts";
+import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { TEAM_READER, type VaultReader, type VaultStore } from "../vault-store.ts";
 import { isJson, parseBots, type LoginRouteDeps } from "./logins.ts";
+import { fromPairedPhone } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface VaultRouteDeps {
@@ -41,6 +43,23 @@ function parseValue(raw: unknown): Parsed<string | undefined> {
   return value && Buffer.byteLength(value) <= SECRET_VALUE_MAX_BYTES ? { ok: true, value } : { ok: false, error: VAULT_ERRORS.value };
 }
 
+interface VaultList {
+  logins: LoginSummary[];
+  secrets: Array<VaultSecret | LinkedSecret>;
+  onePassword: OnePasswordStatus;
+  bitwarden?: BitwardenStatus;
+}
+
+/** Security invariant: each field is named here, so one added to the Vault later does not reach a phone by itself. */
+function vaultNames({ logins, secrets, onePassword, bitwarden }: VaultList): VaultNames {
+  return {
+    logins: logins.map(({ site, hasTotp, source, bots }) => ({ site, hasTotp, source, bots })),
+    secrets: secrets.map(({ name, bots }) => ({ name, bots })),
+    onePassword: { connected: onePassword.connected },
+    ...(bitwarden ? { bitwarden: { connected: bitwarden.connected } } : {}),
+  };
+}
+
 export function createVaultRoutes(deps: VaultRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/vault" && !path.startsWith("/api/vault/")) return PASS;
@@ -49,10 +68,13 @@ export function createVaultRoutes(deps: VaultRouteDeps): RouteHandler {
     const readable = (id: string) => deps.secrets.listSecrets(reader).some((secret) => secret.id === id);
     if (path === "/api/vault") {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const phone = fromPairedPhone(req, auth);
+      if (phone && !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can see the Vault on a phone." });
       const bitwarden = deps.logins.bitwarden;
       if (!reader.team) return json(res, 200, { logins: [], secrets: deps.secrets.listSecrets(reader), onePassword: { connected: false }, ...(bitwarden ? { bitwarden: { connected: false } } : {}) });
-      return json(res, 200, { logins: [...deps.logins.list(), ...deps.logins.onePassword.list(), ...(bitwarden?.list() ?? [])], secrets: [...deps.secrets.listSecrets(reader), ...(deps.linked?.() ?? [])],
-        onePassword: deps.logins.onePassword.status(), ...(bitwarden ? { bitwarden: bitwarden.status() } : {}) });
+      const list: VaultList = { logins: [...deps.logins.list(), ...deps.logins.onePassword.list(), ...(bitwarden?.list() ?? [])], secrets: [...deps.secrets.listSecrets(reader), ...(deps.linked?.() ?? [])],
+        onePassword: deps.logins.onePassword.status(), ...(bitwarden ? { bitwarden: bitwarden.status() } : {}) };
+      return json(res, 200, phone ? vaultNames(list) : list);
     }
     if (path !== SECRETS && !path.startsWith(`${SECRETS}/`)) return json(res, 404, { error: "not found" });
     if (!reader.team && method !== "DELETE") return json(res, 403, { error: "Only an admin can add or change a secret in the Vault." });
