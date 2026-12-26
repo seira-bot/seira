@@ -495,6 +495,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/people/invite
 /api/people/plan
 /api/people/plan/remove
+/api/people/summary
 /api/phones
 /api/phones/:id
 /api/phones/self

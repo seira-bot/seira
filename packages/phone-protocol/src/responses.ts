@@ -34,6 +34,27 @@ export interface PairedPhoneList {
   ways?: { wifi: boolean; anywhere: boolean };
 }
 
+/** GET /api/people/summary: who can sign in to this computer or server, to read only, for the admin scope. */
+export interface PeopleSummary {
+  /** `listed`: this server keeps the list. `managedElsewhere`: an organization's Admin keeps it, and `people` holds who
+   * signed in here. The others have no list here, and `people` is empty: a computer that is not shared, a personal Cloud,
+   * and a Team Cloud, whose people are managed elsewhere. */
+  state: "listed" | "managedElsewhere" | "notShared" | "myCloud" | "teamCloud";
+  people: Array<{
+    /** An address, or an `@domain` entry that lets in everyone there. */
+    entry: string;
+    role: "admin" | "member";
+    /** Epoch milliseconds, or null for someone with no device signed in now. */
+    lastSeenAt: number | null;
+    /** The devices signed in now. */
+    devices: number;
+    /** The `@domain` entry that let this person in. Absent for someone the list names. */
+    via?: string;
+  }>;
+  /** How many people hold a place, and how many the plan allows: null for no limit. Absent where no plan applies. */
+  places?: { used: number; limit: number | null };
+}
+
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
 export interface PairedDevice {
   id: string;

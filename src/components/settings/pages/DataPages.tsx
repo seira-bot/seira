@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import { placeListsPeople } from "../../../../shared/people-list";
 import { ActivitySection } from "../../ActivitySection";
 import { AdminOnly } from "../../AdminOnly";
 import { ApprovalHistorySetting } from "../../ApprovalHistorySetting";
@@ -63,7 +64,7 @@ export function DataPage() {
 
 export function PeoplePage() {
   const { ctx } = useSettingsShell();
-  const members = ctx.here ? ctx.sharing : !ctx.cloud;
+  const members = placeListsPeople(ctx);
   return <>
     {ctx.here && <ShareComputerCard controls={ctx.shareComputer} />}
     {members && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}

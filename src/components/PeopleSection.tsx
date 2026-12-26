@@ -11,6 +11,7 @@ import { canPairDevices } from "./ServerPairingCard";
 import { withEntry, withoutEntry, type SignInLists } from "./SignInAccessCard";
 import { Card, Switch } from "./SettingsPrimitives";
 import { PeoplePlanFull, PeoplePlanKey, PeoplePlanSummary } from "./PeoplePlan";
+import { listedPeople, signedInPeople, type PersonRole, type PersonSession, type SignInPerson } from "../../shared/people-list";
 import type { JoinedPerson, PeoplePlanStatus } from "../../shared/people-plan";
 import { CopyLink, inviteLink } from "./InviteLink";
 import { InviteDialog } from "./InviteDialog";
@@ -19,90 +20,32 @@ import type { GrantLevel } from "../../shared/department-access";
 
 export { CopyLink, inviteLink };
 
-export type Role = "admin" | "member";
+export type Role = PersonRole;
 
-
-export interface Person {
-  entry: string;
-  role: Role;
-  isDomain: boolean;
-  lastSeenAt: number | null;
-  devices: number;
+export interface Person extends SignInPerson {
   turns: number;
   costUsd: number | null;
   estimated?: boolean;
-  /** The `@domain` entry that let this person in; set for people who joined without being listed. */
-  via?: string;
 }
 
-export function mergePeople(
-  lists: SignInLists,
-  sessions: Array<{ email?: string; lastSeenAt: number }>,
-  usage: Array<{ key: string; turns: number; costUsd: number | null; estimatedUsd?: number | null }>,
-  joined: readonly JoinedPerson[] = [],
-): Person[] {
-  const people: Person[] = [];
-  const seen = new Set<string>();
-  const add = (entry: string, role: Role) => {
-    const key = entry.trim().toLowerCase();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    const devices = sessions.filter((session) => session.email?.toLowerCase() === key);
-    const month = usage.find((group) => group.key === `user:${key}`);
-    people.push({
-      entry: key,
-      role,
-      isDomain: key.startsWith("@"),
-      lastSeenAt: devices.length ? Math.max(...devices.map((session) => session.lastSeenAt)) : null,
-      devices: devices.length,
-      turns: month?.turns ?? 0,
-      costUsd: month?.costUsd ?? null,
-      ...(hasFiniteCost(month?.estimatedUsd) && month.estimatedUsd > 0 ? { estimated: true } : {}),
-    });
+type SpentByPerson = Array<{ key: string; turns: number; costUsd: number | null; estimatedUsd?: number | null }>;
+
+const withSpending = (person: SignInPerson, usage: SpentByPerson): Person => {
+  const month = usage.find((group) => group.key === `user:${person.entry}`);
+  return {
+    ...person,
+    turns: month?.turns ?? 0,
+    costUsd: month?.costUsd ?? null,
+    ...(hasFiniteCost(month?.estimatedUsd) && month.estimatedUsd > 0 ? { estimated: true } : {}),
   };
-  for (const entry of lists.admins) add(entry, "admin");
-  for (const entry of lists.members) add(entry, "member");
-  for (const person of joined) {
-    const key = person.email.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    const month = usage.find((group) => group.key === `user:${key}`);
-    people.push({
-      entry: key,
-      role: person.role,
-      isDomain: false,
-      lastSeenAt: person.lastSeenAt,
-      devices: person.devices,
-      turns: month?.turns ?? 0,
-      costUsd: month?.costUsd ?? null,
-      ...(hasFiniteCost(month?.estimatedUsd) && month.estimatedUsd > 0 ? { estimated: true } : {}),
-      via: person.via,
-    });
-  }
-  return people;
+};
+
+export function mergePeople(lists: SignInLists, sessions: PersonSession[], usage: SpentByPerson, joined: readonly JoinedPerson[] = []): Person[] {
+  return listedPeople(lists, sessions, joined).map((person) => withSpending(person, usage));
 }
 
-export function peopleFromSessions(
-  sessions: Array<{ email?: string; lastSeenAt: number; scopes?: string[] }>,
-  usage: Array<{ key: string; turns: number; costUsd: number | null }>,
-): Person[] {
-  const byEmail = new Map<string, Array<{ lastSeenAt: number; scopes?: string[] }>>();
-  for (const session of sessions) {
-    const email = session.email?.trim().toLowerCase();
-    if (email) byEmail.set(email, [...(byEmail.get(email) ?? []), session]);
-  }
-  return [...byEmail.entries()].map(([entry, devices]) => {
-    const month = usage.find((group) => group.key === `user:${entry}`);
-    return {
-      entry,
-      role: devices.some((device) => device.scopes?.includes("admin")) ? "admin" : "member",
-      isDomain: false,
-      lastSeenAt: Math.max(...devices.map((device) => device.lastSeenAt)),
-      devices: devices.length,
-      turns: month?.turns ?? 0,
-      costUsd: month?.costUsd ?? null,
-    } satisfies Person;
-  }).sort((a, b) => (a.role === b.role ? a.entry.localeCompare(b.entry) : a.role === "admin" ? -1 : 1));
+export function peopleFromSessions(sessions: PersonSession[], usage: SpentByPerson): Person[] {
+  return signedInPeople(sessions).map((person) => withSpending(person, usage));
 }
 
 export function lastSeenLabel(lastSeenAt: number | null, now = Date.now()): string {

@@ -49,6 +49,7 @@ describe("what the app may do", () => {
     ["GET", "/api/team-map"],
     ["GET", "/api/companion/endpoints"],
     ["GET", "/api/companion/devices"],
+    ["GET", "/api/people/summary"],
     ["GET", "/api/bots"],
     ["POST", "/api/bots"],
     ["POST", "/api/bots/bot_123/duplicate"],
@@ -464,6 +465,18 @@ describe("what it may not", () => {
       "/api/devices", "/api/devices/", "/api/devices/d1", "/api/devices/d1/browser-control",
     ]) {
       for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual(refused);
+    }
+  });
+
+  it("lets a paired phone read who can sign in, and keeps every change to people on the computer", () => {
+    expect(ask("GET", "/api/people/summary", false)?.status).toBe(401);
+    expect(ask("GET", "/api/people/summary")).toBeNull();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(allowed(method, "/api/people/summary"), method).toBe(false);
+    for (const path of [
+      "/api/people", "/api/people/", "/api/people/summary/", "/api/people/summary/x", "/api/people/summary?full=1", "/api/people%2Fsummary",
+      "/api/people/plan", "/api/people/plan/key", "/api/people/plan/remove", "/api/people/invite", "/api/auth/sessions",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
   });
 

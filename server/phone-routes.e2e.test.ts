@@ -72,6 +72,29 @@ describe("phone routes", () => {
     expect((await call("/api/companion/devices", { headers: { "x-forwarded-for": "203.0.113.9" } })).status).toBe(403);
   }, 60_000);
 
+  it("gives an admin's phone who can sign in, and refuses a phone without the admin scope", async () => {
+    const pair = async (scopes: string[]) => {
+      const { code } = JSON.parse((await call("/api/auth/pairing", { method: "POST", body: JSON.stringify({ scopes, device: "phone" }) })).text) as { code: string };
+      const paired = await call("/api/auth/pair", { method: "POST", body: JSON.stringify({ code, label: "People phone" }) });
+      return { authorization: `Bearer ${(JSON.parse(paired.text) as { token: string }).token}` };
+    };
+    const saved = await call("/api/config", { method: "PUT", body: JSON.stringify({ signIn: { admins: ["boss@corp.test"], members: ["@corp.test"] } }) });
+    expect(saved.status, saved.text).toBe(200);
+    const answer = await call("/api/people/summary", { headers: await pair(["admin", "client"]) });
+    expect(answer.status, answer.text).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      state: "listed",
+      people: [
+        { entry: "boss@corp.test", role: "admin", lastSeenAt: null, devices: 0 },
+        { entry: "@corp.test", role: "member", lastSeenAt: null, devices: 0 },
+      ],
+      places: { used: 1, limit: 5 },
+    });
+    const refused = await call("/api/people/summary", { headers: await pair(["client"]) });
+    expect(refused.status).toBe(403);
+    expect(refused.text).not.toContain("corp.test");
+  }, 60_000);
+
   it("gives a verified desktop companion the single-person reader key", async () => {
     const owner = randomBytes(32).toString("base64url");
     const companion = randomBytes(32).toString("base64url");
