@@ -117,19 +117,26 @@ export async function removePlace(id: string): Promise<CloudRemoveOutcome> {
   return answer.outcome;
 }
 
-/** Make … my home, from a server's menu: main starts moving this computer's bots there. True once it started, else main's
- * own words for why not. */
-export async function makeHome(id: string): Promise<true | string> {
-  const start = bridge()?.makeHome;
-  if (!start) return t("rail.makeHomeFailed");
+/** True once main started it for that place, else main's own words for why not. */
+async function startFor(id: string, start: ((id: string) => Promise<unknown>) | undefined, failed: string): Promise<true | string> {
+  if (!start) return failed;
   try {
     await start(id);
-    void refreshPlaces();
     return true;
   } catch (cause) {
-    return ipcErrorText(cause) ?? t("rail.makeHomeFailed");
+    return ipcErrorText(cause) ?? failed;
   }
 }
+
+/** Make … my home, from a server's menu: main starts moving this computer's bots there. */
+export async function makeHome(id: string): Promise<true | string> {
+  const outcome = await startFor(id, bridge()?.makeHome, t("rail.makeHomeFailed"));
+  if (outcome === true) void refreshPlaces();
+  return outcome;
+}
+
+/** Copy signed-in sites…, from a server's menu: main opens the app's own window, where every choice is made. */
+export const copySites = (id: string): Promise<true | string> => startFor(id, bridge()?.copySites, t("rail.copySitesFailed"));
 
 /** Whether a rail of places stands beside this page: the window's own (main says so: `beside`), or one drawn on it from a
  * list main gave it (two places or more). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DOCUMENT_LIMITS, documentMarkdown, documentOutline, type DocumentAuthor } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS, DOCUMENT_SAVE_KEY_PATTERN, documentMarkdown, documentOutline, documentSaveKey, type DocumentAuthor, type DocumentBlock } from "../../shared/document.ts";
 import { openDocumentStore } from "./store.ts";
 
 const BOT: DocumentAuthor = { kind: "bot", id: "mira" };
@@ -80,6 +80,81 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: 3, ops: [{ op: "update", id: one, set: { text: "read first" } }] })).toMatchObject({ ok: true, seen: 4 });
   });
 
+  it("names a save by its key to its own author only, and counts it once", () => {
+    const { store, doc } = fresh();
+    const EVE: DocumentAuthor = { kind: "person", id: "eve" }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor, text: string) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "paragraph", text } }] });
+    const first = save(ADA, "Ada's");
+    expect(first).toMatchObject({ ok: true, added: ["b1"] });
+    // Someone else with the same key gets a save of their own, and changes nothing in Ada's.
+    expect(save(EVE, "Eve's")).toMatchObject({ ok: true, added: ["b2"] });
+    expect(store.get(doc.id, ADA)!.saves).toEqual([{ key, added: ["b1"] }]);
+    expect(store.get(doc.id, EVE)!.saves).toEqual([{ key, added: ["b2"] }]);
+    expect(store.get(doc.id, BOT)!.saves).toEqual([]);
+    expect(store.get(doc.id)).not.toHaveProperty("saves");
+    expect(JSON.stringify(store.get(doc.id))).not.toContain(key);
+
+    expect(save(ADA, "Ada's")).toMatchObject({ ok: true, added: ["b1"], state: { seq: 2 } });
+    expect(store.get(doc.id)!.blocks.map((block) => block.text)).toEqual(["Ada's", "Eve's"]);
+  });
+
+  it("keeps the saves of a person and a bot with the same id apart", () => {
+    const { store, doc } = fresh();
+    const person: DocumentAuthor = { kind: "person", id: BOT.id }, key = "a-key-of-the-page-1";
+    const save = (author: DocumentAuthor) => store.write(doc.id, { author, base: store.get(doc.id)!.seq, key, ops: [{ op: "insert", block: { type: "divider" } }] });
+    save(BOT);
+    expect(store.get(doc.id, person)!.saves).toEqual([]);
+    expect(save(person)).toMatchObject({ ok: true, added: ["b2"] });
+    expect([store.get(doc.id, BOT)!.saves, store.get(doc.id, person)!.saves]).toEqual([[{ key, added: ["b1"] }], [{ key, added: ["b2"] }]]);
+  });
+
+  it("refuses a save that arrives after a later one of the same page, and takes one of another page, person or older app", () => {
+    const { store, doc } = fresh();
+    const pages = ["0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002"] as const;
+    const text = () => store.get(doc.id)!.blocks[0]!.text;
+    const save = (key: string, words: string, author: DocumentAuthor = ADA, base = store.get(doc.id)!.seq) =>
+      store.write(doc.id, { author, base, key, ops: [{ op: "update", id: "b1", set: { text: words } }] });
+    store.write(doc.id, { author: ADA, base: 0, ops: [{ op: "insert", block: { type: "paragraph", text: "one" } }] });
+    expect(save(documentSaveKey(pages[0], 10), "newer").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 9), "older", ADA, 1)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "late_save" })] });
+    expect([text(), store.get(doc.id)!.seq]).toEqual(["newer", 2]);
+    expect(save(documentSaveKey(pages[0], 10), "again")).toMatchObject({ ok: true, state: { seq: 2 } });
+    expect(save(documentSaveKey(pages[1], 1), "other tab", ADA, 1).ok).toBe(true);
+    expect(save(pages[0], "older app").ok).toBe(true);
+    expect(save(documentSaveKey(pages[0], 1), "someone else", { kind: "person", id: "grace" }).ok).toBe(true);
+    expect(text()).toBe("someone else");
+    expect(DOCUMENT_SAVE_KEY_PATTERN.test(documentSaveKey(pages[0], 999_999))).toBe(true);
+  });
+
+  it("refuses a save made without an earlier one of the same page that is in the document, so no block is there twice", () => {
+    const { store, doc } = fresh();
+    const page = "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c001", other = "0b5cbf4e-6c5f-4f0e-9d43-1f6ab1f7c002";
+    const save = (key: string, base: number, author: DocumentAuthor = ADA) => store.write(doc.id, { author, base, key, ops: [{ op: "insert", block: { type: "paragraph", text: key } }] });
+    expect(save(documentSaveKey(page, 1), 0).ok).toBe(true);
+    expect(save(documentSaveKey(page, 2), 0)).toEqual({ ok: false, code: "refused", refused: [expect.objectContaining({ code: "unseen_save" })] });
+    expect(store.get(doc.id)!.seq).toBe(1);
+    expect(save(documentSaveKey(page, 3), 1).ok).toBe(true);
+    expect(save(documentSaveKey(other, 4), 0).ok).toBe(true);
+    expect(save(documentSaveKey(page, 4), 0, { kind: "person", id: "grace" }).ok).toBe(true);
+  });
+
+  it("remembers no key of a save with more new blocks than a page sends at once", () => {
+    const { store, doc } = fresh();
+    const save = (count: number) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-for-${count}-blocks`, ops: Array.from({ length: count }, () => ({ op: "insert", block: { type: "divider" } })) });
+    expect([save(DOCUMENT_LIMITS.opsPerWrite).ok, save(DOCUMENT_LIMITS.opsPerWrite + 1).ok]).toEqual([true, true]);
+    expect(store.get(doc.id, ADA)!.saves!.map((one) => [one.key, one.added.length])).toEqual([["a-key-for-200-blocks", 200]]);
+  });
+
+  it("names no save that was refused, and forgets the oldest ones", () => {
+    const { store, doc } = fresh();
+    const write = (count: number, ops: readonly unknown[]) => store.write(doc.id, { author: ADA, base: store.get(doc.id)!.seq, key: `a-key-of-the-page-${count}`, ops });
+    expect(write(0, [{ op: "delete", id: "b9" }]).ok).toBe(false);
+    expect(store.get(doc.id, ADA)!.saves).toEqual([]);
+    for (let count = 1; count <= 201; count += 1) write(count, []);
+    const kept = store.get(doc.id, ADA)!.saves!;
+    expect([kept.length, kept[0]!.key, kept.at(-1)!.key]).toEqual([200, "a-key-of-the-page-2", "a-key-of-the-page-201"]);
+  });
+
   it("refuses a base newer than the document, and a rename over someone else's newer title", () => {
     const { store, doc } = fresh();
     expect(store.write(doc.id, { author: BOT, base: 999, ops: [{ op: "insert", block: { type: "paragraph", text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "bad_seq" }] });
@@ -92,8 +167,8 @@ describe("a document", () => {
   });
 
   it("writes a pipe inside a table cell so it can't split the cell", () => {
-    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2"]] }] }))
-      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 |\n");
+    expect(documentMarkdown({ title: "T", blocks: [{ id: "b1", seq: 1, by: BOT, type: "table", rows: [["a|b", "c\\"], ["1", "2\r\n3\r4"]] }] }))
+      .toBe("# T\n\n| a&#124;b | c\\ |\n| --- | --- |\n| 1 | 2 3 4 |\n");
   });
 
   it("checks seen against the block's own seq, and refuses a seen above it", () => {
@@ -106,6 +181,14 @@ describe("a document", () => {
     expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 1, set: { text: "x" } }] })).toMatchObject({ ok: false, refused: [{ code: "document_changed" }] });
     expect(store.write(doc.id, { author: BOT, base: null, ops: [{ op: "update", id, seen: 2, set: { text: "after Ada" } }] })).toMatchObject({ ok: true, seen: null });
     expect(store.get(doc.id)?.blocks[0]?.text).toBe("after Ada");
+  });
+
+  it("writes each list item as an item of its own, however deep it is", () => {
+    const list = (...items: [DocumentBlock["type"], number, string][]) => documentMarkdown({ title: "T", blocks: items.map(([type, indent, text], index) => ({ id: `b${index}`, seq: 1, by: BOT, type, indent, text })) });
+    expect(list(["numbered", 0, "a"], ["numbered", 1, "b"], ["numbered", 1, "c"], ["numbered", 0, "d"])).toBe("# T\n\n1. a\n   1. b\n   2. c\n2. d\n");
+    expect(list(["bullet", 4, "a"], ["todo", 3, "b\n\nc"], ["bullet", 1, "d"], ["bullet", 2, ""])).toBe("# T\n\n- a\n  - [ ] b\n    \n    c\n  - d\n    - &#32;\n");
+    expect(list(["numbered", 0, "\n\na"], ["numbered", 0, "b"])).toBe("# T\n\n1. &#32;\n   \n   a\n2. b\n");
+    expect(list(["bullet", 0, "a"], ["numbered", 0, ""], ["numbered", 0, ""])).toBe("# T\n\n- a\n1. &#32;\n2. \n");
   });
 
   it("fences code so backticks inside can't close it", () => {

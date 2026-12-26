@@ -42,14 +42,14 @@ function world(options: { inboxThread?: string; live?: string[]; busy?: boolean 
   };
   const nodes = new Map<string, HandoffView>();
   const answered: Array<{ id: string; text: string }> = [];
-  const notified: Notification[] = [];
+  const notified: Notification[] = [], how: unknown[] = [];
   const answers: Array<{ threadId: string; requestId: string; message: string }> = [];
   let refuse: { status: number; error: string } | null = null;
   const deps: AskCardsDeps = {
     store: store as unknown as AskCardsDeps["store"],
     node: (id) => nodes.get(id),
     delegatorOf: (threadId) => (threadId === "work" ? { threadId: "inbox", botId: "scout" } : undefined),
-    notify: (notification) => { if (notification) notified.push(notification); },
+    notify: (notification, about) => { if (notification) { notified.push(notification); how.push(about); } },
     copiedInto: (inboxThreadId) => inboxThreadId === options.inboxThread,
     live: (_threadId, requestId) => (options.live ?? []).includes(requestId),
     busy: () => options.busy === true,
@@ -86,7 +86,7 @@ function world(options: { inboxThread?: string; live?: string[]; busy?: boolean 
   };
   nodes.set("root", { id: "root", rootId: "root", threadId: "inbox", botId: "scout" } as HandoffView);
   const say = (threadId: string, text: string) => store.appendMessage(threadId, { role: "bot", kind: "text", text });
-  return { cards, store, rows, notified, answers, answered, node, say, deps, refuse: (value: typeof refuse) => { refuse = value; } };
+  return { cards, store, rows, notified, how, answers, answered, node, say, deps, refuse: (value: typeof refuse) => { refuse = value; } };
 }
 
 describe("a teammate's NEEDS INPUT question", () => {
@@ -398,6 +398,18 @@ describe("a reminder of work parked on the person", () => {
     const bare = world();
     bare.cards.remind(bare.node({ status: "waiting", question: QUESTION }), closesAt);
     expect(bare.notified[0]).not.toHaveProperty("requestId");
+  });
+
+  it("says which card it is about when exactly one is still open", () => {
+    const w = world();
+    const secret = (extra = {}) => w.store.appendMessage("work", { role: "bot", kind: "secret", secret: { label: "Key", ...extra } } as never).id;
+    const open = secret(), saved = secret({ provided: true });
+    const parked = (cards: string[]) => w.node({ status: "waiting", question: "Waiting on the person", cards });
+    w.cards.remind(parked([open, saved]), closesAt);
+    expect(w.how.at(-1)).toEqual({ asked: { threadId: "work", requestId: open } });
+    expect(w.notified.at(-1)).not.toHaveProperty("requestId");
+    w.cards.remind(parked([open, saved, secret()]), closesAt);
+    expect(w.how.at(-1)).toBeUndefined();
   });
 
   it("does not read a card's internal wait description to the person", () => {

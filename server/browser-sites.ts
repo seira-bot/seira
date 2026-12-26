@@ -58,16 +58,18 @@ export interface BrowserSitesDeps {
   /** Starts the stopped browser of a session with a kept profile, so a sign-out reaches the profile too. */
   start?: (target: BrowserSitesTarget) => Promise<boolean>;
   stop?: (target: BrowserSitesTarget) => Promise<boolean>;
+  /** Security: runs in the same tick as an import's write, after every wait. A throw means that nothing is written. */
+  beforeWrite?: () => void;
 }
 
-interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
-interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
+export interface Cookie { name: string; domain: string; path: string; partitionKey?: unknown }
+export interface SavedOrigin { origin: string; localStorage?: unknown; sessionStorage?: unknown }
 interface SavedState { cookies: unknown[]; origins: unknown[] }
 
 const EMPTY_STATE: SavedState = { cookies: [], origins: [] };
 // Everything an origin keeps but its cookies (deleted one by one) and its
 // tabs' sessionStorage (cleared in the open pages).
-const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
+export const ORIGIN_STORAGE = "local_storage,indexeddb,websql,cache_storage,service_workers,file_systems";
 
 function stateKey(key: string): Buffer {
   return createHash("sha256").update(key).digest();
@@ -87,7 +89,7 @@ export function encryptBrowserState(text: string, key: string): Buffer {
   return Buffer.concat([nonce, body, cipher.getAuthTag()]);
 }
 
-function isCookie(value: unknown): value is Cookie {
+export function isCookie(value: unknown): value is Cookie {
   const cookie = value as Partial<Cookie> | null;
   return typeof cookie?.name === "string" && typeof cookie.domain === "string" && typeof cookie.path === "string";
 }
@@ -96,11 +98,17 @@ function isOrigin(value: unknown): value is SavedOrigin {
   return typeof (value as Partial<SavedOrigin> | null)?.origin === "string";
 }
 
-function hostOfCookie(cookie: Cookie): string {
-  return cookie.domain.replace(/^\./u, "").toLowerCase();
+export function hostOfCookie(cookie: Cookie): string {
+  return cookie.domain.toLowerCase().replace(/^\.|^\[|\]$/gu, "");
 }
 
-function hostOfOrigin(origin: string): string | null {
+/** The web addresses of a host. An IPv6 address has its brackets only there. */
+export function originsOf(host: string): string[] {
+  const name = host.includes(":") ? `[${host}]` : host;
+  return [`https://${name}`, `http://${name}`];
+}
+
+export function hostOfOrigin(origin: string): string | null {
   try { return new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/gu, "") || null; }
   catch { return null; }
 }
@@ -120,7 +128,7 @@ function siteOf(host: string, hosts: ReadonlySet<string>): string {
   return host;
 }
 
-function inSite(host: string, site: string): boolean {
+export function inSite(host: string, site: string): boolean {
   return host === site || host.endsWith(`.${site}`);
 }
 
@@ -271,7 +279,7 @@ async function onPage<T>(cdp: Cdp, target: PageTarget, act: (sessionId: string) 
   finally { await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
 }
 
-function originOf(url: string): string | null {
+export function originOf(url: string): string | null {
   try {
     const parsed = new URL(url);
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
@@ -287,7 +295,7 @@ async function signOutLive(cdp: Cdp, site: string | null, live: SavedState): Pro
   await onPage(cdp, first, async (sessionId) => {
     const { cookies } = await cdp.send("Network.getAllCookies", {}, sessionId) as { cookies?: unknown[] };
     const doomed = (cookies ?? []).filter(isCookie).filter((cookie) => matches(hostOfCookie(cookie)));
-    for (const cookie of doomed) for (const scheme of ["https", "http"]) origins.add(`${scheme}://${hostOfCookie(cookie)}`);
+    for (const cookie of doomed) for (const origin of originsOf(hostOfCookie(cookie))) origins.add(origin);
     if (site === null) await cdp.send("Network.clearBrowserCookies", {}, sessionId);
     else {
       for (const cookie of doomed) {
@@ -409,7 +417,7 @@ async function signOutLiveState(target: BrowserSitesTarget, deps: BrowserSitesDe
   return { running: true, sites: signedInSites(after.cookies, after.origins) };
 }
 
-function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
+export function cdpCookie(cookie: ImportCookie): Record<string, unknown> {
   const hostOnly = !cookie.domain.startsWith(".");
   return {
     name: cookie.name,
@@ -461,13 +469,20 @@ export function importIntoSites(target: BrowserSitesTarget, cookies: readonly Im
   return serially(target.session, async () => {
     const live = await runningState(target, deps);
     const url = live ? await liveCdpUrl(target, deps) : null;
-    if (!live || !url) return cookies.length === 0 ? visit(target, deps, null, false) : importIntoSavedState(target, cookies);
+    if (!live || !url) {
+      if (cookies.length === 0) return visit(target, deps, null, false);
+      deps.beforeWrite?.();
+      return importIntoSavedState(target, cookies);
+    }
     if (cookies.length === 0) return { running: true, sites: signedInSites(live.cookies, live.origins) };
     const cdp = await (deps.connect ?? connectCdp)(url);
     try {
       const first = (await pages(cdp))[0];
       if (!first) throw new ChromeImportError(503, "The running browser has no page open. Close it and try again.");
-      await onPage(cdp, first, (sessionId) => cdp.send("Network.setCookies", { cookies: cookies.map(cdpCookie) }, sessionId));
+      await onPage(cdp, first, (sessionId) => {
+        deps.beforeWrite?.();
+        return cdp.send("Network.setCookies", { cookies: cookies.map(cdpCookie) }, sessionId);
+      });
     } finally { cdp.close(); }
     const after = await runningState(target, deps) ?? EMPTY_STATE;
     return { running: true, sites: signedInSites(after.cookies, after.origins) };

@@ -255,11 +255,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/phones\/self$/ },
   { method: "GET", path: /^\/api\/phones\/self$/ },
   { method: "DELETE", path: /^\/api\/phones\/self$/ },
-  // Sidecar-owned: the workspaces of this computer, a request to open one, and the read of that request. The proxy answers all three locally.
+  // Sidecar-owned: the workspaces of this computer, a request to open one, and the read of that request. The proxy answers them locally.
   { method: "GET", path: /^\/api\/phones\/self\/workspaces$/ },
   { method: "POST", path: /^\/api\/phones\/self\/workspaces\/switch$/ },
-  // A phone reads how its own switch ended, by the operation id. No other path below the switch route.
+  // A phone reads how its own switch ended, or cancels it while it waits, by the operation id. No other path below the switch route.
   { method: "GET", path: /^\/api\/phones\/self\/workspaces\/switch\/[^/]+$/ },
+  { method: "POST", path: /^\/api\/phones\/self\/workspaces\/switch\/[^/]+\/cancel$/ },
   { method: "GET", path: /^\/api\/phones\/self\/jobs$/ },
   { method: "POST", path: /^\/api\/phones\/self\/jobs\/[\w-]+\/(?:lease|result)$/ },
   // The phone's closed-app alert registration: its own device token, never another phone's.
@@ -290,6 +291,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/workflow-runs\/[\w-]+\/steps\/[\w-]+\/run-again$/ },
   // Read only: how much of each AI plan is used and when it resets. Releasing a hold stays with the host.
   { method: "GET", path: /^\/api\/limit-resets$/ },
+  // Read only: a period's spending totals, and the space that bots use. Single runs, the export, the caps and every clear
+  // stay closed. The harness gives a companion the groupings by bot and by model only.
+  { method: "GET", path: /^\/api\/usage$/ },
+  { method: "GET", path: /^\/api\/storage$/ },
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing
   // conversation, less than POST /api/routines already allows.
   { method: "POST", path: /^\/api\/limit-resets\/continue$/ },

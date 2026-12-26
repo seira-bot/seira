@@ -5,7 +5,7 @@ import {
   previewBrowserSignIn, rememberTeamSignIn, takeBrowserSignInFromLocation, takePairingCodeFromLocation, takeInvitedEmailFromLocation,
   type SessionState,
 } from "./lib/session";
-import { bootstrapBrand, productName } from "./lib/brand";
+import { applyLastBrand, bootstrapBrand, productName } from "./lib/brand";
 import { t } from "./lib/i18n";
 import { loadPageLanguage } from "./lib/language-preference";
 import { applySkinChoice, readSkinChoice } from "./lib/skins";
@@ -68,6 +68,8 @@ function signedIn(session: SessionState): void {
 const onCloudHome = () => fetch("/.well-known/seira/environment").then((res) => res.json() as Promise<{ capabilities?: { cloudHome?: unknown } }>)
   .then((descriptor) => descriptor.capabilities?.cloudHome === true, () => true);
 
+let brandKnown: Promise<unknown>;
+
 async function chooseRoot(): Promise<React.ReactNode> {
   const home = window.ogb?.home;
   if (location.pathname === "/home" && home) return <HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />;
@@ -83,6 +85,9 @@ async function chooseRoot(): Promise<React.ReactNode> {
   await openSavedCopies();
   const { session, withoutServer } = await readSessionOrCopy(signedIn);
   if (withoutServer) {
+    // This page shows before its server has answered, so it does not wait for the brand either.
+    applyLastBrand();
+    brandKnown = Promise.resolve();
     const [{ default: App }] = await Promise.all([appPage ?? loadApp(), openDrafts(withoutServer.environmentId)]);
     void loadTheme();
     return <App />;
@@ -109,6 +114,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
 
 // The window is named before the brand file is asked for: the answer only ever renames it.
 document.title = productName();
-void Promise.all([bootstrapBrand(), chooseRoot(), pageLanguage]).then(([, root]) => {
+brandKnown = bootstrapBrand();
+void Promise.all([chooseRoot().then((root) => brandKnown.then(() => root)), pageLanguage]).then(([root]) => {
   createRoot(document.getElementById("root")!).render(<StrictMode><PageBoundary>{root}</PageBoundary><WorkspaceStarting /></StrictMode>);
 });

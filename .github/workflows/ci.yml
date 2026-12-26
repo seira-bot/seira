@@ -30,6 +30,12 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.event_name == 'push' && format('push-{0}', github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Git ends a transfer that stays under 1000 bytes a second for 60 seconds. actions/checkout then tries again, up to 3
+  # times. Without a limit, one stalled fetch uses the whole time limit of its job.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   checks:
     name: checks
@@ -119,6 +125,13 @@ jobs:
       - name: Electron unit tests
         timeout-minutes: 5
         run: pnpm test:electron
+      - name: Make PDFs in a real Electron
+        # No page may reach the network, a local file or a script.
+        timeout-minutes: 3
+        run: |
+          # Ubuntu 24.04 runners block the user namespaces that Electron's sandbox needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node scripts/smoke-pdf-window.mjs
       - name: Build the web app
         run: pnpm exec vite build
 

@@ -32,6 +32,7 @@ describe("what the app may do", () => {
     ["GET", "/api/phones/self/workspaces"],
     ["POST", "/api/phones/self/workspaces/switch"],
     ["GET", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef"],
+    ["POST", "/api/phones/self/workspaces/switch/0123456789abcdef0123456789abcdef/cancel"],
     ["GET", "/api/phones/self/jobs"],
     ["POST", "/api/phones/self/jobs/j1/result"],
     ["PUT", "/api/push/device"],
@@ -159,6 +160,8 @@ describe("what the app may do", () => {
     // The stopped turn's "Continue when your limit resets" makes a one-time automation, like POST /api/routines.
     ["GET", "/api/limit-resets"],
     ["POST", "/api/limit-resets/continue"],
+    ["GET", "/api/usage"],
+    ["GET", "/api/storage"],
     ["GET", "/api/connectors/catalog"],
     ["GET", "/api/connectors/connected"],
     ["GET", "/api/connectors"],
@@ -230,6 +233,21 @@ describe("what it may not", () => {
       ["GET", "/api/announcements/"], ["GET", "/API/announcements"], ["GET", "//api/announcements"], ["GET", "/api/announcements%2Fevents"], ["GET", "/api/announcements\n"],
     ] as const) {
       expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the spending totals and the space bots use, and nothing else of either", () => {
+    for (const path of ["/api/usage", "/api/storage"]) {
+      expect(ask("GET", path, false)?.status).toBe(401);
+      for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+    for (const path of [
+      "/api/usage/", "/api/usage\n", "/API/usage", "/api/usage%2Ecsv", "/api/usage.csv", "/api/usage/traces", "/api/usage/traces/run_1", "/api/usage/flags",
+      "/api/usage/activity", "/api/usage/annoyance", "/api/usage/annoyance/check", "/api/usage/annoyance/quote", "/api/usage/review", "/api/usage/caps",
+      "/api/storage/", "/api/storage\n", "/api/storage/history", "/api/storage/history/clear", "/api/storage/cleanup", "/api/storage/bot", "/api/storage/bot/clear",
+      "/api/storage/tmp/clear", "/api/bots/bot_123/storage", "/api/plan-usage/history",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
   });
 
@@ -664,10 +682,10 @@ describe("browser control", () => {
 });
 
 describe("the read of a workspace switch", () => {
-  it("is one GET below the switch route, and nothing else below it", () => {
+  it("is one GET below the switch route, next to its cancel, and nothing else below it", () => {
     const base = "/api/phones/self/workspaces/switch";
     expect(allowed("GET", `${base}/0123456789abcdef0123456789abcdef`)).toBe(true);
-    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`]] as const) {
+    for (const [method, path] of [["POST", `${base}/0123456789abcdef0123456789abcdef`], ["DELETE", `${base}/x`], ["GET", `${base}/`], ["GET", `${base}/a/b`], ["GET", `${base}/x/more`], ["GET", `${base}/x/cancel`], ["POST", `${base}/x/y/cancel`], ["POST", `${base}/x/cancel/more`]] as const) {
       expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
     }
     expect(ask("GET", `${base}/x`, false)?.status).toBe(401);

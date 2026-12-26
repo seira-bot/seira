@@ -3,6 +3,7 @@ import type { EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView, type NodeView, type NodeViewConstructor } from "prosemirror-view";
 
 import { t } from "@/lib/i18n";
+import { underBlock, type KeptVersion } from "./document-kept";
 import { N, isBlank, isListNode, pictureAddress } from "./document-schema";
 
 /** Numbers of the numbered items by block place, counting again after a block that is no list item. */
@@ -22,9 +23,23 @@ export function listNumbers(doc: Node): Map<number, number> {
   return numbers;
 }
 
-/** What shows around the text and is not part of it: list numbers, the hint in an empty line, marks on a bot's changes. */
-export function documentDecorations(state: EditorState, options: { canWrite: boolean; changed: ReadonlySet<string> }): DecorationSet {
-  const list: Decoration[] = [], numbers = listNumbers(state.doc), { $from, empty } = state.selection;
+/** A place under a block where React draws the person's own version of it. */
+export interface KeptPlace { dom: HTMLElement; key: string }
+
+function keptPlace({ key }: KeptVersion, pos: number, places: Places<KeptPlace>): Decoration {
+  let place: KeptPlace | null = null;
+  return Decoration.widget(pos, () => {
+    const dom = document.createElement("div");
+    place = { dom, key };
+    places.add(place);
+    return dom;
+  }, { key, side: -1, ignoreSelection: true, stopEvent: () => true, destroy: () => { if (place) places.remove(place); } });
+}
+
+/** What shows around the text and is not part of it: list numbers, the hint in an empty line, marks on a bot's changes, the
+ * person's own versions that lost. */
+export function documentDecorations(state: EditorState, options: { canWrite: boolean; changed: ReadonlySet<string> }, kept: readonly KeptVersion[], places: Places<KeptPlace>): DecorationSet {
+  const list = kept.map((one) => keptPlace(one, underBlock(state.doc, one), places)), numbers = listNumbers(state.doc), { $from, empty } = state.selection;
   const here = empty ? $from.index(0) : -1, blank = isBlank(state.doc);
   state.doc.forEach((node, offset, index) => {
     const attrs: Record<string, string> = {};
@@ -129,7 +144,9 @@ class PictureView implements NodeView {
 /** A formula or another piece the editor shows but does not take apart. React draws it into `dom`. */
 export interface RawPiece { dom: HTMLElement; source: string }
 
-export function nodeViews(raw: { add(piece: RawPiece): void; remove(piece: RawPiece): void }): Record<string, NodeViewConstructor> {
+export interface Places<T> { add(place: T): void; remove(place: T): void }
+
+export function nodeViews(raw: Places<RawPiece>): Record<string, NodeViewConstructor> {
   return {
     image: (node, view) => new PictureView(node, view),
     todo: (node, view, getPos) => new TodoView(node, view, getPos),

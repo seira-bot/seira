@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from "react";
 
 import { isEveryBotPaused } from "@/lib/bot-pause";
-import { playWake, runWaiting, usePowerWait, workingBotCount } from "@/lib/power";
+import { notePaused, playWake, runWaiting, usePowerWait, workingBotCount } from "@/lib/power";
 import { useStore } from "@/state/store";
 
 import { PowerToast } from "./PowerToast";
@@ -16,6 +16,9 @@ export function PowerHost() {
   useLayoutEffect(() => {
     void playWake();
   }, []);
+
+  const paused = state.config?.pausedByPerson;
+  useEffect(() => notePaused(paused), [paused]);
 
   useEffect(() => {
     if (!wait || working > 0) return;

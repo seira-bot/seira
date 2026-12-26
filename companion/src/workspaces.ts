@@ -44,6 +44,7 @@ export interface WorkspaceSwitch {
   workspaceId: string;
   environmentId?: string;
   state: SwitchState;
+  canCancel?: true;
 }
 
 export interface WorkspaceReply {
@@ -56,6 +57,8 @@ export interface WorkspaceChannel {
   list(): Workspace[] | null;
   switchTo(request: Record<string, unknown>, owner: string): Promise<WorkspaceReply>;
   operation(id: string, owner: string): WorkspaceReply;
+  /** Ends the switch `id` of this phone while it waits, and no other switch. */
+  cancel(id: string, owner: string): Promise<WorkspaceReply>;
   /** The signed proof that a switch finished, once for each switch. The route, the nonce and the context are checked here. */
   proof(id: string, owner: string, request: Record<string, unknown>, context: ProofContext): WorkspaceReply;
 }
@@ -68,20 +71,21 @@ export interface ProofContext {
   signer: SwitchProofSigner;
 }
 
-export type WorkspaceRoute = "list" | "switch" | "operation" | "proof";
+export type WorkspaceRoute = "list" | "switch" | "operation" | "cancel" | "proof";
 
 export function workspaceRoute(method: string, path: string): WorkspaceRoute | null {
   if (method === "GET" && path === WORKSPACES_ROUTE) return "list";
   if (method === "POST" && path === WORKSPACE_SWITCH_ROUTE) return "switch";
   if (method === "GET" && path.startsWith(`${WORKSPACE_SWITCH_ROUTE}/`) && !path.slice(WORKSPACE_SWITCH_ROUTE.length + 1).includes("/")) return "operation";
   if (method === "POST" && path.startsWith(`${WORKSPACE_SWITCH_ROUTE}/`) && path.endsWith("/proof") && !path.slice(WORKSPACE_SWITCH_ROUTE.length + 1, -"/proof".length).includes("/")) return "proof";
+  if (method === "POST" && path.startsWith(`${WORKSPACE_SWITCH_ROUTE}/`) && path.endsWith("/cancel") && !path.slice(WORKSPACE_SWITCH_ROUTE.length + 1, -"/cancel".length).includes("/")) return "cancel";
   return null;
 }
 
 /** The operation id the read route names, or "" for an id that cannot be one (so it answers 404 like an unknown id). */
 function operationIdOf(path: string): string {
   try {
-    const id = decodeURIComponent(path.slice(WORKSPACE_SWITCH_ROUTE.length + 1).replace(/\/proof$/, ""));
+    const id = decodeURIComponent(path.slice(WORKSPACE_SWITCH_ROUTE.length + 1).replace(/\/(?:proof|cancel)$/, ""));
     return /^[0-9a-f]{32}$/.test(id) ? id : "";
   } catch {
     return "";
@@ -130,6 +134,8 @@ interface Operation extends WorkspaceSwitch {
   fromEnvironmentId?: string;
   /** A switch has one proof: set when it is made. */
   proved?: boolean;
+  /** Runs when the switch ends: a cancel that waits for the app answers then. */
+  onEnd?: () => void;
 }
 
 export function createWorkspaces({ send, settleMs = SETTLE_MS, now = Date.now, newId = () => randomBytes(16).toString("hex") }: {
@@ -148,12 +154,21 @@ export function createWorkspaces({ send, settleMs = SETTLE_MS, now = Date.now, n
     while (operations.size > MAX_OPERATIONS) operations.delete(operations.keys().next().value as string);
   }
 
-  const view = ({ id, workspaceId, environmentId, state }: Operation): WorkspaceSwitch => ({ id, workspaceId, ...(environmentId ? { environmentId } : {}), state });
+  /** True while the switch waits for a bot. The app can end it then; before and after, there is no wait to end. */
+  const canCancel = (operation: Operation): boolean =>
+    operation.action === "open" && operation.state === "pending" && facts?.find((workspace) => workspace.id === operation.workspaceId)?.state === "waiting";
+
+  const view = (operation: Operation): WorkspaceSwitch => {
+    const { id, workspaceId, environmentId, state } = operation;
+    return { id, workspaceId, ...(environmentId ? { environmentId } : {}), state, ...(canCancel(operation) ? { canCancel: true as const } : {}) };
+  };
 
   /** The desktop app tells how one switch ended, by its id. Only that switch changes: the app knows which switch it cancelled
    * or hurried, so nothing here guesses from the order of requests. An ended switch does not change again. */
   function finish(operation: Operation, outcome: (typeof OUTCOMES)[number]): void {
-    if (operation.state === "pending") operation.state = outcome;
+    if (operation.state !== "pending") return;
+    operation.state = outcome;
+    operation.onEnd?.();
   }
 
   const nextFacts = (): Promise<void> =>
@@ -188,6 +203,19 @@ export function createWorkspaces({ send, settleMs = SETTLE_MS, now = Date.now, n
       const operation = id ? operations.get(id) : undefined;
       if (!operation || operation.owner !== owner) return { status: 404, body: { error: "switch_not_found" } };
       return { status: 200, body: { switch: view(operation) } };
+    },
+    async cancel(id, owner) {
+      prune();
+      const operation = id ? operations.get(id) : undefined;
+      if (!operation || operation.owner !== owner) return { status: 404, body: { error: "switch_not_found" } };
+      if (canCancel(operation)) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, settleMs);
+          operation.onEnd = () => { clearTimeout(timer); resolve(); };
+          send({ type: WORKSPACE_SWITCH_MESSAGE, action: "withdraw", id: operation.workspaceId, operation: operation.id });
+        });
+      }
+      return { status: 200, body: { workspaces: facts ?? [], switch: view(operation) } };
     },
     proof(id, owner, request, context) {
       prune();
@@ -264,7 +292,7 @@ export function createWorkspaces({ send, settleMs = SETTLE_MS, now = Date.now, n
   };
 }
 
-/** Answers one of the two routes. `readBody` reads the bounded JSON body of the switch request. `allowed` reads the owner's
+/** Answers one of the routes. `readBody` reads the bounded JSON body of the switch request. `allowed` reads the owner's
  * choice for this phone from the live device record: off, it lists the current workspace only and refuses every switch.
  * It is a function, not a value, because the body is read after an await: a phone revoked while its request waits must
  * not switch, so the choice is read again right before the list is built and right before the switch. */
@@ -285,6 +313,10 @@ export async function answerWorkspaces(
   if (route === "list") return { status: 200, body: { workspaces: allowed() ? list : list.filter((workspace) => workspace.current) } };
   if (!allowed()) return refused;
   if (route === "operation") return channel.operation(operationIdOf(path), owner);
+  if (route === "cancel") {
+    const ended = await channel.cancel(operationIdOf(path), owner);
+    return allowed() ? ended : refused;
+  }
   let body: Record<string, unknown>;
   try {
     body = await readBody();

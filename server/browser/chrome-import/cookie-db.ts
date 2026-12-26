@@ -37,13 +37,14 @@ const CHROME_TO_UNIX = "11644473600";
 const PARTITION_SCHEMA_VERSION = 18;
 const HOST_CHUNK = 400;
 
-function withPrivateCopy<T>(cookiesPath: string, options: CookieDbOptions, use: (db: DatabaseSync) => T): T {
+/** Opens a copy of one of Chrome's databases, which Chrome locks while it runs; the copy is deleted after. */
+export function withPrivateCopy<T>(databasePath: string, options: CookieDbOptions, use: (db: DatabaseSync) => T): T {
   const directory = mkdtempSync(join(options.tmpRoot ?? tmpdir(), "seira-chrome-import-"));
   try {
     chmodSync(directory, 0o700);
     const copy = join(directory, "Cookies");
-    writeFileSync(copy, readFileSync(cookiesPath), { mode: 0o600 });
-    if (existsSync(`${cookiesPath}-wal`)) writeFileSync(`${copy}-wal`, readFileSync(`${cookiesPath}-wal`), { mode: 0o600 });
+    writeFileSync(copy, readFileSync(databasePath), { mode: 0o600 });
+    if (existsSync(`${databasePath}-wal`)) writeFileSync(`${copy}-wal`, readFileSync(`${databasePath}-wal`), { mode: 0o600 });
     options.onCopy?.(directory);
     const db = new DatabaseSync(copy, { readOnly: true });
     try { return use(db); }

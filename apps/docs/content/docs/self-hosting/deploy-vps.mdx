@@ -304,6 +304,34 @@ In Advanced or Panel, open **Settings → Desktops & browser → Built-in browse
 Turn on the browser. Then enable it for each bot. Each bot gets its own
 isolated session whose logins persist across restarts.
 
+### Copy sign-ins from your computer (optional)
+
+The desktop app on Linux or macOS can copy sign-ins of sites you choose from
+your own browser to a bot on this server. The server needs an `https://` address
+with a valid certificate, and you must be its only user.
+
+1. Keep the desktop app and Seira on the server up to date, both newer than v0.1.240. A server up to v0.1.240 cannot copy
+   sign-ins into the bots' new browser, and the app then asks you to update it.
+2. In the desktop app, right-click the server in the list of places at the left
+   edge, or open the **Server** menu. Choose **Copy signed-in sites**.
+3. Choose a browser profile on your computer and a bot on the server.
+4. Choose the sites. Seira does not copy sites of identity providers, email
+   services or banks.
+5. Read what goes where, then copy. The screen names each bot that uses the same
+   browser, because each of them gets the sign-ins.
+
+Before you agree, know this:
+
+- Anyone who controls the server can use the copied sign-ins. So can a service
+  that ends TLS in front of it, such as a reverse proxy or a tunnel. The copy is
+  not end-to-end encrypted.
+- When a bot can run outside a box, a command that it runs can read them. The app
+  warns you about this.
+- Copied is not the same as signed in. A site can still ask the bot to sign in
+  again.
+- **Sign out** in the bot's Signed-in sites deletes only the copy. To end a
+  sign-in everywhere, sign out on the site itself.
+
 ## Install and sign the engines in
 
 The npm Seira package does not install model engine CLIs. For paths A and C,

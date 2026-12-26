@@ -81,6 +81,8 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {() => void} input.onAddFromClipboard
  * @param {() => void} input.onConnect
  * @param {(id: string) => void} input.onForget
+ * @param {{ offers: (place: object) => boolean, label: (place: object) => string, open: (id: string) => void } | null} [input.copySites]
+ *   Copying signed-in sites to the server on screen (site-copy-main.mjs), for the places it is offered for.
  * @param {() => void} input.onOpenSettings
  * @param {() => void} input.onOrganizationSignIn
  * @param {{ origin: string, onBack: () => void } | null} [input.home] My Cloud once the person's bots moved there: the
@@ -98,11 +100,12 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.openAtLogin] Open at Login, in the app
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, bringBack = false, onShowLocal = null, openAtLogin = null, glance = null, zoom = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, copySites = null, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, bringBack = false, onShowLocal = null, openAtLogin = null, glance = null, zoom = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
   const away = Boolean(active && home && active.origin !== home.origin);
+  const copy = active && copySites?.offers(active) ? [{ id: "copy-signed-in-sites", label: copySites.label(active), click: () => copySites.open(active.id) }] : [];
   const homeServer = {
     label: t("native.menu.server"),
     submenu: [
@@ -111,6 +114,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
       ...others.map((e) => ({ label: `${e.name} — ${new URL(e.origin).host}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id) })),
       { type: "separator" },
       { label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() },
+      ...copy,
       { label: away ? t("native.menu.forgetNamed", { name: active.name }) : t("native.menu.forgetServer"), enabled: away, click: () => away && onForget(active.id) },
     ],
   };
@@ -131,6 +135,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
       ...(!process.mas ? [{ id: "organization-sign-in", label: t("native.menu.orgSignIn"), click: onOrganizationSignIn }] : []),
       { label: t("native.menu.connect"), click: onConnect },
       { label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() },
+      ...copy,
       {
         label: active ? t("native.menu.forgetNamed", { name: active.name }) : t("native.menu.forgetServer"),
         enabled: Boolean(active),

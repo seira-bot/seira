@@ -66,10 +66,11 @@ export function usePaletteFacts(): PaletteFacts {
   );
   const canAddBots = owner !== false || onTeam;
   const canChangeTeamSettings = owner !== false;
+  const canPublishPages = owner === true && state.config?.pages?.offered !== false;
   const teamPeople = team?.people.length ?? 0;
   const workflows = !workflowsUnavailable;
   return useMemo<PaletteFacts>(() => ({
-    phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn,
+    phone, remoteClient, canAddBots, canChangeTeamSettings, canPublishPages, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn,
     threadsInSidebar, chat: stableChat, working, settings, placeName: place.name,
-  }), [phone, remoteClient, canAddBots, canChangeTeamSettings, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn, threadsInSidebar, stableChat, working, settings, place.name]);
+  }), [phone, remoteClient, canAddBots, canChangeTeamSettings, canPublishPages, inbox, sharedFiles, teamPeople, teamInvite, workflows, learn, threadsInSidebar, stableChat, working, settings, place.name]);
 }

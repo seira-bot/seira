@@ -12,7 +12,7 @@ const OPERATION_ID = /^[0-9a-f]{32}$/;
 /**
  * @param {{
  *   profiles: { phoneFacts(): Array<{ id: string, state: string }> | null, settling(): { id: string | null, turn?: number } | null,
- *     open(id: string, cause?: object, hurryTurn?: number): Promise<unknown>, computer(cause?: object, hurryTurn?: number): Promise<unknown>, cancel(cause?: object): void,
+ *     open(id: string, cause?: object, hurryTurn?: number): Promise<unknown>, computer(cause?: object, hurryTurn?: number): Promise<unknown>, cancel(cause?: object, of?: object): unknown,
  *     takenBy?(cause: object): object | null | undefined },
  *   post(message: unknown): boolean,
  *   settled?(): Promise<unknown>,
@@ -22,6 +22,8 @@ const OPERATION_ID = /^[0-9a-f]{32}$/;
  */
 export function createCompanionWorkspaces({ profiles, post, settled = async () => {}, log = () => {} }) {
   let last = null;
+  /** The phone switches that have not ended, by operation id. */
+  const running = new Map();
   const message = () => ({ type: WORKSPACES_MESSAGE, workspaces: profiles.phoneFacts() });
   const profileOf = (id) => (id === PHONE_LOCAL_ID ? null : id);
   const goTo = (id, cause, hurryTurn) => (id === PHONE_LOCAL_ID ? profiles.computer(cause, hurryTurn) : profiles.open(id, cause, hurryTurn));
@@ -46,6 +48,8 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
     if (action === "hurry" && waiting?.id !== profileOf(id)) return "failed";
     if (action === "open" && listed.state !== "ready") return "failed";
     await settled();
+    // A wait for this workspace that began during the wait above is another switch. Opening now would hurry it, and only `hurry` may.
+    if (action === "open" && profiles.settling()?.id === profileOf(id)) return "failed";
     const opened = await goTo(id, record, waiting ? waiting.turn : undefined);
     return opened === null ? "superseded" : opened === false ? "failed" : "done";
   }
@@ -56,14 +60,15 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
   // (profiles.takenBy): a phone request passes its own record as the cause, the rail passes none, and a switch ends as
   // taken over by exactly the one that took it. So a request that comes later never takes the credit.
 
-  /** Tells the end of `record`, and of each switch that a hurry request carried on, with the same outcome. */
-  function end(record, outcome) {
+  /** Tells the end of `record`, and of each switch that it carried on, with the same outcome unless `carriedOutcome` says otherwise. */
+  function end(record, outcome, carriedOutcome = outcome) {
     if (record.ended) return;
     record.ended = outcome;
+    if (record.operation) running.delete(record.operation);
     report(record.operation, outcome);
     const carried = record.carries;
     record.carries = [];
-    for (const other of carried) end(other, outcome);
+    for (const other of carried) end(other, carriedOutcome);
   }
 
   /** A switch that a newer one took over ends as `cancelled` when a cancel request took it, and as `superseded` when another
@@ -74,7 +79,7 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
     const by = profiles.takenBy?.(record);
     if (by?.action === "cancel") return end(record, "cancelled");
     if (by && by.id === record.id) {
-      if (by.ended) return end(record, by.ended);
+      if (by.ended) return end(record, by.ended === "cancelled" ? "superseded" : by.ended);
       by.carries.push(record);
       return undefined;
     }
@@ -91,8 +96,18 @@ export function createCompanionWorkspaces({ profiles, post, settled = async () =
       if (received?.type !== WORKSPACE_SWITCH_MESSAGE) return false;
       const { action, id } = received;
       const operation = typeof received.operation === "string" && OPERATION_ID.test(received.operation) ? received.operation : null;
+      if (action === "withdraw") {
+        // The phone cancels its own switch, by its id, and only while that switch is the one that waits.
+        const record = operation ? running.get(operation) : undefined;
+        if (!record) return true;
+        if (profiles.cancel({ operation: null, action: "cancel", id, ended: null, carries: [] }, record) === true) end(record, "cancelled", "superseded");
+        // Another request for the same workspace has the wait now. It goes on, and only this phone's part in it ends.
+        else if (profiles.takenBy?.(record)?.id === record.id) end(record, "cancelled");
+        return true;
+      }
       if (["open", "hurry", "cancel"].includes(action) && typeof id === "string") {
         const record = { operation, action, id, ended: null, carries: [] };
+        if (operation) running.set(operation, record);
         run(action, id, record)
           .catch((error) => { log(`companion workspaces: ${action} failed (${error?.message ?? error})`); return "failed"; })
           .then((outcome) => { changed(); ending(record, outcome); });

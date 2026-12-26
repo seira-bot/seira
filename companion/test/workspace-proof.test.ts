@@ -62,7 +62,7 @@ beforeAll(async () => {
     workspaces: {
       list: () => workspaces.list(),
       switchTo: (body, owner) => workspaces.switchTo(body, owner),
-      operation: (id, owner) => workspaces.operation(id, owner),
+      operation: (id, owner) => workspaces.operation(id, owner), cancel: (id, owner) => workspaces.cancel(id, owner),
       proof: (id, owner, body, context) => workspaces.proof(id, owner, body, context),
     },
     proofSigner: () => signer,

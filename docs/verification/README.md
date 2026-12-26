@@ -151,6 +151,11 @@ The [desk strip recipe](desk-strip.md) checks the strip of pinned bots above
 other apps by hand; the control surface cannot drive window placement or focus,
 so it is not in the map above.
 
+The [copy signed-in sites fixture](site-copy.md) runs the desktop app's own copy
+window in real Electron against made-up servers and a made-up browser profile,
+and photographs each step; the control surface cannot drive a native window, so
+it is not in the map above.
+
 The [move to My Cloud fixture](cloud-send.md) runs this computer's server and a
 Cloud home with the desktop's own wiring between them, and runs and checks the
 one-time move as main does.

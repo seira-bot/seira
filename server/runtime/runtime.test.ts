@@ -76,9 +76,10 @@ const toBot = (botId: string, parentId: string, brief = `Build it, ${botId}`, pa
 });
 
 interface World { store: RuntimeStore; runner: Fake; clock: FakeClock; runtime: Runtime; logs: string[]; limits: Partial<Limits> }
-function world(script?: Script, limits: Partial<Limits> = {}, store = openRuntimeStore(":memory:"), ports: Pick<TurnRunner, "outward"> = {}): World {
+function world(script?: Script, limits: Partial<Limits> = {}, store = openRuntimeStore(":memory:"), ports: Pick<TurnRunner, "outward" | "elsewhere"> = {}): World {
   const runner = fakeRunner(script);
   if (ports.outward) runner.outward = ports.outward;
+  if (ports.elsewhere) runner.elsewhere = ports.elsewhere;
   const clock = fakeClock();
   const logs: string[] = [];
   const runtime = new Runtime(store, runner, { clock, limits, log: line => logs.push(line) });
@@ -1162,6 +1163,47 @@ describe("Runtime: a root's later executions (every turn a root)", () => {
     expect(w.store.get("parked")).toMatchObject({ status: "needs_input", cards: ["msg-1", "msg-2"] });
     expect(w.runtime.prune(w.clock.t)).toBe(0);
     invariants(w);
+  });
+});
+
+describe("Runtime: the restart note and work on another server", () => {
+  const handedOut = () => {
+    const store = openRuntimeStore(":memory:");
+    const first = world(() => "hold", {}, store);
+    const root = first.runtime.begin(beginReq());
+    const here = ok(first.runtime.enqueue(toBot("here", root.id)));
+    const far = ok(first.runtime.enqueue(toBot("far", root.id)));
+    first.runtime.tick();
+    first.runtime.end(root.id, { ok: true, text: "handed out" });
+    first.runtime.close();
+    return { store, root, here, far };
+  };
+  const elsewhere = (a: { assignee: { botId: string } }) => a.assignee.botId === "far";
+
+  it("names the teammate that was cut here and not the one whose work ran on elsewhere", async () => {
+    const { store, root, here, far } = handedOut();
+    const second = world(undefined, {}, store, { elsewhere });
+    second.runtime.tick(); await flush();
+    expect([here, far].map(n => store.get(n.id))).toEqual([expect.objectContaining({ status: "completed", restarts: 1 }), expect.objectContaining({ status: "completed", restarts: 1 })]);
+    second.runtime.tick();
+    expect(second.runner.runs.find(r => r.a.id === root.id)!.input.restartNote)
+      .toBe("A restart cut these teammates' turns: here (resumed once in place and told to check what it had already done). Check their results as usual.\n");
+    await flush();
+    invariants(second);
+  });
+
+  it("names work elsewhere that a second restart here stopped", async () => {
+    const { store, root, far } = handedOut();
+    const second = world(() => "hold", {}, store, { elsewhere });
+    second.runtime.tick();
+    second.runtime.close();
+    const third = world(undefined, {}, store, { elsewhere });
+    expect(store.get(far.id)).toMatchObject({ status: "failed", outcome: "interrupted" });
+    third.runtime.tick(); await flush();
+    third.runtime.tick();
+    expect(third.runner.runs.find(r => r.a.id === root.id)!.input.restartNote).toContain("far (cut again while resuming");
+    await flush();
+    invariants(third);
   });
 });
 

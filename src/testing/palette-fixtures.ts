@@ -5,7 +5,7 @@ import type { Bot, Group } from "@/state/store";
 /** A full desktop client: an admin in Advanced mode with every feature on and a bot chat open. */
 export function fullFacts(over: Partial<PaletteFacts> = {}): PaletteFacts {
   return {
-    phone: false, remoteClient: false, canAddBots: true, canChangeTeamSettings: true, inbox: true, sharedFiles: true,
+    phone: false, remoteClient: false, canAddBots: true, canChangeTeamSettings: true, canPublishPages: true, inbox: true, sharedFiles: true,
     teamPeople: 3, teamInvite: true, workflows: true, learn: true, threadsInSidebar: false,
     chat: { kind: "bot", threads: 3, teamSide: false },
     working: true,

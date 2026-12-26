@@ -89,7 +89,25 @@ page, then the four public bot-test pages, read-only.
 
 Each built-in browser lists its signed-in sites (Settings → Desktops & browser → Built-in browser,
 or a bot's Browser panel) with Sign out per site and Sign out of all. It works
-the same on desktop, a server and Cloud, for an open or a closed browser. A
+the same on desktop, a server and Cloud, for an open or a closed browser. On
+Seira's own driver a closed browser starts for the list, a sign-out or an import,
+on a blank tab, and closes after; its tabs come back at its next start. After a
+sign-out from a closed browser they do not, because each tab keeps its own copy of
+what a site stored. Seira remembers the list of a closed browser until it runs
+again. A site that keeps only storage and no cookie is listed while a tab shows it,
+and Sign out of all also clears the ones that are not listed.
+
+Three limits of a sign-out on Seira's own driver:
+
+- What a site stored inside a page of another site can stay. Sign out of all in a
+  closed browser deletes that too.
+- In a running browser, a tab that left the site can keep its session storage until
+  the browser closes. Closing then deletes the session storage of every tab. Chrome
+  also writes to disk with a short delay, so a crash right after can undo a sign-out.
+- A profile that came from the earlier built-in browser was copied. The copy that
+  browser uses keeps its sign-ins, and shows them again if you turn New browser off.
+
+A
 shared profile can instead use **My Chrome**, the person's own running Chrome,
 for sites that refuse the automated one, such as Google sign-in. That needs
 Chrome 144+ with remote debugging on at `chrome://inspect/#remote-debugging`,
@@ -116,10 +134,10 @@ Signed-in sites. Seira shows the button only when all of these are true:
   computer.
 
 The server reads only its own computer. A VPS or a container has no browser
-profile of its own, so the button does not appear there, and an import from
-your laptop into a remote server is not supported. On such a server, sign in
-again in the bot's own browser (the bot's Browser panel), then use
-**Sign out** to remove a sign-in.
+profile of its own, so the button does not appear there. The desktop app on
+your computer can [copy signed-in sites](#copy-signed-in-sites-to-your-own-server)
+to such a server. Or sign in again in the bot's own browser (the bot's Browser
+panel).
 
 What the import does:
 
@@ -143,6 +161,74 @@ Limits:
   browser's key (the system keyring or KWallet on Linux, the Keychain on
   macOS). Seira clears the key from memory after the import.
 - Seira copies nothing until you choose sites. No bot tool starts an import.
+
+### Copy signed-in sites to your own server
+
+The desktop app can copy chosen sign-ins from a browser on your computer to a
+bot on a server that you host. Right-click the server in the list of places at
+the left edge of the window, or open the **Server** menu while that server is on
+screen. Then choose **Copy signed-in sites**. The app offers it on Linux and
+macOS, for a server that you connected yourself. It does not offer it for Seira
+Cloud or a team's Cloud, on Windows, or in the Mac App Store version.
+
+The copy goes into the browser that the bots use on the server: the new browser,
+which is the default on a server that has a Chrome, or agent-browser. A server up
+to v0.1.240 cannot copy sign-ins into the new browser. The app finds this out
+before it reads a browser on your computer, and asks you to update Seira on the
+server. The desktop app must be newer than v0.1.240 too: an older one stops at
+every server with the new browser and asks you to turn it off.
+
+The server also needs:
+
+- an `https://` address with a valid certificate. The app checks the
+  certificate. It does not copy over plain HTTP, also not on a private network;
+- one owner, and you signed in as that owner. A server that other people sign in
+  to refuses the copy;
+- a proxy that passes on `X-Forwarded-Proto`, when a proxy ends TLS in front of it;
+- a version of Seira that checks the list of bots right before it writes. The app
+  stops at an older server and asks you to update it. A server refuses an older app
+  that does not send the list.
+
+The steps:
+
+1. You choose a browser profile on your computer and a bot on the server.
+2. You choose the sites, at most 50. You cannot choose a site of an identity
+   provider, an email service or a bank.
+3. The app shows what goes where: the server, the sites, and each bot that uses
+   the same browser as the bot you chose. When you agree, the app reads all of
+   this again. If any of it changed, it sends nothing and asks you again. It
+   never adds a site. The server checks once more right before it writes. If
+   another bot uses that browser by then, the bot moved to the other browser
+   engine since the app asked to send, or bots can run outside a box, it writes nothing and the app asks you
+   again.
+4. The app says how many sites it copied. Copied is not the same as signed in: a
+   site can still ask the bot to sign in again.
+
+What to know before you agree:
+
+- Anyone who controls the server can use the sign-ins. So can a service that ends
+  TLS in front of it, such as a reverse proxy or a tunnel. The app encrypts the
+  cookies for one ticket of the server, but this is not end-to-end encryption:
+  such a service could answer with a key of its own.
+- When a bot on the server can run outside [a box](bot-box.md), a command that the
+  bot runs can read the sign-ins. The app warns you about this.
+- **Sign out** in the bot's Signed-in sites deletes only the copy. To end a sign-in
+  everywhere, sign out on the site itself.
+- The copy is in the browser engine that the bot uses at that moment. If you turn
+  **New browser** on or off on the server later, it may not come along. Copy the
+  sites again then. The first copy stays in the other browser, and **Sign out**
+  reaches only the browser in use. Sign out before you switch if you do not want
+  to keep it.
+- A copied cookie ends after 30 days at the latest, unless the site renews it.
+- When the connection stops after the app sent the sign-ins, the app asks the
+  server how the copy ended. If it gets no answer, it says that they may be on the
+  server. Look at the bot's Signed-in sites there. Look there too when
+  you quit the app while it copies, because then it cannot tell you.
+
+You make each choice in a window of the app, not on the server's page
+(`electron/site-copy-main.mjs`). That page cannot open the window, see your
+browser profiles or sites, or agree for you. The server gets the names of the
+sites you chose after you agree, and no other site.
 
 ## What a bot's browser can reach
 

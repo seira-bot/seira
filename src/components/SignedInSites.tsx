@@ -55,6 +55,10 @@ export function SignedInSites({ target, scope = {}, sharedBy, disabled = false, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bare, key]);
 
+  // Over https this page comes from another computer, whose own browsers are no use to the person. The desktop app copies
+  // from theirs, but not while the list can't be read: its reason comes first.
+  const elsewhere = typeof window !== "undefined" && window.location?.protocol === "https:";
+  const note = !noProfile ? null : elsewhere ? sites && t("settings.sites.copyHint") : t("settings.sites.import.noProfile");
   const locked = disabled || busy;
   const buttonClass = "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50";
   const list = (
@@ -84,7 +88,7 @@ export function SignedInSites({ target, scope = {}, sharedBy, disabled = false, 
             <Download size={13} />{t("settings.sites.import.open")}
           </button>
         )}
-        {noProfile && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.sites.import.noProfile")}</p>}
+        {note && <p className="text-[11px] leading-relaxed text-ink-secondary">{note}</p>}
         {importing && (
           <ChromeImportDialog profiles={profiles} target={target} scope={scope} sharedBy={sharedBy} onImported={setSites} onClose={() => setImporting(false)} />
         )}

@@ -1,4 +1,4 @@
-import { appFilesAllowed, letGoOfAppFiles, openedWithKeptFiles } from "./app-files";
+import { appFilesAllowed, cameRightBack, letGoOfAppFiles, openedWithKeptFiles, tellSessionAnswer } from "./app-files";
 import { finishSignOut } from "./pending-sign-out";
 import { savedCopyKey, savedOwnerOf, type SavedOwner } from "./saved-copy";
 import { confirmSavedOwner, endSavedCopies, showCopyWithoutServer } from "./saved-copy-page";
@@ -32,11 +32,13 @@ function serverWasThere(): boolean {
 export type Opening = { session: SessionState; withoutServer?: undefined } | { session?: undefined; withoutServer: SavedOwner };
 
 /** Who is signed in, as the server says it. A page that came from this device's kept files may have no server to ask: it
- * then shows the saved copy, for the person it was saved for. `signedIn` is called when the server names that same person
- * after all. Everything else (other rights, or a server that was down) loads the page again, so it starts from the
- * server's own answer; for another person, what this device kept goes first. */
+ * then shows the saved copy, for the person it was saved for. A page that the window left a moment ago does so without
+ * waiting for the server. `signedIn` is called when the server names that same person after all. Everything else (other
+ * rights, or a server that was down) loads the page again, so it starts from the server's own answer; for another person,
+ * what this device kept goes first. */
 export async function readSessionOrCopy(signedIn: (session: SessionState) => void, reload: () => void = () => location.reload()): Promise<Opening> {
   const reading = readSessionState().then(finishSignOut);
+  void reading.then(({ kind }) => { if (kind !== "unreachable") void tellSessionAnswer(kind === "session"); });
   if (!openedWithKeptFiles()) return { session: await reading };
   const within = (ms: number) => {
     let timer: ReturnType<typeof setTimeout>;
@@ -49,10 +51,10 @@ export async function readSessionOrCopy(signedIn: (session: SessionState) => voi
     if (!answered) reload();
     return { session: last ?? { kind: "unreachable", error: "" } };
   };
-  const allowed = await appFilesAllowed();
+  const [allowed, returning] = await Promise.all([appFilesAllowed(), cameRightBack()]);
   if (allowed === undefined) return { session: (await within(SESSION_AT_LAST_MS)) ?? { kind: "unreachable", error: "" } };
   if (!allowed) return onlyWithServer(await within(SESSION_AT_LAST_MS), true);
-  const first = await within(serverWasThere() ? SESSION_AT_LAST_MS : SESSION_WITHIN_MS);
+  const first = await within(serverWasThere() ? SESSION_AT_LAST_MS : returning ? 0 : SESSION_WITHIN_MS);
   // Only a page of a signed-in person keeps files, so any other 200 comes from something in the server's place.
   if (first && first.kind !== "unreachable" && first.kind !== "loopback") return { session: first };
   const owner = await showCopyWithoutServer();

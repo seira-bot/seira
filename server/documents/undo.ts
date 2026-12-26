@@ -64,20 +64,24 @@ function putBack(blocks: DocumentBlock[], block: DocumentBlock, order: readonly 
 
 /** Takes writes back, the newest first. A block or a title that is not as its write left it is skipped, so a later change
  * by anyone else stays. Each block comes back with the seq it had, so an older write of the same run still finds its own
- * work. The title counts as one restored or skipped item. */
+ * work. The title counts as one restored or skipped item. `left` has what was skipped of each write: a later undo of the
+ * change on top brings that work back, and it can then be taken back too. */
 export function takeBack(current: { blocks: readonly DocumentBlock[]; title: TitleState }, writes: readonly KeptWrite[], maxBlocks: number) {
   let blocks = [...current.blocks];
   let title = current.title;
   let titleSkipped = false;
   const missed = new Set<string>();
+  const left: KeptWrite[] = [];
   for (const write of [...writes].sort((a, b) => b.seq - a.seq)) {
     const now = new Map(blocks.map((block) => [block.id, block]));
     const restores: KeptBlock[] = [];
-    const leaving = new Set<string>(), astray = new Set<string>();
+    const leaving = new Set<string>(), astray = new Set<string>(), stays = new Set<KeptBlock>();
     for (const kept of write.blocks) {
       const intact = kept.removed ? !now.has(kept.id) : isWork(now.get(kept.id)?.seq, write, kept.back);
       if (!intact) {
         missed.add(kept.id);
+        // A deleted block that is there again needs nothing more.
+        if (!kept.removed) stays.add(kept);
         if (kept.moved) astray.add(kept.id);
       } else if (kept.prior === null || kept.moved) {
         leaving.add(kept.id);
@@ -87,10 +91,13 @@ export function takeBack(current: { blocks: readonly DocumentBlock[]; title: Tit
     blocks = blocks.filter((block) => !leaving.has(block.id));
     // A moved block is always put back. A deleted one comes back only while there is room beside those.
     let room = maxBlocks - blocks.length - restores.filter((one) => one.moved).length;
-    for (const { id, prior, moved, removed } of restores) {
+    for (const kept of restores) {
+      const { id, prior, moved, removed } = kept;
       if (!moved && !removed) blocks[blocks.findIndex((block) => block.id === id)] = prior!;
-      else if (removed && room <= 0) missed.add(id);
-      else {
+      else if (removed && room <= 0) {
+        missed.add(id);
+        stays.add(kept);
+      } else {
         if (removed) room -= 1;
         putBack(blocks, prior!, write.order, astray);
       }
@@ -99,6 +106,7 @@ export function takeBack(current: { blocks: readonly DocumentBlock[]; title: Tit
       if (isWork(title.seq, write, write.titleBack)) title = write.title;
       else titleSkipped = true;
     }
+    if (stays.size) left.push({ ...write, title: null, blocks: write.blocks.filter((kept) => stays.has(kept)) });
   }
 
   const were = new Map(current.blocks.map((block) => [block.id, block.seq]));
@@ -106,7 +114,7 @@ export function takeBack(current: { blocks: readonly DocumentBlock[]; title: Tit
   const restored = new Set([...were.keys(), ...are.keys()].filter((id) => were.get(id) !== are.get(id)));
   const titleRestored = title.seq !== current.title.seq;
   return {
-    blocks, title, restored, titleRestored,
+    blocks, title, restored, titleRestored, left,
     skipped: [...missed].filter((id) => !restored.has(id)).length + (titleSkipped && !titleRestored ? 1 : 0),
   };
 }

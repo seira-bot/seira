@@ -165,7 +165,7 @@ describe("the pause routes", () => {
     });
     const audit = vi.fn();
     const routes = createBotHoldRoutes({ holds: make(), audit, named: (_kind, id) => id,
-      stop: createPauseStop({ stopGroups: () => {}, threads: (botId) => [`${botId}-1`], working: (botId) => working.has(botId), stopThread, rooms: () => [], stopRoom: async () => {}, log: () => {} }) });
+      stop: createPauseStop({ stopGroups: () => {}, threads: (botId) => [`${botId}-1`], working: (botId) => working.has(botId), stopThread, stopLeftovers: async () => {}, rooms: () => [], stopRoom: async () => {}, log: () => {} }) });
 
     expect(await call(routes, "POST", { ...pause, paused: true })).toMatchObject({ status: 200, body: { heldBots: held, stopped, mayStillRun: 1 } });
     expect([...working]).toEqual([stuck]);

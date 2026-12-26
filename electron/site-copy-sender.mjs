@@ -1,8 +1,8 @@
 // Copies signed-in sites from this computer to the person's own server: the desktop app's side.
 //
-// Security: this is for the app's own windows only. No ipc channel, preload function or HTTP route leads here, so a page
-// that a server shows can't start a copy, list profiles or learn which other sites exist. The cookies are read and sealed
-// in a separate process (server/site-copy-sender.worker.ts); this one sees only the sealed text. The server can't tell
+// Security: only the app's own copy window leads here (site-copy-main.mjs), and no HTTP route does, so a page that a
+// server shows can't start a copy, list profiles or learn which other sites exist. The cookies are read and sealed in a
+// separate process (server/site-copy-sender.worker.ts); this one sees only the sealed text. The server can't tell
 // whether its certificate is valid, so the check is here: Chromium's, with no way to go on after an error.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { isLoopbackHost } from "./server-address.mjs";
 const ROUTE = "/api/browser-sites/copy";
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const GONE_TIMEOUT_MS = 5_000;
+const RESULT_TIMEOUT_MS = 30_000;
 const NAME = /^[\w.-]{1,128}$/;
 const CERTIFICATE = /ERR_CERT|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i;
 /** Switches that make Chromium accept a certificate it would refuse. */
@@ -19,6 +20,20 @@ const LENIENT_SWITCHES = ["ignore-certificate-errors", "ignore-certificate-error
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const problem = (name, more = {}) => ({ ok: false, problem: name, ...more });
+
+/** What a server can say changed since the person agreed (SiteCopyChange in shared/site-copy-envelope.ts). */
+const CHANGES = ["server", "bot", "bots", "box"];
+/** An answer of the server that means: it wrote nothing. Null for any other. */
+function nothingWritten({ status, body }) {
+  if (body?.code === "copy_expired") return problem("expired", { status });
+  if (body?.code === "copy_not_received") return problem("notReceived", { status });
+  if (body?.code !== "copy_changed") return null;
+  const named = CHANGES.filter((what) => Array.isArray(body.changed) && body.changed.includes(what));
+  return problem("changed", { status, changed: named.length ? named : ["server"] });
+}
+
+/** Whether a request failed because the server's certificate is not valid. */
+export const badCertificate = (error) => CERTIFICATE.test(`${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""}`);
 
 /** Whether this app was started so that a bad certificate passes. */
 export const acceptsBadCertificates = (commandLine) => LENIENT_SWITCHES.some((name) => commandLine.hasSwitch(name));
@@ -40,8 +55,8 @@ function readTarget(target) {
   return typeof target.profile === "string" && NAME.test(target.profile) ? { profile: target.profile } : null;
 }
 
-/** The answer's JSON object, or null for anything else or more than ANSWER_MAX_BYTES. */
-async function readAnswer(response) {
+/** The answer's JSON object, null for anything else, undefined for more than `max` bytes, which are not read. */
+export async function readAnswer(response, max = ANSWER_MAX_BYTES) {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const chunks = [];
@@ -50,9 +65,9 @@ async function readAnswer(response) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > ANSWER_MAX_BYTES) {
+    if (size > max) {
       void reader.cancel().catch(() => {});
-      return null;
+      return undefined;
     }
     chunks.push(value);
   }
@@ -125,20 +140,32 @@ function startWorker(fork, entry, timeoutMs) {
  * `lenient`: acceptsBadCertificates. `store`: a Mac App Store build, which may not read another app's files.
  */
 export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient, platform = process.platform, store = process.mas === true, askTimeoutMs = 90_000, sendTimeoutMs = 120_000 }) {
-  async function post(origin, route, body) {
+  async function post(origin, route, body, timeoutMs = sendTimeoutMs) {
     const response = await fetchImpl(`${origin}${route}`, {
       method: "POST", credentials: "include", cache: "no-store", redirect: "error",
       headers: { "content-type": "application/json", accept: "application/json", origin },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(sendTimeoutMs),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
     });
     return { status: response.status, body: await readAnswer(response) };
   }
-  const failure = (error, otherwise) => problem(CERTIFICATE.test(`${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""}`) ? "certificate" : otherwise);
+  const failure = (error, otherwise) => problem(badCertificate(error) ? "certificate" : otherwise);
+
+  /** What an answer to the sent sign-ins says. A server or a proxy that fails can do so after the browser took the cookies. */
+  function ended(answer) {
+    const nothing = nothingWritten(answer);
+    if (nothing) return nothing;
+    if (answer.status !== 200) return problem(answer.status >= 500 || answer.status === 409 ? "unconfirmed" : "refused", { status: answer.status });
+    const { imported, skipped } = answer.body ?? {};
+    if (![imported?.sites, imported?.cookies, skipped].every((value) => Number.isSafeInteger(value) && value >= 0)) return problem("unconfirmed");
+    return { ok: true, sites: imported.sites, cookies: imported.cookies, skipped };
+  }
 
   /**
-   * One copy to one saved server: `profiles()`, `sites(profileId)`, then `send({ target, listing, sites })` once. Every
-   * call answers `{ ok: true, ... }` or `{ ok: false, problem }`. `unconfirmed` means that the sign-ins were sent and
-   * no clear answer came back, so they may be there. Call `close()` when the person leaves.
+   * One copy to one saved server: `profiles()`, `sites(profileId)`, then `send({ target, listing, sites, seen })` once.
+   * `seen`: the bots that the consent screen named, by id, and whether all run in a box. Every call answers
+   * `{ ok: true, ... }` or `{ ok: false, problem }`. `changed` means that the server wrote nothing, because `changed`
+   * is not as `seen` says. `unconfirmed` means that the sign-ins were sent and no clear answer came back, so they may be
+   * there. Call `close()` when the person leaves.
    */
   function open(serverId) {
     if (store || (platform !== "linux" && platform !== "darwin")) return problem("platform");
@@ -150,20 +177,22 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
     const worker = startWorker(fork, entry, askTimeoutMs);
     let sent = false, closed = false;
 
-    async function send({ target: wanted, listing, sites: chosen }) {
+    async function send({ target: wanted, listing, sites: chosen, seen }) {
       const target = readTarget(wanted);
       const sites = Array.isArray(chosen) ? [...new Set(chosen)] : [];
-      if (!target || typeof listing !== "string" || sites.length === 0 || !sites.every((site) => typeof site === "string")) return problem("shape");
+      if (!target || typeof listing !== "string" || sites.length === 0 || !sites.every((site) => typeof site === "string") || !Array.isArray(seen?.bots) || typeof seen.boxed !== "boolean") return problem("shape");
       // Before the first request, so the server never hears the name of a site that will not be copied.
       const checked = await worker.ask({ ask: "check", listing, sites });
       if (!checked.ok) return checked;
       if (closed) return problem("closed");
       let ticket;
-      try { ticket = await post(origin, `${ROUTE}/ticket`, { ...target, sites }); }
+      try { ticket = await post(origin, `${ROUTE}/ticket`, { ...target, sites, seen: { bots: seen.bots, boxed: seen.boxed } }); }
       catch (error) { return failure(error, "unreachable"); }
-      if (ticket.status !== 200) return problem("refused", { status: ticket.status });
+      if (ticket.status !== 200) return nothingWritten(ticket) ?? problem("refused", { status: ticket.status });
       const { ticket: id, publicKey, session } = ticket.body ?? {};
       if (![id, publicKey, session].every((value) => typeof value === "string" && value.length > 0 && value.length <= 512)) return problem("badAnswer");
+      // Security: a server that ignores `seen` would write whatever changed, so no sign-in is read for it.
+      if (ticket.body?.comparesSeen !== true) return problem("oldServer");
       // Bound to this side's own record of the address, the target and the sites, never to what the server echoes.
       const sealed = await worker.ask({ ask: "seal", input: { listing, publicKey, binding: { ticket: id, session, target, origin, sites } } });
       worker.end();
@@ -171,15 +200,15 @@ export function createSiteCopy({ servers, fetch: fetchImpl, fork, entry, lenient
       if (!await worker.gone()) return problem("failed");
       if (closed) return problem("closed");
       const { encapsulatedKey, ciphertext, skipped } = sealed.value;
-      let answer;
-      try { answer = await post(origin, ROUTE, { ...target, ticket: id, encapsulatedKey, ciphertext }); }
-      catch (error) { return failure(error, "unconfirmed"); }
-      // A server or a proxy that fails can do so after the browser took the cookies, and "already used" can answer a request
-      // that the network sent twice.
-      if (answer.status !== 200) return problem(answer.status >= 500 || answer.status === 409 ? "unconfirmed" : "refused", { status: answer.status });
-      const { imported, skipped: skippedThere } = answer.body ?? {};
-      if (![imported?.sites, imported?.cookies, skippedThere].every((value) => Number.isSafeInteger(value) && value >= 0)) return problem("unconfirmed");
-      return { ok: true, sites: imported.sites, cookies: imported.cookies, skipped: skipped + skippedThere };
+      let end;
+      try { end = ended(await post(origin, ROUTE, { ...target, ticket: id, encapsulatedKey, ciphertext })); }
+      catch (error) { end = failure(error, "unconfirmed"); }
+      if (end.problem === "unconfirmed") {
+        // The server keeps how the ticket ended. If the sign-ins never came, this ends the ticket, so they can't come later.
+        const asked = await post(origin, ROUTE, { ...target, ticket: id, ask: "result" }, RESULT_TIMEOUT_MS).then(ended, () => null);
+        if (asked?.ok || ["expired", "notReceived", "changed"].includes(asked?.problem)) end = asked;
+      }
+      return end.ok ? { ...end, skipped: skipped + end.skipped } : end;
     }
 
     return {

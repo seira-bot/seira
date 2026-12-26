@@ -7,12 +7,12 @@ const SCALE = 2;
 const MAX_SIDE = 4096;
 const ATTACHED = /href="(\/api\/attachments\/[^"]+)"/g;
 
-export type ExportKind = "png" | "svg";
+export type ExportKind = "png" | "svg" | "pdf";
 
-/** A file name that every system accepts, from the title of the whiteboard. */
-export function exportName(title: string, kind: ExportKind): string {
+/** A file name that every system accepts, from the title of a page; `unnamed` when nothing of it is left. */
+export function exportName(title: string, kind: ExportKind, unnamed = "whiteboard"): string {
   const base = Array.from(title, (ch) => (ch.charCodeAt(0) < 32 || '\\/:*?"<>|'.includes(ch) ? " " : ch)).join("").replace(/\s+/g, " ").trim().slice(0, 80);
-  return `${base === "" ? "whiteboard" : base}.${kind}`;
+  return `${base === "" ? unnamed : base}.${kind}`;
 }
 
 /** The server's picture of one page. */

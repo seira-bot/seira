@@ -149,6 +149,31 @@ describe("signed-in sites", () => {
     }
   });
 
+  it("on a server reached over https, points to the desktop app instead of the server's own computer, once the list can be read", async () => {
+    const page = window as unknown as { happyDOM: { setURL(url: string): void } }, before = window.location.href;
+    const show = async () => {
+      await render({ bare: true, target: { bot: "pepper" }, sharedBy: [] });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      const text = host.textContent!;
+      act(() => root.unmount());
+      root = createRoot(host);
+      return text;
+    };
+    try {
+      page.happyDOM.setURL("https://office.example.com/");
+      offered([]);
+      answer({ running: false, sites: [] });
+      const text = await show();
+      expect(text).toContain("right-click this server in the list of places, or open the Server menu, and choose Copy signed-in sites.");
+      expect(text).not.toContain("on this computer");
+      fail(new Error("The new browser does not list signed-in sites yet."));
+      expect(await show()).toBe("The new browser does not list signed-in sites yet.");
+      fixture.profiles = () => Promise.reject(new ApiError("Forbidden", 403));
+      answer({ running: false, sites: [] });
+      expect(await show(), "not the owner").toBe("Not signed in to any site.");
+    } finally { page.happyDOM.setURL(before); }
+  });
+
   it("asks for the profiles once, and shows the import control when they come", async () => {
     offered([chrome]);
     answer({ running: false, sites: [google] });

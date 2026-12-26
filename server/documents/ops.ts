@@ -84,6 +84,13 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   author: DocumentAuthor; seq: number; base: number; newId(): string;
   /** Whether this document may show a stored picture that the block did not show before. Without it, none may. */
   pictureOk?(name: string): boolean;
+  /** Rules of the author's own, asked for each block an op names or makes: `before` as it stood, `next` as the op leaves
+   * it, null when the op only moves or deletes it. */
+  forbidden?(before: DocumentBlockContent | null, next: DocumentBlockContent | null): Pick<Refusal, "code" | "message"> | null;
+  /** Also checks the author's own changes after `base`: one guest can have two pages open. */
+  checksOwn?: boolean;
+  /** The part of a document's blocks and bytes this author can fill, 1 when absent. */
+  share?: number;
 }): ApplyResult {
   const blocks = current.map((block) => ({ ...block }));
   const at = (id: string) => blocks.findIndex((block) => block.id === id);
@@ -91,12 +98,17 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   const added = new Set<string>(), changed = new Set<string>(), removed = new Set<string>();
   const lastAfter = new Map<string, string>();
   const stamp = (block: DocumentBlockContent, id: string): DocumentBlock => ({ ...block, id, seq: context.seq, by: context.author });
-  const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && (block.by.kind !== context.author.kind || block.by.id !== context.author.id);
+  const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && ((context.checksOwn === true && block.seq !== context.seq) || block.by.kind !== context.author.kind || block.by.id !== context.author.id);
   // Security: a picture of another conversation gets the same answer as one that does not exist.
   const pictureRefused = (next: DocumentBlockContent, before: string | undefined, where: { index: number; id?: string }): boolean => {
     if (next.attachment === undefined || next.attachment === before || context.pictureOk?.(next.attachment)) return false;
     refused.push({ ...where, code: "picture_not_found", message: "No such picture in this conversation." });
     return true;
+  };
+  const isForbidden = (before: DocumentBlockContent | null, next: DocumentBlockContent | null, where: { index: number; id?: string }): boolean => {
+    const refusal = context.forbidden?.(before, next);
+    if (refusal) refused.push({ ...where, ...refusal });
+    return !!refusal;
   };
   // Where a block goes: after `after`, and after the blocks this batch already put there, so they keep their order.
   const position = (after: unknown, index: number): number | null => {
@@ -118,7 +130,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     if (raw.op === "insert") {
       const block = cleanBlock(raw.block);
       if (typeof block === "string") return void refused.push({ index, code: "bad_block", message: block });
-      if (pictureRefused(block, undefined, { index })) return;
+      if (pictureRefused(block, undefined, { index }) || isForbidden(null, block, { index })) return;
       const where = position(raw.after, index);
       if (where === null) return;
       const id = context.newId();
@@ -143,6 +155,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     if (!added.has(id) && theirs(block, seen)) {
       return void refused.push({ index, id, code: "document_changed", message: "Someone else changed this block after your last read. Read it again." });
     }
+    if ((raw.op === "delete" || raw.op === "move") && isForbidden(block, null, { index, id })) return;
     if (raw.op === "delete") {
       blocks.splice(where, 1);
       if (added.has(id)) added.delete(id);
@@ -163,7 +176,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
       const { id: _id, seq: _seq, by: _by, ...content } = block;
       const next = cleanBlock({ ...content, ...raw.set });
       if (typeof next === "string") return void refused.push({ index, id, code: "bad_block", message: next });
-      if (pictureRefused(next, block.attachment, { index, id })) return;
+      if (pictureRefused(next, block.attachment, { index, id }) || isForbidden(block, next, { index, id })) return;
       blocks[where] = stamp(next, id);
       if (!added.has(id)) changed.add(id);
       return;
@@ -171,9 +184,10 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
     refused.push({ index, code: "bad_op", message: "op is insert, update, delete or move." });
   });
 
-  if (!refused.length && blocks.length > L.blocks) refused.push({ index: ops.length - 1, code: "too_big", message: `A document has at most ${L.blocks} blocks.` });
+  const share = context.share ?? 1, maxBlocks = Math.floor(L.blocks * share);
+  if (!refused.length && blocks.length > maxBlocks) refused.push({ index: ops.length - 1, code: "too_big", message: `A document has at most ${maxBlocks} blocks.` });
   if (!refused.length && blocks.filter((block) => block.type === "image").length > L.pictures) refused.push({ index: ops.length - 1, code: "too_big", message: `A document has at most ${L.pictures} pictures.` });
-  if (!refused.length && JSON.stringify(blocks).length > L.bytes) refused.push({ index: ops.length - 1, code: "too_big", message: "The document is too large. Start a second document for the rest." });
+  if (!refused.length && JSON.stringify(blocks).length > Math.floor(L.bytes * share)) refused.push({ index: ops.length - 1, code: "too_big", message: "The document is too large. Start a second document for the rest." });
   if (refused.length) return { ok: false, refused };
   return { ok: true, blocks, added: [...added], changed: [...changed], removed: [...removed] };
 }

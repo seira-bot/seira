@@ -282,6 +282,21 @@ The one-click installer downloads the browser; it does not grant these OS permis
 Then turn the browser on under Settings → Desktops & browser → Built-in browser, and per bot. Each bot
 gets its own isolated session whose logins persist across restarts.
 
+### Copy sign-ins from your computer (optional)
+
+The desktop app on Linux or macOS can copy sign-ins of sites you choose from your own browser to a bot on this
+server. The server needs an `https://` address, and you must be its only user.
+
+1. Keep the desktop app and Seira on the server up to date, both newer than v0.1.240. A server up to v0.1.240 cannot copy sign-ins into the bots' new browser, and the
+   app then asks you to update it.
+2. In the desktop app, right-click the server in the list of places at the left edge, or open the **Server** menu.
+   Choose **Copy signed-in sites**.
+3. Choose the browser profile, the bot and the sites. Read what goes where, then copy.
+
+Anyone who controls the server can use the copied sign-ins. So can a service that ends TLS in front of it, such as a
+reverse proxy or a tunnel. When a bot can run outside [a box](bot-box.md), its commands can read them. Details:
+[Copy signed-in sites to your own server](browser-packaging.md#copy-signed-in-sites-to-your-own-server).
+
 ## Install and sign the engines in
 
 The npm Seira package does not install model engine CLIs. For paths A and C,

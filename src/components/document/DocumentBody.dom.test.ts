@@ -4,12 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TextSelection } from "prosemirror-state";
-import type { DocumentBlock, DocumentOp, DocumentState } from "../../../shared/document";
+import { DOCUMENT_SAVE_KEY_PATTERN, type DocumentBlock, type DocumentOp, type DocumentState } from "../../../shared/document";
 
-const writes: { seq: number; ops: DocumentOp[] }[] = [];
+const writes: { seq: number; ops: DocumentOp[] }[] = [], keys: unknown[] = [];
 let current: DocumentState;
 vi.mock("@/state/documents", () => ({
-  writeDocument: async (_id: string, seq: number, ops: DocumentOp[]) => { writes.push({ seq, ops }); return { doc: current, added: [], refused: null }; },
+  writeDocument: async (_id: string, seq: number, ops: DocumentOp[], _title?: string, key?: string) => { writes.push({ seq, ops }); keys.push(key); return { doc: current, added: [], refused: null }; },
   readDocument: async () => current,
 }));
 vi.mock("../ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => `formula ${text}` }));
@@ -34,7 +34,7 @@ const show = (props: { canWrite: boolean; since?: number }) => act(async () => r
 const all = (query: string) => [...host.querySelectorAll<HTMLElement>(query)];
 
 beforeEach(() => {
-  writes.length = 0; selected = [];
+  writes.length = 0; keys.length = 0; selected = [];
   current = { id: "doc_0000000000000001", threadId: "t", title: "Brief", seq: 7, blockCount: 4, createdBy: by, createdAt: 0, updatedAt: 0, blocks: [
     block("b1", 1, { text: "**Goal** [site](https://seira.bot) [bad](javascript:alert(1)) $a^2$" }),
     block("b2", 6, { type: "numbered", text: "by a bot", by: { kind: "bot", id: "mira" } }),
@@ -74,6 +74,7 @@ describe("the page of a document", () => {
     expect(editor.canUndo).toBe(true);
     await act(async () => { await editor.flush(); });
     expect(writes).toEqual([{ seq: 7, ops: [{ op: "update", id: "b3", set: { checked: true } }] }]);
+    expect(keys).toEqual([expect.stringMatching(DOCUMENT_SAVE_KEY_PATTERN)]);
     act(() => editor.undo());
     expect(host.querySelector("[role=checkbox]")!.getAttribute("aria-checked")).toBe("false");
     expect([editor.canUndo, editor.canRedo]).toEqual([false, true]);
@@ -88,6 +89,52 @@ describe("the page of a document", () => {
     const { session } = editor, { doc } = session!.state;
     act(() => session!.dispatch(session!.state.tr.setSelection(TextSelection.create(doc, 1, doc.child(0).nodeSize + 3))));
     expect(selected.at(-1)).toEqual(["b1", "b2"]);
+  });
+
+  describe("when someone else changed the block that the person was writing in", () => {
+    const kept = () => all("[data-document-kept]"), first = () => host.querySelector<HTMLElement>("[data-document-block]")!;
+    const press = (name: string) => act(async () => { [...kept()[0]!.querySelectorAll("button")].find((one) => one.textContent === name)!.click(); });
+    const theirs = async (text: string) => {
+      current = { ...current, seq: current.seq + 1, blocks: current.blocks.map((one) => (one.id === "b1" ? { ...one, text, seq: current.seq + 1 } : one)) };
+      await act(async () => editor.session!.receive(current));
+    };
+    beforeEach(async () => {
+      current = { ...current, id: `doc_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`, blocks: [block("b1", 1, { text: "**Goal**" }), block("b2", 1, { text: "end" })] };
+      await show({ canWrite: true });
+      act(() => editor.session!.dispatch(editor.session!.state.tr.insertText(" mine", 5)));
+      await theirs("Goal theirs");
+    });
+
+    it("shows both versions, also after a third change", async () => {
+      expect(first().textContent).toBe("Goal theirs");
+      expect(kept().map((one) => one.querySelector(".doc-surface")!.innerHTML)).toEqual([expect.stringContaining("<strong>Goal mine</strong>")]);
+      expect(first().nextElementSibling!.contains(kept()[0]!)).toBe(true);
+      await theirs("Goal theirs again");
+      expect([first().textContent, kept().length]).toEqual(["Goal theirs again", 1]);
+      expect(all("[data-document-block]")).toHaveLength(2);
+    });
+
+    it("puts the person's own back, and Undo brings the newer one", async () => {
+      await press("Put back");
+      expect([first().textContent, kept().length]).toEqual(["Goal mine", 0]);
+      act(() => editor.undo());
+      expect(first().textContent).toBe("Goal theirs");
+    });
+
+    it("copies the words and leaves them there, and lets them go on Dismiss", async () => {
+      const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await press("Copy");
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("Goal mine");
+      expect(kept()[0]!.textContent).toContain("Copied");
+      await press("Dismiss");
+      expect([first().textContent, kept().length, editor.note]).toEqual(["Goal theirs", 0, null]);
+    });
+
+    it("keeps them while the document is closed, and only to copy for someone who can't write any more", async () => {
+      act(() => root.render(null));
+      await show({ canWrite: false });
+      expect([...kept()[0]!.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Copy", "Dismiss"]);
+    });
   });
 
   it("offers to open only a web or mail link", () => {

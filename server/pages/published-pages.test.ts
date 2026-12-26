@@ -389,6 +389,29 @@ describe("unpublishing a page", () => {
     expect(await f.pages.publisher.unpublish({})).toMatchObject({ status: 400 });
   });
 
+  it("publishes nothing when the page was taken down while the update waited, and a new link when asked again", async () => {
+    const f = setup();
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site" });
+    const [page] = [...f.service.pages.keys()];
+    const arrived = deferred(), answered = deferred(), fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      if (init?.method === "DELETE") { arrived.resolve(); await answered.promise; }
+      return fetch(input, init);
+    };
+    const down = f.pages.publisher.unpublish({ pageId: page });
+    await arrived.promise;
+    const read = vi.spyOn(bundle, "readPageBundle"), update = f.publish({ path: "site" });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    read.mockRestore();
+    answered.resolve();
+    expect((await down).status).toBe(200);
+    expect(await update).toMatchObject({ status: 409, text: expect.stringContaining("taken down") });
+    expect(f.service.pages.size).toBe(0);
+    expect((await f.publish({ path: "site" })).status).toBe(200);
+  });
+
   it("forgets a page that is already gone", async () => {
     const f = setup();
     signIn();

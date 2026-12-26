@@ -17,7 +17,7 @@ import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backu
 import { cjkSearchText } from "./cjk-search.ts";
 import { ephemeralWorkspaceTokenPath, excludedBackupRoot, excludedWorkspaceAuthPath, managedTaskSkillLink, omittedFromWorkspaceBackup, signInPeoplePath, portableWorkspaceConfig, restoredWorkspaceConfig, WAITS_FILE } from "./workspace-backup-policy.ts";
 import { generatedBackupFolder, generatedLinkTarget } from "./workspace-backup-folders.ts";
-import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, TEAM_WHATSAPP_NOTE, teamCloudBackup, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
+import { omittedAsTeamPrivate, pagesWithoutTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, TEAM_WHATSAPP_NOTE, teamCloudBackup, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind, WorkspaceNeedsAction, WorkspaceOldServerRoutines } from "../shared/workspace-backup.ts";
 import { backupPartOf, LEAVE_OUT_PARTS, parseLeaveOut, type LeaveOutPart } from "./workspace-backup-parts.ts";
@@ -355,10 +355,11 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           walk(source, path, [...chain, source]);
         } else if (stat.isFile()) {
           let copied: { size: number; mode: number; sha256: string }; let stream: StreamSource;
-          if (path === "config.json" || path === "webhooks.json" || (privacy && (path === "bots.json" || path === "routines.json"))) {
+          if (path === "config.json" || path === "webhooks.json" || (privacy && (path === "bots.json" || path === "routines.json" || path === "published-pages.json"))) {
             const value = privateJson(source);
             if (path === "config.json") writeJson(destination, portableWorkspaceConfig(value));
             else if (path === "bots.json") writeJson(destination, withoutTeamPrivate(value, privacy!));
+            else if (path === "published-pages.json") writeJson(destination, pagesWithoutTeamPrivate(value, privacy!));
             else if (path === "routines.json") writeJson(destination, routinesWithoutTeamPrivate(value, privateJson(join(root, "bots.json")), privacy!, privateWorkflowRuns));
             else {
               if (!record(value)) throw new Error("Invalid webhook definitions in workspace backup.");

@@ -49,10 +49,12 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
     const bot = store.botByThread(threadId);
     return Boolean(bot && store.taskByThread(bot.id, threadId)?.outside);
   };
-  /** Once only, and for good: nothing clears it. A room's thread has no record of its own: a payload posted into it is. */
-  const mark = (threadId: string): void => {
+  /** Once only, and for good: nothing clears it. A room's thread has no record of its own: a payload posted into it is.
+   * False when the conversation holds no mark after this. */
+  const mark = (threadId: string): boolean => {
     const bot = store.botByThread(threadId);
     if (bot && !store.taskByThread(bot.id, threadId)?.outside) store.patchTask(bot.id, threadId, { outside: true });
+    return marked(threadId);
   };
 
   /** The conversations that handed this work on, however deep. */

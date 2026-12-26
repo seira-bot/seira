@@ -144,7 +144,9 @@ last release, which the release's version bump records
 out.
 
 What exists today: format 2 lets a whiteboard hold a triangle and a note with a
-text size, and moves nothing. The server has no numbered migrations.
+text size, and moves nothing. Format 3 lets a document hold text that a guest
+wrote, with a mark on the document and guests' saves and undo list apart from
+everyone else's; this version reads it and does not write it yet. The server has no numbered migrations.
 Each store repairs or extends its own files when it opens them, and decides
 by looking (a column that is missing, a legacy file that is still there, a
 marker file such as `thread-model-copies-cleared`), so every one of them is

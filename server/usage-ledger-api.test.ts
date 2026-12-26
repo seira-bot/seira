@@ -92,6 +92,19 @@ describe("usage ledger through real turns", () => {
     expect((await api("/api/usage/activity", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/plan-usage/history", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
     expect((await api("/api/usage/flags", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
+    expect((await api("/api/storage", { headers: { authorization: `Bearer ${client}` } })).status).toBe(403);
+
+    // What a paired phone's Spending and Data pages read, with the admin scope.
+    const reader = { headers: { authorization: `Bearer ${await pair("Admin phone")}` } };
+    const totals = await api("/api/usage?groupBy=bot", reader);
+    expect(totals.status).toBe(200);
+    expect(await totals.json()).toMatchObject({ groupBy: "bot", budget: null, caps: { server: {}, bots: {}, caps: [] } });
+    const storage = await api("/api/storage", reader);
+    expect(storage.status).toBe(200);
+    expect(((await storage.json()) as any).bots.map((bot: { botId: string }) => bot.botId)).toContain(botId);
+    // A session names its person, so the chats it gets are the ones it may see; through the companion there are none.
+    expect((await api("/api/usage?groupBy=thread", reader)).status).toBe(200);
+    expect((await api("/api/usage?groupBy=thread", { headers: { ...reader.headers, "x-seira-companion": "1" } })).status).toBe(403);
   }, 120_000);
 
   it("counts annoyance only in what the owner's own device typed, and shows it to nobody else", async () => {

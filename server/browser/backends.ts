@@ -10,6 +10,7 @@ import { clearSingleton, staleSingletonLock, type ProcessRegistry } from "./chro
 import { languageList } from "./chrome/wrapper.ts";
 import { downgradeRefusal, ensureProfile, forgetOpenTabs, markCleanExit, profileDir, profileHash, profileKind, readProfileRecord, recordOpenedBy, versionOf, workspaceId } from "./chrome/profile.ts";
 import { SourceStillOpen, seedProfile } from "./chrome/seed.ts";
+import { eraseSiteStorage, eraseTabStorage, forgetParkedTabs, parkTabs, unparkTabs, visitedUrls } from "./chrome/site-storage.ts";
 
 export type BackendKind = "local" | "my-chrome" | "cdp-url";
 
@@ -30,6 +31,8 @@ export interface OpenRequest {
   mode: BrowserMode;
   /** Opens on one blank tab instead of reopening the last session's tabs. */
   fresh: boolean;
+  /** Opens on one blank tab, and gives the last session's tabs back to the profile when it closes. */
+  aside?: boolean;
   viewport: { width: number; height: number };
   downloadDir: string;
 }
@@ -44,6 +47,12 @@ export interface OpenedBrowser {
   readonly exited: Promise<void>;
   /** Chrome's own quit: session restore keeps the tabs and session cookies. */
   close(): Promise<void>;
+  /** The addresses in its history. */
+  visited?(): string[];
+  /** A sign-out cannot reach everything over the connection, so the rest goes with the files when the browser closes: what
+   * its tabs keep of the sites they showed. One opened `aside` also loses the tabs it set aside, and with `everySite` what
+   * every site stored. */
+  forget?(everySite: boolean): void;
 }
 
 export interface Backend {
@@ -131,7 +140,9 @@ export class LocalBackend implements Backend {
     if (refusal) throw new Error(refusal);
     if (staleSingletonLock(dir)) clearSingleton(dir);
     markCleanExit(dir);
+    unparkTabs(dir);
     if (request.fresh) forgetOpenTabs(dir);
+    if (request.aside) parkTabs(dir);
     const headless = request.mode === "headless";
     const locale = options.locale?.() ?? null;
     const egressPort = await options.egressPort(request.key);
@@ -149,7 +160,7 @@ export class LocalBackend implements Backend {
       locale,
       egressPort,
       sandbox: options.sandbox ?? true,
-      startUrl: request.fresh || created ? "about:blank" : null,
+      startUrl: request.fresh || request.aside || created ? "about:blank" : null,
       viewport,
       timezone: options.timezone?.() ?? null,
       sandboxHelper: options.sandboxHelper ?? null,
@@ -172,6 +183,7 @@ export class LocalBackend implements Backend {
         handleAuth: true,
       };
       const browser = await CdpBrowser.connect(chrome.transport, browserOptions);
+      const erasures = new Set<(dir: string) => void>();
       if (created && platform === "win32") await takeFirstNavigation(browser).catch(() => undefined);
       return {
         browser,
@@ -181,7 +193,18 @@ export class LocalBackend implements Backend {
         exited: chrome.exited.then(() => undefined),
         async close() {
           await browser.close();
-          await chrome.close(5_000);
+          const { signal } = await chrome.close(5_000);
+          for (const erase of erasures) erase(dir);
+          if (!request.aside) return;
+          unparkTabs(dir);
+          // Chrome writes what changed in it when it quits.
+          if (signal) throw new Error(`Chrome had to be stopped (${signal})`);
+        },
+        visited: () => visitedUrls(dir),
+        forget(everySite) {
+          erasures.add(eraseTabStorage);
+          if (request.aside) forgetParkedTabs(dir);
+          if (request.aside && everySite) erasures.add(eraseSiteStorage);
         },
       };
     } catch (error) {

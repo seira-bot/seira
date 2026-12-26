@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -89,6 +90,10 @@ const decision = (requestId: string, kind: DecisionRow["decision"]) => waitFor(a
   return ((body.decisions ?? []) as DecisionRow[]).find((row) => row.requestId === requestId && row.decision === kind) ?? null;
 });
 
+/** The unread asks the feed lists for a conversation, as the owner's Inbox reads them. */
+const unreadAsks = async (threadId: string): Promise<any[]> =>
+  (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => entry.threadId === threadId && entry.kind === "approval" && !entry.read);
+
 async function makeBot(name: string) {
   const created = await api("POST", "/api/bots", { name }, BOSS);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -148,6 +153,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
       expect(refused.body.error).toMatch(refusal);
     }
     expect((await openCard(bot.threadId))?.card.requestId).toBe(requestId);
+    await expect.poll(async () => (await unreadAsks(bot.threadId)).map((entry) => entry.requestId), { timeout: 10_000 }).toEqual([requestId]);
 
     const answered = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "allow" }, ADA);
     expect(answered.status, JSON.stringify(answered.body)).toBe(200);
@@ -155,6 +161,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     const row = await decision(requestId, "user-approved");
     expect(row?.actor).toEqual({ kind: "session", sessionId: sessionIds[ADA], label: "ada's laptop", email: ADA });
     expect((await settledCard(bot.threadId, requestId))?.card.answeredBy).toEqual({ kind: "session", name: "Ada", person: expect.stringMatching(/^p_/u) });
+    await expect.poll(() => unreadAsks(bot.threadId), { timeout: 10_000 }).toEqual([]);
   }, 90_000);
 
   it("lets a member answer any card on a thread they started", async () => {
@@ -221,6 +228,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     const copy = await openCard(threadId);
     expect(copy, `the run's card was never copied into Bob's chat:\n${log.slice(-2_000)}`).toMatchObject({ automation: { name: "Inbox watch" } });
     const requestId = copy.card.requestId as string;
+    await expect.poll(async () => (await unreadAsks(threadId)).length, { timeout: 10_000 }).toBe(1);
 
     for (const [path, body] of [
       [`/api/threads/${threadId}/respond`, { requestId, behavior: "allow" }],
@@ -234,6 +242,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     expect(answered.status, JSON.stringify(answered.body)).toBe(200);
     expect((await decision(requestId, "user-approved"))?.actor).toMatchObject({ kind: "session", email: BOB });
     expect((await settledCard(copy.automation.executionThreadId, requestId))?.card.answeredBy).toEqual({ kind: "session", name: "Bob", person: expect.stringMatching(/^p_/u) });
+    await expect.poll(() => unreadAsks(threadId), { timeout: 10_000 }).toEqual([]);
   }, 90_000);
 
   it("lets any member answer a card that names nobody, as before", async () => {
@@ -297,7 +306,14 @@ posixOnly("who may answer a card on a shared workspace", () => {
   it("lets a session-less local service decline but never approve under service trust", async () => {
     const bot = await makeBot("Serviced");
     await waitForExit(child, { signal: "SIGTERM" });
+    // As a server without the rule left them: every ask answered above, still unread.
+    const feed = new DatabaseSync(join(home, ".seira", "messages.db"));
+    const stale = feed.prepare("UPDATE notification_log SET read = 0 WHERE kind = 'approval' RETURNING id").all().map(({ id }) => id);
+    feed.close();
+    expect(stale.length).toBeGreaterThan(3);
     await start({ SEIRA_LOOPBACK_TRUST: "service" });
+    // The restart also takes up the conversation whose turn it cut off, and that one can ask again right away.
+    await expect.poll(async () => (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => stale.includes(entry.id) && !entry.read), { timeout: 10_000 }).toEqual([]);
     expect(log).toContain("local requests: service trust (SEIRA_LOOPBACK_TRUST)");
     const requestId = await cardFrom(bot, bot.threadId, ADA);
 

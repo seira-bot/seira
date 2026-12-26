@@ -16,6 +16,9 @@ export interface AcpDriverHooks {
   };
   /** Every agent process the driver starts for turns. */
   processStarted?(child: ChildProcess, instanceId: string): void;
+  /** The agent's initialize answer, with the environment its process started with, before any session. A throw refuses
+   * the process for every thread; with `acpSessionFailure` on the error, the turn also closes it. */
+  acceptAgent?(initializeResult: unknown, env: Record<string, string | undefined>): void;
   /** Extra session/new, session/load and session/resume parameters, from the agent's initialize answer. */
   sessionSetupParams?(initializeResult: unknown): Record<string, unknown>;
   /** The `clientInfo` of initialize, for an agent that reads it; the app's own name when unset or undefined. */

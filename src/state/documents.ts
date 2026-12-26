@@ -44,10 +44,10 @@ export type DocumentSaved =
   | { doc: DocumentState; added: string[]; refused: null }
   | { doc: DocumentState; added: []; refused: { id?: string; code: string }[] };
 
-export async function writeDocument(documentId: string, seq: number, ops: readonly unknown[], title?: string): Promise<DocumentSaved> {
+export async function writeDocument(documentId: string, seq: number, ops: readonly unknown[], title?: string, key?: string): Promise<DocumentSaved> {
   try {
     const { added, ...doc } = await api<DocumentState & { added?: string[] }>(`/api/documents/${encodeURIComponent(documentId)}/write`, {
-      method: "POST", body: JSON.stringify({ seq, ops, ...(title !== undefined ? { title } : {}) }),
+      method: "POST", body: JSON.stringify({ seq, ops, ...(title !== undefined ? { title } : {}), ...(key ? { key } : {}) }),
     });
     return { doc, added: added ?? [], refused: null };
   } catch (error) {

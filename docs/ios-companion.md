@@ -422,6 +422,32 @@ Allowed in the first release:
   cannot tell. Counting a card (`POST /api/announcements/events`) stays closed
   to a phone that connects through the computer. An older computer answers 404:
   show no Announcements page then.
+- Read the spending totals of a period (`GET /api/usage`). `from` and `to` are
+  days (`YYYY-MM-DD`, in UTC, at most a year apart); without them it is this
+  month so far. `groupBy` is `bot` (the default) or `model`, and
+  `splitBy=model` splits each bot by model. Any other grouping or split, which
+  can name people, routines or chats, gets 403 through the computer. A phone
+  uses `total` and `groups`, which are sorted with the highest cost first. Each
+  has `label`, `turns`, `input`, `output`, `costUsd`, `estimatedUsd` (the part
+  of `costUsd` that Seira worked out from list prices) and `unpriced` (turns
+  without a price); `costUsd` is null when no turn has a price. `notBilled`
+  (`usd` and `turns`) is the part of the cost that came from an AI signed in
+  with a subscription, so nobody is billed for it. `budget` is null, or this
+  month's budget for the whole computer (`month`, `monthlyUsd`, `spentUsd`,
+  `percent`, `warn`, `exceeded`), whatever the period is. `caps` holds the
+  usage caps for a phone with the admin scope. Single runs, the runs that need
+  a look, the CSV export and every change of a cap stay closed to a phone that
+  connects through the computer. An older computer answers 404.
+- Read the space that the bots use (`GET /api/storage`, no query): `bots`, with
+  the biggest first, each with `botId`, `name` and `totalBytes`, then
+  `updaterBytes` (update downloads), `tmpBytes` (temporary files) and
+  `measuredAt`. All sizes are in bytes. The computer measures when it is asked,
+  which can take a while: load it apart from the rest of a page. Through the
+  computer a request ends with 504 after 30 seconds, but the measurement goes
+  on, and the same request joins it. Clearing history and freeing space stay on
+  the computer. An older computer answers 404. A phone that is paired with a
+  server directly needs the admin scope for this and for the spending totals;
+  it gets 403 without it.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and

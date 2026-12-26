@@ -50,3 +50,19 @@ export function goalRun(db: DatabaseSync, threadId: string, runId: string): Goal
     )
     .get(threadId, runId) as unknown as GoalRunRow | undefined;
 }
+
+/** Unread notifications that name a request, with the conversation that holds its card. */
+export function unreadAsks(db: DatabaseSync) {
+  const rows = db.prepare("SELECT id, kind, thread_id AS threadId, for_person AS forPerson, request_id AS requestId, asked_in AS askedIn FROM notification_log WHERE read = 0 AND (request_id IS NOT NULL OR asked_in IS NOT NULL)")
+    .all() as Array<{ id: string; kind: string; threadId: string; forPerson: string | null; requestId: string | null; askedIn: string | null }>;
+  return rows.map(({ id, kind, threadId, forPerson, requestId, askedIn }) => {
+    const ask = askedIn ? JSON.parse(askedIn) as { threadId: string; requestId: string } : { threadId, requestId: requestId! };
+    return { id, kind, threadId, ...(forPerson ? { forPerson } : {}), askThreadId: ask.threadId, requestId: ask.requestId };
+  });
+}
+
+/** The request behind a notification that opens another conversation than the one that asked. Kept here only: a client
+ * answers `requestId` in the notification's own `threadId`. */
+export function askedIn(db: DatabaseSync, id: string, ask: { threadId: string; requestId: string }): void {
+  db.prepare("UPDATE notification_log SET asked_in = ? WHERE id = ?").run(JSON.stringify({ threadId: ask.threadId, requestId: ask.requestId }), id);
+}

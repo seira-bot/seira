@@ -5,6 +5,7 @@ export type { DocumentCardData, DocumentFrame, DocumentMessageFields } from "../
 
 export const DOCUMENT_ID_PATTERN = /^doc_[0-9a-z]{16}$/;
 export const DOCUMENT_BLOCK_ID_PATTERN = /^b[0-9a-z]{1,10}$/;
+export const DOCUMENT_SAVE_KEY_PATTERN = /^[\w-]{16,64}$/;
 
 export const DOCUMENT_LIMITS = {
   title: 120,
@@ -15,6 +16,8 @@ export const DOCUMENT_LIMITS = {
   /** The whole document, as JSON. */
   bytes: 1_000_000,
   opsPerWrite: 200,
+  /** Writes remembered per document: who wrote, and the key of a save. */
+  keptWriters: 200,
   /** Blocks one read shows in full. */
   readBlocks: 400,
   /** A bot's change can be taken back until the document has changed this many times since. */
@@ -38,13 +41,35 @@ export const DOCUMENT_LIMITS = {
   picturePixels: 100_000_000,
   /** Picture files one write of a bot may bring in. */
   picturesPerWrite: 20,
+  /** Ops in one write of a guest. */
+  guestOps: 50,
+  /** Those ops as JSON, in UTF-8. */
+  guestBytes: 64 * 1024,
+  /** The part of `blocks` and `bytes` that guests can fill. The rest is the owner's. */
+  guestShare: 0.9,
+  /** Writes in a minute: of one guest, and of all guests of a document. */
+  guestWritesPerMinute: 30,
+  documentGuestWritesPerMinute: 120,
+  /** Guests' writes to one document that wait for the person to look, as a count and as what an undo of them keeps. At
+   * either limit guests can't write. */
+  guestKeptWrites: 2_000,
+  guestKeptBytes: 8_000_000,
+  /** The part of both that one guest can fill, so one alone can't stop the others. */
+  guestOwnShare: 0.5,
+  /** Documents open for editing by guests on one server. */
+  guestDocuments: 5,
+  /** Guests editing one document at a time. */
+  guestEditors: 10,
+  /** The least time between two versions of a document that go to its guests. */
+  guestVersionMs: 3_000,
 } as const;
 
 export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;
 export type DocumentBlockType = (typeof DOCUMENT_BLOCK_TYPES)[number];
 
-/** Who wrote a block last, or made a document: a bot by id, or a person by their key. */
-export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string };
+/** Who wrote a block last, or made a document: a bot by id, a person by their key, or a guest: someone invited to edit
+ * this one document at its link, by an id that means nothing outside that link. */
+export type DocumentAuthor = { kind: "bot"; id: string } | { kind: "person"; id: string } | { kind: "guest"; id: string };
 
 /** What a block holds. `text` is inline Markdown (bold, italic, code, links); a table has `rows` instead, and
  * an image an `attachment`, its `text` a plain caption that is also its alt text. */
@@ -82,12 +107,33 @@ export interface DocumentSummary {
   seq: number;
   blockCount: number;
   createdBy: DocumentAuthor;
+  /** Security: a guest has written in this document, so any part of it can hold outside text, whoever its blocks name. It
+   * never goes away. */
+  guestWrote?: true;
   createdAt: number;
   updatedAt: number;
 }
 
 export interface DocumentState extends DocumentSummary {
   blocks: DocumentBlock[];
+  /** Only in a person's read: their own newest saves that the server took and that came with a key. */
+  saves?: DocumentSave[];
+}
+
+/** A save the server took whole. `key` is the page's own random name for it, `added` its new blocks in the order of its ops. */
+export interface DocumentSave { key: string; added: string[] }
+
+/** The key of a page's save. A page sends one save at a time, so its keys tell the server which save is the newer one. */
+export const documentSaveKey = (page: string, count: number): string => `${page}_${count}`;
+
+/** Whether both keys come from one page and `key` is of a later save than `than`. */
+export function laterSave(key: string, than: string): boolean {
+  const [page, count] = splitKey(key), [otherPage, otherCount] = splitKey(than);
+  return page !== "" && page === otherPage && count > otherCount;
+}
+function splitKey(key: string): [page: string, count: number] {
+  const at = key.lastIndexOf("_"), count = key.slice(at + 1);
+  return at > 0 && /^\d{1,15}$/.test(count) ? [key.slice(0, at), Number(count)] : ["", 0];
 }
 
 /** What a Word file held that its new document does not, as counts. */
@@ -122,17 +168,18 @@ export type DocumentOp =
   | { op: "move"; id: string; seen?: number; after?: string | null };
 
 // A pipe in a cell is written as its character reference, so it can't split the cell and no escape needs escaping.
-const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\n/g, " ")).join(" | ")} |`;
+const TABLE_LINE = (row: readonly string[]) => `| ${row.map((cell) => cell.replace(/\|/g, "&#124;").replace(/\r\n?|\n/g, " ")).join(" | ")} |`;
 
-/** One block as Markdown. */
-export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
-  const pad = "  ".repeat(block.indent ?? 0);
+/** One block as Markdown. `pad` is the room a list item has before its mark. */
+export function blockMarkdown(block: DocumentBlockContent, number = 1, pad = "  ".repeat(block.indent ?? 0)): string {
   const text = block.text ?? "";
+  // The other lines of an item start under its text, or they are no part of it.
+  const item = (mark: string, box = "") => `${pad}${mark} ${box}${text.replace(/\r\n?|\n/g, `$&${pad}${" ".repeat(mark.length + 1)}`)}`;
   switch (block.type) {
     case "heading": return `${"#".repeat(block.level ?? 1)} ${text}`;
-    case "bullet": return `${pad}- ${text}`;
-    case "numbered": return `${pad}${number}. ${text}`;
-    case "todo": return `${pad}- [${block.checked ? "x" : " "}] ${text}`;
+    case "bullet": return item("-");
+    case "numbered": return item(`${number}.`);
+    case "todo": return item("-", `[${block.checked ? "x" : " "}] `);
     case "quote": return text.split("\n").map((line) => `> ${line}`).join("\n");
     case "code": {
       // A fence longer than any run of backticks inside, so the code can't close it early.
@@ -155,21 +202,33 @@ export function blockMarkdown(block: DocumentBlockContent, number = 1): string {
 /** The whole document as Markdown, its title as the first heading. */
 export function documentMarkdown(doc: Pick<DocumentState, "title" | "blocks">): string {
   const lines: string[] = [`# ${doc.title}`];
-  let number = 0;
-  let previous: DocumentBlockType | null = null;
+  /** The list items that the next item can be under: the number of each, 0 for none, and the room its mark takes. */
+  const items: { number: number; width: number }[] = [];
   for (const block of doc.blocks) {
-    number = block.type === "numbered" ? (previous === "numbered" ? number + 1 : 1) : 0;
-    const list = block.type === "bullet" || block.type === "numbered" || block.type === "todo";
-    const tight = list && (previous === "bullet" || previous === "numbered" || previous === "todo");
-    lines.push(`${tight ? "" : "\n"}${blockMarkdown(block, number)}`);
-    previous = block.type;
+    if (block.type !== "bullet" && block.type !== "numbered" && block.type !== "todo") {
+      items.length = 0;
+      lines.push(`\n${blockMarkdown(block)}`);
+      continue;
+    }
+    const first = items.length === 0;
+    // Markdown reads an item more than one step under the last one, or a nested list that starts at 2, as more of its text.
+    const depth = Math.min(block.indent ?? 0, items.length);
+    const number = block.type === "numbered" ? (items[depth]?.number ?? 0) + 1 : 0;
+    // A blank item can't start a list right under text, and an item ends at a blank second line, so a space counts as text.
+    const last = items[depth], starts = !first && (!last || last.number > 0 !== number > 0);
+    const shown = (starts ? /^[ \t]*(?:[\r\n]|$)/ : /^[ \t]*[\r\n]/).test(block.text ?? "") ? { ...block, text: `&#32;${block.text ?? ""}` } : block;
+    items.length = depth;
+    const pad = " ".repeat(items.reduce((room, { width }) => room + width, 0));
+    items.push({ number, width: number ? `${number}. `.length : 2 });
+    lines.push(`${first ? "\n" : ""}${blockMarkdown(shown, number, pad)}`);
   }
   return `${lines.join("\n")}\n`;
 }
 
 const OUTLINE_TEXT = 160;
 
-/** One line per block, for a bot to find what to change: `id type: the start of its text`. */
+/** One line per block, for a bot to find what to change: `id type: the start of its text`. A block that a guest wrote last
+ * has `(guest)` before the colon, where no text of a block can put it. */
 export function documentOutline(blocks: readonly DocumentBlock[], options: { seq?: boolean } = {}): string {
   return blocks.map((block) => {
     const kind = block.type === "heading" ? `h${block.level ?? 1}` : block.type === "todo" ? `todo${block.checked ? "[x]" : "[ ]"}` : block.type;
@@ -177,6 +236,6 @@ export function documentOutline(blocks: readonly DocumentBlock[], options: { seq
     const body = block.type === "table" ? `${(block.rows ?? []).length} rows: ${(block.rows?.[0] ?? []).join(" | ")}` : (block.text ?? "");
     const wide = block.width ? ` ${block.width}%` : "";
     const short = body.replace(/\s+/g, " ").trim();
-    return `${block.id} ${kind}${depth}${wide}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
+    return `${block.id} ${kind}${depth}${wide}${block.by.kind === "guest" ? " (guest)" : ""}${options.seq ? ` @${block.seq}` : ""}: ${short.length > OUTLINE_TEXT ? `${short.slice(0, OUTLINE_TEXT)}…` : short}`;
   }).join("\n");
 }

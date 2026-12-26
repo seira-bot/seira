@@ -34,6 +34,9 @@
 .doc-surface > [data-block-type="numbered"]::before { position: absolute; inset-inline-start: 0; min-width: 18px; text-align: end; color: var(--color-ink-secondary); font-variant-numeric: tabular-nums; }
 .doc-surface > [data-block-type="bullet"]::before { content: "•"; text-align: center; }
 .doc-surface > [data-block-type="numbered"]::before { content: attr(data-number); }
+[data-document-kept] .doc-surface > [data-block-type="numbered"] { padding-inline-start: 0; }
+[data-document-kept] .doc-surface > [data-block-type="todo"]::before { content: "☐"; position: absolute; inset-inline-start: 1px; }
+[data-document-kept] .doc-surface > [data-block-type="todo"][data-checked="true"]::before { content: "☑"; }
 .doc-surface > [data-block-type="todo"][data-checked="true"] > .doc-todo-text { color: var(--color-ink-secondary); text-decoration: line-through; }
 .doc-box { position: absolute; inset-inline-start: 1px; inset-block-start: 6px; width: 16px; height: 16px; border: 1px solid var(--color-ink-tertiary); border-radius: 4px; background: var(--color-panel); cursor: pointer; }
 .doc-box:disabled { cursor: default; }

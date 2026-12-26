@@ -3,6 +3,11 @@
 // from the server gets its files from the server too. Every request that is not for the page "/" or one of the kept files
 // goes to the server untouched: /api/, attachments, published pages, bots' pages and sign-in pages.
 const KEPT = "seira-app-files:", LIST = "/app-files.json", PAGE = "/", PAGE_WITHIN_MS = 1_000, SETTLED_MS = 10_000;
+/** On the page load that goes back to a server the window left a moment ago (electron/just-left.mjs), with the time of it. No
+ * page or link can add it, but the browser sends it again when the person reloads that page later, and then it is too old.
+ * The kept page opens at once, and what the server sends is looked at as ever. */
+const BACK = "x-seira-back", BACK_FOR_MS = 5_000;
+const goesBack = (request) => { const since = Date.now() - Number(request.headers.get(BACK)); return since >= 0 && since < BACK_FOR_MS; };
 /** The windows whose page came from the kept files. Forgotten when the browser stops this worker: `file` still finds them. */
 const opened = new Set();
 const FILE = /^\/(?:assets\/[\w.-]+|[\w-]+\.(?:svg|png|webmanifest))$/;
@@ -30,7 +35,7 @@ async function page(event) {
   const { request } = event;
   let timer;
   const answer = fetch(request).then((response) => (response.status >= 500 ? { failed: response } : { response }), (error) => ({ error }));
-  const first = await Promise.race([answer, new Promise((done) => { timer = setTimeout(done, PAGE_WITHIN_MS, null); })]);
+  const first = goesBack(request) ? null : await Promise.race([answer, new Promise((done) => { timer = setTimeout(done, PAGE_WITHIN_MS, null); })]);
   clearTimeout(timer);
   if (first?.response) {
     event.waitUntil(look(first.response.clone()).catch(() => {}));

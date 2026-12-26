@@ -1,6 +1,6 @@
 ---
 title: Documents
-description: A document of one chat that you and your bot write together, block by block, beside the chat. Open a Word file as one, or download it as a Word document or Markdown.
+description: A document of one chat that you and your bot write together, block by block, beside the chat. Open a Word file as one, or download it as a Word document, a PDF or Markdown.
 icon: FileText
 ---
 
@@ -79,6 +79,14 @@ Each change the bot makes shows as a Document card in the chat, with how many bl
 
 A block you changed after the bot last read the document is never overwritten: the bot's change to it is refused, and the bot reads the document again first. The same holds for you: if the bot changed a block you were typing in, your editor shows the bot's version and says so.
 
+What you wrote is not lost. **Your version** stands under that block, also when more changes come in:
+
+- **Put back** puts it in place of the newer one. **Undo** brings the newer one back.
+- **Copy** copies its text.
+- **Dismiss** lets it go.
+
+The same happens when another person changes the block you are writing in. Your version waits for your choice, also when you close the document and open it again. It is only in this window, so reloading the page or closing Seira drops it.
+
 ## Open a Word file
 
 Make a new document, then choose **Open a Word file** on its empty page. A Word file (.docx, up to 25 MB) becomes a new document in the chat. The file itself does not change and is not kept.
@@ -89,9 +97,30 @@ Make a new document, then choose **Open a Word file** on its empty page. A Word 
 
 ## Download it
 
-**Download** at the top of the document gives a **Word document (.docx)** or **Markdown (.md)**, with the title at the top. The Word file keeps headings, lists, to-dos, quotes, code, tables, links and pictures, and opens in Word, Google Docs, LibreOffice and Pages. To make a PDF, open the Word file there and save it as PDF.
+**Download** at the top of the document has these files, each with the title at the top:
 
-A WebP picture shows as its caption in the Word file, and so do pictures past 60 MB in total. The Markdown file holds text only: each picture is its caption and file name, and the picture itself stays in Seira.
+- **Word document (.docx)** keeps headings, lists, to-dos, quotes, code, tables, links and pictures, and opens in Word, Google Docs, LibreOffice and Pages. A WebP picture shows as its caption.
+- **PDF (.pdf)** looks like the document, with its pictures, on A4 pages. The desktop app saves the file in your Downloads folder. In a browser the item is **Print or save as PDF**: it opens the print window, where you can save it as a PDF. A formula shows as it was typed.
+- **Markdown (.md)** holds text only: each picture is its caption and file name, and the picture itself stays in Seira.
+
+In a Word file and in a PDF, pictures past 60 MB in total show as their captions.
+
+## Share a read-only copy
+
+**Share** at the top of the document puts a copy of it at a link, for people who are not in the chat. They can read it, never change it.
+
+1. Click **Share**. It says who can open the copy, such as anyone with the link.
+2. Click **Create link**, then **Copy link**.
+
+The copy shows the document as it was at that moment. Later changes stay in the chat: Share says **Changed since you shared it**, and **Update link** brings the copy up to date at the same link. **Unpublish** takes it down, and the document stays.
+
+- You can ask the bot too: "share this document at a link" or "take the link down".
+- The copy is on the [Estates](/docs/features/estates) page, with who can open it.
+- Pictures are not in the copy. A line with the picture's caption stands in its place.
+- Text that looks like a password or a key is hidden in the copy, and Share says so. A link that shows part of it loses its address. In a table, everything below a heading such as "Password" is hidden, and so is the cell beside such a label; below "Token" or "API key" only what looks like a key is. Not every password or key can be found, such as "Password: hunter2" in a sentence, so check the copy before you send the link. Share asks you to when it hid something, or when the document mentions a password.
+- Deleting the document, or its whole chat, takes no link down. Unpublish the copy first, or delete it on the Estates page.
+
+**Share** is there for the owner or an admin of a Seira that can put pages online. In the desktop app that takes a Seira account. On a server you run yourself, [start it with `--estates`](/docs/self-hosting/networking#serve-estates-from-your-own-server).
 
 ## Who can see it
 
