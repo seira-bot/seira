@@ -773,7 +773,8 @@ describe("a sign-in the runtime asks for in the middle of a turn", () => {
     expect((await instance.snapshot()).authenticated).toBe(true);
     resolver.mockResolvedValue(runtimeB);
     const token = antigravityTokenPath(instance.instanceId);
-    acceptSignIn(token, runtimeB);
+    // A model lookup answers before its runtime has exited, and until then a new sign-in is refused.
+    await vi.waitFor(() => acceptSignIn(token, runtimeB), { timeout: 10_000 });
     expect((await instance.snapshot()).authenticated).toBe(true);
     rmSync(token);
     expect((await instance.snapshot()).authenticated).toBe(false);
