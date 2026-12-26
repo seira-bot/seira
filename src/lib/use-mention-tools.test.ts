@@ -68,8 +68,7 @@ describe("useMentionTools", () => {
     await settle();
     expect(fixture.api).not.toHaveBeenCalled();
     flushSync(() => root.render(createElement(Probe, { active: true })));
-    await settle();
-    expect(latest.map((row) => row.name)).toEqual(["Gmail", "notion"]);
+    await vi.waitFor(() => expect(latest.map((row) => row.name)).toEqual(["Gmail", "notion"]));
     flushSync(() => root.render(createElement(Probe, { active: false })));
     expect(latest.map((row) => row.name)).toEqual(["Gmail", "notion"]);
   });
@@ -93,8 +92,7 @@ describe("useMentionTools", () => {
     const github = { id: "scout", composio: undefined, connectorScopes: { apps: { github_app: "write" as const } }, connectorTools: undefined };
     const Github = () => { latest = useMentionTools(github, true); return null; };
     flushSync(() => root.render(createElement(Github)));
-    await settle();
-    expect(latest.map((row) => row.name)).toEqual(["GitHub"]);
+    await vi.waitFor(() => expect(latest.map((row) => row.name)).toEqual(["GitHub"]));
   });
 
   it("keeps the GitHub row when the Composio app list cannot be read (AC-05)", async () => {
@@ -107,7 +105,6 @@ describe("useMentionTools", () => {
     const github = { id: "scout", composio: undefined, connectorScopes: undefined, connectorTools: undefined };
     const Github = () => { latest = useMentionTools(github, true); return null; };
     flushSync(() => root.render(createElement(Github)));
-    await settle();
-    expect(latest.map((row) => row.name)).toEqual(["GitHub"]);
+    await vi.waitFor(() => expect(latest.map((row) => row.name)).toEqual(["GitHub"]));
   });
 });
