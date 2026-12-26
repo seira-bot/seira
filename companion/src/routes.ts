@@ -173,7 +173,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },
-  // The harness validates the live catalog and refuses changes mid-turn.
+  // The harness validates the live catalog and refuses changes mid-turn. Backup models and the prompt cache go here too:
+  // both can raise costs, so the harness asks for the admin scope.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/model$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/avatar\/generate$/ },
   // The proxy applies a second, per-device capability check.

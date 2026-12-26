@@ -479,6 +479,21 @@ Allowed in the first release:
   conversation for good (`DELETE …/permanent`) cannot be undone and stays closed
   to a phone that connects through the computer. An older computer answers 404
   to the list: show no Trash then.
+- Change a bot's backup models and prompt cache (`PATCH /api/bots/:id/model`).
+  `fallback` is the whole list in order, up to five `{"instanceId","model"}`
+  entries; `[]` clears it, and an entry that repeats is saved once.
+  `cacheKeepWarm` is `true`, `false`, or `null` to follow the setting for all
+  bots. Send either field alone, both, or with the model fields; without them
+  the model stays as it is, and no thread needs to be chosen. The answer holds
+  the `bot`. An engine that the computer does not have gets 400, and then
+  nothing of the request is saved. A phone that is paired with a server directly
+  needs the admin scope for this whole request, as before. On a server that runs
+  without the desktop app, a phone that connects through the companion cannot
+  prove which device it is, so adding a backup model gets 409 while any bot
+  works: try again when every bot is idle. An older computer answers 400
+  (`unsupported model field:` and the first field it does not know): say then
+  that the computer needs an update. `PATCH /api/bots/:id` still refuses both
+  fields from a phone.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
