@@ -483,3 +483,47 @@ describe("crash report log line and ids (AC-25, AC-26)", () => {
     expect(buildDiagnosticsReport({})).toContain("(no crash reports sent in the last 7 days)");
   });
 });
+
+describe("Google credential shapes in the log tail", () => {
+  // Fake values, joined here so that no line of this file has the shape of a real credential.
+  const filler = "FakeValue0123456789_fake-Value";
+
+  it.each([
+    ["access token", `${"ya29"}.${filler}`],
+    ["dotted access token", `${"ya29"}.c.${filler}.${filler}`],
+    ["refresh token", `${"1/"}/0${filler}`],
+    ["refresh token escaped in a query", `${"1%2F"}%2f0${filler}`],
+    ["refresh token escaped in JSON", `${"1\\/"}\\/0${filler}`],
+    ["client secret", `${"GOCSPX"}-${filler}`],
+    ["sign-in code", `${"4/"}0A${filler}`],
+    ["sign-in code escaped in a query", `${"4%2F"}0A${filler}`],
+    ["sign-in code escaped in JSON", `${"4\\/"}0A${filler}`],
+  ])("masks a %s", (_name, value) => {
+    const masked = `«redacted ${value.length} chars»`;
+    expect(redactSecretsInLine(`got ${value}. Next`)).toBe(`got ${masked}. Next`);
+    expect(redactSecretsInLine(`{"value":"${value}"}`)).toBe(`{"value":"${masked}"}`);
+    expect(redactSecretsInLine(`v=${value}&x=1`)).toBe(`v=${masked}&x=1`);
+  });
+
+  it.each([
+    "const half = total 1// 2 rounds down",
+    "x = 1//divisor_without_any_digit_in_its_long_name",
+    "1//short1",
+    "the score was 4/0 and then 4/0.5",
+    "see objects/4/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+    `v4/0A${filler}`,
+    "ya29.short",
+    "set GOCSPX-<your-secret> here",
+  ])("keeps ordinary text: %s", (line) => {
+    expect(redactSecretsInLine(line)).toBe(line);
+  });
+
+  it("stays fast on a long value or a long run of slash prefixes", () => {
+    const slashes = [`${"1/"}/`, `${"4/"}0`];
+    const lines = [`${"ya29"}.`, `${"GOCSPX"}-`, ...slashes].flatMap((lead) => [lead + "a".repeat(20_000), lead + "_".repeat(20_000)]);
+    lines.push(...slashes.map((lead) => lead.repeat(20_000)));
+    const started = performance.now();
+    for (const line of lines) redactSecretsInLine(line);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
