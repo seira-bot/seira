@@ -20,6 +20,7 @@ jobs:
     name: UI e2e (v0.1.238, shard ${{ matrix.shard }}/4)
     # Off: any push to this pull request starts the workflow, and another UI run is not approved yet.
     # Remove this line to turn the job back on.
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
