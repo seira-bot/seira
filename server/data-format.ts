@@ -14,7 +14,8 @@ import { withLogCode } from "./log-code.ts";
  *
  * Format 2: a whiteboard can hold a triangle and a note with a text `size`.
  * Format 3: a document's blocks and writes can name a guest as their author, and `guest_wrote` marks such a document. An
- * older version ignores the mark and gives the text to bots as if it came from the chat.
+ * older version ignores the mark and gives the text to bots as if it came from the chat. Guests' saves and undo list are
+ * apart from everyone else's: a version that reads only the mark doesn't know what guests wrote after a person's last read.
  */
 export const DATA_FORMAT = { writes: 2, reads: 3 } as const;
 

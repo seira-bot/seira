@@ -20,6 +20,9 @@ const PICTURE_FIELDS: ReadonlySet<string> = new Set(["attachment", "width", "pat
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether lists and objects lie deeper in each other than `levels`. No op needs it, and JSON.stringify fails on thousands. */
+const nestsBelow = (value: unknown, levels: number): boolean => typeof value === "object" && value !== null && (levels === 0 || Object.values(value).some((one) => nestsBelow(one, levels - 1)));
+
 function shapeProblem(op: unknown): Rule | null {
   const kind = record(op) && typeof op.op === "string" && Object.hasOwn(OP_FIELDS, op.op) ? op.op : null;
   if (!record(op) || kind === null) return { code: "bad_op", message: "An op is {op:insert|update|delete|move, ...}." };
@@ -74,6 +77,7 @@ const sameText = (a: DocumentBlockContent | null, b: DocumentBlockContent) => a 
 export function applyGuestOps(current: readonly DocumentBlock[], ops: unknown, context: { guest: string; seq: number; base: number; newId(): string }): ApplyResult {
   const refuse = (refused: Refusal[]): ApplyResult => ({ ok: false, refused });
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > L.guestOps) return refuse([{ index: -1, code: "bad_op", message: `Send 1 to ${L.guestOps} ops.` }]);
+  if (nestsBelow(ops, 5)) return refuse([{ index: -1, code: "bad_op", message: "An op holds a block, and a block at most rows of cells." }]);
   if (Buffer.byteLength(JSON.stringify(ops)) > L.guestBytes) return refuse([{ index: -1, code: "too_big", message: `One change holds at most ${L.guestBytes / 1024} KB.` }]);
   if (!Number.isInteger(context.base) || context.base < 0 || context.base >= context.seq) return refuse([{ index: -1, code: "bad_seq", message: "Read the document again." }]);
   const misshapen = ops.flatMap((op, index) => { const problem = shapeProblem(op); return problem ? [{ index, ...problem }] : []; });

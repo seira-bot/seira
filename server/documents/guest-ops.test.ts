@@ -35,6 +35,12 @@ describe("a guest's ops", () => {
     expect([codes(text("a", 16_000)), codes(text("a", 16_400)), codes(text("é", 9_000))]).toEqual(["ok", "too_big", "too_big"]);
   });
 
+  it("hold nothing deeper than the cells of a table", () => {
+    expect(codes([insert({ type: "table", rows: [["a", "b"], ["c", "d"]] })])).toBe("ok");
+    expect(codes([insert({ type: "table", rows: [[["a"]]] })])).toBe("bad_op");
+    expect(codes([insert({ type: "paragraph", text: JSON.parse("[".repeat(20_000) + "]".repeat(20_000)) as unknown })])).toBe("bad_op");
+  });
+
   it("name no version of their own, and lose to a change made after their base", () => {
     for (const op of [{ op: "update", id: "b1", seen: 1, set: { text: "x" } }, { op: "delete", id: "b1", seen: 1 }, { op: "move", id: "b1", seen: undefined }]) expect(codes([op])).toBe("guest_seen");
     expect(codes([{ op: "delete", id: "b1" }], PLAIN, 0)).toBe("document_changed");

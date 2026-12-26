@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { DocumentAuthor, DocumentBlock } from "../../shared/document.ts";
+import type { DocumentAuthor } from "../../shared/document.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "../workspace-backup.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
@@ -37,12 +37,10 @@ const raw = <T>(run: (db: DatabaseSync) => T): T => {
 /** Data format 3, as a later version of the app leaves it: the guest changed block b2. */
 function guestWrites(): void {
   store.close();
-  raw((db) => {
-    const row = db.prepare("SELECT blocks, writers, seq FROM documents WHERE id = ?").get(id) as { blocks: string; writers: string; seq: number };
-    const seq = row.seq + 1;
-    const blocks = (JSON.parse(row.blocks) as DocumentBlock[]).map((block) => (block.id === "b2" ? { ...block, text: "guest's", seq, by: GUEST } : block));
-    db.prepare("UPDATE documents SET blocks = ?, writers = ?, seq = ?, guest_wrote = 1 WHERE id = ?").run(JSON.stringify(blocks), JSON.stringify([...JSON.parse(row.writers), [seq, "guest", "g1"]]), seq, id);
-  });
+  const later = openDocumentStore(dir, { guestsWrite: true });
+  later.startGuests(id);
+  expect(later.guestWrite(id, { guest: GUEST.id, key: "a-page-of-guest-g1_1", base: later.get(id)!.seq, ops: [{ op: "update", id: "b2", set: { text: "guest's" } }] })).toMatchObject({ ok: true });
+  later.close();
   store = openDocumentStore(dir);
 }
 const marks = () => [store.get(id)!.guestWrote, store.summary(id)!.guestWrote, store.list("t1")[0]!.guestWrote, store.recent(5)[0]!.guestWrote];
@@ -112,7 +110,9 @@ describe("a guest as the writer", () => {
     guestWrites();
     const bot = write(BOT, [{ op: "update", id: "b1", set: { text: "bot's" } }]);
     const now = store.get(id);
-    const refused = "A guest cannot write in documents yet.";
+    const refused = "A guest can only write with guestWrite.", closed = "A guest cannot write in documents yet.";
+    expect(() => store.startGuests(id)).toThrow(closed);
+    expect(() => store.guestWrite(id, { guest: "g1", key: "a-page-of-guest-g1_2", base: 3, ops: [{ op: "delete", id: "b1" }] })).toThrow(closed);
     expect(() => write(GUEST, [{ op: "delete", id: "b1" }])).toThrow(refused);
     expect(() => store.undo(bot.ok ? bot.writeId! : "", GUEST)).toThrow(refused);
     expect(() => store.create({ threadId: "t2", title: "", creator: GUEST })).toThrow(refused);
