@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor } from "../../shared/document.ts";
 import { createGuestWrites } from "./guest-writes.ts";
@@ -305,6 +305,34 @@ describe("guests' writes and those of people and bots", () => {
   });
 });
 
+describe("the word that a document changed", () => {
+  it("comes once each change is saved, for no change that failed, and a listener that fails stops nothing", () => {
+    store.close();
+    const heard: Array<[string, number | null]> = [];
+    let breaks = false;
+    store = openDocumentStore(dir, { guestsWrite: true, onChanged: (one) => {
+      heard.push([one, store.get(one)?.seq ?? null]);
+      if (breaks) throw new Error("no listener");
+    } });
+    raw((db) => db.exec("CREATE TRIGGER broken BEFORE INSERT ON document_guest_writes BEGIN SELECT RAISE(ABORT, 'broken'); END"));
+    store.startGuests(id);
+    expect(() => guest([set("b1", "g")])).toThrow("broken");
+    expect(store.list("t1")).toHaveLength(1);
+    write(ADA, [{ op: "update", id: "gone", set: {} }]);
+    store.create({ threadId: "t2", title: "", creator: ADA });
+    expect(heard).toEqual([]);
+    raw((db) => db.exec("DROP TRIGGER broken"));
+    guest([set("b1", "g")]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    breaks = true;
+    const other = store.create({ threadId: "t1", title: "", creator: ADA })!.id;
+    expect(code(write(ADA, [set("b2", "mine")]))).toBe("ok");
+    store.dropThread("t1");
+    warn.mockRestore();
+    expect(heard).toEqual([[id, 2], [id, 3], [id, null], [other, null]]);
+  });
+});
+
 describe("a guest's save", () => {
   beforeEach(() => void store.startGuests(id));
 
@@ -374,6 +402,21 @@ describe("the way in for guests' writes", () => {
     id = store.create({ threadId: "t1", title: "", creator: ADA })!.id;
     store.startGuests(id);
     expect(send("g5", { ops: [insert("x")] })).toBe("ok");
+  });
+
+  it("stays quick and small under many names", () => {
+    expect(times(L.guestWritesPerMinute)).toBe(30);
+    for (let i = 0; i < 90; i += 1) expect(send(`a${i}`, { ops: [] })).toBe("bad_op");
+    const before = performance.now();
+    for (let i = 0; i < 20_000; i += 1) door.write(id, { guest: `b${i}`, key: "k", base: 0, ops: [] });
+    expect(performance.now() - before).toBeLessThan(2_000);
+    now = 60_000;
+    expect(send("new")).toBe("ok");
+  });
+
+  it("does not let one guest's refused writes stop the others", () => {
+    for (let i = 0; i < 200; i += 1) send("g1");
+    expect(send("g2")).toBe("ok");
   });
 
   it("counts a refused write too", () => {

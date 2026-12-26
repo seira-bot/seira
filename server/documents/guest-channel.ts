@@ -16,7 +16,8 @@
  * - `write {session, writeId, editor, tab, base, ops}`: `editor` is the id of a person for this link only, `tab` a random name
  *   of the page they type in, and `writeId` is `<tab>_<count>`, counted up by the page. `base` is the `seq` of the version
  *   the page showed. A page sends one write at a time and waits for the version that shows it. A write without an
- *   answer comes again as it was: the server applies a `writeId` once, and answers a repeat the same way or as too old.
+ *   answer comes again as it was: the server applies a `writeId` once, and answers a repeat the same way or as too old. After
+ *   `guest_rate` and `failed`, the page can send the same write again later.
  * - `editors {session, count}` says how many people edit now.
  * - `closed {session}` answers `close`, or says that the service ended the session. It never opens that session again.
  *
@@ -35,6 +36,8 @@ const GUEST_CREDENTIAL = /^seira_gc_[A-Za-z0-9_-]{43}$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** The ops of a write have a lower limit of their own. This one leaves room for how the service writes its JSON. */
 const MESSAGE_MAX_BYTES = 4 * L.guestBytes;
+/** Room for a version of each open document. A service that lets more wait does not read. */
+const WAITING_MAX_BYTES = 32 * 1024 * 1024;
 
 export type GuestBlock = Pick<DocumentBlockContent, "type" | "text" | "level" | "indent" | "checked" | "language" | "rows"> & { id: string };
 export type ToService =
@@ -96,7 +99,6 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
   let timer: NodeJS.Timeout | undefined;
 
   const again = () => {
-    if (!wanted) return;
     const wait = Math.min(retryMaxMs, retryMs * 2 ** Math.min(failures, 16));
     failures += 1;
     clearTimeout(timer);
@@ -111,12 +113,15 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
       headers: { authorization: `Bearer ${credential}` }, followRedirects: false, perMessageDeflate: false, maxPayload: MESSAGE_MAX_BYTES, handshakeTimeout: 10_000,
     });
     socket = mine;
-    let alive = true, unread = false;
+    let alive = true, unread = false, waited = 0;
     let heartbeat: NodeJS.Timeout | undefined;
     mine.on("open", () => {
       if (socket !== mine) return;
       heartbeat = setInterval(() => {
-        if (!alive) return mine.terminate();
+        // The ping can wait behind a large version on a slow connection.
+        const waits = mine.bufferedAmount, moves = waits < waited;
+        waited = waits;
+        if (!alive && !moves) return mine.terminate();
         alive = false;
         mine.ping();
       }, heartbeatMs);
@@ -126,7 +131,6 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     mine.on("pong", () => { alive = true; failures = 0; });
     mine.on("message", (data, binary) => {
       if (socket !== mine) return;
-      alive = true;
       const message = read(data, binary);
       if (message) {
         failures = 0;
@@ -162,6 +166,10 @@ export function createGuestChannel({ retryMs = 1_000, retryMaxMs = 60_000, heart
     /** False when there is no connection to send it on. */
     send(message: ToService): boolean {
       if (socket?.readyState !== WebSocket.OPEN) return false;
+      if (socket.bufferedAmount > WAITING_MAX_BYTES) {
+        socket.terminate();
+        return false;
+      }
       socket.send(JSON.stringify(message), () => {});
       return true;
     },

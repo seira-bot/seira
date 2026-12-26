@@ -2,18 +2,19 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, stat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
 
 import { DOCUMENT_LIMITS as L, type DocumentAuthor } from "../../shared/document.ts";
-import { writeFileDurably } from "../atomic.ts";
+import { syncFolder, writeFileDurably } from "../atomic.ts";
 import { newEstateCredential } from "../pages/estate-service.ts";
 import { startFakeGuestService, type FakeGuestService } from "../testing/fake-guest-service.ts";
 import { createGuestChannel, newGuestCredential } from "./guest-channel.ts";
-import { createGuestSessions, GUEST_EDITING, GUEST_SESSIONS_FILE, type GuestSessions } from "./guest-sessions.ts";
+import { createGuestSessions, GUEST_EDITING, GUEST_SESSIONS_FILE, placeOfFile, type GuestSessions } from "./guest-sessions.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
 vi.mock("../atomic.ts", async (original) => {
   const real = await original<typeof import("../atomic.ts")>();
-  return { ...real, writeFileDurably: vi.fn(real.writeFileDurably) };
+  return { ...real, writeFileDurably: vi.fn(real.writeFileDurably), syncFolder: vi.fn(real.syncFolder) };
 });
 
 const ADA: DocumentAuthor = { kind: "person", id: "ada@example.com" };
@@ -33,7 +34,7 @@ function boot(at: string, more: Partial<Parameters<typeof createGuestSessions>[0
   let sessions: GuestSessions | undefined;
   const opened = openDocumentStore(at, { guestsWrite: true, onChanged: (changed) => sessions?.changed(changed) });
   sessions = createGuestSessions({
-    dataDir: at, store: opened, on: true, versionMs: 40, closeAgainMs: 40, log: (line) => logs.push(line), ended: (one) => ended.push(one),
+    dataDir: at, store: opened, on: true, versionMs: 40, againMs: 40, log: (line) => logs.push(line), ended: (one) => ended.push(one),
     channel: { origin: service.origin, credential: () => credential, retryMs: 10, retryMaxMs: 40 }, ...more,
   });
   let down = false;
@@ -53,6 +54,7 @@ beforeEach(async () => {
   mine([insert("a"), insert("b"), insert("c")]);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const stop of stops) stop();
   stops = [];
   await service.stop();
@@ -114,9 +116,19 @@ describe("the messages between a server and the service", () => {
     expect(await write(session, [insert("![x](https://example.com/x.png)")])).toBe("guest_picture");
     expect(await write(session, "no ops")).toBe("bad_op");
     expect(await write(session, [insert("x".repeat(L.guestBytes))])).toBe("too_big");
-    expect(await write(session, [insert("x")], { writeId: `${TAB}-of-another_1` })).toBe("bad_op");
+    for (const writeId of [`${TAB}-of-another_1`, `${TAB.replace("tab", "bat")}_1`, `${TAB}_01`]) expect(await write(session, [insert("x")], { writeId })).toBe("bad_op");
     expect(await write("0".repeat(32), [insert("x")])).toBe("guest_closed");
     expect(texts()).toEqual(["g", "b", "c", "new"]);
+  });
+
+  it("take no base after a restart before the page was sent a version", async () => {
+    const session = await open();
+    mine([set("b1", "mine")]);
+    stops.shift()!();
+    ({ store, guests } = boot(dir));
+    vi.spyOn(store, "get").mockImplementation(() => { throw new Error("not yet"); });
+    await until(() => expect(service.of("open")).toHaveLength(2));
+    expect(await write(session, [set("b1", "g")], { base: 2 })).toBe("bad_seq");
   });
 
   it("refuse a page that names a change it was not sent", async () => {
@@ -156,6 +168,48 @@ describe("the messages between a server and the service", () => {
     expect(await write(session, [set("b2", "good")])).toBe(2);
     expect([texts(), service.of("result")]).toEqual([["a", "good", "c"], [expect.anything()]]);
     expect(logs).toEqual(["document guests: the service sent a message that this version cannot read"]);
+  });
+
+  it("show the document at once when they open, while the connection still sends", async () => {
+    ({ store, guests } = (stops.shift()!(), boot(dir, { versionMs: 60_000 })));
+    vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockImplementation(function (this: WebSocket) { return service.got.length === 0 && this.readyState === WebSocket.OPEN ? opened++ : 0; });
+    let opened = 0;
+    await open();
+    expect(service.got.map((one) => one.type)).toEqual(["open", "version"]);
+  });
+
+  it("show the document again after a reconnect, also when nothing changed", async () => {
+    await open();
+    service.drop();
+    await until(() => expect(service.got.map((one) => one.type)).toEqual(["open", "version", "open", "version"]));
+    expect(service.of("version")[1]).toEqual(service.of("version")[0]);
+  });
+
+  it("try a version again when it could not be read, and never fail the change that it shows", async () => {
+    await open();
+    const get = store.get.bind(store), broken = vi.spyOn(store, "get").mockImplementation(() => { throw new Error("disk I/O error"); });
+    const saved = store.write(id, { author: ADA, base: 1, ops: [set("b1", "mine")] });
+    expect(saved).toMatchObject({ ok: true });
+    await until(() => expect(logs.join()).toContain("could not be sent"));
+    broken.mockImplementation(get);
+    await until(() => expect(latest()!.blocks[0]!.text).toBe("mine"));
+  });
+
+  it("go on when the clock of the computer is set back", async () => {
+    await open();
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    mine([set("b1", "later")]);
+    await until(() => expect(latest()!.blocks[0]!.text).toBe("later"));
+  });
+
+  it("end the connection when the service sends too much at once, or takes answers without reading them", async () => {
+    await open();
+    service.send("x".repeat(L.guestBytes * 4 + 1));
+    await until(() => expect(service.of("open")).toHaveLength(2));
+    vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockReturnValueOnce(40 * 1024 * 1024);
+    service.send(writing("0".repeat(32), [set("b1", "x")]));
+    await until(() => expect(service.of("open")).toHaveLength(3));
+    expect(service.of("result")).toEqual([]);
   });
 
   it("answer a write that the store could not save, and the next one", async () => {
@@ -264,6 +318,43 @@ describe("Stop editing", () => {
     expect([next.session === session, next.document === document, guests.status(id)!.state]).toEqual([false, false, "open"]);
   });
 
+  it("can be asked for again when neither the end nor the removal of the file worked", async () => {
+    service.confirm(false);
+    ({ store, guests } = (stops.shift()!(), boot(dir, { againMs: 60_000 })));
+    await open();
+    const full = () => { throw new Error("disk is full"); };
+    vi.mocked(writeFileDurably).mockImplementationOnce(full);
+    vi.mocked(syncFolder).mockImplementationOnce(full);
+    expect(() => guests.stop(id)).toThrow("disk is full");
+    expect(store.guestWrite(id, { guest: "guest-1", key: `${TAB}_99`, base: 1, ops: [set("b1", "x")] })).toMatchObject({ ok: false });
+    expect([guests.stop(id), guests.stop(id)]).toEqual([true, false]);
+    expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toEqual([expect.objectContaining({ ending: true })]);
+  });
+
+  it("saves the end by itself when it could not at first", async () => {
+    service.confirm(false);
+    await open();
+    const full = () => { throw new Error("disk is full"); };
+    vi.mocked(writeFileDurably).mockImplementationOnce(full);
+    vi.mocked(syncFolder).mockImplementationOnce(full);
+    expect(() => guests.stop(id)).toThrow("disk is full");
+    await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toEqual([expect.objectContaining({ ending: true })]));
+  });
+
+  it("is not undone by a session that starts at once, and the late end of the old one does not end the new one", async () => {
+    service.confirm(false);
+    const session = await open();
+    guests.stop(id);
+    guests.start(id);
+    await until(() => expect(service.of("open")).toHaveLength(2));
+    service.send({ type: "closed", session });
+    await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toHaveLength(1));
+    const next = service.of("open")[1]!.session;
+    await until(() => expect(latest()!.session).toBe(next));
+    expect(await write(next, [set("b1", "new session")])).toBe(2);
+    expect(ended).toEqual([]);
+  });
+
   it("still holds after a start when the end could not be saved", async () => {
     service.confirm(false);
     await open();
@@ -287,6 +378,15 @@ describe("a session", () => {
     stops.shift()!();
     ({ store, guests } = boot(dir));
     expect([guests.status(id), service.of("open")]).toEqual([null, [expect.anything()]]);
+  });
+
+  it("goes on without the listener of its end when that fails", async () => {
+    ({ store, guests } = (stops.shift()!(), boot(dir, { ended: () => { throw new Error("no listener"); } })));
+    const session = await open();
+    service.send({ type: "closed", session });
+    await until(() => expect(logs.join()).toContain("could not be passed on"));
+    await open();
+    expect(store.remove(id)).toBe(true);
   });
 
   it("ends with its document, and with the conversation of it", async () => {
@@ -357,6 +457,39 @@ describe("a server that is a copy", () => {
     expect(service.of("open")).toHaveLength(1);
   });
 
+  it("starts with editing off after a backup was written over the same file, also of a change that no guest was sent", async () => {
+    await open();
+    stops.shift()!();
+    const backup = join(root, "backup.db"), live = join(dir, "documents.db");
+    cpSync(live, backup);
+    ({ store, guests } = boot(dir, { versionMs: 10 }));
+    service.refuse(true);
+    service.drop();
+    await until(() => expect(guests.status(id)!.connected).toBe(false));
+    mine([set("b1", "after the backup")]);
+    await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions[0].seq).toBe(2));
+    stops.shift()!();
+    const { ino } = statSync(live);
+    writeFileSync(live, readFileSync(backup));
+    expect(statSync(live).ino).toBe(ino);
+    await closedOn(dir);
+  });
+
+  it("tells one file from another by both its number and its time, and nothing on a disk without the time", () => {
+    const of = (ino: bigint, birthtimeNs: bigint) => placeOfFile({ ino, birthtimeNs });
+    expect(new Set([of(1n, 5n), of(2n, 5n), of(1n, 6n)]).size).toBe(3);
+    expect(of(1n, 0n)).toBeNull();
+  });
+
+  it("starts, with editing off, when this version does not let guests write", async () => {
+    await open();
+    stops.shift()!();
+    const closed = openDocumentStore(dir, { guestsWrite: false });
+    const sessions = createGuestSessions({ dataDir: dir, store: closed, on: true, log: () => {}, channel: { origin: service.origin, credential: () => null } });
+    stops.push(() => { sessions.close(); closed.close(); });
+    expect(sessions.status(id)).toMatchObject({ state: "ending" });
+  });
+
   it("starts with editing off when the file cannot be read or does not say where it is from", async () => {
     await open();
     stops.shift()!();
@@ -403,6 +536,22 @@ describe("the channel", () => {
     expect(service.dials.map((headers) => headers.authorization)).toEqual([`Bearer ${credential}`]);
   });
 
+  it("listens to one connection only when it is stopped and started at once", async () => {
+    const got: string[] = [];
+    const channel = createGuestChannel({ origin: service.origin, credential: () => credential, connected: () => got.push("up"), disconnected: () => got.push("down"), message: (one) => got.push(one.type), retryMs: 5 });
+    stops.push(() => channel.stop());
+    channel.start();
+    channel.stop();
+    channel.start();
+    await until(() => expect(got).toEqual(["up"]));
+    channel.stop();
+    service.send({ type: "closed", session: "0".repeat(32) });
+    channel.start();
+    await until(() => expect(got).toEqual(["up", "up"]));
+    await new Promise((done) => setTimeout(done, 60));
+    expect(got).toEqual(["up", "up"]);
+  });
+
   it("goes to https only, or to a stand-in on this machine", () => {
     const at = (origin: string) => () => createGuestChannel({ origin, credential: () => null, connected() {}, disconnected() {}, message() {} });
     for (const origin of ["http://example.com", "http://127.0.0.1.example.com", "ftp://example.com"]) expect(at(origin), origin).toThrow("https");
@@ -415,7 +564,9 @@ describe("the channel", () => {
     await open();
     await new Promise((done) => setTimeout(done, 150));
     expect(service.dials).toHaveLength(1);
+    const session = service.of("open")[0]!.session, chatter = setInterval(() => { if (service.dials.length === 1) service.send({ type: "editors", session, count: 1 }); }, 10);
     service.pause();
     await until(() => expect(service.dials.length).toBeGreaterThan(1));
+    clearInterval(chatter);
   });
 });

@@ -225,7 +225,13 @@ export function openDocumentStore(dataDir: string, options: {
     }
     const ids = [...touched];
     touched.clear();
-    for (const id of ids) options.onChanged?.(id);
+    for (const id of ids) {
+      try {
+        options.onChanged?.(id);
+      } catch (error) {
+        console.warn("documents: a saved change could not be passed on", error);
+      }
+    }
     return result;
   };
   /** The newest writes: those of guests, or those of people and bots. */
