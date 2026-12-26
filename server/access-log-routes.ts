@@ -141,6 +141,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/bots/:id/tasks
 /api/bots/:id/tasks/:id
 /api/bots/:id/tasks/:id/forks
+/api/bots/:id/tasks/:id/permanent
+/api/bots/:id/tasks/:id/restore
 /api/bots/:id/tasks/:id/share
 /api/bots/:id/tasks/:id/title
 /api/bots/:id/tasks/delete
@@ -287,6 +289,8 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/groups/:id/tasks
 /api/groups/:id/tasks/:id
 /api/groups/:id/tasks/:id/forks
+/api/groups/:id/tasks/:id/permanent
+/api/groups/:id/tasks/:id/restore
 /api/groups/:id/tasks/delete
 /api/groups/order
 /api/health
@@ -657,6 +661,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/todos/:id/restore
 /api/todos/:id/start
 /api/todos/picker
+/api/trash
 /api/tts
 /api/tts/prepare
 /api/tts/speak

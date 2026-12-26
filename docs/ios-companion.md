@@ -448,6 +448,20 @@ Allowed in the first release:
   the computer. An older computer answers 404. A phone that is paired with a
   server directly needs the admin scope for this and for the spending totals;
   it gets 403 without it.
+- Read the Trash (`GET /api/trash`, no query) and restore one conversation from
+  it (`POST /api/bots/:id/tasks/:thread/restore`, or `/api/groups/…` for a
+  group, no body). `threads` holds the conversations that the person may change,
+  with the last deleted one first. A phone uses `kind` (`bot` or `room`),
+  `ownerId` and `ownerName` (the bot or the group), `task.threadId`,
+  `task.title` and `purgeAt`, the time in epoch milliseconds when the computer
+  removes the conversation for good. A restore answers with the `task` and its
+  `bot` or `group`. It gets 404 when the conversation is not in the Trash any
+  more or the person cannot see it, 409 when its removal has started, and 403
+  when it is another person's conversation: read the list again then. Restoring
+  does not bring back what the delete ended, such as a share. Removing a
+  conversation for good (`DELETE …/permanent`) cannot be undone and stays closed
+  to a phone that connects through the computer. An older computer answers 404
+  to the list: show no Trash then.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
