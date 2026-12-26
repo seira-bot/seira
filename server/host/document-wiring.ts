@@ -16,7 +16,7 @@ import { createPictureRelease } from "./picture-release.ts";
 
 export interface DocumentWiringDeps {
   dataDir: string;
-  store: Pick<Store, "botByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "messagesFor">;
+  store: Pick<Store, "botByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "messagesFor" | "onChange">;
   emit(frame: DocumentFrame): void;
   /** Marks a conversation as holding outside text, for good. False when it can't hold the mark. */
   markOutside(threadId: string): boolean;
@@ -137,9 +137,27 @@ export function createDocuments(deps: DocumentWiringDeps) {
     };
     guests = createGuestSessions({ dataDir: deps.dataDir, store: { ...store, guestWrite }, channel: { origin, credential }, ...guestOptions, ended: guestsNews, held: guestsNews });
   }
+  const chatOfOne = (threadId: string) => Boolean(deps.store.botByThread(threadId, true)) && !deps.store.groupByThread(threadId, true);
+  const endGuestsWhere = (over: (threadId: string | undefined) => boolean) => {
+    for (const documentId of guests?.documents() ?? []) {
+      if (!over(store.summary(documentId)?.threadId)) continue;
+      try {
+        guests!.stop(documentId);
+      } catch {
+        console.warn("documents: the end of editing by guests could not be saved");
+      }
+      guestsNews(documentId);
+    }
+  };
+  // Security: a conversation in the Trash shows nobody that guests edit its documents, so they can't any more, and a restore
+  // doesn't turn it on again. The server can also stop between the move to the Trash and the end of a session.
+  if (guests) {
+    deps.store.onChange((change) => { if (change.type === "thread.trashed") endGuestsWhere((threadId) => threadId === change.threadId); });
+    endGuestsWhere((threadId) => threadId === undefined || !chatOfOne(threadId));
+  }
   const guestRoutes: RouteHandler = deps.guests && guests ? createDocumentGuestRoutes({
     ...deps.guests, guests, store, threadBots, visible: deps.visible, news: guestsNews,
-    chatOfOne: (threadId) => deps.store.botByThread(threadId) !== undefined && deps.store.groupByThread(threadId) === undefined,
+    chatOfOne,
   }) : async () => PASS;
   /** Keeps the open sessions for the next start. The store stays open for whatever still runs in a shutdown. */
   const closeGuests = () => guests?.close();

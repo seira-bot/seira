@@ -22,7 +22,7 @@ const SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 
 let dir: string, service: FakeGuestService, credential: string | null;
-let person: boolean, seen: boolean, level: BotAccessLevel, sessionEnded: boolean, saves: boolean;
+let person: boolean, seen: boolean, level: BotAccessLevel, sessionEnded: boolean, saves: boolean, trashed: boolean, storeChanged: (change: { type: string; threadId: string }) => void;
 let frames: DocumentFrame[], check: (input: SecretCheck) => Promise<ReturnType<typeof checkSecrets>>;
 let docs: ReturnType<typeof createDocuments>, stops: Array<() => void>;
 
@@ -40,8 +40,8 @@ function boot({ constant = false, team = false } = {}) {
     dataDir: dir, emit: (frame) => void frames.push(frame), markOutside: () => true, person: () => "p", language: () => "en",
     visible: () => ({ thread: () => seen, level: () => level }) as unknown as VisibleSet,
     store: {
-      botByThread: (threadId: string) => (threadId === "chat" ? { id: "scout" } : undefined), groupByThread: (threadId: string) => (threadId === "room" ? { memberIds: ["scout", "leo"] } : undefined),
-      messagesFor: () => [], appendMessage: () => ({}), patchMessage: () => true,
+      botByThread: (threadId: string, liveOnly = false) => (threadId === "chat" && !(liveOnly && trashed) ? { id: "scout" } : null), groupByThread: (threadId: string) => (threadId === "room" ? { memberIds: ["scout", "leo"] } : undefined),
+      messagesFor: () => [], appendMessage: () => ({}), patchMessage: () => true, onChange: (listener: typeof storeChanged) => { storeChanged = listener; },
     } as never,
     guests: {
       origin: service.origin, credential: () => credential, team, person: () => person,
@@ -58,7 +58,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "document-guests-"));
   credential = newGuestCredential();
   service = await startFakeGuestService(credential);
-  [person, seen, level, sessionEnded, saves] = [true, true, "chat", false, true];
+  [person, seen, level, sessionEnded, saves, trashed] = [true, true, "chat", false, true, false];
   frames = [];
   stops = [];
   check = async (input) => checkSecrets(input);
@@ -80,12 +80,12 @@ function write(id: string, text: string) {
   const outcome = docs.store.write(id, { author: { kind: "person", id: "p" }, base: docs.store.summary(id)!.seq, ops: [{ op: "insert", block: { type: "paragraph", text } }], pictureOk: () => true });
   expect(outcome.ok).toBe(true);
 }
-async function ask(method: string, id: string, body?: unknown, tail = "") {
+async function ask(method: string, id: string, body?: unknown, tail = "", reading = () => {}) {
   const path = `/api/documents/${id}/guests${tail}`, reply: { status: number; body?: any } = { status: 0 };
   const req = { headers: {} } as IncomingMessage;
   onParsedBody(req, () => (sessionEnded ? { status: 401, error: "Your session ended." } : null));
   const out = await docs.guestRoutes({
-    req, res: { setHeader: () => {} } as unknown as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method, auth, readBody: (async () => body) as RouteContext["readBody"],
+    req, res: { setHeader: () => {} } as unknown as ServerResponse, url: new URL(path, "http://127.0.0.1"), path, method, auth, readBody: (async () => { reading(); return body; }) as RouteContext["readBody"],
     json: ((_res: ServerResponse, status: number, sent: unknown) => { reply.status = status; reply.body = sent; }) as RouteContext["json"],
   });
   return out === PASS ? { status: -1 } : reply;
@@ -104,7 +104,7 @@ describe("turning editing by guests on and off", () => {
 
   it("starts, says how it is, and stops, and tells the open windows each time", async () => {
     const id = document();
-    expect(await ask("GET", id)).toEqual({ status: 200, body: { offered: true, team: false, status: null } });
+    expect(await ask("GET", id)).toEqual({ status: 200, body: { offered: true, team: false, checking: false, status: null } });
     expect(await start(id)).toMatchObject({ status: 200, body: { offered: true, status: { state: "open" } } });
     expect(news(id)).toBe(1);
     await until(() => expect(service.of("version").at(-1)?.title).toBe("Plan"));
@@ -127,6 +127,8 @@ describe("turning editing by guests on and off", () => {
     person = true;
     level = "view";
     expect((await start(id)).status).toBe(403);
+    level = "none";
+    expect((await start(id)).status).toBe(404);
     level = "chat";
     seen = false;
     expect((await start(id)).status).toBe(404);
@@ -155,6 +157,8 @@ describe("turning editing by guests on and off", () => {
     ["can't see the chat any more", () => { seen = false; }],
     ["can only read the chat now", () => { level = "view"; }],
     ["is signed out", () => { sessionEnded = true; }],
+    ["put the chat in the Trash", () => { trashed = true; }],
+    ["has no service any more", () => { credential = null; }],
   ])("doesn't start when the person %s once the check is done", async (_name, lose) => {
     const id = document(), done = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
     check = async (input) => { asked.resolve(); await done.promise; return checkSecrets(input); };
@@ -163,7 +167,7 @@ describe("turning editing by guests on and off", () => {
     lose();
     done.resolve();
     expect(await starting).toMatchObject({ status: 409, body: { code: "cancelled" } });
-    [person, seen, level, sessionEnded] = [true, true, "chat", false];
+    [person, seen, level, sessionEnded, trashed] = [true, true, "chat", false, false];
     expect((await ask("GET", id)).body.status).toBeNull();
     expect(service.of("open")).toEqual([]);
   });
@@ -173,7 +177,8 @@ describe("turning editing by guests on and off", () => {
     check = async (input) => { asked.resolve(); await done.promise; return checkSecrets(input); };
     const starting = start(id);
     await asked.promise;
-    expect((await ask("DELETE", id)).status).toBe(200);
+    expect((await ask("GET", id)).body).toMatchObject({ checking: true, status: null });
+    expect((await ask("DELETE", id)).body).toMatchObject({ checking: false });
     done.resolve();
     expect(await starting).toMatchObject({ body: { code: "cancelled" } });
   });
@@ -215,6 +220,48 @@ describe("turning editing by guests on and off", () => {
     service.send({ type: "closed", session });
     await until(() => expect(news(id)).toBe(before + 1));
     expect((await ask("GET", id)).body.status).toBeNull();
+  });
+
+  it("looks at the person again once the body is read", async () => {
+    const id = document();
+    const reply = await ask("POST", id, { get seq() { throw new Error("read"); } } as object, "", () => { person = false; });
+    expect(reply.status).toBe(403);
+    expect(service.of("open")).toEqual([]);
+  });
+
+  it("ends when the chat goes to the Trash, also while it still checks or when the server stopped in between, and a restore leaves it off", async () => {
+    const id = document();
+    await start(id);
+    await until(() => expect(service.of("version")).toHaveLength(1));
+    const session = service.of("open")[0]!.session, tab = "tab-of-one-page", base = docs.store.summary(id)!.seq;
+    storeChanged({ type: "thread.trashed", threadId: "another" });
+    storeChanged({ type: "thread", threadId: "chat" });
+    expect((await ask("GET", id)).body.status).toMatchObject({ state: "open" });
+    service.confirm(false);
+    trashed = true;
+    storeChanged({ type: "thread.trashed", threadId: "chat" });
+    expect((await ask("GET", id)).body).toMatchObject({ offered: false, status: { state: "ending" } });
+    service.send({ type: "write", session, writeId: `${tab}_1`, editor: "guest-1", tab, base, ops: [{ op: "insert", block: { type: "paragraph", text: "Late" } }] });
+    await until(() => expect(service.of("result")).toContainEqual(expect.objectContaining({ code: "guest_closed" })));
+    expect(docs.store.summary(id)!.seq).toBe(base);
+    service.confirm(true);
+    trashed = false;
+    await until(async () => expect((await ask("GET", id)).body).toMatchObject({ offered: true, status: null }));
+
+    const done = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+    check = async (input) => { asked.resolve(); await done.promise; return checkSecrets(input); };
+    const starting = start(id);
+    await asked.promise;
+    storeChanged({ type: "thread.trashed", threadId: "chat" });
+    done.resolve();
+    expect(await starting).toMatchObject({ body: { code: "cancelled" } });
+
+    expect((await start(id)).status).toBe(200);
+    stops[0]!();
+    trashed = true;
+    service.confirm(false);
+    docs = boot().made;
+    expect((await ask("GET", id)).body.status).toMatchObject({ state: "ending" });
   });
 
   it("shows the right state after a restart, on or stopping", async () => {

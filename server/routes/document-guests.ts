@@ -29,11 +29,11 @@ const REFUSED: Record<GuestRefusal, { status: number; error: string }> = {
 };
 
 export interface DocumentGuestRoutesDeps {
-  guests: Pick<GuestSessions, "start" | "allow" | "stop" | "status">;
+  guests: Pick<GuestSessions, "start" | "allow" | "stop" | "status" | "starting">;
   store: Pick<DocumentStore, "summary">;
   visible(auth: RequestAuth): VisibleSet;
   threadBots(threadId: string): readonly string[];
-  /** The conversation is a chat with one bot, and no room. */
+  /** The conversation is a chat with one bot, and no room, and it is not in the Trash. */
   chatOfOne(threadId: string): boolean;
   /** Security: the request comes from a person who is an admin now. Asked again after each wait. */
   person(auth: RequestAuth): boolean;
@@ -69,7 +69,7 @@ export function createDocumentGuestRoutes(deps: DocumentGuestRoutesDeps): RouteH
       const threadId = store.summary(documentId)?.threadId;
       return threadId !== undefined && deps.chatOfOne(threadId) && deps.credential() !== null;
     };
-    const answer = () => json(res, 200, { offered: offered(), team: deps.team, status: guests.status(documentId) } satisfies GuestEditing);
+    const answer = () => json(res, 200, { offered: offered(), team: deps.team, checking: guests.starting(documentId), status: guests.status(documentId) } satisfies GuestEditing);
 
     const early = refusal();
     if (early) return early();

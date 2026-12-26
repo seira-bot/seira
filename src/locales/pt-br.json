@@ -15900,7 +15900,7 @@
   "page.guests.heldFailed": "Sua última mudança está esperando, porque não foi possível procurar senhas e chaves nela. O Seira continua tentando. Se não adiantar, encurte o documento ou pare a edição.",
   "page.guests.again": "Verificando sua última mudança de novo…",
   "page.guests.more": "E mais {count}, mostrados depois destes.",
-  "page.guests.key": "Esta é a primeira linha de uma chave privada. Remova a chave em vez de permitir, ou suas próximas mudanças abaixo dela também vão esperar.",
+  "page.guests.key": "Isto é uma chave privada, ou o começo de uma. Remova a chave inteira em vez de permitir, ou suas próximas mudanças abaixo dela também vão esperar.",
   "page.guests.allow": "Permitir este texto",
   "page.guests.allowStart": "Permitir este texto e começar",
   "page.guests.unavailable": "A edição por convidados não está disponível para este documento.",

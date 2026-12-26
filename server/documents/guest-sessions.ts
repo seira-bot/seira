@@ -470,12 +470,16 @@ export function createGuestSessions(deps: {
       }
       tellEnded(documentId);
     },
-    /** Null when no guest can edit and the service has confirmed that. */
+    /** Null when no guest can edit and the service has confirmed that. A held version names only what is not allowed yet. */
     status(documentId: string): GuestSessionStatus | null {
       const one = ofDocument(documentId) ?? [...sessions.values()].find((other) => other.documentId === documentId);
       return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors,
-        ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found), failed: one.held.failed } } : {}) } : null;
+        ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found.filter(({ text }) => !one.allowed.includes(print(one.session, text)))), failed: one.held.failed } } : {}) } : null;
     },
+    /** A start still checks this document. */
+    starting: (documentId: string): boolean => [...starts].some((start) => start.documentId === documentId && !start.cancelled),
+    /** The documents that guests can edit now, or that a start still checks. */
+    documents: (): string[] => [...new Set([...[...sessions.values()].filter((one) => !one.ending), ...starts].map(({ documentId }) => documentId))],
     /** Ends the connection for a shutdown, while the store is still open. The sessions stay, and the next start goes on with them. */
     close(): void {
       closed = true;

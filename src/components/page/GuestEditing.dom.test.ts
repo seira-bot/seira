@@ -39,7 +39,7 @@ const found = (...texts: string[]) => texts.map((text, at) => ({ block: `b${at}`
 let host: HTMLElement, root: Root, state: GuestEditing, change: (method: string, path: string, body: Record<string, unknown>) => unknown;
 beforeEach(() => {
   Object.assign(fixture, { on: true, admin: true, calls: [] });
-  state = { offered: true, team: false, status: null };
+  state = { offered: true, team: false, checking: false, status: null };
   change = () => state;
   fixture.answer = (method, path, body) => {
     if (path.endsWith("/share")) return { copy: null, choices: ["link"] };
@@ -122,7 +122,7 @@ describe("Let people edit in Share", () => {
     expect(section()!.textContent).toContain("And 1 more");
     expect(section()!.textContent).not.toContain("private key");
     await click("Allow this text and start");
-    expect(section()!.textContent).toContain("Remove the key instead of allowing it");
+    expect(section()!.textContent).toContain("Remove the whole key instead of allowing it");
     await click("Allow this text and start");
     expect(posts().map((one) => one.body.allow)).toEqual([undefined, ["hunter2hunter2"], ["hunter2hunter2", "-----BEGIN PRIVATE KEY-----"]]);
     expect(section()!.dataset.guestEditing).toBe("open");
@@ -134,7 +134,7 @@ describe("Let people edit in Share", () => {
     state = { ...state, status: open({ held: { found: found("hunter2hunter2"), more: 0, failed: false } }) };
     await tell();
     expect(section()!.textContent).toContain("Your last change waits, because it adds what looks like a password or key.");
-    change = () => state;
+    change = () => (state = { ...state, status: open({ held: { found: [], more: 0, failed: false } }) });
     await click("Allow this text");
     expect(posts()).toEqual([{ method: "POST", path: `${PATH}/allow`, body: { allow: ["hunter2hunter2"] } }]);
     expect(section()!.textContent).toContain("Checking your last change again…");
@@ -142,6 +142,22 @@ describe("Let people edit in Share", () => {
     state = { ...state, status: open() };
     await tell();
     expect(section()!.textContent).not.toContain("Checking");
+    state = { ...state, status: open({ held: { found: found("hunter2hunter2"), more: 0, failed: false } }) };
+    await tell();
+    expect(button("Allow this text"), "what the server doesn't count as allowed can be allowed again").toBeDefined();
+  });
+
+  it("shows a check that began elsewhere, with a way to cancel it, and sees when it is over", async () => {
+    vi.useFakeTimers();
+    state = { ...state, checking: true };
+    await share();
+    expect(section()!.textContent).toContain("Looking for passwords and keys…");
+    expect(button("Let people edit")!.disabled).toBe(true);
+    expect(button("Cancel")).toBeDefined();
+    state = { ...state, checking: false, status: open() };
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(section()!.dataset.guestEditing).toBe("open");
+    expect(button("Cancel")).toBeUndefined();
   });
 
   it("says why a version waits when the check itself failed, with nothing to allow", async () => {

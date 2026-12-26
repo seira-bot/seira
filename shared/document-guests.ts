@@ -17,6 +17,8 @@ export interface GuestEditing {
   offered: boolean;
   /** On a Team Cloud, the bots of a chat that read a guest's text can no longer change documents. Elsewhere they keep their access. */
   team: boolean;
+  /** Someone let people edit, and the document is still being checked for passwords and keys. */
+  checking: boolean;
   /** Null when no guest can edit and the service has confirmed that. */
   status: GuestSessionStatus | null;
 }

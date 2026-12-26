@@ -22,7 +22,7 @@ function FoundTexts({ found, more }: Found) {
   return (
     <>
       <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-        {texts.map((text) => <li key={text}><code dir="auto" className="line-clamp-3 rounded-lg bg-inset px-2 py-1 text-[12px] text-ink [overflow-wrap:anywhere]">{text}</code></li>)}
+        {texts.map((text) => <li key={text}><code dir="auto" className="block whitespace-pre-wrap rounded-lg bg-inset px-2 py-1 text-[12px] text-ink [overflow-wrap:anywhere]">{text}</code></li>)}
       </ul>
       {more > 0 && <p className="text-ink-secondary">{t("page.guests.more", { count: more })}</p>}
       {texts.some(startsPrivateKey) && <p className="text-ink">{t("page.guests.key")}</p>}
@@ -37,7 +37,7 @@ export function GuestEditingSection({ documentId, seq }: { documentId: string; s
   const [busy, setBusy] = useState<"start" | "allow" | "stop" | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [asks, setAsks] = useState<Found | null>(null);
-  /** The texts the person allowed here. The server keeps its own list once editing is on. */
+  /** The texts the person allowed for a start. The server keeps the list once editing is on. */
   const [allowed, setAllowed] = useState<readonly string[]>([]);
   if (!GUEST_EDITING) return null;
   const status = editing?.status ?? null;
@@ -66,11 +66,7 @@ export function GuestEditingSection({ documentId, seq }: { documentId: string; s
   };
   const allow = (found: readonly SecretFinding[]) => {
     const texts = [...new Set(found.map(({ text }) => text))];
-    void run("allow", async () => {
-      const answer = await api<GuestEditing>(`${guestsPath(documentId)}/allow`, { method: "POST", body: JSON.stringify({ allow: texts }) });
-      setAllowed((before) => [...new Set([...before, ...texts])]);
-      return answer;
-    });
+    void run("allow", () => api<GuestEditing>(`${guestsPath(documentId)}/allow`, { method: "POST", body: JSON.stringify({ allow: texts }) }));
   };
   const stop = () => {
     setAsks(null);
@@ -80,7 +76,7 @@ export function GuestEditingSection({ documentId, seq }: { documentId: string; s
 
   const spinner = <Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" />;
   const open = status?.state === "open", held = open ? status.held : undefined;
-  const waits = held?.found.filter(({ text }) => !allowed.includes(text)) ?? [];
+  const waits = held?.found ?? [], checking = busy === "start" || (editing.checking && !open);
   return (
     <section ref={section} tabIndex={-1} aria-label={t("page.guests.title")} aria-busy={busy !== null || undefined} data-guest-editing={status?.state ?? "off"} className="flex flex-col gap-2 border-t border-hairline/40 pt-3 outline-none!">
       <h3 className="text-[14px] font-semibold">{t("page.guests.title")}</h3>
@@ -108,18 +104,18 @@ export function GuestEditingSection({ documentId, seq }: { documentId: string; s
         </div>
       )}
       {refusal && <p role="alert" className="text-ink">{refusal}</p>}
-      {busy === "start" && <p role="status" className="text-ink-secondary">{t("page.guests.checking")}</p>}
+      {checking && <p role="status" className="text-ink-secondary">{t("page.guests.checking")}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {/* Stop also ends a start that still checks, and tries again to save an end that was not saved. */}
-        {(open || busy === "start" || status?.state === "ending") && (
-          <button type="button" disabled={busy === "stop"} onClick={stop} className="ui-button">{busy === "stop" && spinner}{t(status || busy !== "start" ? "page.guests.stop" : "common.cancel")}</button>
+        {(open || checking || status?.state === "ending") && (
+          <button type="button" disabled={busy === "stop"} onClick={stop} className="ui-button">{busy === "stop" && spinner}{t(status || !checking ? "page.guests.stop" : "common.cancel")}</button>
         )}
         {waits.length > 0 && !held?.failed && (
           <button type="button" disabled={busy !== null} onClick={() => allow(waits)} className="ui-button">{busy === "allow" && spinner}{t("page.guests.allow")}</button>
         )}
         {!open && editing.offered && (
-          <button type="button" disabled={busy !== null} onClick={() => start(asks ? [...new Set([...allowed, ...asks.found.map(({ text }) => text)])] : [])} className="ui-button">
-            {busy === "start" && spinner}{t(asks ? "page.guests.allowStart" : "page.guests.start")}
+          <button type="button" disabled={busy !== null || checking} onClick={() => start(asks ? [...new Set([...allowed, ...asks.found.map(({ text }) => text)])] : [])} className="ui-button">
+            {checking && spinner}{t(asks ? "page.guests.allowStart" : "page.guests.start")}
           </button>
         )}
       </div>

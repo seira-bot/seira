@@ -139,4 +139,5 @@ it out, because the docs show what people have now.
 >   and a bot with Full access keeps it. On a Team Cloud, once a bot reads a guest's words, bots in that chat can no longer change
 >   documents.
 > - When a change of yours adds what looks like a password or key, it waits, and guests can't write until you remove or allow it.
->   Remove a private key instead of allowing its first line.
+>   Remove a whole private key instead of allowing its first line.
+> - Editing also ends when the chat goes to the Trash. It stays off after a restore.

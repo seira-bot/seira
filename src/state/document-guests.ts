@@ -44,7 +44,7 @@ export function useGuestEditing(documentId: string, enabled: boolean, everyMs?: 
     });
     return () => { asked.current++; stop(); };
   }, [documentId, enabled, load]);
-  const watching = enabled && everyMs !== undefined && Boolean(view.editing?.status);
+  const watching = enabled && everyMs !== undefined && Boolean(view.editing?.status || view.editing?.checking);
   useEffect(() => {
     if (!watching) return;
     const timer = setInterval(() => void load(), everyMs);

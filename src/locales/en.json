@@ -15900,7 +15900,7 @@
   "page.guests.heldFailed": "Your last change waits, because it couldn't be checked for passwords and keys. Seira keeps trying. If it doesn't help, make the document shorter or stop editing.",
   "page.guests.again": "Checking your last change again…",
   "page.guests.more": "And {count} more, shown after these.",
-  "page.guests.key": "This is the first line of a private key. Remove the key instead of allowing it, or your later changes below it will wait too.",
+  "page.guests.key": "This is a private key, or starts one. Remove the whole key instead of allowing it, or your later changes below it will wait too.",
   "page.guests.allow": "Allow this text",
   "page.guests.allowStart": "Allow this text and start",
   "page.guests.unavailable": "Editing by guests isn't available for this document.",
