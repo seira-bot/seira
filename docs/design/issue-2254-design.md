@@ -74,7 +74,8 @@ never holds a version. Otherwise a guest could test a guess by typing it.
   Guest writes stop at 90% of the document's limits, so the owner has room left.
 - **Versions:** at most one every 3 seconds for a document, checked outside the main thread, one check at a time.
 - **Undo:** the server saves a version when editing starts, and can undo a guest's writes. Each list of undo and saves counts
-  its own writes only. When the guests' undo list is full, guest writes stop until the person looks.
+  its own writes only. When the guests' undo list is full, guest writes stop until the person looks. One guest can fill at most
+  half of it.
 - **Never within reach:** the chat, its files, other documents, older versions, and who wrote what. The server refuses guest ops
   that hold a picture, also one from the web, or a link that is not a web or mail address.
 - **If the service is broken into:** shared documents can be read and changed, and used to try to steer a bot, as any guest
@@ -93,6 +94,8 @@ Invited people change the text blocks of one document at its link. Pictures show
 
 - `document` and `editor` are opaque ids for this link only, and no email reaches the server. The service's page tells the
   owner who an `editor` is. `blocks` hold an id, a type and the text fields, and no author, block version or picture name.
+- `writeId` is `<tab>_<count>`. `base` is the `seq` of the version that the page showed: the server refuses a newer one than it
+  sent.
 - A write is checked against `base` alone: a guest op can't carry `seen`. `code` is a short word, never content.
 - The server applies a `writeId` once in a session and answers a repeat the same way, or refuses it as too old.
 - The channel has its own credential, which can't publish. The publishing one can't open the channel.

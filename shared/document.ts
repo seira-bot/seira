@@ -54,6 +54,14 @@ export const DOCUMENT_LIMITS = {
    * either limit guests can't write. */
   guestKeptWrites: 2_000,
   guestKeptBytes: 8_000_000,
+  /** The part of both that one guest can fill, so one alone can't stop the others. */
+  guestOwnShare: 0.5,
+  /** Documents open for editing by guests on one server. */
+  guestDocuments: 5,
+  /** Guests editing one document at a time. */
+  guestEditors: 10,
+  /** The least time between two versions of a document that go to its guests. */
+  guestVersionMs: 3_000,
 } as const;
 
 export const DOCUMENT_BLOCK_TYPES = ["heading", "paragraph", "bullet", "numbered", "todo", "quote", "code", "divider", "table", "image"] as const;

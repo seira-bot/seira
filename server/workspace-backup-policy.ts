@@ -66,6 +66,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // This server's own connection to the Estates service: a copy would be a second holder of a credential that rotates.
   if (/^estate-(?:connection|target)\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Which documents guests can edit now: a restored or copied server starts with editing off.
+  if (/^document-guests\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // The owner hand-off's key, owner record and choices: a copy would open this server for whoever holds the backup, and
   // an old one would bring back a key that was replaced.
   if (/^owner-handoff(?:-key)?\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;

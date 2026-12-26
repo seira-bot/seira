@@ -87,6 +87,8 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   /** Rules of the author's own, asked for each block an op names or makes: `before` as it stood, `next` as the op leaves
    * it, null when the op only moves or deletes it. */
   forbidden?(before: DocumentBlockContent | null, next: DocumentBlockContent | null): Pick<Refusal, "code" | "message"> | null;
+  /** Also checks the author's own changes after `base`: one guest can have two pages open. */
+  checksOwn?: boolean;
   /** The part of a document's blocks and bytes this author can fill, 1 when absent. */
   share?: number;
 }): ApplyResult {
@@ -96,7 +98,7 @@ export function applyDocumentOps(current: readonly DocumentBlock[], ops: readonl
   const added = new Set<string>(), changed = new Set<string>(), removed = new Set<string>();
   const lastAfter = new Map<string, string>();
   const stamp = (block: DocumentBlockContent, id: string): DocumentBlock => ({ ...block, id, seq: context.seq, by: context.author });
-  const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && (block.by.kind !== context.author.kind || block.by.id !== context.author.id);
+  const theirs = (block: DocumentBlock, seen?: number) => block.seq > (seen ?? context.base) && ((context.checksOwn === true && block.seq !== context.seq) || block.by.kind !== context.author.kind || block.by.id !== context.author.id);
   // Security: a picture of another conversation gets the same answer as one that does not exist.
   const pictureRefused = (next: DocumentBlockContent, before: string | undefined, where: { index: number; id?: string }): boolean => {
     if (next.attachment === undefined || next.attachment === before || context.pictureOk?.(next.attachment)) return false;
