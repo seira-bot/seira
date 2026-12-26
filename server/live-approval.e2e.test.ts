@@ -42,12 +42,18 @@ it("applies a level picked while the bot is working to its next tool call, and l
     if (req.method !== "POST") { res.statusCode = 404; res.end(); return; }
     let text = "";
     for await (const chunk of req) text += chunk;
-    const body = JSON.parse(text) as { messages: Array<{ role: string }>; tools?: Array<{ function: { name: string; description?: string } }> };
+    const body = JSON.parse(text) as { messages: Array<{ role: string; tool_call_id?: string }>; tools?: Array<{ function: { name: string; description?: string } }> };
     if (isTitleCall(body)) { res.writeHead(500).end(); return; }
-    const first = !body.messages.some((message) => message.role === "tool");
-    if (first) await new Promise<void>((resolve) => { release = resolve; held = true; });
-    const name = body.tools?.find((tool) => tool.function.description?.includes("level fixture artifact"))?.function.name;
-    const delta = first ? { tool_calls: [{ index: 0, id: "write-1", type: "function", function: { name, arguments: "{}" } }] } : { content: "Fixture finished." };
+    const first = !body.messages.some((message) => message.tool_call_id === "write-1");
+    const write = body.tools?.find((tool) => tool.function.description?.includes("level fixture artifact"))?.function.name;
+    // A turn starts without an MCP server that is slow to start and lists its tools in a later round: call a tool that
+    // never asks until the fixture's own is there, and hold only the request that can call it.
+    const early = first && !write;
+    if (early) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    else if (first) await new Promise<void>((resolve) => { release = resolve; held = true; });
+    const name = early ? body.tools?.find((tool) => tool.function.name.endsWith("list_room_targets"))?.function.name : write;
+    const id = early ? `early-${body.messages.length}` : "write-1";
+    const delta = first ? { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: "{}" } }] } : { content: "Fixture finished." };
     res.setHeader("content-type", "text/event-stream");
     res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
@@ -77,7 +83,7 @@ it("applies a level picked while the bot is working to its next tool call, and l
       await control(["set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "fixture-model"]);
       await api("PATCH", `/api/bots/${bot.id}`, { mcpServers: [c.name], approvalMode: c.from, applyToAllThreads: true });
       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Run the fixture write."])).success).toBe(true);
-      await expect.poll(() => held, { timeout: 15_000 }).toBe(true);
+      await expect.poll(() => held, { timeout: 30_000 }).toBe(true);
       await api("PATCH", c.scope === "thread" ? `/api/bots/${bot.id}/tasks/${bot.activeTaskId}` : `/api/bots/${bot.id}`,
         { approvalMode: c.to, ...(c.scope === "bot" ? { applyToAllThreads: true } : {}) });
       const saved = (await api("GET", "/api/bots?messages=0")).bots.find((row: { id: string }) => row.id === bot.id);
