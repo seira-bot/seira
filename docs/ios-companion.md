@@ -424,9 +424,9 @@ Allowed in the first release:
   show no Announcements page then.
 - Read the spending totals of a period (`GET /api/usage`). `from` and `to` are
   days (`YYYY-MM-DD`, in UTC, at most a year apart); without them it is this
-  month so far. `groupBy` is `bot` (the default) or `model`, and may be any
-  other grouping of the desktop's Spending page except `thread`: chats stay on
-  the computer, and a request for them through the computer gets 403. A phone
+  month so far. `groupBy` is `bot` (the default) or `model`, and
+  `splitBy=model` splits each bot by model. Any other grouping or split, which
+  can name people, routines or chats, gets 403 through the computer. A phone
   uses `total` and `groups`, which are sorted with the highest cost first. Each
   has `label`, `turns`, `input`, `output`, `costUsd`, `estimatedUsd` (the part
   of `costUsd` that Seira worked out from list prices) and `unpriced` (turns

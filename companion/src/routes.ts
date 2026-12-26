@@ -292,7 +292,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Read only: how much of each AI plan is used and when it resets. Releasing a hold stays with the host.
   { method: "GET", path: /^\/api\/limit-resets$/ },
   // Read only: a period's spending totals, and the space that bots use. Single runs, the export, the caps and every clear
-  // stay closed. The harness refuses the grouping by chat to a companion.
+  // stay closed. The harness gives a companion the groupings by bot and by model only.
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/storage$/ },
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing

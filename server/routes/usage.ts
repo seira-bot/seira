@@ -180,14 +180,17 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `groupBy must be one of ${USAGE_GROUPINGS.join(", ")}` });
     }
     const groupBy = requested as UsageGroupBy;
-    // Security invariant: a companion's request carries the computer's own rights, not a person's, so the check on which
-    // chats the viewer may see would pass every one of them. The header only ever takes this grouping away.
-    if (groupBy === "thread" && req.headers["x-seira-companion"] === "1") return json(res, 403, { error: "Spending by chat is shown on the computer only" });
     const requestedSplit = url.searchParams.get("splitBy");
     if (requestedSplit !== null && !USAGE_SPLITS.includes(requestedSplit as UsageSplitBy)) {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
+    // Security invariant: a companion's request carries the computer's own rights, not a person's, so no check here can
+    // narrow what it names. It gets the totals by bot and by model, never people, routines or chats. The header only
+    // ever takes something away.
+    if (req.headers["x-seira-companion"] === "1" && ((groupBy !== "bot" && groupBy !== "model") || (splitBy !== null && splitBy !== "model"))) {
+      return json(res, 403, { error: "A phone gets spending by bot and by model only" });
+    }
     res.setHeader("cache-control", "no-store");
     const summary = summarizeUsage(rows, groupBy, prices, splitBy);
     if (groupBy === "thread") summary.groups = nameChats(summary.groups, deps.chat ?? (() => null), deps.canSee(auth));
