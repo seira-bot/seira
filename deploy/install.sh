@@ -2058,14 +2058,40 @@ first_admin_link() {
   case "$lines" in *"Link "*"$ADDRESS/pair#code="*) printf '%s\n' "$lines" | sed 's/^/  /' ;; *) return 1 ;; esac
 }
 
+# Whether .env has the server refuse `seira pair` from this machine: any SEIRA_LOOPBACK_TRUST but "owner" and an empty
+# one, as the server reads it (server/request-auth.ts).
+service_trust() {
+  case "$(env_value SEIRA_LOOPBACK_TRUST | sed 's/ #.*//' | tr -d " \t\r\"'" | tr 'A-Z' 'a-z')" in
+    "" | owner) return 1 ;;
+  esac
+}
+
+# How the first admin signs in where `seira pair` is refused.
+emailed_signin() {
+  if [ -n "$(env_value SEIRA_SIGNIN_EMAILS)" ] && [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
+    say "To sign in as the first admin, open $ADDRESS/pair and sign in with an emailed code as: $(env_value SEIRA_SIGNIN_EMAILS)"
+  else
+    say "To sign in as the first admin with an emailed code, set SEIRA_SIGNIN_EMAILS, SEIRA_SIGNIN_SMTP_URL and SEIRA_SIGNIN_SMTP_FROM in $INSTALL_DIR/.env, run this again, and open $ADDRESS/pair."
+  fi
+}
+
 finish() {
   say ""
   say "Seira is running at $ADDRESS"
   say ""
   pair_command="cd $INSTALL_DIR && sudo docker compose exec seira seira pair --label \"First admin\""
-  # Only to an app that asked for events, or to a terminal: in a log, the link would let whoever reads it sign in as the
-  # admin until it is used or expires.
-  if [ "$EVENTS" = yes ] || [ -n "$CLAIM_KEY" ]; then
+  if service_trust; then
+    if [ "$EVENTS" = yes ] || [ -n "$CLAIM_KEY" ]; then
+      # The app expects a link: the failed step tells it why none comes, and the install itself is done.
+      step pair
+      event step pair fail "$(emailed_signin)"
+      STEP=""
+    fi
+    say "This server makes no sign-in link for commands run here (SEIRA_LOOPBACK_TRUST in $INSTALL_DIR/.env)."
+    emailed_signin
+  elif [ "$EVENTS" = yes ] || [ -n "$CLAIM_KEY" ]; then
+    # Only to an app that asked for events, or to a terminal: in a log, the link would let whoever reads it sign in as the
+    # admin until it is used or expires.
     step pair
     link=$(first_admin_link) || fail "The one-time sign-in link for the first admin could not be made. Make one on this server with: $pair_command"
     event pair "$(printf '%s\n' "$link" | sed -n 's/^ *Link  *//p' | head -n 1)"
@@ -2085,7 +2111,7 @@ finish() {
     [ -t 1 ] || say "(The link is not made here because this output is not a terminal: a log must not hold a link that signs in as the admin.)"
   fi
   admins=$(env_value SEIRA_SIGNIN_EMAILS)
-  if [ -n "$admins" ]; then
+  if [ -n "$admins" ] && ! service_trust; then
     if [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
       say "Or open $ADDRESS/pair and sign in with an emailed code as: $admins"
     else
