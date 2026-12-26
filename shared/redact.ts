@@ -46,6 +46,10 @@ const KEY_PREFIXES: RegExp[] = [
   /\bwhsec_[A-Za-z0-9_-]{20,}/g, // webhook secrets, alone or in an automation's address
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // sendgrid api keys
   /\bbak_[A-Za-z0-9_-]{20,}/g, // Bot API keys
+  /\bya29\.(?=[A-Za-z0-9_.-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g, // google access tokens
+  /\b1(?:\\?\/|%2[Ff]){2}(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{28,}/g, // google refresh tokens, also escaped in JSON or a query; the floor keeps `1//` comments
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // google oauth client secrets
+  /\b4(?:\\?\/|%2[Ff])0(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{20,}/g, // google sign-in codes; mixed case keeps `4/0` fractions and hex paths
 ];
 /** A jwt is found from its first dot, never from its `eyJ` start. A pattern that starts at `eyJ` and then runs over the
  * header re-scans the same unbroken run from each `eyJ` in it (`eyJ-eyJ-eyJ-…`), which costs quadratic time. The cheap
