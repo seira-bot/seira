@@ -38,6 +38,9 @@ export interface UsageCapGate {
   runText(botId: string, trigger: string | undefined, language?: string): string | null;
   /** What a bot handing work to `botId` is told when nobody is waiting on it; null when the hand-off may go. */
   handoff(botId: string, origin: "user" | "outside" | undefined): string | null;
+  /** Why work of `botId` that already ran waits before its next turn; undefined when it may go on. Work a person started
+   * goes on, and so does work a person just answered. */
+  heldOff(work: { botId: string; origin?: { kind: "user" | "outside" }; answer?: string; answeredBy?: unknown }, byPerson: boolean): string | undefined;
   /** After a turn's usage is booked: the 80% line and the reached notice, once each per cap per period. */
   booked(botId: string): void;
   view(): UsageCapView;
@@ -173,6 +176,11 @@ export function createUsageCapGate(deps: {
       const name = deps.botName(botId) ?? "that bot";
       return `Nothing was handed to @${name}: ${nameOf(state)} (${capAmount(state.unit, state.limit)}) is reached, and nobody is waiting on this work. `
         + `Work like this starts again by itself after ${capResets(state.resetsAt)}. Say that in one line and stop. Do not retry, and do not hand this to another bot to work around the cap.`;
+    },
+    heldOff({ botId, origin, answer, answeredBy }, byPerson) {
+      if (byPerson || origin?.kind !== "outside" || (answer !== undefined && answeredBy === undefined)) return undefined;
+      const state = blocking(botId, false);
+      return state ? `${nameOf(state)} (${capAmount(state.unit, state.limit)}) is reached; this goes on after ${capResets(state.resetsAt)}` : undefined;
     },
     booked(botId) {
       for (const state of capStates(deps.caps(), deps.dataDir, now(), env, botId)) announce(state, botId);

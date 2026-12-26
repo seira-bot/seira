@@ -188,6 +188,8 @@ export interface CoordinatorHost {
   outward?(node: HandoffView): string[];
   /** The node's bot lives in a place that cannot be reached now: its queued work waits without a clock (runtime `away`). */
   away?(node: HandoffView): boolean;
+  /** Why work that already ran may not take its next turn yet (runtime `heldOff`). */
+  heldOff?(node: HandoffView): string | undefined;
   /** The node's bot works in a linked place, so a restart here does not cut its turn (runtime `elsewhere`). */
   elsewhere?(node: HandoffView): boolean;
   /** Whether `joiner`'s requester may read the answer `first` gives its own (the same people see both conversations),

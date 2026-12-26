@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlSeira, type VerificationServer } from "../scripts/control-seira.ts";
@@ -149,7 +150,7 @@ it("takes a headless server's caps from the environment, and they win over the s
   expect((await ok("GET", `/api/bots/${scout.id}/bot-api`)).calls[0].reason).toContain("the daily usage cap for all bots (1 tokens) is reached");
 }, hostTimeout(180_000));
 
-it("lets a run that already started carry on when its hand-off comes back after the cap is reached, and the owner's webhook test run", async () => {
+it("holds a started run whose hand-off comes back after the cap is reached until the cap allows it, and lets the owner's webhook test run", async () => {
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284" }, undefined, undefined, undefined, undefined, { scripted: true });
   const { url, dataDir } = fixture.info;
   const { ok } = client(url);
@@ -173,13 +174,25 @@ it("lets a run that already started carry on when its hand-off comes back after 
   await expect.poll(async () => (await run())?.status, { timeout: hostTimeout(60_000), interval: 500 }).toBe("waiting");
   await expect.poll(async () => (await ok("GET", "/api/usage/caps")).caps[0]?.reached, { timeout: hostTimeout(20_000) }).toBe(true);
 
-  // Sam answers; Pepper's run picks the result up and finishes, though new work for Pepper is refused now.
+  // Sam answers; Pepper's run keeps the result and takes no turn for it, and new work for Pepper is refused.
+  const { id: heldRunId, threadId } = await run() as { id: string; threadId: string };
+  const said = async (): Promise<string[]> => {
+    const { messages } = await ok("GET", `/api/threads/${threadId}/messages?limit=200`) as { messages: { role: string; kind: string; text?: string }[] };
+    return messages.filter((line) => line.role === "bot" && line.kind === "text").map((line) => line.text ?? "");
+  };
+  const heldFor = (): string[] => {
+    const db = new DatabaseSync(join(dataDir, "runtime.db"), { readOnly: true });
+    try {
+      return db.prepare("SELECT e.detail FROM assignment_events e JOIN assignments a ON a.id = e.assignment_id WHERE a.assignee_thread_id = ? AND a.status = 'resume' AND e.kind = 'held'")
+        .all(threadId).map((row) => String(row.detail));
+    } finally {
+      db.close();
+    }
+  };
   writeFileSync(samGate, "done");
-  await expect.poll(async () => (await run())?.status, { timeout: hostTimeout(60_000), interval: 500 }).toBe("completed");
-  const { threadId } = await run();
-  const lines = ((await ok("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as any[]);
-  expect(lines.filter((line) => line.role === "bot" && line.kind === "text").map((line) => line.text)).toContain("We have 42 boxes in stock.");
-  expect(lines.filter((line) => /usage cap/.test(`${line.tool?.name ?? ""} ${line.text ?? ""}`))).toEqual([]);
+  await expect.poll(heldFor, { timeout: hostTimeout(60_000), interval: 500 }).toEqual([expect.stringContaining("Pepper’s daily usage cap (1 tokens) is reached; this goes on after ")]);
+  expect((await run()).status).toBe("waiting");
+  expect(await said()).not.toContain("We have 42 boxes in stock.");
   const again = await fetch(hook.credential.url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "stock-2" }, body: JSON.stringify({ shelf: "B" }) });
   expect(again.status).toBe(429);
 
@@ -189,4 +202,11 @@ it("lets a run that already started carry on when its hand-off comes back after 
   await expect.poll(async () => (await tested())?.status, { timeout: hostTimeout(60_000), interval: 500 }).toBe("completed");
   const testLines = ((await ok("GET", `/api/threads/${(await tested()).threadId}/messages?limit=200`)).messages as any[]);
   expect(testLines.filter((line) => line.role === "bot" && line.kind === "text").map((line) => line.text)).toContain("Test run done.");
+
+  // Once the cap allows it, the held run picks the result up and finishes.
+  const heldRun = async () => ((await ok("GET", "/api/routines")).runs as { id: string; status: string }[]).find((each) => each.id === heldRunId);
+  expect((await heldRun())?.status).toBe("waiting");
+  await ok("PUT", "/api/usage/caps", { bots: { [pepper.id]: { dailyTokens: 1_000_000_000 } } });
+  await expect.poll(async () => (await heldRun())?.status, { timeout: hostTimeout(60_000), interval: 500 }).toBe("completed");
+  expect(await said()).toContain("We have 42 boxes in stock.");
 }, hostTimeout(240_000));
