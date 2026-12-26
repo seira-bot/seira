@@ -1,0 +1,127 @@
+name: UI e2e
+
+# Runs the opt-in browser tests (SEIRA_UI_E2E=1) on the source of one release, and checks the upgrade from the
+# release before it. Disposable fixtures only. Both tested commits are pinned below, not the head of the pull request.
+# The UI job also applies this pull request's fixes to the test scripts (scripts/testing only, no product code).
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ui-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    name: UI e2e (v0.1.238, shard ${{ matrix.shard }}/4)
+    # Off: any push to this pull request starts the workflow, and another UI run is not approved yet.
+    # Remove this line to turn the job back on.
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # v0.1.238
+          ref: 68f852db7ca61e834eceabeea08af9ef7546fb18
+          persist-credentials: false
+      # The pull request's own tree, for the patch to the test scripts. Removed again so vitest does not see its tests.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+          persist-credentials: false
+      - name: Apply the test script fixes
+        run: |
+          git apply --verbose harness/scripts/testing/ui-e2e-v0.1.238.patch
+          rm -rf harness
+      # Test harness of this throwaway checkout only: Linux caps a socket path at 108 bytes, and Chrome's
+      # profile socket in a test home under the long temp folder name passes it. No product code changes.
+      - name: Shorten the test temp folder name
+        run: |
+          sed -i 's/^export const TEST_TMP_PREFIX = "seira-test-tmp-";$/export const TEST_TMP_PREFIX = "t-";/' server/testing/test-tmp.ts
+          grep -Fx 'export const TEST_TMP_PREFIX = "t-";' server/testing/test-tmp.ts
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The web app test reads the built UI from dist/.
+      - run: pnpm exec vite build
+      # Ubuntu 24.04 runners block the user namespaces that the Chrome sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the UI tests
+        env:
+          SEIRA_UI_E2E: '1'
+          SEIRA_UI_EVIDENCE_DIR: ${{ runner.temp }}/ui-evidence
+          # Puts the workspace tests' own screenshots, failure ones included, in the upload below.
+          SEIRA_ONE_WORKSPACE_SHOTS: ${{ runner.temp }}/ui-evidence/workspace
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          files=$(grep -l SEIRA_UI_E2E scripts/testing/*.test.ts)
+          echo "$files" | wc -l
+          pnpm exec vitest run $files --shard="$SHARD/4" --maxWorkers=1 --reporter=default --reporter=github-actions
+      - name: Upload screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-evidence-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ui-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+
+  upgrade:
+    name: Upgrade check (v0.1.237 to v0.1.238)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The pull request's own tree, for the check script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # v0.1.237
+          ref: db4a69c3b554a0015a22899d60825ab8dd40e599
+          path: older
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # v0.1.238
+          ref: 68f852db7ca61e834eceabeea08af9ef7546fb18
+          path: newer
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+        with:
+          package_json_file: newer/package.json
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            older/pnpm-lock.yaml
+            newer/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: older
+      - run: pnpm install --frozen-lockfile
+        working-directory: newer
+      - name: Run the upgrade check
+        run: node harness/scripts/testing/upgrade-check.mjs older newer "$RUNNER_TEMP/upgrade-evidence"
+      - name: Upload the results and the server log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: upgrade-evidence
+          path: ${{ runner.temp }}/upgrade-evidence
+          if-no-files-found: ignore
+          retention-days: 7
