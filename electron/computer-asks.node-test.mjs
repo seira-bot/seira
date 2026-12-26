@@ -96,6 +96,29 @@ test("paused, this computer still tells its own Cloud so, and the card's Turn on
   assert.equal(prompts.length, 1, "one prompt per ask");
 });
 
+test("My Cloud knows that this computer is paused also when it reads the poll that the pause cut short after the next one", async t => {
+  const home = cloudHome(), answer = home.fetch;
+  home.version = 3;
+  let known, cutShort, waits = 0;
+  home.fetch = async (url, init) => {
+    if (!url.endsWith("/asks")) return answer(url, init);
+    const { paused, heard } = JSON.parse(init.body);
+    known = cutShort ?? paused;
+    cutShort = undefined;
+    if (heard === home.version) {
+      waits++;
+      await delay(20_000, undefined, { signal: init.signal }).catch(() => { cutShort = paused; });
+      init.signal.throwIfAborted();
+    }
+    return answer(url, init);
+  };
+  const sharing = await computer(t, { homes: { [HOME]: home } });
+  sharing.start();
+  await until(() => waits === 1, "the poll that waits for news");
+  sharing.pause();
+  await until(() => known === true, "My Cloud to know that this computer is paused");
+});
+
 test("a Resume save that fails answers the ask failed at once, still paused", async t => {
   const homes = { [HOME]: cloudHome() };
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "seira-computer-asks-blocked-")));
