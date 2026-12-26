@@ -4,6 +4,7 @@ import { mcpReconnectLine, retryBrokeredMcp } from "../../bot-box/broker-mcp.ts"
 import type { McpServerSpec, SendTurnInput } from "../../contracts.ts";
 import { mcpStartupReports } from "../../mcp-startup-reports.ts";
 import { SPAWNED_PROXIES } from "../../proxy-paths.ts";
+import { leftSessionNotice, rebuiltSessionNotice } from "../../resume-recovery.ts";
 import { conversationLanguage } from "../../server-lines.ts";
 import type { AcpSession } from "./turn-state.ts";
 import type { AcpMcpServer } from "../turn-mcp.ts";
@@ -13,6 +14,9 @@ import { acpMissingSession } from "./rpc-error.ts";
 
 type SetupMethod = "session/new" | "session/load" | "session/resume";
 type SetupParams = Record<string, unknown> & { mcpServers: AcpMcpServer[] };
+
+/** An earlier session that exists, but that this turn must not go on with. */
+export class SessionNotForThisTurn extends Error {}
 
 interface SessionSetup {
   request(method: string, params: unknown, timeout: number, receive?: (result: any) => void): Promise<unknown>;
@@ -39,6 +43,7 @@ export function mcpStartupNotice(session: AcpSession, turn: SendTurnInput) {
 
 export function acpSessionSetup({ request, support, custom, key, getSession, canRetry }: SessionSetup) {
   const failed: string[] = [];
+  let left = false;
 
   function customUrl(name: string) {
     const server = custom && Object.hasOwn(custom, name) ? custom[name] : undefined;
@@ -91,6 +96,7 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
   }
 
   function canRebuild(error: unknown, cursor: string): boolean {
+    left = error instanceof SessionNotForThisTurn;
     if (failed.length || support.failedMcpServer?.(error)) return false;
     const code = support.classifyError?.(error);
     if (code === "invalid_credentials" || code === "inactive_subscription") return false;
@@ -99,6 +105,7 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
 
   return {
     open, canRebuild, failed, started,
+    rebuiltNotice: (engine: string) => (left ? leftSessionNotice : rebuiltSessionNotice)(engine),
     // A reduced session must never satisfy the next turn's full server selection.
     get sessionKey() { return failed.length ? null : key; },
   };

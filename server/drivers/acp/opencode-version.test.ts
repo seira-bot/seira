@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderInstance, SendTurnInput } from "../../contracts.ts";
 import type { TurnFolders } from "../../folder-access.ts";
+import { leftSessionNotice, rebuiltSessionNotice } from "../../resume-recovery.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { openCode1Answer } from "../../testing/opencode-answers.ts";
@@ -198,10 +199,10 @@ it.each<[string, object, object]>([
 describe("an earlier session of OpenCode 2", () => {
   const READ_ONLY: TurnFolders = { limited: false, grants: [{ path: "/srv/docs", write: false }] };
   /** One turn after another, each with other folders or another level than the last and so in a process of its own. */
-  async function conversation(...turns: Array<{ folders?: TurnFolders; approvalMode?: "ask" | "full"; before?: (stored: string) => void; stop?: true }>) {
+  async function conversation(...turns: Array<{ folders?: TurnFolders; approvalMode?: "ask" | "full"; before?: (stored: string) => void; stop?: true; notice?: (engine: string) => string }>) {
     const f = await open(TWO, { FAKE_ACP_HANG_ON: "wait", FAKE_ACP_CANCEL_STOP_REASON: "end_turn" }), stored = join(f.scratch, "sessions.json"), seen = [];
     let resumeCursor: string | undefined;
-    for (const { folders, approvalMode = "ask", before, stop } of turns) {
+    for (const { folders, approvalMode = "ask", before, stop, notice = leftSessionNotice } of turns) {
       before?.(stored);
       const ended = f.run({ folders, approvalMode, ...(stop ? { text: "wait" } : {}), ...(resumeCursor ? { resumeCursor, recoveryText: "Earlier messages\nhi" } : {}) });
       if (stop) { await vi.waitFor(() => expect(f.methods()).toContain("session/prompt"), { timeout: 10_000 }); await f.instance.adapter.interruptTurn("t-version"); }
@@ -209,6 +210,7 @@ describe("an earlier session of OpenCode 2", () => {
       expect(done).toMatchObject({ ok: true, stopReason: stop ? "cancelled" : null });
       if (session?.type !== "session.started") throw new Error("no session");
       seen.push([session.rebuilt === true ? "rebuilt" : session.sessionId === resumeCursor ? "same" : "new", ...f.methods().filter((method) => /^session\/(?:list|load|new)$/u.test(method))]);
+      expect(f.recorder.events.flatMap((event) => event.type === "runtime.notice" && event.turnId === session.turnId ? [event.message] : [])).toEqual(session.rebuilt === true ? [notice("OpenCode")] : []);
       resumeCursor = session.sessionId ?? undefined;
     }
     return seen;
@@ -239,7 +241,7 @@ describe("an earlier session of OpenCode 2", () => {
 
   it("makes way for a new one, with the earlier messages, at Full access when OpenCode has it in another folder", async () => {
     const before = change((sessions) => Object.fromEntries(Object.entries(sessions).map(([id, session]) => [id, { ...session, cwd: "/srv/other" }])));
-    expect((await conversation(ASK, { ...FULL, before }))[1]).toEqual(["rebuilt", "session/load", "session/new"]);
+    expect((await conversation(ASK, { ...FULL, before, notice: rebuiltSessionNotice }))[1]).toEqual(["rebuilt", "session/load", "session/new"]);
   });
 
   it("makes way for a new one at Ask after a turn with Full access that was stopped, and no other", async () => {

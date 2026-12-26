@@ -9,6 +9,7 @@ import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../../data/instructions.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { TurnNotStartedError } from "../../contracts.ts";
+import { rebuiltSessionNotice } from "../../resume-recovery.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { promptSplitFingerprints, writePromptSplitReceipt } from "../prompt-split.ts";
@@ -2633,6 +2634,21 @@ describe("ACP turns (fake CLI)", () => {
     expect(recorder.events.find((e) => e.type === "session.started")).toMatchObject({ rebuilt: true });
     const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
     expect(prompt).toEqual([{ type: "text", text: `Keep current bot instructions.\n\n${recoveryText}` }]);
+    const notices = () => recorder.events.flatMap((event) => event.type === "runtime.notice" ? [event.message] : []);
+    expect(notices()).toEqual([rebuiltSessionNotice("Grok")]);
+
+    const started = recorder.events.find((event) => event.type === "session.started") as { sessionId: string };
+    const next = await instance.adapter.sendTurn({ threadId: "t-resume-history", text: "And now?", resumeCursor: started.sessionId, recoveryText: `${recoveryText}\nUser: And now?` });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === next.turnId)).toMatchObject({ ok: true });
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("says nothing about a new session when the conversation has no earlier message", async () => {
+    process.env.FAKE_ACP_LOAD_NULL = "1";
+    await create(GrokAgentDriver);
+    await instance.adapter.sendTurn({ threadId: "t-only-message", text: "hi", resumeCursor: "missing-cursor", recoveryText: "hi" });
+    expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([]);
   });
 
   it.each([
