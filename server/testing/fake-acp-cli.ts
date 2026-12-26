@@ -46,7 +46,7 @@
 //   FAKE_ACP_RPC_FAILURE_AFTER_USAGE  emit the scripted usage updates and FAKE_ACP_UPDATES_FILE's before failing
 //   FAKE_ACP_LOAD_ERROR  JSON-RPC error returned by session/load
 //   FAKE_ACP_SESSIONS_FILE  the sessions that session/list gives, two on a page. As in OpenCode 2, a session
-//     stays in the folder where it began, and takes the additionalDirectories of each session/new and session/load
+//     stays in the folder where it began, does not load in another, and takes the additionalDirectories of each session/new and session/load
 //   FAKE_ACP_MODELS  model ids: opencode-shaped configOptions and set_config_option (-32602 for others);
 //     a new session starts on AGY_ACP_DEFAULT_MODEL when set, taken unchecked as agy_acp_server 1.1.1 does
 //   FAKE_ACP_MODELS_FILE  the same list, read once at startup, as `opencode acp` never re-reads a login
@@ -968,6 +968,12 @@ function handle(msg: any) {
       }
       if (process.env.FAKE_ACP_LOAD_NULL) {
         result(msg.id, null);
+        break;
+      }
+      const home = storedSessions()[msg.params?.sessionId]?.cwd;
+      if (home !== undefined && home !== msg.params.cwd) {
+        const { sessionId, cwd } = msg.params;
+        out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `Invalid params: session ${sessionId} does not belong to cwd: ${cwd}`, data: { sessionId, cwd, directory: home } } });
         break;
       }
       if (rejectLiveLoadFile && existsSync(rejectLiveLoadFile) && liveSession === msg.params?.sessionId) {

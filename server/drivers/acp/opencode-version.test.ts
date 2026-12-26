@@ -237,6 +237,11 @@ describe("an earlier session of OpenCode 2", () => {
     expect((await conversation({ folders: READ_ONLY }, { ...turn, before }))[1]).toEqual(REBUILT);
   });
 
+  it("makes way for a new one, with the earlier messages, at Full access when OpenCode has it in another folder", async () => {
+    const before = change((sessions) => Object.fromEntries(Object.entries(sessions).map(([id, session]) => [id, { ...session, cwd: "/srv/other" }])));
+    expect((await conversation(ASK, { ...FULL, before }))[1]).toEqual(["rebuilt", "session/load", "session/new"]);
+  });
+
   it("makes way for a new one at Ask after a turn with Full access that was stopped, and no other", async () => {
     const STOPPED = { ...FULL, stop: true } as const;
     expect(await conversation(STOPPED, ASK)).toEqual([NEW, REBUILT]);
