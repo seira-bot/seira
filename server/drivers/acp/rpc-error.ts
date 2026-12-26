@@ -5,6 +5,8 @@ const resumeRefusal = new WeakMap<object, { message: string; method: string }>()
 
 /** Words around the id are case-insensitive. The captured id keeps the vendor's case. */
 const MISSING_SESSION_MESSAGE = /^\s*(?:invalid params:\s*)?session\s+"([^"]+)"\s+not found\b(?:\s*\(session\/(?:load|resume)\))?[\s.]*$/i;
+/** OpenCode 2 (2.2.5, 2.5.1, 2.6.7) for a session that now works in another folder, for example because the bot moved it. */
+const SESSION_ELSEWHERE_MESSAGE = /^\s*(?:invalid params:\s*)?session\s+(\S+)\s+does not belong to cwd:/i;
 
 /** ACP vendors put the actionable cause in error.data under a generic JSON-RPC message. Only known
  * text fields surface, redacted, never a response body or config dump. */
@@ -31,7 +33,7 @@ export function acpRpcError(value: any, method: string): Error {
   });
 }
 
-/** The provider rejected this resume id. A bare invalidParams (a bad model or config) is not this. */
+/** The provider rejected this resume id, or no longer has it in this folder. A bare invalidParams (a bad model or config) is not this. */
 export function acpMissingSession(error: unknown, cursor: string): boolean {
   const record = error && typeof error === "object" ? error as { data?: unknown } : undefined;
   const data = record?.data;
@@ -41,6 +43,6 @@ export function acpMissingSession(error: unknown, cursor: string): boolean {
   }
   const refusal = record ? resumeRefusal.get(record) : undefined;
   if (!refusal || (refusal.method !== "session/load" && refusal.method !== "session/resume")) return false;
-  const named = refusal.message.match(MISSING_SESSION_MESSAGE);
+  const named = refusal.message.match(MISSING_SESSION_MESSAGE) ?? refusal.message.match(SESSION_ELSEWHERE_MESSAGE);
   return named?.[1] === cursor;
 }
