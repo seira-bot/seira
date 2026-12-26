@@ -141,6 +141,57 @@ describe("plan usage parsers", () => {
     expect(parsed.models).toEqual([]);
   });
 
+  describe("a ChatGPT account's spend limit and credits", () => {
+    const limit = (over: object = {}) => ({ spend_control: { reached: false, individual_limit: { limit: "250", used: "80.005", remaining: "169.995", used_percent: 32, remaining_percent: 68, reset_at: 1_800_000_000, ...over } } });
+    const line = (label: string, more: object = {}) => ({ label, usedPercent: 32, remainingPercent: 68, resetsAt: new Date(1_800_000_000_000).toISOString(), ...more });
+
+    it("reads a limit in dollars, rounded to the cent on its digits", () => {
+      expect(parseCodexUsage(limit({ unit: "usd" })).extra).toEqual([line("Monthly spend", { spend: { usedMinor: 8_001, limitMinor: 25_000, currency: "USD", exponent: 2 } })]);
+      expect(parseCodexUsage(limit({ unit: "usd", used: "1.005" })).extra[0]?.spend?.usedMinor).toBe(101);
+      expect(parseCodexUsage(limit({ unit: "usd", used: "0.5" })).extra[0]?.spend?.usedMinor).toBe(50);
+    });
+
+    it("reads a limit in credits, which is also what no unit means", () => {
+      const credits = line("Monthly credits", { creditUse: { used: 80.005, limit: 250 } });
+      expect(parseCodexUsage(limit({ unit: "credit" })).extra).toEqual([credits]);
+      expect(parseCodexUsage(limit()).extra).toEqual([credits]);
+    });
+
+    it("leaves out a limit in an unknown unit, and one that is no limit", () => {
+      expect(parseCodexUsage(limit({ unit: "eur" })).extra).toEqual([]);
+      expect(parseCodexUsage(limit({ unit: "usd", limit: "unlimited" })).extra).toEqual([]);
+      expect(parseCodexUsage({ spend_control: { reached: true, individual_limit: null } }).extra).toEqual([]);
+    });
+
+    it("keeps the percent alone when the amounts cannot be read", () => {
+      for (const used of ["-3", "1e5", "a lot", null]) expect(parseCodexUsage(limit({ unit: "usd", used })).extra).toEqual([line("Monthly spend")]);
+      expect(parseCodexUsage(limit({ unit: "usd", used_percent: undefined })).extra[0]).toMatchObject({ usedPercent: 32 });
+      expect(parseCodexUsage(limit({ unit: "usd", used_percent: undefined, remaining_percent: undefined })).extra).toEqual([]);
+    });
+
+    it("reads the credits left beside the windows, never as one", () => {
+      const parsed = parseCodexUsage({ credits: { has_credits: true, unlimited: false, balance: "9.99" } });
+      expect(parsed).toMatchObject({ creditBalance: 9.99, extra: [], models: [], fiveHour: { available: false }, weekly: { available: false } });
+      expect(parseCodexUsage({ credits: { has_credits: true, unlimited: true, balance: null } }).creditBalance).toBe("unlimited");
+    });
+
+    it("adds nothing for an account with neither", () => {
+      const plain = { plan_type: "plus", rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18000, reset_at: 1_800_000_000 } } };
+      const none = parseCodexUsage({ ...plain, credits: { has_credits: false, unlimited: false, balance: "0" }, spend_control: { reached: false } });
+      expect(none).toEqual(parseCodexUsage(plain));
+      expect(none).not.toHaveProperty("creditBalance");
+      expect(parseCodexUsage({ credits: { has_credits: true, unlimited: false, balance: "soon" } })).not.toHaveProperty("creditBalance");
+    });
+
+    it("carries both to the account's row", async () => {
+      const report = await fetchPlanUsage([account("codex")], {
+        fetch: async () => jsonResponse({ ...limit({ unit: "usd" }), credits: { has_credits: true, unlimited: false, balance: "12" } }),
+        credentials: { read: () => ({ token: SECRET, accountId: null, expired: false }) },
+      });
+      expect(report.providers[0]).toMatchObject({ ok: true, creditBalance: 12, extra: [{ label: "Monthly spend" }] });
+    });
+  });
+
   it("classifies Codex windows by duration and does not stuff a 30-day window into weekly", () => {
     const parsed = parseCodexUsage({
       plan_type: "plus",

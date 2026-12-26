@@ -573,7 +573,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "models",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
-    does: "A bot runs on one engine and model. A bot can read the model choices and each account's usage limits, and can ask to switch its model. A ring in the sidebar shows how much of the plan is left; its card shows saved Codex resets.",
+    does: "A bot runs on one engine and model. A bot can read the models and each account's usage limits, spend and credits, and can ask to switch its model. A sidebar ring shows how much of the plan is left; its card shows saved Codex resets.",
     tools: ["list_models", "propose_model", "usage_limits"],
     releaseNotes: ["usageRing", "modelForAllBots", "laterBackups", "modelMenuPosition", "newThreadModel", "apiKeyUsage", "backupOutage", "backupList", "defaultModelTrash", "codexSavedResets"],
   },

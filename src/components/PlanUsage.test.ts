@@ -58,6 +58,24 @@ describe("Plan usage presentation", () => {
     }
   });
 
+  it("shows a monthly limit in credits, and the credits left without a meter", () => {
+    const closed = { available: false, remainingPercent: null, usedPercent: null, resetsAt: null };
+    const provider = { id: "codex", name: "ChatGPT", driver: "codex", plan: "business", ok: true, error: null, fiveHour: closed, weekly: closed, models: [] };
+    const render = (more: object) => {
+      fixture.report = { fetchedAt: "2026-10-02T09:00:00Z", providers: [{ ...provider, extra: [], ...more }] };
+      return renderToStaticMarkup(createElement(PlanUsage));
+    };
+    const limited = render({ extra: [{ label: "Monthly credits", remainingPercent: 68, usedPercent: 32, resetsAt: null, creditUse: { used: 1_080, limit: 3_375 } }] });
+    expect(limited).toContain("32% used");
+    expect(limited).toContain("1,080 of 3,375 credits used");
+    expect(limited).not.toContain("data-plan-credits");
+    const balance = render({ creditBalance: 1_250.5 });
+    expect(balance).toContain("1,250.5 left");
+    expect(balance).not.toContain('role="meter"');
+    expect(render({ creditBalance: "unlimited" })).toContain("Unlimited");
+    expect(render({ creditBalance: 0 })).toContain("0 left");
+  });
+
   it("names a monthly plan limit Monthly and keeps its reset", () => {
     fixture.report = {
       fetchedAt: "2026-10-02T09:00:00Z",

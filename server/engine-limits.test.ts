@@ -20,7 +20,7 @@ const instance = (instanceId: string, driverKind = "claudeAgent", displayName: s
 const ready: ProviderSnapshot = { state: "available", authenticated: true, billing: "subscription" };
 const report = (...providers: PlanProviderRow[]): PlanUsageReport => ({ fetchedAt: AT, providers });
 const read = (input: Partial<Parameters<typeof engineLimitsFor>[0]> & { instances: EngineLimitInstance[] }) => engineLimitsFor({
-  configs: {}, status: () => ready, report: report(), turn: TEAM_AUDIENCE, dataDir: DATA, ...input,
+  configs: {}, status: () => ready, report: report(), turn: TEAM_AUDIENCE, amounts: true, dataDir: DATA, ...input,
 });
 
 describe("usage limits a bot reads", () => {
@@ -40,6 +40,38 @@ describe("usage limits a bot reads", () => {
         { name: "Extra Usage", usedPercent: 5, resetsAt: null },
         { name: "Opus Weekly", usedPercent: 80, resetsAt: AT },
       ],
+    });
+  });
+
+  describe("amounts", () => {
+    const budget = { usedPercent: 9.26, remainingPercent: 90.74, resetsAt: null };
+    const accounts = {
+      instances: [instance("claude"), instance("codex", "codex", "ChatGPT")],
+      report: report(
+        row("claude", { fiveHour: closed, weekly: closed, extra: [{ label: "Monthly spend", ...budget, spend: { usedMinor: 4_631, limitMinor: 50_000, currency: "USD", exponent: 2 } }] }),
+        row("codex", { driver: "codex", fiveHour: closed, weekly: closed, creditBalance: 9.99, extra: [{ label: "Monthly credits", ...budget, creditUse: { used: 80, limit: 250 } }] }),
+      ),
+    };
+
+    it("gives a budget's amounts and the credits left", () => {
+      const [claude, codex] = read(accounts);
+      expect(claude!.windows).toEqual([{ name: "Monthly spend", usedPercent: 9.3, resetsAt: null, used: 46.31, limit: 500, unit: "USD" }]);
+      expect(claude).not.toHaveProperty("creditBalance");
+      expect(codex).toMatchObject({ status: "ok", creditBalance: 9.99, windows: [{ name: "Monthly credits", used: 80, limit: 250, unit: "credits" }] });
+    });
+
+    it("answers with the credits of an account that has no windows", () => {
+      const only = { instances: [instance("codex", "codex", "ChatGPT")], report: report(row("codex", { fiveHour: closed, weekly: closed, creditBalance: "unlimited" })) };
+      expect(read(only)[0]).toMatchObject({ status: "ok", windows: [], creditBalance: "unlimited" });
+      expect(read({ ...only, amounts: false })[0]).toMatchObject({ status: "unknown", windows: [], amounts: expect.stringContaining("owner") });
+    });
+
+    it("keeps them, and says so, from a conversation that may not see them", () => {
+      const hidden = read({ ...accounts, amounts: false });
+      expect(hidden.map((account) => account.windows)).toEqual([[{ name: "Monthly spend", usedPercent: 9.3, resetsAt: null }], [{ name: "Monthly credits", usedPercent: 9.3, resetsAt: null }]]);
+      for (const account of hidden) expect(account.amounts).toContain("owner's own conversations");
+      expect(JSON.stringify(hidden)).not.toMatch(/46\.31|9\.99|250/);
+      expect(read({ instances: [instance("claude")], report: report(row("claude")), amounts: false })[0]).not.toHaveProperty("amounts");
     });
   });
 
@@ -154,7 +186,7 @@ describe("a Team Cloud's audience rule", () => {
 describe("the internal route", () => {
   const route = (over: Partial<Parameters<typeof createEngineLimitsRoutes>[0]> = {}) => {
     const load = vi.fn(async () => report(row("claude")));
-    const deps = { instances: () => [instance("claude")], configs: () => ({ claude: { driver: "claudeAgent" } }) as InstanceConfigMap, status: () => ready, load, audienceOf: () => TEAM_AUDIENCE, guestDriven: () => false, dataDir: DATA, ...over };
+    const deps = { instances: () => [instance("claude")], configs: () => ({ claude: { driver: "claudeAgent" } }) as InstanceConfigMap, status: () => ready, load, audienceOf: () => TEAM_AUDIENCE, guestDriven: () => false, amountsShown: () => true, dataDir: DATA, ...over };
     return { load, run: createEngineLimitsRoutes(deps) };
   };
   const call = async (run: ReturnType<typeof route>["run"], method = "GET", path = "/api/internal/engine-limits") => {
@@ -169,6 +201,15 @@ describe("the internal route", () => {
     expect(status).toBe(200);
     expect(JSON.parse(body!.text!).accounts[0]).toMatchObject({ account: "Claude", status: "ok" });
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" })]);
+  });
+
+  it("asks whether this conversation may see amounts", async () => {
+    const load = async () => report(row("claude", { creditBalance: 5 }));
+    const amountsShown = vi.fn((threadId: string) => threadId !== "t");
+    const { body } = await call(route({ load, amountsShown }).run);
+    expect(amountsShown).toHaveBeenCalledWith("t");
+    expect(JSON.parse(body!.text!).accounts[0]).not.toHaveProperty("creditBalance");
+    expect(JSON.parse((await call(route({ load }).run)).body!.text!).accounts[0]).toMatchObject({ creditBalance: 5 });
   });
 
   it("refuses a turn someone else started, without reading anything", async () => {

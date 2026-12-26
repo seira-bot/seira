@@ -12,7 +12,7 @@ export async function callUsageLimitsTool(context: ToolCallContext): Promise<Too
 
 export const USAGE_LIMITS_TOOL_DEFINITION = {
   name: USAGE_LIMITS_TOOL,
-  description: "Each AI account's usage limits: percent used, reset time, when checked. status: ok, unknown (no data now; see why) or unsupported.",
+  description: "Each AI account's usage limits: percent used, amounts, reset time, when checked. status: ok, unknown (see why) or unsupported.",
   inputSchema: { type: "object", additionalProperties: false, properties: {} },
 };
 

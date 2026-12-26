@@ -9,6 +9,7 @@ import { codexHome } from "./drivers/codex-identity.ts";
 import { antigravityPlanUsage } from "./drivers/antigravity-usage-limits.ts"; import { commandCodePlanUsage } from "./drivers/acp/command-code-usage.ts";
 import { usesAntigravityCli } from "./drivers/antigravity-runtime.ts";
 import { harnessHome, sealedFixture, userHome } from "./env-path.ts";
+import { codexCredits, codexSpendLimit, type PlanCreditBalance, type PlanCreditUse, type PlanSpend } from "./plan-spend.ts";
 
 export type PlanDriver = "claude" | "codex" | "grok" | "opencode" | "antigravity" | "commandCode";
 
@@ -19,14 +20,6 @@ export interface PlanWindow {
   resetsAt: string | null;
 }
 
-/** Money in the provider's minor units: 4631 with exponent 2 is 46.31. */
-export interface PlanSpend {
-  usedMinor: number;
-  limitMinor: number;
-  currency: string;
-  exponent: number;
-}
-
 export interface PlanExtra {
   label: string;
   remainingPercent: number;
@@ -34,6 +27,8 @@ export interface PlanExtra {
   resetsAt: string | null;
   /** The amounts behind the percent, on a budget in money. */
   spend?: PlanSpend;
+  /** The amounts behind the percent, on a budget in credits. */
+  creditUse?: PlanCreditUse;
 }
 
 export interface PlanModelUsage {
@@ -47,6 +42,7 @@ export interface PlanWindows {
   weekly: PlanWindow;
   extra: PlanExtra[];
   models: PlanModelUsage[];
+  creditBalance?: PlanCreditBalance;
 }
 
 export interface PlanProviderRow {
@@ -60,6 +56,7 @@ export interface PlanProviderRow {
   weekly: PlanWindow;
   extra: PlanExtra[];
   models: PlanModelUsage[];
+  creditBalance?: PlanCreditBalance;
 }
 
 export interface PlanUsageReport {
@@ -200,7 +197,7 @@ export function parseCodexUsage(body: unknown): PlanWindows {
   const extra = [...assigned.extra];
   if (root) collectCodexNamedLimits(root, models, extra);
   sortModelWindows(models);
-  return { ...assigned, extra, models, plan: planLabel(root?.plan_type ?? root?.plan) };
+  return { ...assigned, extra: [...codexSpendLimit(root?.spend_control), ...extra], models, plan: planLabel(root?.plan_type ?? root?.plan), ...codexCredits(root?.credits) };
 }
 
 export function parseGrokUsage(credits: unknown, billing?: unknown, settings?: unknown): PlanWindows {
@@ -912,6 +909,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
     weekly: windows.weekly,
     extra: windows.extra,
     models: windows.models,
+    ...(windows.creditBalance === undefined ? {} : { creditBalance: windows.creditBalance }),
   };
 }
 

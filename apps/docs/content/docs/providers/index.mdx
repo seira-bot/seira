@@ -81,6 +81,18 @@ browser session. A sign-in page or redirect is evidence of where navigation land
 not confirmation that the requested task finished. Connection failures retain the
 selected computer/account and do not automatically replay uncertain actions.
 
+## Plan limits, monthly spend and credits
+
+In Advanced mode, **Settings → Spending** shows how much of each AI account's plan is used. When the account reports them, it also shows:
+
+- the monthly spend limit of a Claude account or a ChatGPT workspace, with the amount used and the limit,
+- a ChatGPT workspace's monthly limit in credits, and
+- the credits left on a ChatGPT account. They have no limit, so they have no percent, and they never change which AI a bot uses.
+
+An account that reports none of these shows only its usage windows. A ChatGPT workspace that sets no limit shows no monthly line.
+
+You can ask a bot for the same numbers, for example "how much of my ChatGPT spend limit is used?". On a server that other people can use, bots give amounts of money and credits only in the owner's own chats. In other chats they give the percent.
+
 ## Saved Codex resets
 
 OpenAI saves usage-limit resets for some ChatGPT accounts. When a bot runs on Codex with a ChatGPT sign-in, its usage card (hover over the usage ring or the model button) says how many resets are saved and when the first one runs out. This needs codex-cli 0.143.0 or newer. When Codex does not answer, the card says nothing about resets.

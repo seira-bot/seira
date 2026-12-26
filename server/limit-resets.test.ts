@@ -139,6 +139,14 @@ describe("two accounts of one provider", () => {
 });
 
 describe("engineLimitFromUsage", () => {
+  it("ignores a ChatGPT account's credits and monthly spend limit", () => {
+    const plain = codex([92, NOW + 2 * HOUR], [40, NOW + 50 * HOUR]);
+    const spend = parseCodexUsage({ credits: { has_credits: true, unlimited: false, balance: "0" }, spend_control: { reached: true, individual_limit: { unit: "usd", limit: "10", used: "10", used_percent: 100, remaining_percent: 0, reset_at: Math.floor((NOW + 90 * HOUR) / 1000) } } });
+    expect(spend).toMatchObject({ creditBalance: 0, extra: [{ usedPercent: 100 }] });
+    expect(engineLimitFromUsage({ ...plain, extra: spend.extra, creditBalance: spend.creditBalance! })).toEqual(engineLimitFromUsage(plain));
+    expect(engineLimitFromUsage(row("codex", "codex", spend))).toMatchObject({ blocked: false, usedPercent: null });
+  });
+
   it("takes Claude's fullest window and its reset when nothing is at the limit", () => {
     expect(engineLimitFromUsage(claude([92, NOW + 2 * HOUR], [40, NOW + 50 * HOUR]))).toEqual({
       engine: "claude", name: "Claude", driver: "claude", window: "5-hour", usedPercent: 92, resetsAt: NOW + 2 * HOUR, blocked: false,
