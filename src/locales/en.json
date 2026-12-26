@@ -635,6 +635,8 @@
   "releaseNotes.items.newBrowserSites.body": "With New browser on (the default), an owner or admin can now open Signed-in sites on a bot's Computer tab to see where it is signed in and sign out. Import from Chrome works too, on your own Linux computer or Mac. So does Copy signed-in sites, once the desktop app and your server have this version.",
   "releaseNotes.items.paragraphOnce.title": "A new paragraph no longer appears twice in a document",
   "releaseNotes.items.paragraphOnce.body": "When a bad connection cut several saves in a row and one of them arrived late, a new paragraph could be in the document twice. Seira now recognizes every save of its own that arrives late, so the paragraph is there once.",
+  "releaseNotes.items.tailscaleOff.title": "Seira tells you when Tailscale may be off",
+  "releaseNotes.items.tailscaleOff.body": "When a saved server on Tailscale didn't answer, the desktop app offered only to try again or remove it. Now it says when Tailscale is off on this computer, or may be, so you can check that before you remove a server that still works.",
   "releaseNotes.items.markdownNumbers.title": "Numbered lists stay right in the Markdown download",
   "releaseNotes.items.markdownNumbers.body": "When a numbered list in a document had another list inside it, the Markdown file started again at 1 or counted the inner items too. Now each list keeps its own numbers, and an inner list stays inside its item. Choose Download, then Markdown (.md).",
   "releaseNotes.items.shareCopy.title": "Share a read-only copy of a document or a sheet",

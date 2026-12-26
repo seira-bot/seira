@@ -22,7 +22,7 @@ const NOTES: ReleaseNote[] = [
 describe("release notes data", () => {
   it("starts with 0.1.241 and your own version of a document block", () => {
     expect(RELEASE_NOTES[0]!.version).toBe("0.1.241");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["openCodeUpdate", "openCodeAsks", "ownVersion", "newBrowserSites", "paragraphOnce", "markdownNumbers"]);
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["openCodeUpdate", "openCodeAsks", "ownVersion", "newBrowserSites", "paragraphOnce", "markdownNumbers", "tailscaleOff"]);
   });
   it("keeps the shared copies and the PDF for 0.1.240", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.240")!.items.map(item => item.id)).toEqual(["shareCopy", "documentPdf", "copySites", "serverReturn", "answeredAsks", "documentSaves", "linkedRestart", "pauseMessageEnds"]);

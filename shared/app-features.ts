@@ -165,7 +165,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Saved copy of a server",
     place: "The window of the desktop app, each time you open a server or workspace that you opened before",
     does: "Shows the bot list and last chat (50 messages, text only) from this device until live data is there, also while a server you added is down. What you type goes out then. Five servers. Sign out and Remove from list delete it.",
-    releaseNotes: ["serverReturn", "savedCopyRetry", "typeOffline"],
+    releaseNotes: ["tailscaleOff", "serverReturn", "savedCopyRetry", "typeOffline"],
   },
   {
     id: "hide-this-computer",

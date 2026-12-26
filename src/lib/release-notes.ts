@@ -18,6 +18,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     { id: "newBrowserSites", icon: KeyRound, kind: "improved" },
     { id: "paragraphOnce", icon: FileCheck, kind: "fixed" },
     { id: "markdownNumbers", icon: ListChecks, kind: "fixed" },
+    { id: "tailscaleOff", icon: Server, kind: "improved" },
   ] },
   { version: "0.1.240", items: [
     { id: "shareCopy", icon: Link, kind: "new" },
