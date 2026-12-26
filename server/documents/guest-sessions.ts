@@ -37,7 +37,7 @@ interface Session extends z.infer<typeof savedSession> {
   known: GuestsKnow;
   /** Blocks as guests wrote them after that change. */
   guestBlocks: DocumentBlock[];
-  /** Of each block, the texts that the owner last gave it and guests saw. */
+  /** Of each block, the texts it started with or that the owner last gave it, once they may go to guests. */
   ownerTexts: OwnerTexts;
   checking: boolean;
   /** A change of the owner's that waits for them. No version goes out, and no guest can write. */
@@ -62,12 +62,17 @@ export interface GuestSessionStatus {
 type OwnerTexts = ReadonlyMap<string, string>;
 const textsOf = (block: DocumentBlock) => JSON.stringify(typedTexts(block));
 const byGuest = (block: DocumentBlock) => block.by.kind === "guest";
-const ownerTexts = (blocks: readonly DocumentBlock[], before: OwnerTexts = new Map()): OwnerTexts =>
+/** The document that editing starts with counts as the owner's, who was asked about all of it. */
+const startTexts = (blocks: readonly DocumentBlock[]): OwnerTexts => new Map(blocks.map((block) => [block.id, textsOf(block)]));
+const ownerTexts = (blocks: readonly DocumentBlock[], before: OwnerTexts): OwnerTexts =>
   new Map(blocks.flatMap((block): Array<[string, string]> => {
     const texts = byGuest(block) ? before.get(block.id) : textsOf(block);
     return texts === undefined ? [] : [[block.id, texts]];
   }));
 const NOTHING: GuestsKnow = { title: "", blocks: [] };
+/** The guest's write that made `doc` may not be in `guestBlocks` yet. */
+const guestsKnow = (one: Session, doc: DocumentState): GuestsKnow =>
+  ({ title: one.known.title, blocks: [...one.known.blocks, ...one.guestBlocks, ...doc.blocks.filter((block) => byGuest(block) && block.seq > one.cleared)] });
 const foundShown = (found: readonly SecretFinding[]) => ({ found: found.slice(0, FOUND_SHOWN), more: Math.max(0, found.length - FOUND_SHOWN) });
 /** Names an allowed text in the file, which so holds no secret itself. */
 const print = (session: string, text: string) => createHash("sha256").update(`${session}\n${text}`).digest("hex");
@@ -213,11 +218,11 @@ export function createGuestSessions(deps: {
       // secret, and so hold every version or test a guess. A block that a guest only moved or ticked still counts: a private
       // key can run over blocks.
       const owned = { title: doc.title, blocks: doc.blocks.filter((block) => !byGuest(block) || one.ownerTexts.get(block.id) === textsOf(block)) };
-      const where = newTo(one.known, owned);
+      const know = guestsKnow(one, doc), where = newTo(know, owned);
       if (where.length === 0) {
         clearChange(one, doc);
         send(one, doc, clear);
-      } else if (one.held?.seq !== doc.seq) void check(one, doc, owned, where);
+      } else if (one.held?.seq !== doc.seq) void check(one, doc, know, owned, where);
     });
   }
 
@@ -255,11 +260,11 @@ export function createGuestSessions(deps: {
   }
 
   /** Looks for secrets in what the owner changed, and sends that version or holds it. Security: a check that fails holds it too. */
-  async function check(one: Session, doc: DocumentState, owned: GuestsKnow, where: ReadonlyArray<string | null>): Promise<void> {
+  async function check(one: Session, doc: DocumentState, know: GuestsKnow, owned: GuestsKnow, where: ReadonlyArray<string | null>): Promise<void> {
     one.checking = true;
     let found: SecretFinding[] | null = null;
     try {
-      found = await newSecrets({ title: one.known.title, blocks: [...one.known.blocks, ...one.guestBlocks] }, owned, where, deps.check);
+      found = await newSecrets(know, owned, where, deps.check);
       uncheckable = false;
     } catch (error) {
       if (!uncheckable) log(`document guests: a version could not be checked (${error instanceof Error ? error.message : "unknown"})`);
@@ -353,7 +358,7 @@ export function createGuestSessions(deps: {
       // Of a block that changed since, the text that guests know is gone, unless editing started with it.
       const known = { title: first.title, blocks: [...doc.blocks.filter((block) => block.seq <= one.cleared), ...first.blocks] };
       const guestBlocks = doc.blocks.filter((block) => block.seq > one.cleared && byGuest(block));
-      return { known, guestBlocks, ownerTexts: ownerTexts(doc.blocks.filter((block) => byGuest(block) || block.seq <= one.cleared), ownerTexts(first.blocks)) };
+      return { known, guestBlocks, ownerTexts: ownerTexts(doc.blocks.filter((block) => byGuest(block) || block.seq <= one.cleared), startTexts(first.blocks)) };
     } catch {
       return null;
     }
@@ -415,7 +420,7 @@ export function createGuestSessions(deps: {
       if (waits.length) return { ok: false, code: "secrets", ...foundShown(waits) };
       const id = () => randomBytes(16).toString("hex");
       const session = id(), allowed = [...new Set(found.map(({ text }) => print(session, text)))];
-      const one: Session = { session, document: id(), documentId, ending: false, seq: doc.seq, cleared: doc.seq, allowed, ...FRESH, known: doc, guestBlocks: [], ownerTexts: ownerTexts(doc.blocks) };
+      const one: Session = { session, document: id(), documentId, ending: false, seq: doc.seq, cleared: doc.seq, allowed, ...FRESH, known: doc, guestBlocks: [], ownerTexts: startTexts(doc.blocks) };
       sessions.set(one.session, one);
       try {
         // In this order, a session that the next start goes on with always has the version it started from.

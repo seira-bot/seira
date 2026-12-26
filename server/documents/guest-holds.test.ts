@@ -292,6 +292,10 @@ describe("what a guest wrote", () => {
     checks = 0;
     expect(await write(session, [set("b1", `password: ${PASS}`)])).toBe(seq());
     await shown();
+    // Putting the owner's words back is a guest's change too, also when its version can go out at once.
+    await settle();
+    expect(await write(session, [set("b1", "a")])).toBe(seq());
+    await shown();
     expect([checks, held()]).toEqual([0, undefined]);
   });
 
@@ -324,6 +328,34 @@ describe("what a guest wrote", () => {
     boot();
     await until(() => expect(heldTexts()).toEqual([next]));
     expect(service.raw.join()).not.toContain(next);
+  });
+
+  it("leaves a key that the owner added while guests edit a key too, and in the next session", async () => {
+    const key = ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"];
+    let session = await open();
+    mine(key.map(insert));
+    await until(() => expect(heldTexts()).toEqual(key));
+    guests.allow(id, key);
+    await shown();
+    const move = async () => {
+      expect(await write(session, [{ op: "move", id: "b4", after: null }])).toBe(seq());
+      await shown();
+      expect(await write(session, [{ op: "move", id: "b4", after: "b3" }])).toBe(seq());
+      await shown();
+    };
+    await move();
+    mine([set("b5", "MIIEvgIBADANBgkqhkiG9w0BAQEFAAZZ")]);
+    await until(() => expect(heldTexts()).toEqual(["MIIEvgIBADANBgkqhkiG9w0BAQEFAAZZ"]));
+    mine([set("b5", key[1]!)]);
+    await shown();
+    await move();
+    guests.stop(id);
+    await until(() => expect(guests.status(id)).toBeNull());
+    expect(await begin({ allow: key })).toEqual({ ok: true });
+    await shown();
+    session = service.of("open").at(-1)!.session;
+    mine([set("b5", "MIIEvgIBADANBgkqhkiG9w0BAQEFAAXX")]);
+    await until(() => expect(heldTexts()).toEqual(["MIIEvgIBADANBgkqhkiG9w0BAQEFAAXX"]));
   });
 
   it("is no finding in the owner's change either, also when both go out in one version", async () => {
