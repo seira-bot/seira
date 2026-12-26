@@ -120,6 +120,7 @@ describe("what the app may do", () => {
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
     ["GET", "/api/needs-you/answered"],
+    ["GET", "/api/inbox"],
     ["GET", "/api/board"],
     ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
@@ -211,6 +212,14 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/board/close")?.status).toBe(404);
     expect(ask("POST", "/api/board/move/extra")?.status).toBe(404);
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
+  });
+
+  it("lets a paired phone read the inbox, and gives every other inbox request no route", () => {
+    expect(ask("POST", "/api/inbox")?.status).toBe(404);
+    expect(ask("GET", "/api/inbox/count")?.status).toBe(404);
+    for (const path of ["read-all", "done-all", "summary", "summary/hide", "summarizer", "m_1/read", "m_1/done", "m_1/not-decision"]) {
+      expect(ask("POST", `/api/inbox/${path}`)?.status, path).toBe(404);
+    }
   });
 
   it("lets a paired phone add a todo, and gives every other todo request no route", () => {

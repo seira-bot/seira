@@ -212,6 +212,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
 
   // Read-only: questions and approvals already answered, without tool input. Other card kinds are left out.
   { method: "GET", path: /^\/api\/needs-you\/answered$/ },
+  // Read-only: what waits for the person, the same list as the desktop's Inbox. Its count, marks and summary stay closed.
+  { method: "GET", path: /^\/api\/inbox$/ },
   { method: "GET", path: /^\/api\/board$/ },
   // A move can start a todo or put a finished one back in its queue, as the same person can on the computer.
   { method: "POST", path: /^\/api\/board\/(?:close|move)$/ },

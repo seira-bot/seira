@@ -366,6 +366,9 @@ Allowed in the first release:
   mode.
 - Send messages, interrupt bots, answer approvals/questions, and mark chats
   read.
+- Read what waits for the person, the same list as the desktop's Inbox (`GET /api/inbox`): each open question and
+  approval with the conversation that asked, and the news. Read only. The count, the marks and the summary stay on the
+  computer.
 - List the questions and approvals already answered
   (`GET /api/needs-you/answered`): what was asked, the answer, who gave it and
   when it was asked, for the last 30 days, 20 unless `limit` says otherwise and
