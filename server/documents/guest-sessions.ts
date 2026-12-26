@@ -3,16 +3,15 @@ import { readFileSync, rmSync, statSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { GUEST_EDITING, type GuestSessionStatus, type SecretFinding } from "../../shared/document-guests.ts";
 import { DOCUMENT_LIMITS as L, documentSaveKey, type DocumentBlock, type DocumentState } from "../../shared/document.ts";
 import { removeDeadTempFiles, retryWhileLocked, syncFolder, writeFileDurably } from "../atomic.ts";
 import { createGuestChannel, guestBlock, type FromService, type GuestChannelOptions } from "./guest-channel.ts";
 import { createGuestWrites } from "./guest-writes.ts";
 import { newSecrets, newTo, type RunSecretCheck } from "./secret-check-job.ts";
-import { typedTexts, type GuestsKnow, type SecretFinding } from "./secret-check.ts";
+import { typedTexts, type GuestsKnow } from "./secret-check.ts";
 import type { DocumentStore } from "./store.ts";
 
-/** While this is false, no session starts and the server never dials. */
-export const GUEST_EDITING = false;
 /** In the data folder, and in no backup. */
 export const GUEST_SESSIONS_FILE = "document-guests.json";
 const AGAIN_MS = 30_000;
@@ -53,12 +52,6 @@ export type GuestStart =
    * may not start it any more. */
   | { ok: false; code: "unavailable" | "document_not_found" | "guest_limit" | "document_changed" | "cancelled" | "check_failed" }
   | { ok: false; code: "secrets"; found: SecretFinding[]; more: number };
-export interface GuestSessionStatus {
-  state: "open" | "ending"; connected: boolean; editors: number;
-  /** The owner's change adds what looks like a password or key, or could not be checked (`failed`). It waits until they
-   * remove or allow that. */
-  held?: { found: SecretFinding[]; more: number; failed: boolean };
-}
 type OwnerTexts = ReadonlyMap<string, string>;
 const textsOf = (block: DocumentBlock) => JSON.stringify(typedTexts(block));
 const byGuest = (block: DocumentBlock) => block.by.kind === "guest";
@@ -477,12 +470,16 @@ export function createGuestSessions(deps: {
       }
       tellEnded(documentId);
     },
-    /** Null when no guest can edit and the service has confirmed that. */
+    /** Null when no guest can edit and the service has confirmed that. A held version names only what is not allowed yet. */
     status(documentId: string): GuestSessionStatus | null {
       const one = ofDocument(documentId) ?? [...sessions.values()].find((other) => other.documentId === documentId);
       return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors,
-        ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found), failed: one.held.failed } } : {}) } : null;
+        ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found.filter(({ text }) => !one.allowed.includes(print(one.session, text)))), failed: one.held.failed } } : {}) } : null;
     },
+    /** A start still checks this document. */
+    starting: (documentId: string): boolean => [...starts].some((start) => start.documentId === documentId && !start.cancelled),
+    /** The documents that guests can edit now, or that a start still checks. */
+    documents: (): string[] => [...new Set([...[...sessions.values()].filter((one) => !one.ending), ...starts].map(({ documentId }) => documentId))],
     /** Ends the connection for a shutdown, while the store is still open. The sessions stay, and the next start goes on with them. */
     close(): void {
       closed = true;

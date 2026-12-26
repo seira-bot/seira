@@ -20,4 +20,6 @@ export interface DocumentMessageFields {
 /** A document changed or went away. `documentSeq` is the document's own `seq`: fetch it again when it is newer. */
 export type DocumentFrame =
   | { kind: "document.changed"; documentId: string; threadId: string; documentSeq: number }
-  | { kind: "document.deleted"; documentId: string; threadId: string };
+  | { kind: "document.deleted"; documentId: string; threadId: string }
+  /** Guests can or can no longer edit the document, or a change waits for its owner. Read its `/guests` again. */
+  | { kind: "document.guests"; documentId: string; threadId: string };
