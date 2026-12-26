@@ -462,8 +462,8 @@ a refresh is a real order dependency between test files.
 
 ## Stalled downloads
 
-`ci.yml` sets `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME` for all
-its jobs. Git ends a transfer that stays under 1000 bytes a second for 60
+`ci.yml` and `server-image-smoke.yml` set `GIT_HTTP_LOW_SPEED_LIMIT` and
+`GIT_HTTP_LOW_SPEED_TIME` for their jobs. Git ends a transfer that stays under 1000 bytes a second for 60
 seconds, and `actions/checkout` then tries again, up to 3 times in all. A
 transfer that is slow but above that speed is not ended.
 

@@ -1016,7 +1016,7 @@ describe("CI workflows", () => {
   });
 
   it("ends a stalled git transfer well before the time limit of a job, so the checkout can try again", () => {
-    expect(workflow.env).toEqual({ GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60" });
+    for (const flow of [workflow, smoke]) expect(flow.env).toEqual({ GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60" });
   });
 
   it("gives every workflow a read-only token, and write access only to a job behind the release environment, except the milestones job, the contributors job, the issue claims job, the issue SLA job, the redispatch jobs, the two package caller jobs and the server image job of the release workflow", () => {
