@@ -1,6 +1,6 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
+import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
 import { ATTACHMENTS_DIR } from "../../attachments.ts";
 import { cloudHomeConfigured } from "../../cloud-home.ts";
@@ -22,8 +22,9 @@ import {
   type OpenCodeModelSources,
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
-import { configureOpenCode1, configureOpenCodeFolders, limitsFolders, readOnlyPatterns, withoutProjectConfig } from "./opencode-folder-rules.ts";
-import { parseJsonc } from "./opencode-jsonc.ts";
+import { applyOpenCodeRules, limitsFolders } from "./opencode-folder-rules.ts";
+import { acceptOpenCodeSession, openCodeSessionParams, type EarlierSessions } from "./opencode-sessions.ts";
+import { settingsStamp } from "./opencode-settings.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 import { OpenCodeProgram } from "./opencode-version.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
@@ -31,7 +32,6 @@ import { engineFailureKind } from "../engine-errors.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
 import { userHome } from "../../env-path.ts";
-import type { TurnFolders } from "../../folder-access.ts";
 import {
   catalogFromOpenCodeSession,
   DISCOVERY_TIMEOUT_MS,
@@ -498,128 +498,18 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
 }
 
-function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
+/** OpenCode 2 lets a script of its `execute` tool run commands and change files, and asks for each under the name of that
+ * tool, with the script as the only input (2.6.7). The card then shows the whole script, as it shows a whole command. */
+function showScript(params: Record<string, any>): Record<string, any> {
+  const { toolCall } = params, script = toolCall?.name === "execute" ? toolCall.rawInput?.code : undefined;
+  if (typeof script !== "string" || !script.trim()) return params;
+  return { ...params, toolCall: { ...toolCall, kind: "execute", title: script, rawInput: { ...toolCall.rawInput, command: script } } };
 }
 
-/** The person's own folder rule when it is a single action. OPENCODE_PERMISSION merges over the config
- * and an object replaces a string, so a "deny" would otherwise become the default "ask". Sources in
- * OpenCode's order: global config, OPENCODE_CONFIG, project files root down, .opencode, OPENCODE_CONFIG_CONTENT. */
-export function configuredOpenCodeFolderAction(
-  env: Record<string, string | undefined>,
-  cwd: string,
-  projectConfig: boolean,
-): string | undefined {
-  let rule: unknown;
-  const apply = (raw: string | undefined) => {
-    if (!raw) return;
-    const config = parseJsonc(raw) as { permission?: unknown } | undefined;
-    const permission = config && typeof config === "object" ? config.permission : undefined;
-    if (!permission || typeof permission !== "object" || Array.isArray(permission)) return;
-    const value = (permission as Record<string, unknown>).external_directory;
-    if (typeof value === "string") rule = value;
-    else if (value && typeof value === "object" && !Array.isArray(value)) {
-      rule = rule && typeof rule === "object" ? { ...rule as object, ...value } : value;
-    }
-  };
-  const global = opencodeConfigDir(env);
-  for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) apply(readText(join(global, name)));
-  if (env.OPENCODE_CONFIG) apply(readText(env.OPENCODE_CONFIG));
-  const projectFolders: string[] = [];
-  if (projectConfig) {
-    for (let folder = resolvePath(cwd); ; folder = dirname(folder)) {
-      projectFolders.push(folder);
-      if (existsSync(join(folder, ".git")) || dirname(folder) === folder) break;
-    }
-    for (const folder of [...projectFolders].reverse()) {
-      for (const name of ["opencode.json", "opencode.jsonc"]) apply(readText(join(folder, name)));
-    }
-  }
-  const home = userHome(env);
-  const configFolders = [
-    ...projectFolders.map((folder) => join(folder, ".opencode")),
-    join(home, ".opencode"),
-    ...(env.OPENCODE_CONFIG_DIR ? [env.OPENCODE_CONFIG_DIR] : []),
-  ];
-  for (const folder of configFolders) {
-    for (const name of ["opencode.json", "opencode.jsonc"]) apply(readText(join(folder, name)));
-  }
-  apply(env.OPENCODE_CONFIG_CONTENT);
-  return typeof rule === "string" ? rule : undefined;
-}
-
-/** OpenCode asks before a tool touches a folder outside the working folder (`external_directory`). */
-function allowOwnedDirectories(env: Record<string, string | undefined>, botId: string | undefined, cwd: string): void {
-  let permission: Record<string, unknown> = {};
-  if (env.OPENCODE_PERMISSION) {
-    try {
-      const parsed = JSON.parse(env.OPENCODE_PERMISSION) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      permission = parsed as Record<string, unknown>;
-    } catch {
-      return;
-    }
-  }
-  const directories = openCodeOwnedDirectories(botId, cwd);
-  if (!directories.length) return;
-  const existing = permission.external_directory;
-  // OpenCode evaluates rules in order and the last match wins.
-  let rules: Record<string, unknown>;
-  if (typeof existing === "string") rules = { "*": existing };
-  else if (existing && typeof existing === "object" && !Array.isArray(existing)) rules = { ...(existing as Record<string, unknown>) };
-  else {
-    const configured = configuredOpenCodeFolderAction(env, cwd, env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1");
-    rules = configured ? { "*": configured } : {};
-  }
-  for (const directory of directories) {
-    rules[directory] = "allow";
-    rules[join(directory, "*")] = "allow";
-  }
-  permission.external_directory = rules;
-  env.OPENCODE_PERMISSION = JSON.stringify(permission);
-}
-
-/** Folders a turn names: each grant joins the `external_directory` allow-list; a limited turn denies every other
- * outside folder, in Full too; a read-only grant gets `edit` deny rules in the three shapes OpenCode may match a file
- * by (absolute, relative to the working folder, and without the leading slash). OpenCode's `bash` tool is not covered. */
-function applyFolderGrants(env: Record<string, string | undefined>, folders: TurnFolders | undefined, botId: string | undefined, cwd: string): void {
-  if (!folders || (!folders.limited && folders.grants.length === 0)) return;
-  let permission: Record<string, unknown> = {};
-  if (env.OPENCODE_PERMISSION) {
-    try {
-      const parsed = JSON.parse(env.OPENCODE_PERMISSION) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) permission = parsed as Record<string, unknown>;
-    } catch {
-      // The folder rules still apply without the value that cannot be read.
-    }
-  }
-  const objectRules = (existing: unknown): Record<string, unknown> | undefined =>
-    typeof existing === "string" ? { "*": existing }
-      : existing && typeof existing === "object" && !Array.isArray(existing) ? { ...(existing as Record<string, unknown>) } : undefined;
-  let rules = objectRules(permission.external_directory);
-  if (!rules) {
-    const configured = configuredOpenCodeFolderAction(env, cwd, env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1");
-    rules = configured ? { "*": configured } : {};
-  }
-  if (folders.limited) {
-    const { "*": _outside, ...rest } = rules;
-    rules = { "*": "deny", ...rest };
-  }
-  // OpenCode evaluates rules in order and the last match wins.
-  const allowed = [...(folders.limited ? openCodeOwnedDirectories(botId, cwd) : []), ...folders.grants.map((grant) => grant.path)];
-  for (const directory of allowed) {
-    rules[directory] = "allow";
-    rules[join(directory, "*")] = "allow";
-  }
-  permission.external_directory = rules;
-  const readOnly = readOnlyPatterns(folders, cwd);
-  if (readOnly.length) permission.edit = { ...objectRules(permission.edit), ...Object.fromEntries(readOnly.map((pattern) => [pattern, "deny"])) };
-  env.OPENCODE_PERMISSION = JSON.stringify(permission);
-}
+/** Known limit: the ACP mode of OpenCode 1 passes on no question of a helper agent (1.18.35, 1.19.6). Its rules allow none at
+ * the Ask levels, but a slash command can still start one. */
+const HELPER_MAY_WAIT = "OpenCode 1 cannot show what a helper agent asks, so the helper may wait for your answer. " +
+  "Choose Full access for work with helper agents, or use OpenCode 2.";
 
 /** The provider behind a model id, by the name the person knows it. */
 function refusingProvider(model?: string): { provider: string; zen: boolean; go: boolean; name: string } {
@@ -677,6 +567,12 @@ const support = (
 ): AcpSupport => {
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
+  /** The settings that a turn's environment was made with, for an engine that does not look at them again itself. */
+  const settings = new WeakMap<Record<string, string | undefined>, string>();
+  /** The earlier sessions that a turn of OpenCode 2 may go on with, by the turn's environment. */
+  const earlier = new WeakMap<Record<string, string | undefined>, EarlierSessions>();
+  /** The sessions whose last turn ended by itself. */
+  const ended = new Set<string>();
   const discover: OpenCodeCatalogLoader = async (...args) => {
     const started = generation;
     const catalog = await loadCatalog(...args);
@@ -728,24 +624,20 @@ const support = (
       declareLiveOpenCodeModels(env, sources.liveLists);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
     },
-    spawnFingerprint: (env, config) => `${openCodeSpawnFingerprint(env, config.cli)}#${program.madeFor1(env) ? 1 : 2}`,
+    spawnFingerprint: (env, config) => `${openCodeSpawnFingerprint(env, config.cli)}#${program.madeFor1(env) ? 1 : 2}#${settings.get(env) ?? ""}`,
     acceptAgent: (initializeResult, env) => program.accept(initializeResult, env),
+    acceptSession: (session, env, ask) => acceptOpenCodeSession({ ...session, ended: ended.has(session.sessionId) }, earlier.get(env), ask),
+    turnEnded: (sessionId, byItself) => { if (byItself) ended.add(sessionId); else ended.delete(sessionId); },
+    sessionSetupParams: (_initializeResult, env, cwd) => openCodeSessionParams(earlier.get(env), cwd),
     processStarted: (child) => program.watch(child),
+    permissionRequest: showScript,
+    mutedCall: (update, env, fullAuto) => !fullAuto && program.madeFor1(env) && typeof update.rawInput?.subagent_type === "string" ? HELPER_MAY_WAIT : undefined,
     applyTurnEnv: async (env, { fullAuto, botId, cwd, folders }) => {
-      const openCode1 = await program.startsOpenCode1(env);
-      const ownFolder = seiraOwnsWorkingFolder(cwd);
-      if (ownFolder || limitsFolders(folders)) withoutProjectConfig(env);
-      if (fullAuto) {
-        // A wildcard alone leaves OpenCode's more-specific external-directory and read rules in place.
-        env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
-          "*", "external_directory", "read", "edit", "bash", "glob", "grep",
-          "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",
-          "todoread", "todowrite", "doom_loop",
-        ].map((permission) => [permission, "allow"])));
-      } else allowOwnedDirectories(env, botId, cwd);
-      applyFolderGrants(env, folders, botId, cwd);
-      if (openCode1) configureOpenCode1(env, { folders, cwd, ownFolder });
-      else configureOpenCodeFolders(env, { folders, cwd, fullAuto, globalDir: opencodeConfigDir(env), ownFolder });
+      const openCode1 = await program.startsOpenCode1(env), globalDir = opencodeConfigDir(env);
+      applyOpenCodeRules(env, { openCode1, folders, cwd, fullAuto, globalDir, ownFolder: seiraOwnsWorkingFolder(cwd), owned: openCodeOwnedDirectories(botId, cwd) });
+      if (openCode1) return;
+      if (!fullAuto) settings.set(env, settingsStamp(env, { cwd, globalDir, openCode1 }));
+      earlier.set(env, limitsFolders(folders) ? "unmoved" : fullAuto ? "any" : "here");
     },
     pickAuthMethod: () => null,
     authFailure: "continue",

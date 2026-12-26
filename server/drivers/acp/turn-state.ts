@@ -33,6 +33,8 @@ export interface AcpTurn {
   asks: Map<string, AcpAskFinish>;
   /** Tool calls started and not yet finished: a tool such as `sleep` sends nothing while it runs. */
   runningTools: Set<string>;
+  /** Those that may wait for an answer nobody is asked for, each with the text for the person (AcpSupport.mutedCall). */
+  mutedCalls: Map<string, string>;
   unkeyedToolIds: string[];
   endedToolIds: Set<string>;
   interruptTimer: ReturnType<typeof setTimeout> | null;
@@ -72,11 +74,30 @@ export interface AcpSession {
 }
 
 /** A `tool_call` without a status is pending (ACP's default); a `tool_call_update` without one leaves the call as it was. */
-export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; status?: unknown }, defaultStatus?: "pending"): void {
+export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; status?: unknown }, defaultStatus?: "pending", muted?: string): void {
   if (typeof update.toolCallId !== "string" || !update.toolCallId) return;
   const status = update.status ?? defaultStatus;
-  if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
-  else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
+  if (muted) current.mutedCalls.set(update.toolCallId, muted);
+  if (status === "completed" || status === "failed") {
+    current.runningTools.delete(update.toolCallId);
+    current.mutedCalls.delete(update.toolCallId);
+  } else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
+}
+
+/** Whether the turn waits for the person or for a tool, so that silence is no sign of a stuck agent. */
+export const waitsForMore = (current: AcpTurn | null): boolean =>
+  current !== null && (current.asks.size > 0 || [...current.runningTools].some((id) => !current.mutedCalls.has(id)));
+
+/** What the person reads while a turn stands still in such a call, and when it is stopped for that. */
+export function mutedNotice(current: AcpTurn, stopped = false): string | undefined {
+  const [text] = current.mutedCalls.values();
+  return text && (stopped ? `The turn stood still, so it was stopped. ${text}` : `${text} Press Stop to end the turn.`);
+}
+
+/** The error of a turn that stands still, in the words for the call it stands still in, when that call has some. */
+export function standsStill(current: AcpTurn, error: Error): Error {
+  const text = mutedNotice(current, true);
+  return text && (error as { acpPromptStall?: unknown }).acpPromptStall === true ? Object.assign(new Error(text), { acpPromptStall: true }) : error;
 }
 
 export interface AcpTurnEnd {

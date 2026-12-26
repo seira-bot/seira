@@ -7,6 +7,7 @@ import { SPAWNED_PROXIES } from "../../proxy-paths.ts";
 import { conversationLanguage } from "../../server-lines.ts";
 import type { AcpSession } from "./turn-state.ts";
 import type { AcpMcpServer } from "../turn-mcp.ts";
+import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpFailureSupport } from "./failure-words.ts";
 import { acpMissingSession } from "./rpc-error.ts";
 
@@ -14,8 +15,8 @@ type SetupMethod = "session/new" | "session/load" | "session/resume";
 type SetupParams = Record<string, unknown> & { mcpServers: AcpMcpServer[] };
 
 interface SessionSetup {
-  request(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void): Promise<unknown>;
-  support: AcpFailureSupport;
+  request(method: string, params: unknown, timeout: number, receive?: (result: any) => void): Promise<unknown>;
+  support: AcpFailureSupport & Pick<AcpDriverHooks, "acceptSession">;
   custom?: Record<string, McpServerSpec>;
   key: string;
   getSession?(): AcpSession;
@@ -58,6 +59,11 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
 
   async function open(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void) {
     const deadline = performance.now() + timeout;
+    if (getSession && typeof params.sessionId === "string") {
+      const more = await support.acceptSession?.({ sessionId: params.sessionId, cwd: String(params.cwd) }, getSession().env,
+        (name, asked) => request(name, asked, Math.max(1, Math.ceil(deadline - performance.now()))));
+      params = { ...params, ...more };
+    }
     if (support.failedMcpServer && getSession) {
       const session = getSession();
       session.mcpReports?.close();
