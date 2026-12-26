@@ -17,7 +17,8 @@
  *   of the page they type in, and `writeId` is `<tab>_<count>`, counted up by the page. `base` is the `seq` of the version
  *   the page showed. A page sends one write at a time and waits for the version that shows it. A write without an
  *   answer comes again as it was: the server applies a `writeId` once, and answers a repeat the same way or as too old. After
- *   `guest_rate`, `failed` and `not_ready` (no version went out since the server started), the same write can come again later.
+ *   `guest_rate`, `failed`, `not_ready` (no version went out since the server started) and `on_hold` (every write gets it while
+ *   the owner has to look at a change of their own), the same write can come again later.
  * - `editors {session, count}` says how many people edit now.
  * - `closed {session}` answers `close`, or says that the service ended the session. It never opens that session again.
  *

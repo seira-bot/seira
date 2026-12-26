@@ -1,0 +1,285 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { DocumentAuthor } from "../../shared/document.ts";
+import { addHeldSecretScrubber } from "../../shared/redact.ts";
+import { startFakeGuestService, type FakeGuestService } from "../testing/fake-guest-service.ts";
+import { newGuestCredential } from "./guest-channel.ts";
+import { createGuestSessions, GUEST_SESSIONS_FILE, type GuestSessions } from "./guest-sessions.ts";
+import { runSecretCheck, type RunSecretCheck } from "./secret-check-job.ts";
+import { checkSecrets } from "./secret-check.ts";
+import { openDocumentStore, type DocumentStore } from "./store.ts";
+
+const ADA: DocumentAuthor = { kind: "person", id: "ada" };
+const PASS = "hunter2xyz9", OTHER = "correct7horse";
+const credential = newGuestCredential();
+const here: RunSecretCheck = async (input) => checkSecrets(input);
+
+let dir: string, id: string, service: FakeGuestService, store: DocumentStore, guests: GuestSessions;
+let run: RunSecretCheck, checks: number, told: string[], logs: string[], count = 0;
+
+function boot(): void {
+  let sessions: GuestSessions | undefined;
+  store = openDocumentStore(dir, { guestsWrite: true, onChanged: (changed) => sessions?.changed(changed) });
+  sessions = guests = createGuestSessions({
+    dataDir: dir, store, on: true, versionMs: 40, againMs: 60, log: (line) => logs.push(line), held: (one) => told.push(one),
+    check: (input) => { checks += 1; return run(input); }, channel: { origin: service.origin, credential: () => credential, retryMs: 10, retryMaxMs: 40 },
+  });
+}
+const shut = () => { guests.close(); store.close(); };
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "guest-holds-"));
+  run = here;
+  checks = 0;
+  told = [];
+  logs = [];
+  service = await startFakeGuestService(credential);
+  boot();
+  id = store.create({ threadId: "t1", title: "Plan", creator: ADA })!.id;
+  mine([insert("a"), insert("b"), insert("c")]);
+});
+afterEach(async () => {
+  shut();
+  await service.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const insert = (text: string) => ({ op: "insert", block: { type: "paragraph", text } });
+const set = (block: string, text: string) => ({ op: "update", id: block, set: { text } });
+const seq = () => store.summary(id)!.seq;
+const mine = (ops: unknown[], title?: string) => expect(store.write(id, { author: ADA, base: seq(), ops, ...(title ? { title } : {}) })).toMatchObject({ ok: true });
+const begin = (more: { seq?: number; allow?: string[]; may?: () => boolean } = {}) => guests.start(id, { seq: seq(), may: () => true, ...more });
+const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 8_000, interval: 5 });
+const latest = () => service.of("version").at(-1);
+const held = () => guests.status(id)?.held;
+const heldTexts = () => held()?.found.map((one) => one.text);
+const shown = () => until(() => expect(latest()?.seq).toBe(seq()));
+const settle = () => new Promise((done) => setTimeout(done, 150));
+async function open(): Promise<string> {
+  expect(await begin()).toEqual({ ok: true });
+  await shown();
+  return service.of("open").at(-1)!.session;
+}
+async function write(session: string, ops: unknown, more: object = {}): Promise<number | string> {
+  const before = service.of("result").length;
+  service.send({ type: "write", session, writeId: `tab-of-one-page_${++count}`, editor: "guest-1", tab: "tab-of-one-page", base: latest()!.seq, ops, ...more });
+  await until(() => expect(service.of("result").length).toBeGreaterThan(before));
+  const answer = service.of("result").at(-1)!;
+  return "seq" in answer ? answer.seq : answer.code;
+}
+
+describe("turning editing on", () => {
+  it("waits while the document shows what looks like a password or key, in any text of it, and names it", async () => {
+    mine([set("b1", `The password: **${PASS}**`), { op: "insert", block: { type: "table", rows: [["Name", "Password"], ["ada", "blue bird"]] } }, { op: "insert", block: { type: "paragraph", text: `[site](https://ada:${OTHER}@example.com/x)` } }], `Token ${PASS}`);
+    const answer = await begin();
+    expect(answer).toMatchObject({ ok: false, code: "secrets", more: 0, found: expect.arrayContaining([{ block: null, text: PASS }, { block: "b4", text: "blue bird" }, { block: "b5", text: expect.stringContaining(OTHER) }]) });
+    expect([guests.status(id), service.dials]).toEqual([null, []]);
+    const texts = answer.ok || answer.code !== "secrets" ? [] : answer.found.map((one) => one.text);
+    expect(await begin({ allow: texts.filter((text) => text !== PASS) })).toMatchObject({ code: "secrets", found: expect.arrayContaining([{ block: "b1", text: PASS }]) });
+    expect(await begin({ allow: texts })).toEqual({ ok: true });
+    await shown();
+    expect(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).not.toMatch(new RegExp(`${PASS}|blue bird|${OTHER}`));
+  });
+
+  it("starts once the text is gone", async () => {
+    mine([set("b1", `password: ${PASS}`)]);
+    expect(await begin()).toMatchObject({ code: "secrets" });
+    mine([set("b1", "in the safe")]);
+    expect(await begin()).toEqual({ ok: true });
+  });
+
+  it("shows only the version that the person saw, and that was checked", async () => {
+    expect(await begin({ seq: seq() - 1 })).toEqual({ ok: false, code: "document_changed" });
+    run = async (input) => { mine([set("b1", `password: ${PASS}`)]); return here(input); };
+    expect(await begin()).toEqual({ ok: false, code: "document_changed" });
+    expect(service.dials).toEqual([]);
+  });
+
+  it("starts nothing when it was stopped during the check, when the person may not any more, or without a check", async () => {
+    run = async (input) => { expect(guests.stop(id)).toBe(true); return here(input); };
+    expect(await begin()).toEqual({ ok: false, code: "cancelled" });
+    run = here;
+    expect(await begin({ may: () => false })).toEqual({ ok: false, code: "cancelled" });
+    run = async () => { throw new Error("no memory"); };
+    expect(await begin()).toEqual({ ok: false, code: "check_failed" });
+    expect([guests.status(id), guests.stop(id), service.dials]).toEqual([null, false, []]);
+  });
+});
+
+describe("a change of the owner's while guests edit", () => {
+  it("waits when it adds a finding: no version goes out, and every write of a guest gets one answer", async () => {
+    const session = await open(), sent = service.of("version").length;
+    mine([set("b2", `password: ${PASS}`)]);
+    await until(() => expect(held()).toEqual({ found: [{ block: "b2", text: PASS }], more: 0, failed: false }));
+    expect(told).toEqual([id]);
+    for (const ops of [[set("b1", "g")], [set("b2", PASS)], "no ops", [insert(`password=${PASS}`)]]) expect(await write(session, ops)).toBe("on_hold");
+    expect(await write(session, [set("b1", "g")], { base: 999, writeId: "wrong-of-one-page_1" })).toBe("on_hold");
+    mine([set("b3", "more")]);
+    await settle();
+    expect([service.of("version").length, service.raw.join().includes(PASS)]).toEqual([sent, false]);
+
+    mine([set("b2", "in the safe")]);
+    await shown();
+    expect([held(), told]).toEqual([undefined, expect.arrayContaining([id, id])]);
+    expect(await write(session, [set("b1", "g")])).toBe(seq());
+  });
+
+  it("goes out once the person allows that text, which then stays allowed, also after a restart", async () => {
+    await open();
+    mine([set("b2", `password: ${PASS}`), set("b3", `password: ${OTHER}`)]);
+    await until(() => expect(heldTexts()?.sort()).toEqual([OTHER, PASS]));
+    expect([guests.allow(id, ["something else"]), guests.allow(id, [PASS])]).toEqual([false, true]);
+    await until(() => expect(heldTexts()).toEqual([OTHER]));
+    expect(service.raw.join()).not.toContain(PASS);
+    guests.allow(id, [OTHER]);
+    await shown();
+    expect(guests.allow(id, [OTHER])).toBe(false);
+    shut();
+    boot();
+    mine([set("b1", `The password: ${PASS} is new here`)]);
+    await shown();
+    mine([set("b1", "password: another4one")]);
+    await until(() => expect(heldTexts()).toEqual(["another4one"]));
+  });
+
+  it("is checked again after a restart that came before it was", async () => {
+    await open();
+    shut();
+    boot();
+    mine([set("b2", `password: ${PASS}`)]);
+    await until(() => expect(heldTexts()).toEqual([PASS]));
+    shut();
+    boot();
+    await until(() => expect(heldTexts()).toEqual([PASS]));
+    expect(service.raw.join()).not.toContain(PASS);
+  });
+
+  it("waits for a new title and for a key over several blocks too", async () => {
+    await open();
+    mine([], `Password: ${PASS}`);
+    await until(() => expect(held()?.found).toEqual([{ block: null, text: PASS }]));
+    mine(["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"].map(insert), "Plan");
+    await until(() => expect(held()?.found.map((one) => one.block)).toEqual(["b4", "b5", "b6"]));
+  });
+
+  it("waits for a secret that this server holds, which has no look of its own", async () => {
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("bluebird", "[hidden]"));
+    try {
+      await open();
+      mine([set("b1", "The word is blue**bird**.")]);
+      await until(() => expect(held()?.found).toEqual([{ block: "b1", text: expect.stringContaining("bird") }]));
+    } finally { remove(); }
+  });
+
+  it("waits while it can't be checked, and goes out by itself when it can", async () => {
+    const session = await open();
+    run = async () => { throw new Error("no memory"); };
+    mine([set("b2", "harmless")]);
+    await until(() => expect(held()).toEqual({ found: [], more: 0, failed: true }));
+    expect(await write(session, [set("b1", "g")])).toBe("on_hold");
+    run = here;
+    await shown();
+    expect([held(), logs]).toEqual([undefined, ["document guests: a version could not be checked (no memory)"]]);
+  });
+
+  it("goes out as it was checked, when the document changes meanwhile", async () => {
+    await open();
+    await settle();
+    let first = true;
+    run = async (input) => {
+      if (first) { first = false; mine([set("b3", `password: ${PASS}`)]); }
+      return here(input);
+    };
+    mine([set("b2", "checked")]);
+    await until(() => expect(heldTexts()).toEqual([PASS]));
+    expect(latest()!.blocks.map((block) => block.text)).toEqual(["a", "checked", "c"]);
+  });
+
+  it("is not sent when editing stops during the check", async () => {
+    await open();
+    run = async (input) => { guests.stop(id); return here(input); };
+    mine([set("b2", "late")]);
+    await until(() => expect(guests.status(id)).toBeNull());
+    await settle();
+    expect(service.raw.join()).not.toContain("late");
+  });
+});
+
+describe("a bot", () => {
+  it("can't change the document from the start of editing until it stops, also over a restart", async () => {
+    const change = () => store.write(id, { author: { kind: "bot", id: "mira" }, base: seq(), ops: [set("b1", "bot's")] });
+    await open();
+    expect(change()).toMatchObject({ ok: false, refused: [{ code: "guests_editing" }] });
+    shut();
+    boot();
+    expect(change()).toMatchObject({ ok: false, refused: [{ code: "guests_editing" }] });
+    guests.stop(id);
+    expect(change()).toMatchObject({ ok: true });
+  });
+});
+
+describe("what a guest wrote", () => {
+  it("never holds a version and is never checked, whatever it is", async () => {
+    const session = await open();
+    checks = 0;
+    expect(await write(session, [set("b1", `password: ${PASS}`)])).toBe(seq());
+    await shown();
+    expect([checks, held()]).toEqual([0, undefined]);
+  });
+
+  it("is no finding in the owner's change either, also when both go out in one version", async () => {
+    const session = await open();
+    let wrote = false;
+    run = async (input) => {
+      // The owner's first change is being checked while the guest writes and the owner changes that same block.
+      if (!wrote) { wrote = true; await write(session, [set("b1", `password: ${PASS}`)]); mine([set("b1", `The password: ${PASS} is a guess`)]); }
+      return here(input);
+    };
+    mine([set("b3", "first")]);
+    await until(() => expect(latest()!.blocks[0]!.text).toContain("is a guess"));
+    mine([set("b2", `password: ${PASS}`)]);
+    await shown();
+    expect(told).toEqual([]);
+  });
+
+  it("does not tell whether a guess is right: words of the owner's that no guest saw wait for no guess", async () => {
+    for (const guess of [PASS, OTHER]) {
+      const session = await open();
+      told = [];
+      let wrote = false;
+      run = async (input) => {
+        if (!wrote) { wrote = true; await write(session, [set("b1", `password=${guess}`)]); }
+        return here(input);
+      };
+      mine([set("b2", `My dog is ${PASS} by name`)]);
+      await shown();
+      mine([set("b2", `My good dog is ${PASS} by name`)]);
+      await shown();
+      expect(told, guess).toEqual([]);
+      run = here;
+      guests.stop(id);
+      mine([set("b1", "a"), set("b2", "b")]);
+    }
+  });
+});
+
+describe("the check", () => {
+  const block = (text: string, name = "b1") => ({ id: name, type: "paragraph" as const, text, seq: 1, by: ADA });
+
+  it("runs beside the server, and ends when it takes too long", async () => {
+    const input = { title: "Plan", blocks: [block(`password: ${PASS}`)], where: ["b1"], known: { title: "", blocks: [] } };
+    expect((await runSecretCheck(input)).found).toEqual([{ block: "b1", text: PASS }]);
+    await expect(runSecretCheck(input, { ms: 1 })).rejects.toThrow("too long");
+    expect((await runSecretCheck({ ...input, known: { title: "", blocks: [block(`x ${PASS}.`)] } })).found).toEqual([]);
+  }, 30_000);
+
+  it("counts a text as known only where it stands alone, and reads what guests get as it was typed", () => {
+    const found = (text: string, known: string) => checkSecrets({ title: "", blocks: [block(text)], where: ["b1"], known: { title: "", blocks: [block(known)] } }).found.map((one) => one.text);
+    expect(found("password: catapult9", "the catapult95 model")).toEqual(["catapult9"]);
+    expect(found("password: catapult9", "catapult9, he said")).toEqual([]);
+    const code = { ...block("x"), type: "code" as const, language: `sk-ant-api03-${"a1B2".repeat(10)}` };
+    expect(checkSecrets({ title: "", blocks: [code], where: ["b1"], known: { title: "", blocks: [] } }).found).toEqual([{ block: "b1", text: code.language }]);
+  });
+});

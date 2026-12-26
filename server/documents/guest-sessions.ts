@@ -1,12 +1,14 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, statSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { DOCUMENT_LIMITS as L, documentSaveKey } from "../../shared/document.ts";
+import { DOCUMENT_LIMITS as L, documentSaveKey, type DocumentBlock, type DocumentState } from "../../shared/document.ts";
 import { removeDeadTempFiles, retryWhileLocked, syncFolder, writeFileDurably } from "../atomic.ts";
 import { createGuestChannel, guestBlock, type FromService, type GuestChannelOptions } from "./guest-channel.ts";
 import { createGuestWrites } from "./guest-writes.ts";
+import { newSecrets, newTo, type RunSecretCheck } from "./secret-check-job.ts";
+import type { GuestsKnow, SecretFinding } from "./secret-check.ts";
 import type { DocumentStore } from "./store.ts";
 
 /** While this is false, no session starts and the server never dials. */
@@ -14,9 +16,13 @@ export const GUEST_EDITING = false;
 /** In the data folder, and in no backup. */
 export const GUEST_SESSIONS_FILE = "document-guests.json";
 const AGAIN_MS = 30_000;
+/** What one answer names of what a check found. The rest comes after these are gone or allowed. */
+const FOUND_SHOWN = 50;
 
 const hex = z.string().regex(/^[0-9a-f]{32}$/);
-const savedSession = z.object({ session: hex, document: hex, documentId: z.string(), ending: z.boolean(), seq: z.number() });
+const savedSession = z.object({ session: hex, document: hex, documentId: z.string(), ending: z.boolean(), seq: z.number(),
+  /** The newest change whose text may go to guests, and prints of the texts that the person allowed. */
+  cleared: z.number(), allowed: z.array(z.string()) });
 const fileSchema = z.object({ version: z.literal(1), place: z.string().nullable(), sessions: z.array(savedSession) });
 
 interface Session extends z.infer<typeof savedSession> {
@@ -27,13 +33,34 @@ interface Session extends z.infer<typeof savedSession> {
   sentAt: number;
   savedAt: number;
   editors: number;
+  /** The document at change `cleared`. */
+  known: GuestsKnow;
+  /** Blocks as guests wrote them after that change. */
+  guestBlocks: DocumentBlock[];
+  checking: boolean;
+  /** A change of the owner's that waits for them. No version goes out, and no guest can write. */
+  held: { seq: number; found: SecretFinding[]; failed: boolean } | null;
   timer?: NodeJS.Timeout;
 }
 
-const FRESH = { shown: -1, sent: null, sentAt: Number.NEGATIVE_INFINITY, savedAt: Number.NEGATIVE_INFINITY, editors: 0 } as const;
+const FRESH = { shown: -1, sent: null, sentAt: Number.NEGATIVE_INFINITY, savedAt: Number.NEGATIVE_INFINITY, editors: 0, checking: false, held: null } as const;
 
-export type GuestStart = { ok: true } | { ok: false; code: "unavailable" | "document_not_found" | "guest_limit" };
-export interface GuestSessionStatus { state: "open" | "ending"; connected: boolean; editors: number }
+export type GuestStart =
+  | { ok: true }
+  /** `document_changed`: it is not the version that the person saw. `cancelled`: it was stopped meanwhile, or the person
+   * may not start it any more. */
+  | { ok: false; code: "unavailable" | "document_not_found" | "guest_limit" | "document_changed" | "cancelled" | "check_failed" }
+  | { ok: false; code: "secrets"; found: SecretFinding[]; more: number };
+export interface GuestSessionStatus {
+  state: "open" | "ending"; connected: boolean; editors: number;
+  /** The owner's change adds what looks like a password or key, or could not be checked (`failed`). It waits until they
+   * remove or allow that. */
+  held?: { found: SecretFinding[]; more: number; failed: boolean };
+}
+const NOTHING: GuestsKnow = { title: "", blocks: [] };
+const foundShown = (found: readonly SecretFinding[]) => ({ found: found.slice(0, FOUND_SHOWN), more: Math.max(0, found.length - FOUND_SHOWN) });
+/** Names an allowed text in the file, which so holds no secret itself. */
+const print = (session: string, text: string) => createHash("sha256").update(`${session}\n${text}`).digest("hex");
 
 /** Names a file on its disk, or null when the disk doesn't say when it was made. */
 export const placeOfFile = ({ ino, birthtimeNs }: Pick<BigIntStats, "ino" | "birthtimeNs">): string | null => (birthtimeNs > 0n ? `${ino}-${birthtimeNs}` : null);
@@ -53,10 +80,13 @@ function placeOf(dataDir: string): string | null {
  * decided here, whatever the service says or does not say. */
 export function createGuestSessions(deps: {
   dataDir: string;
-  store: Pick<DocumentStore, "get" | "summary" | "startGuests" | "resumeGuests" | "stopGuests" | "guestWrite">;
+  store: Pick<DocumentStore, "get" | "summary" | "startGuests" | "resumeGuests" | "stopGuests" | "guestWrite" | "versionBeforeGuests">;
   channel: Pick<GuestChannelOptions, "origin" | "credential" | "retryMs" | "retryMaxMs" | "heartbeatMs">;
   /** A session ended without `stop`: the service ended it, or its document is gone. */
   ended?(documentId: string): void;
+  /** A change of the owner's waits for them, or no longer does. `status` says which. */
+  held?(documentId: string): void;
+  check?: RunSecretCheck;
   on?: boolean;
   log?(line: string): void;
   now?(): number;
@@ -68,8 +98,9 @@ export function createGuestSessions(deps: {
   const log = deps.log ?? ((line: string) => console.warn(line));
   const file = join(deps.dataDir, GUEST_SESSIONS_FILE);
   const sessions = new Map<string, Session>();
+  const starts = new Set<{ documentId: string; cancelled: boolean }>();
   const writes = createGuestWrites({ store: deps.store, now });
-  let connected = false, endUnsaved = false, failing = false;
+  let connected = false, endUnsaved = false, failing = false, uncheckable = false, closed = false;
   let saveTimer: NodeJS.Timeout | undefined;
 
   const ofDocument = (documentId: string) => [...sessions.values()].find((one) => one.documentId === documentId && !one.ending);
@@ -109,7 +140,7 @@ export function createGuestSessions(deps: {
   }
   function save(): void {
     if (sessions.size === 0) return remove();
-    const kept = [...sessions.values()].map(({ session, document, documentId, ending, seq }) => ({ session, document, documentId, ending, seq }));
+    const kept = [...sessions.values()].map(({ session, document, documentId, ending, seq, cleared, allowed }) => ({ session, document, documentId, ending, seq, cleared, allowed }));
     writeFileDurably(file, JSON.stringify({ version: 1, place: placeOf(deps.dataDir), sessions: kept }), { mode: 0o600 });
   }
   /** Saves that a session ended. Security: when that fails, the file goes, or the next start would open the session again.
@@ -135,13 +166,14 @@ export function createGuestSessions(deps: {
       log("document guests: the end of a session could not be saved");
     }
   }
-  function tellEnded(documentId: string): void {
+  function tell(what: string, listener: ((documentId: string) => void) | undefined, documentId: string): void {
     try {
-      deps.ended?.(documentId);
+      listener?.(documentId);
     } catch (error) {
-      log(`document guests: the end of a session could not be passed on (${error instanceof Error ? error.message : "unknown"})`);
+      log(`document guests: ${what} could not be passed on (${error instanceof Error ? error.message : "unknown"})`);
     }
   }
+  const tellEnded = (documentId: string) => tell("the end of a session", deps.ended, documentId);
 
   function sayClose(one: Session): void {
     channel.send({ type: "close", session: one.session });
@@ -154,29 +186,84 @@ export function createGuestSessions(deps: {
     showChange(one, clear);
   }
 
-  /** Saves how new the document is, and sends it as it is now. Each comes later when it is too soon for it.
-   * Security: the change is saved before a guest sees it, or an older backup could pass for this document. */
+  /** Saves how new the document is, and sends it as it is now, once its text may go out. Each comes later when it is too
+   * soon for it. Security: the change is saved before a guest sees it, or an older backup could pass for this document. */
   function showChange(one: Session, clear = channel.clear()): void {
-    if (one.ending) return;
-    const again = (ms: number) => later(one, ms, () => showChange(one));
-    try {
+    if (closed || one.ending) return;
+    orAgain(one, () => {
       const doc = deps.store.get(one.documentId);
       if (!doc) return;
       if (doc.seq !== one.seq) {
         const wait = one.savedAt + versionMs - now();
-        if (wait > 0) return again(wait);
+        if (wait > 0) return later(one, wait, () => showChange(one));
         saveSeq(one, doc.seq);
       }
-      if (!connected || doc.seq === one.sent) return;
-      const wait = clear ? one.sentAt + versionMs - now() : versionMs;
-      if (wait > 0) return again(wait);
-      if (channel.send({ type: "version", session: one.session, seq: doc.seq, title: doc.title, blocks: doc.blocks.map(guestBlock) })) Object.assign(one, { sent: doc.seq, shown: doc.seq, sentAt: now() });
+      if (one.checking) return;
+      // Security: what a guest wrote since is left out, so a guest's change holds nothing and can't be used to test a guess.
+      const owned = { title: doc.title, blocks: doc.blocks.filter((block) => block.by.kind !== "guest" || block.seq <= one.cleared) };
+      const where = newTo(one.known, owned);
+      if (where.length === 0) {
+        clearChange(one, doc);
+        send(one, doc, clear);
+      } else if (one.held?.seq !== doc.seq) void check(one, doc, owned, where);
+    });
+  }
+
+  function orAgain(one: Session, run: () => void): void {
+    try {
+      run();
       failing = false;
     } catch (error) {
       if (!failing) log(`document guests: a version could not be sent (${error instanceof Error ? error.message : "unknown"})`);
       failing = true;
-      again(versionMs);
+      later(one, versionMs, () => showChange(one));
     }
+  }
+
+  function hold(one: Session, held: Session["held"]): void {
+    if (!one.held && !held) return;
+    one.held = held;
+    tell("a held version", deps.held, one.documentId);
+  }
+
+  function clearChange(one: Session, doc: DocumentState): void {
+    hold(one, null);
+    if (doc.seq === one.cleared) return;
+    one.cleared = doc.seq;
+    one.known = doc;
+    one.guestBlocks = one.guestBlocks.filter((block) => block.seq > doc.seq);
+  }
+
+  function send(one: Session, doc: DocumentState, clear: boolean): void {
+    if (!connected || doc.seq === one.sent) return;
+    const wait = clear ? one.sentAt + versionMs - now() : versionMs;
+    if (wait > 0) return later(one, wait, () => showChange(one));
+    if (channel.send({ type: "version", session: one.session, seq: doc.seq, title: doc.title, blocks: doc.blocks.map(guestBlock) })) Object.assign(one, { sent: doc.seq, shown: doc.seq, sentAt: now() });
+  }
+
+  /** Looks for secrets in what the owner changed, and sends that version or holds it. Security: a check that fails holds it too. */
+  async function check(one: Session, doc: DocumentState, owned: GuestsKnow, where: ReadonlyArray<string | null>): Promise<void> {
+    one.checking = true;
+    let found: SecretFinding[] | null = null;
+    try {
+      found = await newSecrets({ title: one.known.title, blocks: [...one.known.blocks, ...one.guestBlocks] }, owned, where, deps.check);
+      uncheckable = false;
+    } catch (error) {
+      if (!uncheckable) log(`document guests: a version could not be checked (${error instanceof Error ? error.message : "unknown"})`);
+      uncheckable = true;
+    }
+    one.checking = false;
+    if (closed || one.ending || !sessions.has(one.session)) return;
+    const waits = found?.filter(({ text }) => !one.allowed.includes(print(one.session, text)));
+    if (waits?.length !== 0) hold(one, { seq: waits ? doc.seq : -1, found: waits ?? [], failed: !waits });
+    if (!waits) return later(one, againMs, () => showChange(one));
+    orAgain(one, () => {
+      if (waits.length === 0) {
+        clearChange(one, doc);
+        send(one, doc, channel.clear());
+      }
+      showChange(one);
+    });
   }
 
   function saveSeq(one: Session, seq: number): void {
@@ -211,6 +298,8 @@ export function createGuestSessions(deps: {
   function answer(message: Extract<FromService, { type: "write" }>): { seq: number } | { code: string } {
     const one = sessions.get(message.session);
     if (!one || one.ending) return { code: "guest_closed" };
+    // Security: the same answer to every write, before anything is read of it, or a guest could learn what is held.
+    if (one.held) return { code: "on_hold" };
     const { tab, writeId, base, ops } = message;
     const count = writeId.slice(tab.length + 1);
     if (one.shown < 0) return { code: "not_ready" };
@@ -218,7 +307,10 @@ export function createGuestSessions(deps: {
     try {
       // Security: a page that names a change it was never sent could write over that change unseen.
       const outcome = writes.write(one.documentId, { guest: message.editor, key: writeId, base: typeof base === "number" && base > one.shown ? null : base, ops });
-      if (outcome.ok) return { seq: outcome.seq };
+      if (outcome.ok) {
+        one.guestBlocks.push(...outcome.state.blocks.filter((block) => block.seq === outcome.seq && block.seq > one.cleared));
+        return { seq: outcome.seq };
+      }
       return { code: outcome.code === "refused" ? outcome.refused[0]!.code : "guest_closed" };
     } catch (error) {
       log(`document guests: a write could not be saved (${error instanceof Error ? error.message : "unknown"})`);
@@ -239,12 +331,17 @@ export function createGuestSessions(deps: {
     if (!ending) tellEnded(documentId);
   }
 
-  /** Security: whatever makes this unsure answers false. */
-  function opensAgain(one: z.infer<typeof savedSession>): boolean {
+  /** What guests know of the document, for a session that goes on, or null when it doesn't. Security: whatever makes this
+   * unsure answers null. */
+  function opensAgain(one: z.infer<typeof savedSession>): Pick<Session, "known" | "guestBlocks"> | null {
     try {
-      return !one.ending && (deps.store.summary(one.documentId)?.seq ?? -1) >= one.seq && deps.store.resumeGuests(one.documentId);
+      const doc = one.ending ? null : deps.store.get(one.documentId), first = deps.store.versionBeforeGuests(one.documentId);
+      if (!doc || !first || doc.seq < one.seq || !deps.store.resumeGuests(one.documentId)) return null;
+      // Of a block that changed since, the text that guests know is gone, unless editing started with it.
+      const known = { title: first.title, blocks: [...doc.blocks.filter((block) => block.seq <= one.cleared), ...first.blocks] };
+      return { known, guestBlocks: doc.blocks.filter((block) => block.seq > one.cleared && block.by.kind === "guest") };
     } catch {
-      return false;
+      return null;
     }
   }
   function resume(): void {
@@ -258,8 +355,8 @@ export function createGuestSessions(deps: {
     }
     const place = placeOf(deps.dataDir), here = place !== null && place === saved.place;
     for (const one of saved.sessions) {
-      const open = here && opensAgain(one);
-      sessions.set(one.session, { ...one, ending: !open, ...FRESH });
+      const open = here ? opensAgain(one) : null;
+      sessions.set(one.session, { ...one, ending: !open, ...FRESH, ...(open ?? { known: NOTHING, guestBlocks: [] }) });
     }
     if (saved.sessions.some((one) => !one.ending && sessions.get(one.session)!.ending)) saveEndQuietly();
   }
@@ -269,21 +366,49 @@ export function createGuestSessions(deps: {
     dialAsNeeded();
   }
 
+  /** Why editing can't start for the document as the person saw it, or that it is on already. Null when it can start. */
+  function startAnswer(documentId: string, seq: number): GuestStart | null {
+    if (ofDocument(documentId)) return { ok: true };
+    const doc = deps.store.summary(documentId);
+    if (!doc) return { ok: false, code: "document_not_found" };
+    if (doc.seq !== seq) return { ok: false, code: "document_changed" };
+    return [...sessions.values()].filter((one) => !one.ending).length >= L.guestDocuments ? { ok: false, code: "guest_limit" } : null;
+  }
+
   return {
-    /** Turns editing on for a document. The caller checks that a person asked for it, and that this document can be shared. */
-    start(documentId: string): GuestStart {
-      if (!on) return { ok: false, code: "unavailable" };
-      if (ofDocument(documentId)) return { ok: true };
-      const doc = deps.store.summary(documentId);
-      if (!doc) return { ok: false, code: "document_not_found" };
-      if ([...sessions.values()].filter((one) => !one.ending).length >= L.guestDocuments) return { ok: false, code: "guest_limit" };
+    /** Turns editing on for a document as the person saw it, at change `seq`, unless it holds what looks like a password or
+     * key and is not in `allow`. The caller checks that a person asked for it, and that this document can be shared.
+     * Security: the check takes time, so `may` is asked again right before editing starts. */
+    async start(documentId: string, input: { seq: number; allow?: readonly string[]; may(): boolean }): Promise<GuestStart> {
+      if (!on || closed) return { ok: false, code: "unavailable" };
+      const early = startAnswer(documentId, input.seq);
+      if (early) return early;
+      const doc = deps.store.get(documentId)!, start = { documentId, cancelled: false };
+      let found: SecretFinding[];
+      starts.add(start);
+      try {
+        found = await newSecrets(NOTHING, doc, [null, ...doc.blocks.map((block) => block.id)], deps.check);
+      } catch (error) {
+        log(`document guests: a document could not be checked (${error instanceof Error ? error.message : "unknown"})`);
+        return { ok: false, code: "check_failed" };
+      } finally {
+        starts.delete(start);
+      }
+      if (start.cancelled || !input.may()) return { ok: false, code: "cancelled" };
+      const late = startAnswer(documentId, input.seq);
+      if (late) return late;
+      const waits = found.filter(({ text }) => !input.allow?.includes(text));
+      if (waits.length) return { ok: false, code: "secrets", ...foundShown(waits) };
       const id = () => randomBytes(16).toString("hex");
-      const one: Session = { session: id(), document: id(), documentId, ending: false, seq: doc.seq, ...FRESH };
+      const session = id(), allowed = [...new Set(found.map(({ text }) => print(session, text)))];
+      const one: Session = { session, document: id(), documentId, ending: false, seq: doc.seq, cleared: doc.seq, allowed, ...FRESH, known: doc, guestBlocks: [] };
       sessions.set(one.session, one);
       try {
-        save();
+        // In this order, a session that the next start goes on with always has the version it started from.
         deps.store.startGuests(documentId);
+        save();
       } catch (error) {
+        deps.store.stopGuests(documentId);
         sessions.delete(one.session);
         saveEndQuietly();
         throw error;
@@ -292,13 +417,33 @@ export function createGuestSessions(deps: {
       dialAsNeeded();
       return { ok: true };
     },
-    /** Stops editing at once. False when it was not on. The service hears it as soon as it can be reached. Throws when the
-     * end is not saved, so that a restart could turn editing on again. A second call tries to save it again. */
+    /** Lets guests see these texts of a held version, exactly as `status` names them, for as long as editing is on. False
+     * when none of them is held. Throws when that is not saved. */
+    allow(documentId: string, texts: readonly string[]): boolean {
+      const one = ofDocument(documentId), found = one?.held?.found.filter(({ text }) => texts.includes(text)) ?? [];
+      if (!one?.held || found.length === 0) return false;
+      const before = one.allowed;
+      one.allowed = [...new Set([...before, ...found.map(({ text }) => print(one.session, text))])];
+      try {
+        save();
+      } catch (error) {
+        one.allowed = before;
+        throw error;
+      }
+      // The version stays held until a check finds nothing else in it.
+      one.held.seq = -1;
+      showChange(one);
+      return true;
+    },
+    /** Stops editing at once, also while it starts. False when it was not on. The service hears it as soon as it can be
+     * reached. Throws when the end is not saved, so that a restart could turn editing on again. A second call tries to save
+     * it again. */
     stop(documentId: string): boolean {
-      const one = ofDocument(documentId);
+      const waiting = [...starts].filter((start) => start.documentId === documentId), one = ofDocument(documentId);
+      for (const start of waiting) start.cancelled = true;
       if (one) end(one);
       else if (endUnsaved && [...sessions.values()].some((other) => other.documentId === documentId)) saveEnd();
-      else return false;
+      else return waiting.length > 0;
       return true;
     },
     /** The document was changed or deleted. */
@@ -316,15 +461,18 @@ export function createGuestSessions(deps: {
     /** Null when no guest can edit and the service has confirmed that. */
     status(documentId: string): GuestSessionStatus | null {
       const one = ofDocument(documentId) ?? [...sessions.values()].find((other) => other.documentId === documentId);
-      return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors } : null;
+      return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors,
+        ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found), failed: one.held.failed } } : {}) } : null;
     },
     /** Ends the connection for a shutdown, while the store is still open. The sessions stay, and the next start goes on with them. */
     close(): void {
+      closed = true;
+      for (const start of starts) start.cancelled = true;
       for (const one of sessions.values()) {
         clearTimeout(one.timer);
         try {
           const seq = one.ending ? undefined : deps.store.summary(one.documentId)?.seq;
-          if (seq !== undefined && seq !== one.seq) saveSeq(one, seq);
+          if (seq !== undefined) saveSeq(one, seq);
         } catch {
           log("document guests: the newest change of an open document could not be saved");
         }

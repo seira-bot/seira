@@ -10,6 +10,7 @@ import { newEstateCredential } from "../pages/estate-service.ts";
 import { startFakeGuestService, type FakeGuestService } from "../testing/fake-guest-service.ts";
 import { createGuestChannel, newGuestCredential } from "./guest-channel.ts";
 import { createGuestSessions, GUEST_EDITING, GUEST_SESSIONS_FILE, placeOfFile, type GuestSessions } from "./guest-sessions.ts";
+import { checkSecrets } from "./secret-check.ts";
 import { openDocumentStore, type DocumentStore } from "./store.ts";
 
 let diskTellsTime = true;
@@ -44,7 +45,7 @@ function boot(at: string, more: Partial<Parameters<typeof createGuestSessions>[0
   let sessions: GuestSessions | undefined;
   const opened = openDocumentStore(at, { guestsWrite: true, onChanged: (changed) => sessions?.changed(changed) });
   sessions = createGuestSessions({
-    dataDir: at, store: opened, on: true, versionMs: 40, againMs: 40, log: (line) => logs.push(line), ended: (one) => ended.push(one),
+    dataDir: at, store: opened, on: true, check: async (input) => checkSecrets(input), versionMs: 40, againMs: 40, log: (line) => logs.push(line), ended: (one) => ended.push(one),
     channel: { origin: service.origin, credential: () => credential, retryMs: 10, retryMaxMs: 40 }, ...more,
   });
   let down = false;
@@ -78,6 +79,8 @@ afterEach(async () => {
 const insert = (text: string) => ({ op: "insert", block: { type: "paragraph", text } });
 const set = (block: string, text: string) => ({ op: "update", id: block, set: { text } });
 const mine = (ops: unknown[], from = store) => from.write(id, { author: ADA, base: from.get(id)!.seq, ops, pictureOk: () => true });
+/** Turns editing on, for the document as it is now. */
+const begin = (one = id) => guests.start(one, { seq: store.summary(one)?.seq ?? 0, may: () => true });
 const texts = (from = store) => from.get(id)!.blocks.map((block) => block.text);
 const latest = () => service.of("version").at(-1);
 const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
@@ -85,7 +88,7 @@ const savedSeq = () => JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "
 /** Turns editing on and waits for the first version. The id of the session. */
 async function open(): Promise<string> {
   const before = service.of("version").length;
-  expect(guests.start(id)).toEqual({ ok: true });
+  expect(await begin()).toEqual({ ok: true });
   await until(() => expect(service.of("version").length).toBeGreaterThan(before));
   return service.of("open").at(-1)!.session;
 }
@@ -205,7 +208,7 @@ describe("the messages between a server and the service", () => {
   it("show every open document at once after a restart, also one that changed before the connection was up", async () => {
     const other = store.create({ threadId: "t1", title: "Other", creator: ADA })!.id;
     await open();
-    guests.start(other);
+    await begin(other);
     await until(() => expect(service.of("version")).toHaveLength(2));
     stops.shift()!();
     ({ store, guests } = boot(dir, { versionMs: 60_000 }));
@@ -315,7 +318,7 @@ describe("a write that comes again", () => {
     await until(() => expect(service.of("result")).toHaveLength(2));
     expect(service.of("result")[1]).toEqual(service.of("result")[0]);
     guests.stop(id);
-    guests.start(id);
+    await begin();
     service.send(message);
     await until(() => expect(service.of("result").at(-1)).toMatchObject({ code: "guest_closed" }));
     expect(texts()).toEqual(["a", "b", "c", "once"]);
@@ -374,7 +377,7 @@ describe("Stop editing", () => {
     service.drop();
     await until(() => expect(guests.status(id)!.connected).toBe(false));
     expect(guests.stop(id)).toBe(true);
-    expect(guests.start(id)).toEqual({ ok: true });
+    expect(await begin()).toEqual({ ok: true });
     service.refuse(false);
     await until(() => expect(service.of("open")).toHaveLength(2));
     await until(() => expect(service.of("close").map((one) => one.session)).toContain(session));
@@ -409,7 +412,7 @@ describe("Stop editing", () => {
     service.confirm(false);
     const session = await open();
     guests.stop(id);
-    guests.start(id);
+    await begin();
     await until(() => expect(service.of("open")).toHaveLength(2));
     service.send({ type: "closed", session });
     await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toHaveLength(1));
@@ -472,19 +475,23 @@ describe("a session", () => {
     expect(await write(session, [set("b2", "g")])).toBe(3);
   });
 
-  it("starts once for a document, for at most five of them, and for none that is gone", () => {
-    expect([guests.start(id), guests.start(id)]).toEqual([{ ok: true }, { ok: true }]);
+  it("starts once for a document, for at most five of them, and for none that is gone", async () => {
+    expect([await begin(), await begin()]).toEqual([{ ok: true }, { ok: true }]);
     const others = Array.from({ length: L.guestDocuments }, () => store.create({ threadId: "t1", title: "", creator: ADA })!.id);
-    expect(others.map((one) => guests.start(one).ok)).toEqual([true, true, true, true, false]);
-    expect(guests.start(others[4]!)).toEqual({ ok: false, code: "guest_limit" });
+    expect((await Promise.all(others.map((one) => begin(one)))).map((one) => one.ok)).toEqual([true, true, true, true, false]);
+    expect(await begin(others[4]!)).toEqual({ ok: false, code: "guest_limit" });
     guests.stop(id);
-    expect([guests.start(others[4]!), guests.start("doc_0000000000000000")]).toEqual([{ ok: true }, { ok: false, code: "document_not_found" }]);
+    expect([await begin(others[4]!), await begin("doc_0000000000000000")]).toEqual([{ ok: true }, { ok: false, code: "document_not_found" }]);
   });
 
-  it("is not on when its start could not be saved", () => {
-    vi.spyOn(store, "startGuests").mockImplementationOnce(() => { throw new Error("disk is full"); });
-    expect(() => guests.start(id)).toThrow("disk is full");
+  it("is not on when its start could not be saved", async () => {
+    const full = () => { throw new Error("disk is full"); };
+    vi.spyOn(store, "startGuests").mockImplementationOnce(full);
+    await expect(begin()).rejects.toThrow("disk is full");
+    vi.mocked(writeFileDurably).mockImplementationOnce(full);
+    await expect(begin()).rejects.toThrow("disk is full");
     expect([guests.status(id), existsSync(join(dir, GUEST_SESSIONS_FILE))]).toEqual([null, false]);
+    expect(store.guestWrite(id, { guest: "guest-1", key: `${TAB}_1`, base: 1, ops: [set("b1", "x")] })).toMatchObject({ refused: [{ code: "guest_closed" }] });
   });
 });
 
@@ -595,7 +602,7 @@ describe("the channel", () => {
     stops.shift()!();
     const dials = service.dials.length;
     const off = boot(dir, { on: undefined });
-    expect([off.guests.start(id), off.guests.status(id)]).toEqual([{ ok: false, code: "unavailable" }, null]);
+    expect([await off.guests.start(id, { seq: 1, may: () => true }), off.guests.status(id)]).toEqual([{ ok: false, code: "unavailable" }, null]);
     await new Promise((done) => setTimeout(done, 100));
     expect(service.dials).toHaveLength(dials);
   });
@@ -612,7 +619,7 @@ describe("the channel", () => {
     stops.shift()!();
     let held: string | null = newEstateCredential();
     ({ store, guests } = boot(dir, { channel: { origin: service.origin, credential: () => held, retryMs: 5, retryMaxMs: 10 } }));
-    guests.start(id);
+    await begin();
     await new Promise((done) => setTimeout(done, 80));
     held = null;
     await new Promise((done) => setTimeout(done, 40));
