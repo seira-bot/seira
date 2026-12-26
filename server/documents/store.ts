@@ -177,6 +177,7 @@ export function openDocumentStore(dataDir: string, options: {
     guestWrites: db.prepare("SELECT seq, guest, kept FROM document_guest_writes WHERE document_id = ? ORDER BY seq DESC"),
     guestUnseen: db.prepare("SELECT COUNT(*) AS writes, COALESCE(SUM(bytes), 0) AS bytes FROM document_guest_writes WHERE document_id = ? AND seen = 0"),
     seeGuestWrites: db.prepare("UPDATE document_guest_writes SET seen = 1 WHERE document_id = ? AND seq <= ? AND seen = 0"),
+    skippedGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ?, seen = 1 WHERE document_id = ? AND seq = ?"),
     keepGuestWrite: db.prepare("UPDATE document_guest_writes SET kept = ?, bytes = ? WHERE document_id = ? AND seq = ?"),
     dropGuestWrite: db.prepare("DELETE FROM document_guest_writes WHERE document_id = ? AND seq = ?"),
     dropGuestWrites: db.prepare("DELETE FROM document_guest_writes WHERE document_id = ?"),
@@ -283,20 +284,20 @@ export function openDocumentStore(dataDir: string, options: {
     return stateOf(q.get.get(id) as Record<string, unknown>);
   };
 
-  /** Takes writes back as one change by `author`, and `forget`s them. They stay when the document has no room. */
-  const takeBackWrites = (row: Record<string, unknown>, writes: readonly KeptWrite[], author: DocumentAuthor, forget: () => void): DocumentUndo => {
+  /** Takes writes back as one change by `author`. `done` gets what was skipped of them, unless the document has no room. */
+  const takeBackWrites = (row: Record<string, unknown>, writes: readonly KeptWrite[], author: DocumentAuthor, done: (left: readonly KeptWrite[]) => void): DocumentUndo => {
     noGuest(author);
     const seq = (row.seq as number) + 1;
     const titled: TitleState = { title: row.title as string, seq: row.title_seq as number, by: JSON.parse(row.title_by as string) as DocumentAuthor | null };
     const back = takeBack({ blocks: JSON.parse(row.blocks as string) as DocumentBlock[], title: titled }, writes, L.blocks);
     const restored = back.restored.size + (back.titleRestored ? 1 : 0);
     if (restored === 0) {
-      forget();
+      done(back.left);
       return { ok: true, state: stateOf(row), restored, skipped: back.skipped, changed: false };
     }
     const blocks = JSON.stringify(back.blocks.map((block) => (back.restored.has(block.id) ? { ...block, seq, by: author } : block)));
     if (blocks.length > L.bytes) return { ok: false, code: "document_too_big" };
-    forget();
+    done(back.left);
     const state = save(row, author, { title: back.titleRestored ? { title: back.title.title, seq, by: author } : titled, nextB: row.next_b as number, blocks, blockCount: back.blocks.length });
     const were = new Map(back.blocks.filter((block) => back.restored.has(block.id)).map((block) => [block.id, block.seq]));
     // The version that comes back can be a bot's or a guest's, whoever wrote over it.
@@ -438,13 +439,21 @@ export function openDocumentStore(dataDir: string, options: {
     sawGuests(id: string, seq: number): void {
       q.seeGuestWrites.run(id, seq);
     },
-    /** Takes back what guests wrote, or one of them, as one change by `author`. What anyone changed after them stays. */
+    /** Takes back what guests wrote, or one of them, as one change by `author`. What anyone changed after them stays,
+     * and what they wrote under it stays on the list as looked at, for when that change is undone. */
     undoGuests(id: string, author: DocumentAuthor, guest?: string): DocumentUndo {
       return transaction(() => {
         const row = q.get.get(id) as Record<string, unknown> | undefined;
         if (!row) return { ok: false, code: "document_not_found" } as const;
         const writes = (q.guestWrites.all(id) as Array<{ seq: number; guest: string; kept: string }>).filter((write) => guest === undefined || write.guest === guest);
-        return takeBackWrites(row, writes.map((write) => JSON.parse(write.kept) as KeptWrite), author, () => { for (const write of writes) q.dropGuestWrite.run(id, write.seq); });
+        return takeBackWrites(row, writes.map((write) => JSON.parse(write.kept) as KeptWrite), author, (left) => {
+          const skipped = new Map(left.map((write) => [write.seq, JSON.stringify(write)]));
+          for (const write of writes) {
+            const kept = skipped.get(write.seq);
+            if (kept === undefined) q.dropGuestWrite.run(id, write.seq);
+            else q.skippedGuestWrite.run(kept, Buffer.byteLength(kept), id, write.seq);
+          }
+        });
       });
     },
     /** Counts a bot's write with the run of writes named by `runId`, so one undo takes all of them back. False when that

@@ -113,6 +113,62 @@ describe("taking back what guests wrote", () => {
     expect(texts()).toEqual(["b1:a", "b2:b", "b3:c"]);
   });
 
+  it("takes back in a second go what lay under a change that was undone since", () => {
+    guest([set("b1", "one"), insert("new")]);
+    guest([set("b1", "two"), { op: "delete", id: "b4" }], { guest: "g2" });
+    expect(store.undoGuests(id, ADA, "g1")).toMatchObject({ restored: 0, skipped: 2, changed: false });
+    expect(store.undoGuests(id, ADA, "g2")).toMatchObject({ restored: 2 });
+    expect(texts()).toEqual(["b1:one", "b2:b", "b3:c", "b4:new"]);
+    expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 2, skipped: 0 });
+    expect(texts()).toEqual(["b1:a", "b2:b", "b3:c"]);
+    guest([set("b2", "guest's")]);
+    const bot = write(BOT, [{ op: "delete", id: "b2" }]);
+    expect(store.undoGuests(id, ADA)).toMatchObject({ skipped: 1 });
+    store.undo(bot.ok ? bot.writeId! : "", ADA);
+    expect(texts()[1]).toBe("b2:guest's");
+    store.undoGuests(id, ADA);
+    expect([texts(), rows("document_guest_writes")]).toEqual([["b1:a", "b2:b", "b3:c"], 0]);
+  });
+
+  it("does not bring back a block that a person deleted after the guest's deletion was undone", () => {
+    guest([{ op: "delete", id: "b2" }, set("b1", "g")]);
+    write(ADA, [set("b1", "mine")]);
+    store.undoGuests(id, ADA);
+    write(ADA, [{ op: "delete", id: "b2" }]);
+    store.undoGuests(id, ADA);
+    expect(texts()).toEqual(["b1:mine", "b3:c"]);
+  });
+
+  it("ends with the text from before guests, in whatever order they are undone", () => {
+    let state = 7;
+    const pick = (n: number) => { state = (state * 48_271) % 2_147_483_647; return state % n; };
+    for (let round = 0; round < 150; round += 1) {
+      const words = () => store.get(id)!.blocks.map((block) => block.text).sort();
+      const before = words();
+      for (let i = 0; i < 6; i += 1) {
+        const ids = store.get(id)!.blocks.map((block) => block.id), some = ids[pick(ids.length)]!;
+        const ops = [[insert(`n${i}`)], [set(some, `s${i}`)], ids.length > 1 ? [{ op: "delete", id: some }] : [insert("x")], [{ op: "move", id: some, after: null }]][pick(4)]!;
+        expect(code(guest(ops, { guest: `g${pick(3)}` }))).toBe("ok");
+      }
+      for (const who of ["g0", "g1", "g2"]) store.undoGuests(id, ADA, who);
+      for (let left = 3; left > 0; left -= 1) store.undoGuests(id, ADA);
+      expect([round, words()]).toEqual([round, before]);
+    }
+  });
+
+  it("changes nothing when a step of it fails, and neither does a write", () => {
+    guest([set("b1", "g")]);
+    const now = store.get(id), fails = (when: string) => raw((db) => db.exec(`CREATE TRIGGER broken ${when} BEGIN SELECT RAISE(ABORT, 'broken'); END`));
+    fails("BEFORE UPDATE ON documents");
+    expect(() => store.undoGuests(id, ADA)).toThrow("broken");
+    raw((db) => db.exec("DROP TRIGGER broken"));
+    fails("BEFORE INSERT ON document_guest_writes");
+    expect(() => guest([set("b2", "g")])).toThrow("broken");
+    raw((db) => db.exec("DROP TRIGGER broken"));
+    expect([store.get(id), rows("document_guest_writes")]).toEqual([now, 1]);
+    expect(store.undoGuests(id, ADA)).toMatchObject({ restored: 1 });
+  });
+
   it("is for people and bots, and does nothing to a missing document", () => {
     guest([set("b1", "g")]);
     expect(() => store.undoGuests(id, { kind: "guest", id: "g1" })).toThrow();
@@ -138,6 +194,13 @@ describe("the guests' undo list", () => {
       store.sawGuests(id, looked);
       expect(code(guest([insert("more")]))).toBe("ok");
     });
+
+  it("counts the write that comes in", () => {
+    guest([set("b1", "g")]);
+    fill(L.guestKeptBytes - 2_000);
+    write(ADA, [insert("x".repeat(3_000))]);
+    expect([code(guest([{ op: "delete", id: "b4" }])), code(guest([set("b2", "g")]))]).toEqual(["guest_undo_full", "ok"]);
+  });
 
   it("goes on after an undo, and drops only writes that the person has looked at, the oldest first", () => {
     guest([set("b1", "1")]);
@@ -178,9 +241,26 @@ describe("guests' writes and those of people and bots", () => {
   it("keep a bot's undo within reach however often guests wrote", () => {
     const bot = write(BOT, [set("b1", "bot's")]);
     manyGuests(L.keptChanges * 2);
+    // One more change of a person or bot would put it out of reach.
+    raw((db) => db.prepare("UPDATE documents SET seq = seq + ? WHERE id = ?").run(L.keptChanges - 2, id));
     guest([set("b2", "g")]);
     write(ADA, [set("b3", "mine")]);
     expect(store.undo(bot.ok ? bot.writeId! : "", ADA)).toMatchObject({ ok: true, restored: 1 });
+  });
+
+  it("work in a file from before them, and a bot's write in it can still be undone", () => {
+    const bot = write(BOT, [set("b1", "bot's")]);
+    store.close();
+    raw((db) => {
+      for (const [table, column] of [["documents", "guest_wrote"], ["documents", "guest_writers"], ["documents", "guest_changes"], ["document_writes", "own_seq"]]) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      db.exec("DROP TABLE document_guest_writes; DROP TABLE document_versions");
+      db.prepare("UPDATE documents SET seq = ?").run(L.keptChanges);
+    });
+    store = openDocumentStore(dir, { guestsWrite: true });
+    store.startGuests(id);
+    expect([code(guest([set("b2", "g")])), code(write(ADA, [set("b3", "mine")]))]).toEqual(["ok", "ok"]);
+    expect(store.undo(bot.ok ? bot.writeId! : "", ADA)).toMatchObject({ ok: true, restored: 1 });
+    expect(texts()).toEqual(["b1:a", "b2:g", "b3:mine"]);
   });
 
   it("tell a person who missed a guest's change so, and no guest's save shows up among theirs", () => {
