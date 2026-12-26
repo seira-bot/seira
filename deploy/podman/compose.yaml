@@ -32,9 +32,10 @@ services:
       # Who a request from inside the container acts as: "service" or "owner" (docs/self-hosting.md, SEIRA_LOOPBACK_TRUST).
       # Unset, or left empty in .env, the server picks its own default.
       SEIRA_LOOPBACK_TRUST: ${SEIRA_LOOPBACK_TRUST:-}
-      # Sign-in with an emailed code: who may sign in as an admin, and the mail server that sends the codes
-      # (docs/self-hosting.md, "Sign in with your email"). Left empty, Settings manages the list.
+      # Sign-in with an emailed code: who may sign in as an admin or a member, and the mail server that sends the codes
+      # (docs/self-hosting.md, "Sign in with your email"). A list left empty is managed in Settings.
       SEIRA_SIGNIN_EMAILS: ${SEIRA_SIGNIN_EMAILS:-}
+      SEIRA_SIGNIN_MEMBER_EMAILS: ${SEIRA_SIGNIN_MEMBER_EMAILS:-}
       SEIRA_SIGNIN_SMTP_URL: ${SEIRA_SIGNIN_SMTP_URL:-}
       SEIRA_SIGNIN_SMTP_FROM: ${SEIRA_SIGNIN_SMTP_FROM:-}
     healthcheck:

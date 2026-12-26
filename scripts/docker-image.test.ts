@@ -321,7 +321,7 @@ describe("container images", () => {
     }
   });
 
-  it.each(["SEIRA_LOOPBACK_TRUST", "SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM"])("passes %s from .env to the server alone, in every compose file", (setting) => {
+  it.each(["SEIRA_LOOPBACK_TRUST", "SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM"])("passes %s from .env to the server alone, in every compose file", (setting) => {
     for (const file of ["../compose.yaml", "../deploy/docker-compose.yml", "../deploy/podman/compose.yaml"]) {
       const { services } = parse(readFileSync(new URL(file, import.meta.url), "utf8"));
       // No value, or an empty default: unset, the server behaves as if the setting were not there.
