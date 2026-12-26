@@ -97,14 +97,17 @@ const SCREEN = `window.flow = {
   named: (scope, name) => [...(flow.one(scope)?.querySelectorAll("button, label") ?? [])].findLast((one) => (one.getAttribute("aria-label") ?? one.innerText).trim().split("\\n")[0] === name),
   drawn: (selector) => [...document.querySelectorAll(selector)].find((one) => one.getClientRects().length > 0),
   inBubble: (words, name) => [...(flow.bubble(words)?.querySelectorAll("button") ?? [])].find((one) => one.innerText === name),
-  // Where to click a control that is in view with nothing on top, or null.
+  // Where to click a control that is in view and at rest, with nothing on top, or null.
   at: async (find, ...args) => {
     const target = flow[find](...args);
     if (!target || target.disabled || target.getAttribute("aria-disabled") === "true") return null;
     target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const before = target.getBoundingClientRect();
     // A list learns in the next frame that it moved. Before that it can jump back to its end.
     for (let frame = 0; frame < 2; frame++) await new Promise((next) => requestAnimationFrame(next));
     const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    // A control in a drawer that still slides in is elsewhere when the click arrives.
+    if (box.x !== before.x || box.y !== before.y) return null;
     return target.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
   },
   choose: (selector, label) => {
