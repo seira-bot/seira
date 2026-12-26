@@ -273,7 +273,8 @@ describe("the messages between a server and the service", () => {
   it("end the connection when the service sends too much at once, or takes answers without reading them", async () => {
     await open();
     service.send("x".repeat(L.guestBytes * 4 + 1));
-    await until(() => expect(service.of("open")).toHaveLength(2));
+    // The version after it also looks at what waits to be sent.
+    await until(() => expect([service.of("open").length, service.of("version").length]).toEqual([2, 2]));
     vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockReturnValueOnce(40 * 1024 * 1024);
     service.send(writing("0".repeat(32), [set("b1", "x")]));
     await until(() => expect(service.of("open")).toHaveLength(3));
