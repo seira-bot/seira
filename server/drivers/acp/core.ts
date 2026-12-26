@@ -65,7 +65,7 @@ import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
 import { acpToolEndEvents } from "./tool-items.ts";
 import { AcpHost } from "./host.ts"; import { AcpLaunchRefused, launchBox, type AcpLaunch, type AcpLaunchTurn } from "./launch.ts"; import { SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
-import { endTurn, trackRunningTool, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts";
+import { endTurn, mutedNotice, standsStill, trackRunningTool, waitsForMore, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts";
 import { recoveryPromptFor } from "../../resume-recovery.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose } from "../session-idle.ts";
@@ -194,7 +194,7 @@ export interface AcpSupport extends AcpDriverHooks, AcpFailureSupport {
   /** Sent as `clientCapabilities._meta` on initialize, where agents read vendor capabilities. */
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null. */
-  updateFilter?(): (update: Record<string, any>) => Record<string, any> | null; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built. */ permissionRequest?(params: Record<string, any>): Record<string, any>;
+  updateFilter?(): (update: Record<string, any>) => Record<string, any> | null; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built. */ permissionRequest?(params: Record<string, any>): Record<string, any>; /** For a call that may wait for an answer nobody is asked for: what the person reads when the turn stands still in it. */ mutedCall?(update: Record<string, any>, env: Record<string, string | undefined>, fullAuto: boolean): string | undefined;
   /** The agent reaches MCP servers by URL: Seira's own servers are this server's endpoints, no process each. */
   ownMcpOverHttp?: boolean;
   /** How many tools the agent lists of its own beside the MCP servers', counted against a provider's tool limit. */
@@ -506,7 +506,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }
           readAt = now;
           const quietMs = now - Math.max(promptStartedAt, session.acp.lastInboundAt);
-          if (quietMs < noticeAfterMs || current.asks.size || current.runningTools.size) {
+          if (quietMs < noticeAfterMs || waitsForMore(current)) {
             if (quietMs < noticeAfterMs && (!support.statusLog?.shared || session.acp.lastInboundAt > (logged?.at ?? 0))) logged = null;
             previous = null;
             shownKey = null;
@@ -532,16 +532,16 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           // usage limit, or no sign of life for minutes, ends the turn now rather than after the full silence guard.
           const verdict = quietVerdict({ next, logged, noSignsSince, now, quietMs, name: support.displayName, stuckAfterMs: ACP_STUCK_AFTER_MS });
           next = verdict.next; noSignsSince = verdict.noSignsSince;
-          if (verdict.stop) return void session.acp.failAll(verdict.stop);
+          if (verdict.stop) return void session.acp.failAll(standsStill(current, verdict.stop));
           state = next;
-          const key = quietKey(next);
+          const key = current.mutedCalls.size ? "muted" : quietKey(next);
           if (key === shownKey || notices >= 12) return;
           shownKey = key;
           notices += 1;
           emit({
             ...base(threadId, current.turnId),
             type: "runtime.notice",
-            message: describeQuiet(support.displayName, next, quietMs, promptIdleTimeoutMs()), text: quietNoticeText(support.displayName, next, quietMs),
+            message: mutedNotice(current) ?? describeQuiet(support.displayName, next, quietMs, promptIdleTimeoutMs()), text: quietNoticeText(support.displayName, next, quietMs),
           });
         };
         const timer = setInterval(() => { void tick(); }, tickMs);
@@ -564,7 +564,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       // Detach before the final events: a listener may start the next turn synchronously.
         session.current = null;
         active.delete(threadId);
-        const end = endTurn(current, ok, stopReason, support.displayName);
+        const end = endTurn(current, ok, stopReason, support.displayName); if (session.sessionId) support.turnEnded?.(session.sessionId, end.ok && end.stopReason === null);
         if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
         emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null });
         if (session.child.exitCode === null && !session.closing && !session.dead) {
@@ -844,7 +844,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             case "tool_call": {
               current.flushAssistantText();
-              trackRunningTool(current, u, "pending");
+              trackRunningTool(current, u, "pending", support.mutedCall?.(u, env, current.turnConfig.fullAuto));
               // ACP can send a tool_call already marked completed or failed (e.g. on a denied permission) with no
               // tool_call_update after it.
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
@@ -862,7 +862,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               break;
             }
             case "tool_call_update": {
-              trackRunningTool(current, u);
+              trackRunningTool(current, u, undefined, support.mutedCall?.(u, env, current.turnConfig.fullAuto));
               if (finished) toolEnded((typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : current.unkeyedToolIds.shift());
               break;
             }
@@ -912,7 +912,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             else handleServerRequest(msg, current);
           },
           notification: handleNotification,
-          busy: () => Boolean(session.current?.asks.size || session.current?.runningTools.size),
+          busy: () => waitsForMore(session.current),
           error: (e) => {
             session.dead = true;
             session.mcpReports?.close();
@@ -1099,7 +1099,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           state,
           acknowledge,
           asks,
-          runningTools: new Set(),
+          runningTools: new Set(), mutedCalls: new Map(),
           unkeyedToolIds: [],
           endedToolIds: new Set(),
           interruptTimer: null,
@@ -1209,7 +1209,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 try {
                   await setup.open(
                     support.resumeMethod === "resume" ? "session/resume" : "session/load",
-                    { sessionId: cursor, cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init) },
+                    { sessionId: cursor, cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init, spawnEnv, cwd) },
                     LOAD_SESSION_TIMEOUT,
                     (result) => {
                       if (result) {
@@ -1247,7 +1247,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 promptTurn = { ...turn, text: recovery.text };
                 rebuiltFromReplay = recovery.replayed;
               }
-              await setup.open("session/new", { cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init) }, NEW_SESSION_TIMEOUT, (result) => {
+              await setup.open("session/new", { cwd, mcpServers: support.mcpServersFromLaunch ? [] : mcpServers, ...selectionParams, ...support.sessionSetupParams?.(init, spawnEnv, cwd) }, NEW_SESSION_TIMEOUT, (result) => {
                 session.sessionId = typeof result?.sessionId === "string" ? result.sessionId : null;
                 session.sessionKey = setup.sessionKey;
                 receiveModelVariants(result, true);
@@ -1385,7 +1385,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               promptIdleMs,
               () => {
                 const last = quiet.lastState();
-                return `${support.displayName} sent nothing for ${formatQuietLimit(promptIdleMs)} with no tool running, so the turn was stopped as stuck` +
+                return mutedNotice(current, true) ?? `${support.displayName} sent nothing for ${formatQuietLimit(promptIdleMs)} with no tool running, so the turn was stopped as stuck` +
                   `${last ? ` (last seen: ${lastSeenPhrase(last)})` : ""}. Send the message again to retry.`;
               },
               );
