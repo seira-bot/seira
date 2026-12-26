@@ -93,7 +93,9 @@ it.skipIf(process.platform === "win32")("writes by the server's own bots, box an
     rmSync(hold);
     return copying;
   };
-  const saved = () => readdirSync(home, { recursive: true }).map(String).filter((path) => path.endsWith(".json.enc")).map((path) => readFileSync(join(home, path)).toString("base64"));
+  // The browser's own folder alone: other parts of the server make and remove temporary folders under home meanwhile.
+  const states = join(home, ".agent-browser");
+  const saved = () => readdirSync(states, { recursive: true }).map(String).filter((path) => path.endsWith(".json.enc")).map((path) => readFileSync(join(states, path)).toString("base64"));
 
   expect(await ask({ bots: [pepper, scout], boxed: true }), "no box here").toMatchObject({ status: 409, body: { changed: ["box"] } });
   expect(await ask({ bots: [pepper], boxed: false })).toMatchObject({ status: 409, body: { changed: ["bots"] } });
