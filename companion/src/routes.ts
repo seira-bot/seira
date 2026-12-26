@@ -295,6 +295,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // stay closed. The harness gives a companion the groupings by bot and by model only.
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/storage$/ },
+  // Read only: the names in the Vault. The harness gives a companion no username, account or address. Adding, changing and
+  // deleting stay with the host.
+  { method: "GET", path: /^\/api\/vault$/ },
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing
   // conversation, less than POST /api/routines already allows.
   { method: "POST", path: /^\/api\/limit-resets\/continue$/ },

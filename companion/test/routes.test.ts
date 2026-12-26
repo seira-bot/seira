@@ -162,6 +162,7 @@ describe("what the app may do", () => {
     ["POST", "/api/limit-resets/continue"],
     ["GET", "/api/usage"],
     ["GET", "/api/storage"],
+    ["GET", "/api/vault"],
     ["GET", "/api/connectors/catalog"],
     ["GET", "/api/connectors/connected"],
     ["GET", "/api/connectors"],
@@ -248,6 +249,17 @@ describe("what it may not", () => {
       "/api/storage/tmp/clear", "/api/bots/bot_123/storage", "/api/plan-usage/history",
     ]) {
       for (const method of ["GET", "POST", "PUT", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the Vault's names, and nothing else under it", () => {
+    expect(ask("GET", "/api/vault", false)?.status).toBe(401);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(ask(method, "/api/vault"), method).toEqual({ status: 404, error: `no route: ${method} /api/vault` });
+    for (const path of [
+      "/api/vault/", "/api/vault\n", "/API/vault", "//api/vault", "/api/vault%2Fsecrets", "/api/vault/secrets", "/api/vault/secrets/s1", "/api/vaults",
+      "/api/logins", "/api/logins/l1", "/api/logins/bitwarden", "/api/logins/1password",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
   });
 
