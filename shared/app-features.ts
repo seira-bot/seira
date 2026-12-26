@@ -104,7 +104,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Trash",
     place: "Settings → Data → Trash, or Trash in the + menu of the sidebar; Undo shows for 8 seconds after a delete",
     does: "A deleted thread stays in the Trash for 30 days. Restore brings it back with its messages and files. Delete now removes it for good. Only people can empty it; bots cannot see it.",
-    releaseNotes: ["threadTrash"],
+    releaseNotes: ["phoneTrashVault", "threadTrash"],
   },
   {
     id: "storage-report",
@@ -227,7 +227,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools or /. Opens .docx; downloads .docx, PDF, Markdown. Share puts a read-only copy at a link. Bot changes have Undo. Your words stay when another edit wins.",
     tools: ["document"],
-    releaseNotes: ["ownVersion", "paragraphOnce", "markdownNumbers", "documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
+    releaseNotes: ["otherWindow", "ownVersion", "paragraphOnce", "markdownNumbers", "documentSaves", "documentPdf", "shareCopy", "documentStart", "documentPictures", "documentEditor", "documentTyping", "documentsEverywhere", "documents"],
   },
   {
     id: "sheets",
@@ -342,7 +342,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
+    releaseNotes: ["envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "trusted-users",
@@ -429,7 +429,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Chats",
     place: "a conversation with a bot",
     does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
-    releaseNotes: ["copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine", "paletteAsk", "botTaskMarks", "forkPanel", "listFirst"],
+    releaseNotes: ["newSessionSaid", "copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine", "paletteAsk", "botTaskMarks", "forkPanel", "listFirst"],
   },
   {
     id: "skills",
@@ -532,7 +532,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
-    releaseNotes: ["openCodeAsks", "openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
+    releaseNotes: ["openCodeMoved", "openCodeAsks", "openCodeLimits", "commandCodeAccounts", "antigravityBackground", "antigravitySignOut", "claudeAccounts", "flatpakEngine", "aiSettings", "providerMenu", "providerInUse", "moveHideTarget", "freeAiFirst", "antigravitySignedIn", "antigravitySignInAgain", "antigravityCli", "opencodeSecurity", "antigravityStays", "chatgptPlanSteady", "codexImageTurn"],
   },
   {
     id: "glm-coding-plan",
@@ -582,7 +582,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages (with an AI check), every run, CSV.",
-    releaseNotes: ["chatgptCredits", "annoyedMessages", "usageCapDeleted", "spendingOverview"],
+    releaseNotes: ["capHeldWork", "chatgptCredits", "annoyedMessages", "usageCapDeleted", "spendingOverview"],
   },
   {
     id: "run-review",
@@ -662,7 +662,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM. Signed-in sites there shows an owner or admin where its browser is signed in, with Sign out.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["pausedAskSooner", "newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
@@ -811,7 +811,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["phoneInbox", "answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "app-tour",
