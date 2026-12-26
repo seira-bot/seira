@@ -12,6 +12,7 @@ import { engineInstallRoots } from "../../engine-roots.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { forgetToolCountLimits } from "../../tool-count-limit.ts";
+import { rebuiltSessionNotice } from "../../resume-recovery.ts";
 import * as procs from "../../procs.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { GrokAgentDriver } from "./grok.ts";
@@ -124,6 +125,18 @@ describe("a model that takes a limited number of tools", () => {
     const next = await f.run("t-limit-2", { model: "opencode/beam-free", integrations: { custom } });
     expect(next.done).toMatchObject({ ok: true });
     expect(prompts(f.scratch)).toHaveLength(4);
+  });
+
+  it("says once that the conversation went on in a new session, also when the retry needs another one", async () => {
+    const f = await open(createOpenCodeDriver(async () => ({ default: "", options: [] })), "opencodeGo", (scratch) => ({
+      FAKE_ACP_MODELS: "opencode/beam-free", FAKE_ACP_TOOL_LIMIT: "30", FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl"), FAKE_ACP_LOAD_NULL: "1",
+    }));
+    const { done, events } = await f.run("t-rebuilt", {
+      model: "opencode/beam-free", integrations: { custom: { big: toolsFile(f.scratch, "big", 40) } }, resumeCursor: "gone", recoveryText: "Earlier messages\nand then?",
+    });
+    expect(done).toMatchObject({ ok: true });
+    expect(events.filter((event) => event.type === "session.started")).toMatchObject([{ rebuilt: true }, { rebuilt: true }]);
+    expect(events.flatMap((event) => event.type === "runtime.notice" ? [event.message] : [])).toEqual([rebuiltSessionNotice("OpenCode")]);
   });
 
   /** An agent whose first turn is refused for its 40 tools, so that it is sent again. */

@@ -41,6 +41,13 @@ export function recoveryPromptFor(input: RecoveryPromptInput): RecoveryPrompt {
   return { text: replay, replayed: true };
 }
 
+const WENT_ON = "went on in a new one started from the chat; results of earlier tool calls did not carry over.";
+
 export function rebuiltSessionNotice(engine: string): string {
-  return `${engine} could not reopen this conversation's session, so it went on in a new one started from the chat; results of earlier tool calls did not carry over.`;
+  return `${engine} could not reopen this conversation's session, so it ${WENT_ON}`;
+}
+
+/** For a session that opens, but could work outside what this turn asks about or allows. */
+export function leftSessionNotice(engine: string): string {
+  return `This conversation's ${engine} session could still work in another folder, past what this turn asks about or allows, so the conversation ${WENT_ON}`;
 }

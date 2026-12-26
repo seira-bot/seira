@@ -941,7 +941,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         return session;
       };
 
-      const sendTurn = async (turn: SendTurnInput, retryOf?: { turnId: string; goOn(): void; release(): void }) => {
+      const sendTurn = async (turn: SendTurnInput, retryOf?: { turnId: string; saidRebuilt: boolean; goOn(): void; release(): void }) => {
         requireRunning();
         if (startupModelRefresh) await startupModelRefresh;
         requireRunning();
@@ -1135,6 +1135,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             canRetry: () => !state.stopped && !state.settled && !state.startupActivity && !state.producedItem
               && !state.promptSent && !session.closing && !asks.size && !current.runningTools.size,
           });
+          let rebuiltFromReplay = false, saidRebuilt = retryOf?.saidRebuilt === true;
           let pendingSplitReceipt: { key: string; receipt: PromptSplitReceipt; previous: PromptSplitReceipt | null } | null = null;
           try {
             const handshake = async (): Promise<boolean> => {
@@ -1196,7 +1197,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
             const cursor = !turn.sessionReset && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
             let promptTurn = turn;
-            let rebuiltFromReplay = false;
             for (;;) {
               const liveSessionId = session.sessionId;
               if (liveSessionId !== null && session.sessionKey === sessionKey && (cursor === null || cursor === liveSessionId)) {
@@ -1239,11 +1239,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               sessionAllows.delete(threadId);
               if (cursor) {
                 if (!turn.recoveryText?.trim()) throw new Error(`${support.displayName} session could not be resumed and the turn carries no recovery text to rebuild from`);
-                const recovery = recoveryPromptFor({
-                  recoveryText: turn.recoveryText,
-                  currentText: turn.text,
-                  failure: "before-accept",
-                });
+                const recovery = recoveryPromptFor({ recoveryText: turn.recoveryText, currentText: turn.text, failure: "before-accept" });
                 promptTurn = { ...turn, text: recovery.text };
                 rebuiltFromReplay = recovery.replayed;
               }
@@ -1269,6 +1265,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 ...(rebuiltFromReplay ? { rebuilt: true } : {}),
                 ...setup.started(session),
               });
+              if (rebuiltFromReplay && !saidRebuilt) { saidRebuilt = true; emit({ ...base(threadId, turnId), type: "runtime.notice", message: setup.rebuiltNotice(support.displayName) }); }
             };
 
             try {
@@ -1460,7 +1457,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND, retry: () => {
                 acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); const halt = () => { state.stopped = true; }, waiting = { stop: halt, interrupt: halt, turnId, asks }; active.set(threadId, waiting); // a stop meanwhile must reach the launch
                 const goOn = () => { if (state.stopped) throw new Error("Stopped."); }, drop = () => { if (active.get(threadId) === waiting) active.delete(threadId); }; // before the turn's last event: its listener may start the next turn
-                return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, { turnId, goOn, release: () => { goOn(); drop(); } }).finally(drop);
+                return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, { turnId, saidRebuilt, goOn, release: () => { goOn(); drop(); } }).finally(drop);
               }, failed: (error) => { acknowledge(); if (!state.stopped) emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
                 emit({ ...base(threadId, turnId), type: "turn.completed", ok: state.stopped, stopReason: state.stopped ? "cancelled" : "rpc_error", cost: null }); } })) return;
               const message = e instanceof Error ? e.message : String(e);

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 
 import type { Rule } from "./opencode-patterns.ts";
 import { object, realFolder } from "./opencode-settings.ts";
+import { SessionNotForThisTurn } from "./session-setup.ts";
 
 /** The built-in plugins with these tools (2.2.5, 2.5.1, 2.6.7). No permission rule brings back a tool whose plugin is off. */
 export const SESSION_PLUGINS_OFF = ["tools", "tool.cross-session", "tool.session-interrupt", "tool.session-search", "tool.automation", "tool.schedule", "tool.cd"].map((name) => `-opencode.${name}`);
@@ -41,7 +42,8 @@ export async function acceptOpenCodeSession(session: { sessionId: string; cwd: s
       if (marks.includes(UNMOVED)) return {};
       if (earlier === "here" && (session.ended || !marks.includes(MOVABLE))) return { additionalDirectories: [] };
     }
-    if (found || !page?.nextCursor || page.nextCursor === cursor) throw new Error("This OpenCode session can work in another folder.");
+    if (found) throw new SessionNotForThisTurn("This OpenCode session can work in another folder.");
+    if (!page?.nextCursor || page.nextCursor === cursor) throw new Error("OpenCode does not have this session.");
     cursor = page.nextCursor;
   }
 }
