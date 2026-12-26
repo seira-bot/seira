@@ -22,15 +22,20 @@ type Turn = { botId: string; system?: string; prompt?: unknown };
 type Lose = "result-response" | "done-request";
 type FrameBody = { frames?: Array<{ t?: string; frame?: { t?: string } }> };
 
+/** The routes a server calls on its peer in these tests. The proxy asks for nothing else. */
+const PEER_ROUTES = ["/api/linked-servers/accept", "/api/linked-servers/sync"];
+
 /** Requests pass to `target` unchanged, except while `cut` holds or for the one message `loseOnce` names. */
 async function faultProxy(target: string) {
   let down = false;
   let lose: Lose | undefined;
-  const seen = { lost: 0, resultsDelivered: 0, doneForwarded: 0 };
+  const seen = { lost: 0, resultsDelivered: 0, doneForwarded: 0, unknown: [] as string[] };
   const parse = (text: string): FrameBody => { try { return JSON.parse(text) as FrameBody; } catch { return {}; } };
   const server: Server = createServer((req, res) => {
     void (async () => {
       if (down) return void req.socket.destroy();
+      const route = PEER_ROUTES.find((known) => known === req.url);
+      if (!route) throw new Error(`the proxy has no route ${req.url}`);
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const body = Buffer.concat(chunks);
@@ -47,7 +52,7 @@ async function faultProxy(target: string) {
       headers.set("origin", target);
       const gone = new AbortController();
       res.on("close", () => gone.abort());
-      const upstream = await fetch(`${target}${req.url}`, { method: req.method ?? "GET", headers, redirect: "manual", signal: gone.signal,
+      const upstream = await fetch(`${target}${route}`, { method: req.method ?? "GET", headers, redirect: "manual", signal: gone.signal,
         ...(body.length ? { body } : {}) });
       const answer = Buffer.from(await upstream.arrayBuffer());
       seen.doneForwarded += done;
@@ -63,7 +68,10 @@ async function faultProxy(target: string) {
       upstream.headers.forEach((value, name) => { if (!["content-length", "content-encoding", "transfer-encoding", "connection"].includes(name)) out[name] = value; });
       res.writeHead(upstream.status, { ...out, "content-length": String(answer.length) });
       res.end(answer);
-    })().catch(() => req.socket.destroy());
+    })().catch((error: Error) => {
+      if (error.message.startsWith("the proxy has no route")) seen.unknown.push(error.message);
+      req.socket.destroy();
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
@@ -183,6 +191,7 @@ async function withPair(scenario: string, run: (pair: Pair) => Promise<void>): P
         })}`);
       },
     });
+    expect(proxy.seen.unknown).toEqual([]);
   } finally {
     await proxy?.close();
     await Promise.all(servers.map((server) => server.close()));

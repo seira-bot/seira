@@ -585,6 +585,7 @@
     "server/lent-folders.e2e.test.ts": 8,
     "server/license-expiry-api.test.ts": 13,
     "server/limit-reset.e2e.test.ts": 199,
+    "server/linked-servers-outage.e2e.test.ts": 240,
     "server/live-approval.e2e.test.ts": 14,
     "server/live-azure-access.e2e.test.ts": 67,
     "server/live-call.e2e.test.ts": 44,
