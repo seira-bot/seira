@@ -63,14 +63,16 @@ describe("usage limits a bot reads", () => {
     it("answers with the credits of an account that has no windows", () => {
       const only = { instances: [instance("codex", "codex", "ChatGPT")], report: report(row("codex", { fiveHour: closed, weekly: closed, creditBalance: "unlimited" })) };
       expect(read(only)[0]).toMatchObject({ status: "ok", windows: [], creditBalance: "unlimited" });
-      expect(read({ ...only, amounts: false })[0]).toMatchObject({ status: "unknown", windows: [], amounts: expect.stringContaining("owner") });
+      expect(read({ ...only, amounts: false })[0]).toMatchObject({ status: "unknown", windows: [], amounts: expect.stringContaining("other people") });
     });
 
-    it("keeps them, and says so, from a conversation that may not see them", () => {
+    it("leaves them out, and says so, where other people may read the answer", () => {
       const hidden = read({ ...accounts, amounts: false });
       expect(hidden.map((account) => account.windows)).toEqual([[{ name: "Monthly spend", usedPercent: 9.3, resetsAt: null }], [{ name: "Monthly credits", usedPercent: 9.3, resetsAt: null }]]);
-      for (const account of hidden) expect(account.amounts).toContain("owner's own conversations");
+      for (const account of hidden) expect(account.amounts).toContain("other people");
       expect(JSON.stringify(hidden)).not.toMatch(/46\.31|9\.99|250/);
+      const creditsOnly = report(row("codex", { driver: "codex", extra: [{ label: "Monthly credits", ...budget, creditUse: { used: 80, limit: 250 } }] }));
+      expect(read({ instances: [instance("codex", "codex", "ChatGPT")], report: creditsOnly, amounts: false })[0]).toHaveProperty("amounts");
       expect(read({ instances: [instance("claude")], report: report(row("claude")), amounts: false })[0]).not.toHaveProperty("amounts");
     });
   });
@@ -203,11 +205,9 @@ describe("the internal route", () => {
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" })]);
   });
 
-  it("asks whether this conversation may see amounts", async () => {
+  it("leaves amounts out where other people can reach the server", async () => {
     const load = async () => report(row("claude", { creditBalance: 5 }));
-    const amountsShown = vi.fn((threadId: string) => threadId !== "t");
-    const { body } = await call(route({ load, amountsShown }).run);
-    expect(amountsShown).toHaveBeenCalledWith("t");
+    const { body } = await call(route({ load, amountsShown: () => false }).run);
     expect(JSON.parse(body!.text!).accounts[0]).not.toHaveProperty("creditBalance");
     expect(JSON.parse((await call(route({ load }).run)).body!.text!).accounts[0]).toMatchObject({ creditBalance: 5 });
   });

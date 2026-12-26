@@ -1,8 +1,8 @@
 // What a bot may read about the usage limits of the AI accounts it can run on: percent used, a budget's amounts, reset time
 // and when that was checked, per account. Rows are built field by field from the plan-usage report, so no token, account id,
 // sign-in folder or address can reach a model. Security: an account kept in another person's engine home is never listed to
-// a turn. Security: where other people use the server, amounts reach only the owner's own conversations, as the Usage page
-// that shows them is for admins.
+// a turn. Security: amounts are given only on a server that nobody else can reach. The Usage page shows them to admins alone,
+// and a member can read the owner's own conversations, where the bot's answer lands.
 import { join, relative, isAbsolute } from "node:path";
 
 import { audienceMember, type Audience } from "./audience.ts";
@@ -35,7 +35,7 @@ export interface EngineLimitAccount {
   windows: EngineLimitWindow[];
   /** Credits left. Not a share of anything: it says nothing about how close the account is to a limit. */
   creditBalance?: PlanCreditBalance;
-  /** Set when the account reported amounts that this conversation may not see. */
+  /** Set when the account reported amounts that are left out, and says why. */
   amounts?: string;
   why?: string;
 }
@@ -51,7 +51,7 @@ const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", 
 const ANTIGRAVITY = "antigravityAgent";
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
 const NO_WINDOWS_WHY = "The account answered but reported no usage windows.";
-const AMOUNTS_HIDDEN = "Amounts are shown only in the owner's own conversations, because other people use this server.";
+const AMOUNTS_HIDDEN = "Amounts are not given here, because other people may read this server's chats. An admin sees them in Settings → Spending.";
 const NOT_CHECKED_WHY = "Usage could not be checked just now. Try again later.";
 
 function under(root: string, path: string): string | null {
@@ -108,7 +108,7 @@ export function engineLimitsFor(input: {
   /** Null when the read failed. */
   report: PlanUsageReport | null;
   turn: Audience;
-  /** Whether this conversation may see amounts of money and credits. */
+  /** Whether amounts of money and credits may be in the answer. */
   amounts: boolean;
   dataDir: string;
 }): EngineLimitAccount[] {

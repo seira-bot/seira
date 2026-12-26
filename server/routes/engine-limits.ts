@@ -22,8 +22,8 @@ export interface EngineLimitsDeps {
   load(accounts: PlanAccount[]): Promise<PlanUsageReport>;
   audienceOf(threadId: string): Audience;
   guestDriven(threadId: string): boolean;
-  /** Whether everyone who reads this conversation may see amounts: an admin sees them on the Usage page, other people do not. */
-  amountsShown(threadId: string): boolean;
+  /** False where anyone but the owner can reach the server: they may read the conversation the answer lands in. */
+  amountsShown(): boolean;
   dataDir: string;
 }
 
@@ -41,7 +41,7 @@ export function createEngineLimitsRoutes(deps: EngineLimitsDeps) {
     if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: ENGINE_LIMITS_GUEST });
     const configs = deps.configs();
     const report = await deps.load(planAccountsFromInstances(configs)).catch(() => null);
-    const accounts = engineLimitsFor({ instances: deps.instances(), configs, status: deps.status, report, turn: deps.audienceOf(ctx.threadId), amounts: deps.amountsShown(ctx.threadId), dataDir: deps.dataDir });
+    const accounts = engineLimitsFor({ instances: deps.instances(), configs, status: deps.status, report, turn: deps.audienceOf(ctx.threadId), amounts: deps.amountsShown(), dataDir: deps.dataDir });
     return void ctx.json(ctx.res, 200, { text: JSON.stringify({ accounts }) });
   };
 }

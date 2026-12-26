@@ -169,6 +169,13 @@ describe("plan usage parsers", () => {
       expect(parseCodexUsage(limit({ unit: "usd", used_percent: undefined, remaining_percent: undefined })).extra).toEqual([]);
     });
 
+    it("keeps the line when its reset time is missing or out of range, and holds the percent to 0-100", () => {
+      for (const reset_at of [undefined, "soon", 1e30]) expect(parseCodexUsage(limit({ unit: "usd", reset_at })).extra[0]).toMatchObject({ usedPercent: 32, resetsAt: null });
+      expect(parseCodexUsage(limit({ unit: "usd", used_percent: 140 })).extra[0]).toMatchObject({ usedPercent: 100, remainingPercent: 0 });
+      expect(parseCodexUsage(limit({ unit: "usd", used: "9".repeat(13) })).extra[0]).not.toHaveProperty("spend");
+      expect(parseCodexUsage({ credits: { has_credits: false, unlimited: "false" } })).not.toHaveProperty("creditBalance");
+    });
+
     it("reads the credits left beside the windows, never as one", () => {
       const parsed = parseCodexUsage({ credits: { has_credits: true, unlimited: false, balance: "9.99" } });
       expect(parsed).toMatchObject({ creditBalance: 9.99, extra: [], models: [], fiveHour: { available: false }, weekly: { available: false } });
