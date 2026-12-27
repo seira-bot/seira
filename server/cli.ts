@@ -55,7 +55,8 @@ import { parseDuration } from "./headless/args.ts";
 import { signInFromEnv, type AppConfig } from "./config.ts";
 import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, openTunnelCredentials, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
 import { planTunnel, type TunnelPlan } from "./cli-tunnel-plan.ts";
-import { acceptedWireNames, sentWireName } from "../electron/phone-wire-names.mjs";
+import { sentWireName } from "../electron/phone-wire-names.mjs";
+import { healthProblem } from "../electron/old-server.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export interface CliOptions {
@@ -279,15 +280,18 @@ function refusedAsService(status: number, body: any): boolean {
 async function serverUp(port: number, pid?: number): Promise<boolean> {
   try {
     const { status, body } = await api(port, "/api/health");
-    return status === 200 && !!body && acceptedWireNames("healthApp").includes(body.app) && (pid === undefined || body.pid === pid);
+    return status === 200 && healthProblem(body) === null && (pid === undefined || body.pid === pid);
   } catch { return false; }
 }
+
+/** Whether a Seira server of any version holds the port, also one too old for this command. */
+const seiraAnswers = (port: number) => api(port, "/api/health").then(({ status, body }) => status === 200 && healthProblem(body) !== "notSeira", () => false);
 
 /** Never attach to another workspace just because it listens on the requested port. */
 export async function isWorkspaceRunning(options: CliOptions): Promise<boolean> {
   try {
     const { status, body } = await api(options.port, "/api/health");
-    if (status !== 200 || !acceptedWireNames("healthApp").includes(body?.app)) return false;
+    if (status !== 200 || healthProblem(body) !== null) return false;
     const expected = readFileSync(join(options.dataDir, "environment-id"), "utf8").trim();
     const descriptor = await api(options.port, sentWireName("environmentPath"));
     return /^[0-9a-f-]{36}$/i.test(expected) && descriptor.status === 200 && descriptor.body?.environmentId === expected;
@@ -372,7 +376,7 @@ async function mintPairing(port: number, options: { label?: string; client?: boo
 /** Never asks anything: the running server's own address (its routes) goes in the link. */
 export async function runPair(options: CliOptions): Promise<number> {
   if (!(await serverUp(options.port))) {
-    console.error(`No Seira server is running here. Start it: ${cliCommand("serve")}${options.port !== 8799 ? ` (or name its port: --port ${options.port})` : ""}`);
+    console.error(await oldServerLine(options.port, cliCommand("serve")) ?? `No Seira server is running here. Start it: ${cliCommand("serve")}${options.port !== 8799 ? ` (or name its port: --port ${options.port})` : ""}`);
     return 1;
   }
   const advertised = await api(options.port, "/api/auth/pairing").catch(() => ({ status: 0, body: {} as any }));
@@ -387,7 +391,7 @@ export async function runPair(options: CliOptions): Promise<number> {
 
 export async function runSessions(options: CliOptions): Promise<number> {
   if (!(await serverUp(options.port))) {
-    console.error(`no Seira server on http://127.0.0.1:${options.port}`);
+    console.error(await oldServerLine(options.port, cliCommand("serve")) ?? `no Seira server on http://127.0.0.1:${options.port}`);
     return 1;
   }
   if (options.revoke) {
@@ -616,7 +620,7 @@ export function serverEntry(here = HERE): { command: string; args: string[]; sta
 
 export async function runServe(options: CliOptions, log: (line: string) => void = console.log): Promise<number> {
   const { browserEngineStatus, describeBrowserEngine } = await import("./browser-engine.ts");
-  if (await serverUp(options.port)) {
+  if (await seiraAnswers(options.port)) {
     console.error(await oldServerLine(options.port, cliCommand("serve")) ?? `something already answers on http://127.0.0.1:${options.port}; use ${cliCommand("pair")} against it, or --port for a second server`);
     return 1;
   }

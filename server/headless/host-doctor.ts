@@ -10,7 +10,7 @@ import { SEIRA_HOSTS, seiraOrigin } from "../../electron/seira-hosts.mjs";
 import { ERROR_CODE_BY_CHECK, type DoctorCheckKey, type ErrorCode } from "../../shared/error-codes.ts";
 import { EXIT, flag, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
-import { acceptedWireNames } from "../../electron/phone-wire-names.mjs";
+import { healthProblem } from "../../electron/old-server.mjs";
 
 const CLOCK_ORIGIN = seiraOrigin(SEIRA_HOSTS.site);
 
@@ -53,7 +53,7 @@ export interface HostProbe {
   freeBytes(path: string): number | null;
   /** This clock minus network time, in ms, or null when no time server answered. */
   clockOffset(): Promise<number | null>;
-  serverAnswers(port: number): Promise<boolean>;
+  serverAnswers(port: number): Promise<boolean | "tooOld">;
 }
 
 export interface HostOptions {
@@ -232,6 +232,7 @@ async function portChecks(probe: HostProbe, options: HostOptions): Promise<HostC
   const taken = listeningPorts(probe);
   const ours = taken.has(options.port) && await probe.serverAnswers(options.port);
   const server = !taken.has(options.port) ? ok("port", `Port ${options.port} is free for the server`)
+    : ours === "tooOld" ? fail("port", `A Seira server that is too old for this version answers on port ${options.port}`, "stop it, then start it again with this version")
     : ours ? ok("port", `Seira already answers on port ${options.port}`)
       : fail("port", `Port ${options.port} is taken by another program`, `stop it (sudo ss -ltnp 'sport = :${options.port}' names it), or run the server with --port N`);
   const web = [80, 443].filter((port) => taken.has(port));
@@ -322,7 +323,8 @@ export function systemProbe(): HostProbe {
     async serverAnswers(port) {
       try {
         const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2_000) });
-        return acceptedWireNames("healthApp").includes(String(((await response.json()) as { app?: unknown }).app));
+        const problem = healthProblem(await response.json());
+        return problem === "tooOld" ? problem : problem === null;
       } catch {
         return false;
       }

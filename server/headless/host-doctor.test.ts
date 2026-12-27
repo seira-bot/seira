@@ -184,6 +184,8 @@ describe("doctor --host", () => {
     const ours = await checkHost(probe({ ...taken, serverAnswers: async () => true }), { ...OPTIONS, domain: "seira.example.com" });
     expect(byId(ours, "port")).toMatchObject({ status: "ok", message: "Seira already answers on port 8799" });
     expect(byId(ours, "web-ports")!.status).toBe("warn");
+    const old = await checkHost(probe({ ...taken, serverAnswers: async () => "tooOld" }), OPTIONS);
+    expect(byId(old, "port")).toMatchObject({ status: "FAIL", message: "A Seira server that is too old for this version answers on port 8799" });
   });
 
   it("reads listening sockets from /proc/net, IPv4 and IPv6", () => {

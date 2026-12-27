@@ -3,7 +3,7 @@
 import { allowedServerOrigin, isLoopbackHost } from "../electron/server-address.mjs";
 import { reachableAddresses, type ReachableAddresses } from "./lan-address.ts";
 import { sentWireName } from "../electron/phone-wire-names.mjs";
-import { isOldServerRefusal } from "../electron/old-server.mjs";
+import { healthProblem, isOldServerRefusal } from "../electron/old-server.mjs";
 import { tailnetOrigin } from "../electron/tailnet.mjs";
 import { controlPlaneProblem } from "./tunnel.ts";
 
@@ -56,9 +56,11 @@ export async function checkReach(port: number, origin: string, fetchImpl: typeof
 
 /** What to do when the Seira server on `port` is too old for this command; null when it is not, or nothing answers. */
 export async function oldServerLine(port: number, serve: string): Promise<string | null> {
-  const answered = await fetch(`http://127.0.0.1:${port}${DESCRIPTOR}`, { headers: { "x-seira-cli": "1" }, signal: AbortSignal.timeout(3_000) })
+  const read = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { "x-seira-cli": "1" }, signal: AbortSignal.timeout(3_000) })
     .then(async (response) => ({ status: response.status, body: await response.json() as { error?: unknown } | null })).catch(() => null);
-  if (!isOldServerRefusal(answered?.status ?? 0, answered?.body?.error)) return null;
+  const answered = await read(DESCRIPTOR);
+  if (!answered) return null;
+  if (!isOldServerRefusal(answered.status, answered.body?.error) && healthProblem((await read("/api/health"))?.body) !== "tooOld") return null;
   return `The Seira server on port ${port} is too old for this command. Stop it, then start it again with this version: ${serve}`;
 }
 

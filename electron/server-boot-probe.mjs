@@ -1,4 +1,4 @@
-import { acceptedWireNames } from "./phone-wire-names.mjs";
+import { sentWireName } from "./phone-wire-names.mjs";
 
 export const BOOT_PROBE_FAST_INTERVAL_MS = 25;
 export const BOOT_PROBE_FAST_WINDOW_MS = 5_000;
@@ -79,7 +79,7 @@ export async function pollServerIdentity({
     const identified =
       res.ok &&
       expectedPid !== undefined &&
-      acceptedWireNames("healthApp").includes(body?.app) &&
+      body?.app === sentWireName("healthApp") &&
       body.pid === expectedPid &&
       body.static;
     if (!identified) return { outcome: "foreign-owner" };

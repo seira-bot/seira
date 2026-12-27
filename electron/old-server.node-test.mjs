@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { descriptorRefusal, isOldServerRefusal, UPDATE_SERVER } from "./old-server.mjs";
+import { descriptorRefusal, healthProblem, isOldServerRefusal, UPDATE_SERVER } from "./old-server.mjs";
+import { PHONE_WIRE_NAMES } from "./phone-wire-names.mjs";
 
 // What Seira v0.1.181 answers at the current environment path, by who asks.
 const REFUSALS = [
@@ -23,6 +24,12 @@ test("no other answer reads as an older Seira server", () => {
     [401, "pair this device from Remote access settings on the host computer"],
     [200, REFUSALS[0][1]], [502, REFUSALS[0][1]], [403, `forbidden: ${"x".repeat(400)} pair this device again`], [403, `forbidden: x; pair this device again${"x ".repeat(200)}`],
   ]) assert.equal(isOldServerRefusal(status, error), false, `${status} ${String(typeof error)}`);
+});
+
+test("only the Seira name in a health answer is a supported server, and the old name reads as too old", () => {
+  assert.equal(healthProblem({ app: "seira", legacyApp: PHONE_WIRE_NAMES.healthApp.legacy }), null);
+  assert.equal(healthProblem({ app: PHONE_WIRE_NAMES.healthApp.legacy }), "tooOld");
+  for (const health of [null, undefined, {}, "seira", { app: ["seira"] }, { app: "Seira" }, { legacyApp: "seira" }, { legacyApp: PHONE_WIRE_NAMES.healthApp.legacy }]) assert.equal(healthProblem(health), "notSeira");
 });
 
 test("a refused descriptor asks a known session for the server's update, anyone else to connect, and keeps every other failure", () => {

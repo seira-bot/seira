@@ -4,8 +4,8 @@ import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarg
 import { oneLine, shortId } from "./output.ts";
 import { stopConversation } from "./run.ts";
 import { runsAsRoot } from "../run-as-root.ts";
-import { acceptedWireNames, sentWireName } from "../../electron/phone-wire-names.mjs";
-import { isOldServerRefusal } from "../../electron/old-server.mjs";
+import { sentWireName } from "../../electron/phone-wire-names.mjs";
+import { healthProblem, isOldServerRefusal } from "../../electron/old-server.mjs";
 import { serverWords } from "./client.ts";
 
 type Rec = Record<string, any>;
@@ -44,7 +44,7 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
   ]);
   const problems: string[] = [];
   const warnings: string[] = [];
-  const isSeira = acceptedWireNames("healthApp").includes(health.app);
+  const isSeira = healthProblem(health) === null;
   if (!isSeira) problems.push(`${client.baseUrl} answered, but it is not Seira`);
   const noJobs = Boolean(server) && server!.capabilities?.jobs !== true;
   const tooOld = noJobs || refusedAsOld;

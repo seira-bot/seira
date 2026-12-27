@@ -1,8 +1,9 @@
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PHONE_WIRE_NAMES } from "../electron/phone-wire-names.mjs";
 import { serverPairingLink } from "../shared/pairing-link.ts";
-import { runPair, runStatus, type CliOptions } from "./cli.ts";
+import { runPair, runSessions, runStatus, type CliOptions } from "./cli.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -240,6 +241,24 @@ describe("pair --ttl", () => {
     const posted = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(posted![1]!.body))).toEqual({ ttlMs: 86_400_000 });
     expect(printed()).toMatch(/until tomorrow /);
+  });
+});
+
+describe("a running server that answers with the old name", () => {
+  it("is named as too old by pair, devices and status, and gets no pairing request", async () => {
+    fetchMock.mockImplementation(async (input) => Response.json(String(input).endsWith("/api/health") ? { app: PHONE_WIRE_NAMES.healthApp.legacy, pid: 12345 } : { environmentId: "e", label: "old" }));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await runPair(options)).toBe(1);
+      expect(await runSessions({ ...options, command: "sessions" })).toBe(1);
+      const status = vi.fn();
+      expect(await runStatus({ ...options, command: "status" }, { log: vi.fn(), error: status, ask: async () => "" })).toBe(1);
+      for (const [line] of [...error.mock.calls, ...status.mock.calls]) expect(line).toContain("is too old for this command. Stop it");
+      expect(error).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.every(([input, init]) => !String(input).includes("/api/auth/") && (init?.method ?? "GET") === "GET")).toBe(true);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 
