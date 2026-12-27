@@ -110,7 +110,7 @@ const URL_MASK = "«redacted URL parameters»";
 
 // The credentials of a URL glued to an earlier one. Masked after every other rule: a mark made first would cut a
 // secret's name from its value. A mark in it needs its space, so it reads one way.
-const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>\/«»])*@/gi;
+const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
 
 /** A URL keeps its scheme, host and path: credentials before the host, and its query and fragment, are masked. */
 function redactUrl(url: string): string {

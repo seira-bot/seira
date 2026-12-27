@@ -86,7 +86,7 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 
 // The credentials of a link glued to an earlier one. Masked after every other rule: a mark made first would cut a
 // secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
-const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>\/«»])*@/gi;
+const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
 
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
