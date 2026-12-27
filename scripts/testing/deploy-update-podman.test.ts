@@ -14,8 +14,8 @@ const REPO = "ghcr.io/seira-bot/seira";
 const posix = process.platform !== "win32";
 
 const id = (letter: string) => `sha256:${letter.repeat(64)}`;
-const OLD = { id: id("a"), refs: [`${REPO}:v0.1.150`, `${REPO}@${id("1")}`], version: "0.1.150", local: true, engine: true, counts: true };
-const NEW = { id: id("b"), refs: [`${REPO}@${id("2")}`, `${REPO}:v0.1.151`], version: "0.1.151", local: false, engine: true, counts: true };
+const OLD = { id: id("a"), refs: [`${REPO}:v0.1.250`, `${REPO}@${id("1")}`], version: "0.1.250", local: true, engine: true, counts: true };
+const NEW = { id: id("b"), refs: [`${REPO}@${id("2")}`, `${REPO}:v0.1.251`], version: "0.1.251", local: false, engine: true, counts: true };
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -34,7 +34,7 @@ function tree(dir: string, prefix = ""): Record<string, string> {
 
 const unitText = (image: string) => `[Container]\nContainerName=seira\nImage=${image}\nNetwork=host\n\n[Service]\nRestart=on-failure\n`;
 
-/** A Podman install on 0.1.150, its unit and settings as the installer writes them, and a stable channel naming `target`.
+/** A Podman install on 0.1.250, its unit and settings as the installer writes them, and a stable channel naming `target`.
  * `extra`: the fake's own switches (failRestore); `old`: what the running version does when it is started again. */
 function install(target: Record<string, unknown> = {}, extra: Record<string, unknown> = {}, old: Record<string, unknown> = {}) {
   const root = mkdtempSync(join(tmpdir(), "seira-update-podman-"));
@@ -48,7 +48,7 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   mkdirSync(join(root, "config", "containers", "systemd"), { recursive: true });
   mkdirSync(join(data, ".seira"), { recursive: true });
   writeFileSync(join(data, ".seira", "bots.json"), '[{"name":"Mira"}]');
-  writeFileSync(join(data, "started-by.txt"), "0.1.150\n");
+  writeFileSync(join(data, "started-by.txt"), "0.1.250\n");
   copyFileSync(SCRIPT, join(home, "update.sh"));
   writeFileSync(join(home, ".env"), `SEIRA_IMAGE=${OLD.refs[1]}\n`, { mode: 0o600 });
   writeFileSync(join(home, "podman.unit"), `${unit}\n`);
@@ -87,7 +87,7 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
     ...extra, serial: 1, composeReadsPin: true, defaultImage: OLD.refs[1], dataVolume: "deploy_data", images: [{ ...OLD, ...old }, { ...NEW, ...target }],
     containers: { seira: { id: "seira-1", image: OLD.id, status: "running", restarts: 0 } },
   }));
-  writeFileSync(join(root, "stable.json"), JSON.stringify({ channel: "stable", version: "0.1.151", image: NEW.refs[0], history: [] }));
+  writeFileSync(join(root, "stable.json"), JSON.stringify({ channel: "stable", version: "0.1.251", image: NEW.refs[0], history: [] }));
   const run = (args: string[] = [], env: Record<string, string> = {}) => {
     const result = spawnSync("bash", [join(home, "update.sh"), ...args], {
       encoding: "utf8", input: "", timeout: 60_000,
@@ -120,11 +120,11 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(box.copies()).toEqual([expect.stringMatching(/^seira_data-before-update-\d{8}T\d{6}Z$/)]);
     expect(done.said).toEqual([
-      "Downloading 0.1.151…",
+      "Downloading 0.1.251…",
       "Stopping the server and copying its data aside…",
-      "Starting 0.1.151…",
+      "Starting 0.1.251…",
       "Waiting for it to answer and to be able to start bots…",
-      "Updated from 0.1.150 to 0.1.151.",
+      "Updated from 0.1.250 to 0.1.251.",
       `The data from before the update is kept in the Podman volume ${box.copies()[0]} until the next update.`,
       "To go back to it: ./update.sh --rollback",
     ]);
@@ -147,14 +147,14 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
     const failed = box.run([], { SEIRA_UPDATE_WAIT_S: "2" });
     expect(failed.status).toBe(1);
     expect(failed.said.slice(-3)).toEqual([
-      "The update to 0.1.151 did not work: it did not answer within 2 seconds.",
+      "The update to 0.1.251 did not work: it did not answer within 2 seconds.",
       "Putting back the version and the data from before the update…",
-      "Your server runs 0.1.150 again, with its data as it was before the update.",
+      "Your server runs 0.1.250 again, with its data as it was before the update.",
     ]);
     expect(box.env()).toBe(`SEIRA_IMAGE=${OLD.refs[1]}\n`);
     expect(box.unit()).toBe(unitText(OLD.refs[1]!));
     expect(box.state().containers.seira).toMatchObject({ image: OLD.id, status: "running" });
-    expect(tree(box.data)).toEqual({ ...before, "started-by.txt": "0.1.150\n0.1.150\n" });
+    expect(tree(box.data)).toEqual({ ...before, "started-by.txt": "0.1.250\n0.1.250\n" });
   });
 
   it("names systemctl and journalctl, never docker compose, when a person has to step in", () => {
@@ -162,14 +162,14 @@ describe.skipIf(!posix)("deploy/update.sh on a Podman install", () => {
     const restore = install({ behaviour: "silent" }, { failRestore: true });
     const failed = restore.run([], { SEIRA_UPDATE_WAIT_S: "2" });
     expect(failed.status).toBe(2);
-    expect(failed.stdout).toContain("To run the server on the data as it is instead: systemctl --user start seira (that starts 0.1.151 again).");
+    expect(failed.stdout).toContain("To run the server on the data as it is instead: systemctl --user start seira (that starts 0.1.251 again).");
     expect(failed.stdout).not.toContain("docker compose");
 
     // The old version is back but does not become healthy either: its log.
     const unhealthy = install({ behaviour: "silent" }, {}, { behaviour: "crashes", lastWords: "the old one fails too" });
     const back = unhealthy.run([], { SEIRA_UPDATE_WAIT_S: "2" });
     expect(back.status).toBe(2);
-    expect(back.said.at(-1)).toBe("0.1.150 and its data are back, but it did not become healthy either (it kept stopping as it started (the old one fails too)). See: journalctl --user -u seira");
+    expect(back.said.at(-1)).toBe("0.1.250 and its data are back, but it did not become healthy either (it kept stopping as it started (the old one fails too)). See: journalctl --user -u seira");
 
     // The new version cannot be stopped to roll back: the command to stop it.
     const stuck = install({ behaviour: "silent" });

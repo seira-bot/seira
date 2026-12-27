@@ -20,6 +20,9 @@
 # run left unfinished (a reboot, a kill) is kept when its new version is healthy; otherwise the next run asks before it
 # puts the old data back, and says what that loses.
 #
+# It starts no version older than OLDEST_VERSION below, --allow-older or not. Going back to the version that ran before an
+# update is always possible.
+#
 # Exit codes, the same ones the connector's update runner reads (connector/host/seira-update-runner.sh):
 #   0    done, or nothing to do
 #   1    the update failed, and the old version and its data are back
@@ -40,6 +43,8 @@ trap '' HUP PIPE
 
 REPO="ghcr.io/seira-bot/seira"
 PINNED="^ghcr\.io/seira-bot/seira@sha256:[0-9a-f]{64}$"
+# The oldest server image that is supported (docs/deploy-vps.md, "Oldest supported version"). The installers name the same.
+OLDEST_VERSION=0.1.199
 STABLE_URL=${SEIRA_STABLE_URL:-https://raw.githubusercontent.com/seira-bot/seira/channels/stable.json}
 NEWEST_URL=${SEIRA_NEWEST_URL:-https://api.github.com/repos/seira-bot/seira/releases/latest}
 # Where an update in the installer's folder takes the update.sh and update-runner.sh of the version it installed: this
@@ -64,9 +69,6 @@ SBIN_DIR=${SEIRA_SBIN_DIR:-/usr/local/sbin}
 BUTTON_UNIT=${SEIRA_SYSTEMD_DIR:-/etc/systemd/system}/seira-update.service
 KEEP_TAG="seira-before-update:local"
 BACKUP_ROLE="com.seira.role=update-backup"
-# What earlier versions wrote on their copies: found and dropped like the current ones, never written.
-LEGACY_BACKUP_ROLE="com.mausbot.role=update-backup"
-LEGACY_RUNNER_COPY="com.mausbot.by=runner"
 # The server's service in a Compose file of v0.1.181 and older. Such a folder moves by the steps of MOVE_DOCS first.
 LEGACY_SERVICE=omb
 MOVE_DOCS="https://github.com/seira-bot/seira/blob/main/docs/self-hosting.md#moving-a-server-installed-before-v01182"
@@ -407,13 +409,10 @@ ${VERIFY}same /from /to backup_files"
 # Every copy of this install's data but the one this update made, dropped once that one has been checked. On a run the
 # server asked for, only the runner's own, and never the newest one before this: a server that damaged its data and then
 # asked would otherwise leave only the damaged copy.
-list_copies() { # [runner] → the copies of this install's data, newest name first, under the current and the earlier labels
-  local current=() earlier=()
-  [ "${1:-}" = runner ] && current=(--filter "label=$RUNNER_COPY" --filter "label=com.seira.project=$J_project") earlier=(--filter "label=$LEGACY_RUNNER_COPY" --filter "label=${LEGACY_RUNNER_COPY%by=*}project=$J_project")
-  {
-    docker volume ls -q --filter "label=$BACKUP_ROLE" --filter "label=com.seira.data=$J_data" ${current[@]+"${current[@]}"}
-    docker volume ls -q --filter "label=$LEGACY_BACKUP_ROLE" --filter "label=com.mausbot.data=$J_data" ${earlier[@]+"${earlier[@]}"}
-  } 2>/dev/null | LC_ALL=C sort -ru
+list_copies() { # [runner] → the copies of this install's data, newest name first
+  local by=()
+  [ "${1:-}" = runner ] && by=(--filter "label=$RUNNER_COPY" --filter "label=com.seira.project=$J_project")
+  docker volume ls -q --filter "label=$BACKUP_ROLE" --filter "label=com.seira.data=$J_data" ${by[@]+"${by[@]}"} 2>/dev/null | LC_ALL=C sort -ru
 }
 drop_older_copies() {
   local volume previous="" copies
@@ -459,7 +458,7 @@ put_back() { # backup data image
   helper "$3" "$1:/from:ro" "$2:/to" -- "$VERIFY"'set -u
 stage=/to/.seira-restore
 old=/to/.seira-replaced
-rm -rf "$stage" "$old" /to/.omb-restore /to/.omb-replaced
+rm -rf "$stage" "$old"
 mkdir "$stage" || exit 1
 if ! cp -a /from/. "$stage"/ || ! same /from "$stage"; then rm -rf "$stage"; exit 1; fi
 if [ -d "$stage/.seira" ] && [ ! -L "$stage/.seira" ]; then
@@ -691,7 +690,7 @@ services:
       # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
       SEIRA_LOOPBACK_TRUST:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -760,7 +759,7 @@ services:
       # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
       SEIRA_LOOPBACK_TRUST:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -805,9 +804,16 @@ stop_server() {
   [ -z "$cid" ] || [ "$(inspect '{{.State.Running}}' "$cid")" = false ]
 }
 
-answers() { compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 5 "http://127.0.0.1:${SEIRA_PORT:-8799}/api/health"' 2>/dev/null | grep -q -e seira -e openmausbot; }
+# Set while the version from before an update starts again. It may be older than OLDEST_VERSION, and v0.1.182 and older
+# do not give the name Seira. wait_healthy has checked by then that the container runs that version's image.
+ANY_NAME=no
+answers() {
+  local body
+  body=$(compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 5 "http://127.0.0.1:${SEIRA_PORT:-8799}/api/health"' 2>/dev/null) && [ -n "$body" ] || return 1
+  [ "$ANY_NAME" = yes ] || printf '%s' "$body" | grep -q seira
+}
 reported_version() {
-  compose exec -T "$SERVICE" sh -c 'for name in seira openmausbot; do curl -sf --max-time 5 "http://127.0.0.1:${SEIRA_PORT:-8799}/.well-known/$name/environment" && break; done' 2>/dev/null | json_top version
+  compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 5 "http://127.0.0.1:${SEIRA_PORT:-8799}/.well-known/seira/environment"' 2>/dev/null | json_top version
 }
 # How many engines can start a bot, as the server counts them (GET /api/health/engines, which a hardened server answers
 # a local caller without a session); nothing from a version without that count.
@@ -1066,7 +1072,7 @@ roll_back() { # why, exit code when the old version is back
     pin_image "$KEEP_TAG"
     compose up -d --no-build >>"$LOG" 2>&1
   fi
-  if wait_healthy "$J_previous_id"; then back=yes; fi
+  if ANY_NAME=yes wait_healthy "$J_previous_id"; then back=yes; fi
   rm -f "$JOURNAL" "$LAST"
   if [ "$back" = yes ]; then
     say "Your server runs $(old_name) again, with its data as it was before the update."
@@ -1212,9 +1218,22 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$WANT_VERSION" ] && ! is_version "$WANT_VERSION"; then refuse "--version takes a released version such as 0.1.151."; fi
 
+# Why version $1 may not start here at all, or nothing. No option changes that.
+unsupported_reason() {
+  if is_version "$1" && older_than "$1" "$OLDEST_VERSION"; then
+    printf '%s' "$1 is older than $OLDEST_VERSION, the oldest version that this update.sh can start, also with --allow-older."
+  fi
+}
+refuse_unsupported() { # version
+  local reason
+  reason=$(unsupported_reason "$1")
+  [ -z "$reason" ] || refuse "$reason Nothing was changed."
+}
+
 # update-runner.sh asks what a plain run would take before it runs one: "image version", nothing changed.
 if [ "$MODE" = target ]; then
   resolve_target
+  refuse_unsupported "$J_version"
   printf '%s %s\n' "$J_target" "$J_version"
   exit 0
 fi
@@ -1318,6 +1337,7 @@ if [ "$MODE" = check ]; then
   [ "$CHANNEL" = newest ] && printf '%s\n' "No version has been made stable yet, so ./update.sh takes the newest release, $J_version."
   [ -f "$JOURNAL" ] && printf '%s\n' "An earlier update did not finish. ./update.sh first says what it would cost to go back, and asks."
   if [ -n "$J_previous" ] && [ "$J_previous" = "$J_target" ]; then printf '%s\n' "That is the version asked for. Nothing to do."
+  elif [ -n "$(unsupported_reason "$J_version")" ]; then printf '%s\n' "$(unsupported_reason "$J_version")" "./update.sh would change nothing."
   elif [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then printf '%s\n' "$(older_reason)" "./update.sh would change nothing without --allow-older."
   else printf '%s\n' "./update.sh would update it to $(new_name)."; fi
   if old_installer_layout; then printf '%s\n' "It would also move Caddy to its own container: in the server's network, HTTPS goes down whenever the server restarts without it."
@@ -1325,6 +1345,7 @@ if [ "$MODE" = check ]; then
   exit 0
 fi
 
+refuse_unsupported "$J_version"
 if [ -z "$J_previous" ] && [ "$REPLACE_BUILD" != yes ]; then
   refuse "This server runs an image built on this machine (docker compose up --build), with whatever ENGINES you baked into it. To stay on your own build: git pull && docker compose up -d --build. To move to the published image instead: ./update.sh --replace-local-build"
 fi
@@ -1360,6 +1381,12 @@ if [ "$J_target_id" = "$J_previous_id" ]; then
   abandon
   say "This server already runs $(new_name). Nothing to do."
   exit 0
+fi
+# The image's own label too: --image names no version, and a tag can be on another image than its name says.
+LABELLED=$(image_version "$J_target_id")
+if [ -n "$(unsupported_reason "$LABELLED")" ]; then
+  abandon
+  refuse_unsupported "$LABELLED"
 fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
   abandon

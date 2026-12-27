@@ -12,7 +12,7 @@ const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "podman", "instal
 const REPO = "ghcr.io/seira-bot/seira";
 const DIGEST = `${REPO}@sha256:${"2".repeat(64)}`;
 const STABLE = `${REPO}@sha256:${"5".repeat(64)}`;
-/** The earlier service's image (v0.1.190 unless a test says otherwise), and the one its update.sh brings. */
+/** The earlier service's image (v0.1.200 unless a test says otherwise), and the one its update.sh brings. */
 const OLD_DIGEST = `${REPO}@sha256:${"3".repeat(64)}`;
 const NEW_DIGEST = `${REPO}@sha256:${"4".repeat(64)}`;
 const posix = process.platform !== "win32";
@@ -41,7 +41,7 @@ const STUBS: Record<string, string> = {
   "image inspect")
     case "$4" in
       *RepoDigests*) printf '%s' "\${FAKE_DIGESTS-${DIGEST}}" | tr ' ' '\\n'; echo ;;
-      *) case "$5" in "${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.190}" ;; "${NEW_DIGEST}") echo v0.1.203 ;; *) echo v0.1.151 ;; esac ;;
+      *) case "$5" in "${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.200}" ;; "${NEW_DIGEST}") echo v0.1.203 ;; *) echo "\${FAKE_IMAGE_VERSION-v0.1.251}" ;; esac ;;
     esac ;;
   "volume ls") printf '%s' "\${FAKE_OLD_COPIES:-}" ;;
   "run --rm") echo 1000 ;;
@@ -70,9 +70,9 @@ esac`,
 for arg; do [ "$prev" = -o ] && out=$arg; prev=$arg; done
 case "$*" in
   *channels/stable.json*) [ "\${FAKE_STABLE_CODE:-404}" = 000 ] && { printf 000; exit 7; }; printf '%s' "\${FAKE_STABLE_BODY:-}" >"$out"; printf '%s' "\${FAKE_STABLE_CODE:-404}" ;;
-  *releases/latest*) printf '{"tag_name": "v0.1.151"}' ;;
+  *releases/latest*) printf '{"tag_name": "v0.1.251"}' ;;
   */deploy/update.sh*) echo "# the updater; it reads podman.unit" >"$out" ;;
-  */api/health*) [ -f "$FAKE/active" ] && echo '{"app":"openmausbot"}' ;;
+  */api/health*) [ -f "$FAKE/active" ] && echo '{"app":"seira"}' ;;
   *) exit 22 ;;
 esac`,
 };
@@ -122,12 +122,12 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     const box = machine();
     const done = box.run(["--port", "8811"]);
     expect(done.status, done.out).toBe(0);
-    expect(done.stdout).toContain("ok    version: v0.1.151, the newest release (no version is stable yet)");
-    expect(box.pulled()).toEqual([`${REPO}:v0.1.151`]);
+    expect(done.stdout).toContain("ok    version: v0.1.251, the newest release (no version is stable yet)");
+    expect(box.pulled()).toEqual([`${REPO}:v0.1.251`]);
     const unit = box.unit()!;
     expect(unit).toContain(`Image=${DIGEST}\n`);
     // systemd turns $$ into $, so the container's shell reads SEIRA_PORT from server.env at each check.
-    expect(unit).toContain("HealthCmd=curl -sf --max-time 4 http://127.0.0.1:$${SEIRA_PORT:-8799}/api/health | grep -q -e seira -e openmausbot\n");
+    expect(unit).toContain("HealthCmd=curl -sf --max-time 4 http://127.0.0.1:$${SEIRA_PORT:-8799}/api/health\n");
     expect(unit).not.toContain("8811");
     expect(box.read(join(box.dir, "server.env"))).toContain("SEIRA_PORT=8811\n");
     expect(unit).toContain(`EnvironmentFile=${box.dir}/server.env\n`);
@@ -155,7 +155,7 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
 
   it("takes the stable channel's image, and refuses a channel that fails or names no digest instead of falling back", () => {
     const stable = machine();
-    const done = stable.run([], { FAKE_STABLE_CODE: "200", FAKE_STABLE_BODY: `{"channel": "stable", "version": "0.1.150", "image": "${STABLE}"}` });
+    const done = stable.run([], { FAKE_STABLE_CODE: "200", FAKE_STABLE_BODY: `{"channel": "stable", "version": "0.1.250", "image": "${STABLE}"}` });
     expect(done.status, done.out).toBe(0);
     expect(done.stdout).toContain("ok    version: the stable channel");
     expect(stable.pulled()).toEqual([STABLE]);
@@ -181,7 +181,7 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     const box = machine();
     const unpinned = box.run([], { FAKE_DIGESTS: "" });
     expect(unpinned.status).toBe(1);
-    expect(unpinned.stderr).toContain(`Seira ${REPO}:v0.1.151 was downloaded, but Podman did not say its digest, so it cannot be pinned`);
+    expect(unpinned.stderr).toContain(`Seira ${REPO}:v0.1.251 was downloaded, but Podman did not say its digest, so it cannot be pinned`);
     expect(box.unit()).toBeNull();
     expect(existsSync(join(box.dir, ".env"))).toBe(false);
 
@@ -203,9 +203,35 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     }
 
     const asked = machine();
-    const pinned = asked.run([], { SEIRA_INSTALL_IMAGE: `${REPO}:v0.1.150` });
+    const pinned = asked.run([], { SEIRA_INSTALL_IMAGE: `${REPO}:v0.1.250` });
     expect(pinned.status, pinned.out).toBe(0);
     expect(asked.unit()).toContain(`Image=${DIGEST}\n`);
+  });
+
+  it("starts no image older than the oldest supported version, asked for or pinned", () => {
+    const older = "Seira v0.1.198 is older than v0.1.199, the oldest version that this installer can start. Nothing was changed.";
+    const asked = machine();
+    const refused = asked.run([], { SEIRA_INSTALL_IMAGE: `${REPO}:v0.1.198`, FAKE_IMAGE_VERSION: "0.1.198" });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(`${older} Name a newer release in SEIRA_INSTALL_IMAGE`);
+    expect(asked.unit()).toBeNull();
+
+    const box = machine();
+    expect(box.run([], { FAKE_IMAGE_VERSION: "v0.1.199" }).status).toBe(0);
+    const unit = box.unit();
+    const pinned = box.run([], { FAKE_IMAGE_VERSION: "v0.1.198" });
+    expect(pinned.status).toBe(1);
+    expect(pinned.stderr).toContain(`${older} Update this service first with: ${box.dir}/update.sh`);
+    expect(box.unit()).toBe(unit);
+
+    // An image of this machine's own, which is never pulled.
+    const keep = "seira-before-update:local";
+    writeFileSync(join(box.dir, ".env"), `SEIRA_IMAGE=${keep}\n`);
+    writeFileSync(join(box.fake, "local"), `${keep}\n`);
+    const local = box.run([], { FAKE_IMAGE_VERSION: "v0.1.198", FAKE_DIGESTS: "" });
+    expect(local.status).toBe(1);
+    expect(local.stderr).toContain(older);
+    expect(box.unit()).toBe(unit);
   });
 
   it("changes nothing while update.sh runs here, or after an update it did not finish", () => {

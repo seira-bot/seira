@@ -4,9 +4,10 @@
 # naming the next release by digest, the same again (nothing to do), --rollback, an update to an image that never
 # answers and damages the data (it must roll back and leave every file as it was), an update killed with SIGKILL while
 # it waits (the next run asks before it puts the data back), a rollback whose restore fails (data and copy untouched,
-# tried again on request), an update whose terminal hangs up half-way (it finishes), a refused downgrade, and a
-# `docker compose stop` that fails (no copy, nothing changed), and the Update server button (deploy/update-runner.sh
-# under systemd): a request the server writes, carrying flags and another image, still runs only the standard update.
+# tried again on request), an update whose terminal hangs up half-way (it finishes), a refused downgrade, a refused
+# version below the oldest supported one, a `docker compose stop` that fails (no copy, nothing changed), and the
+# Update server button (deploy/update-runner.sh under systemd): a request the server writes, carrying flags and
+# another image, still runs only the standard update.
 # In the installer's folder an update also replaces update.sh and update-runner.sh, and the button's copies of them.
 #   LAYOUT=installer  /opt/seira with compose.yaml and a ./data folder, as deploy/install.sh lays it out
 #   LAYOUT=checkout   a copy of deploy/ with docker-compose.yml and the named volume `data`
@@ -43,8 +44,19 @@ copy() {
   [ "$(printf '%s\n' "$found" | grep -c .)" = 1 ] || fail "expected one copy of the data, found: $(printf '%s ' $found)"
   printf '%s' "$found"
 }
-# Every file of the data with its owner, mode and checksum. Read while the server is stopped.
-manifest() { docker run --rm --network none --user 0:0 -v "$1:/d:ro" --entrypoint sh "$REPO:v$FROM" -c 'cd /d && find . -type f -print0 | sort -z | xargs -0 -r stat -c "%u:%g %a %n"; find . -type f -print0 | sort -z | xargs -0 -r sha256sum'; }
+# Every file of the data with its owner, mode and checksum. Read while the server is stopped. Left out: what update.sh
+# leaves out of its copy on purpose, caches and the owner hand-off's key and choices.
+manifest() {
+  docker run --rm --network none --user 0:0 -v "$1:/d:ro" --entrypoint sh "$REPO:v$FROM" -c '
+    files() { find . -type f ! -path "./.cache/*" ! -path "./.npm/_cacache/*" ! -path "./.seira/cache/*" ! -path "./.seira/.cache/*" ! -path "./.seira/tools/npm-home/cache/*" ! -path ./.seira/owner-handoff-key.json ! -path ./.seira/owner-handoff.json -print0 | sort -z; }
+    cd /d && files | xargs -0 -r stat -c "%u:%g %a %n"; files | xargs -0 -r sha256sum'
+}
+# Fails, naming the lines that differ, when two manifests are not the same.
+same_files() { # before after diff-file why
+  diff "$1" "$2" >"$3" && return 0
+  head -n 20 "$3"
+  fail "$4"
+}
 
 # The folders above the install, as the Update server button checks them (update-runner.sh): a fresh Ubuntu server has
 # / and /opt root's and closed to others. A CI image may not; it is set as a server has it, never the check weakened.
@@ -164,7 +176,7 @@ grep -q "Your server runs $FROM again, with its data as it was before the update
 cmp -s "$DIR/.env" "$OUT/env.before" || fail "after the rollback .env differs"
 snapshot=$(copy) || fail "expected one copy of the data"
 manifest "$snapshot" >"$OUT/5-copy.txt"
-diff "$OUT/5-data-before.txt" "$OUT/5-copy.txt" >"$OUT/5-copy-vs-before.diff" || fail "the copy differs from the data before the update"
+same_files "$OUT/5-data-before.txt" "$OUT/5-copy.txt" "$OUT/5-copy-vs-before.diff" "the copy differs from the data before the update"
 (cd "$DIR" && docker compose stop) >/dev/null 2>&1
 manifest "$DATA" >"$OUT/5-data-after.txt"
 diff "$OUT/5-data-before.txt" "$OUT/5-data-after.txt" >"$OUT/5-after-vs-before.diff"
@@ -216,7 +228,7 @@ docker pull -q "$REPO:v$FROM" >/dev/null || fail "could not pull $FROM again"
 in_data 'grep -qx damaged /d/.seira/e2e-sentinel.txt && test ! -e /d/.seira-restore && test ! -e /d/.seira-replaced' || fail "the failed restore changed the data"
 snapshot=$(copy) || fail "expected one copy of the data"
 manifest "$snapshot" >"$OUT/7-copy.txt"
-diff "$OUT/7-data-before.txt" "$OUT/7-copy.txt" >/dev/null || fail "the failed restore changed the copy"
+same_files "$OUT/7-data-before.txt" "$OUT/7-copy.txt" "$OUT/7-copy-vs-before.diff" "the failed restore changed the copy"
 SEIRA_UPDATE_WAIT_S=120 "${UPDATE[@]}" --rollback --yes | tee "$OUT/7-again.txt"
 [ "${PIPESTATUS[0]}" = 0 ] || fail "--rollback after the failed restore did not exit 0"
 [ "$(running_image)" = "$OLD_ID" ] || fail "after the second try another image runs"
@@ -240,6 +252,10 @@ step "9. no older version without --allow-older"
 "${UPDATE[@]}" --version "$FROM" | tee "$OUT/9-older.txt"
 [ "${PIPESTATUS[0]}" = 5 ] || fail "going back to $FROM did not exit 5"
 [ "$(version)" = "$TO" ] || fail "a refused downgrade changed the version"
+"${UPDATE[@]}" --version 0.1.198 --allow-older | tee "$OUT/9-unsupported.txt"
+[ "${PIPESTATUS[0]}" = 4 ] || fail "going below the oldest supported version did not exit 4"
+grep -qF 0.1.199 "$OUT/9-unsupported.txt" || fail "the refusal does not name the oldest supported version"
+[ "$(version)" = "$TO" ] || fail "a refused unsupported version changed the version"
 
 step "10. when docker compose stop fails, no copy is taken and nothing changes"
 # A stand-in for the docker CLI that refuses `compose stop` and passes everything else to the real one.

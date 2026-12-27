@@ -341,12 +341,15 @@ choose_target() {
 
 # --- The server ---------------------------------------------------------------------------------------------------------
 
-answers() { curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/api/health" 2>/dev/null | grep -q -e seira -e openmausbot; }
-reported_version() {
-  for name in seira openmausbot; do
-    curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/.well-known/$name/environment" 2>/dev/null && break
-  done | top_version
+# Set while the version from before an update starts again: v0.1.182 and older do not give the name Seira, and v0.1.181
+# and older do not say their version where a current one does. roll_back has put that version's own files back by then.
+ANY_NAME=no
+answers() {
+  local body
+  body=$(curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/api/health" 2>/dev/null) && [ -n "$body" ] || return 1
+  [ "$ANY_NAME" = yes ] || printf '%s' "$body" | grep -q seira
 }
+reported_version() { curl -sf --max-time 5 --proto '=http' "http://127.0.0.1:$PORT/.well-known/seira/environment" 2>/dev/null | top_version; }
 engine_count() { curl -sS --max-time 10 --proto '=http' "http://127.0.0.1:$PORT/api/health/engines" 2>/dev/null | sed -n 's/.*"engines":\([0-9][0-9]*\).*/\1/p' | head -n 1; }
 restarts() { number "$(systemctl show "$SERVICE.service" -p NRestarts --value 2>/dev/null)"; }
 stopped() { ! systemctl is-active --quiet "$SERVICE.service"; }
@@ -362,6 +365,7 @@ wait_healthy() {
     if [ "$streak" -ge 3 ]; then
       said=$(reported_version)
       [ "$said" = "$want" ] && return 0
+      [ "$ANY_NAME" = yes ] && [ -z "$said" ] && return 0
       WHY="it says it is version ${said:-unknown}, not $want"
       return 1
     fi
@@ -566,7 +570,7 @@ roll_back() { # version copy
     return 2
   fi
   start_server
-  if wait_healthy "$1"; then
+  if ANY_NAME=yes wait_healthy "$1"; then
     rm -f "$JOURNAL"
     say "$1 runs again, with its data from before the update."
     return 1
