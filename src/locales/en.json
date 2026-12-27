@@ -625,6 +625,8 @@
   "releaseNotes.allChanges": "See all changes",
   "releaseNotes.continue": "Continue",
   "releaseNotes.close": "Close",
+  "releaseNotes.items.googleMasked.title": "Google sign-in values are hidden in reports",
+  "releaseNotes.items.googleMasked.body": "A Google access token, refresh token, client secret or sign-in code could stay readable in a bug report, in the file from Export diagnostics or in the text of a tool result. Seira now replaces them with a mark. Still read a report or a file before you share it.",
   "releaseNotes.items.openCodeMoved.title": "A chat with OpenCode no longer gets stuck",
   "releaseNotes.items.openCodeMoved.body": "When a bot on OpenCode 2 moved its session to another folder, later messages in that chat could fail each time Seira had to reopen the session. Now the chat goes on in a new session with the earlier messages. Results of earlier tool calls do not carry over.",
   "releaseNotes.items.capHeldWork.title": "Usage caps now hold unattended work that already started",
