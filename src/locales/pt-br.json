@@ -601,6 +601,8 @@
   "releaseNotes.allChanges": "Ver todas as mudanças",
   "releaseNotes.continue": "Continuar",
   "releaseNotes.close": "Fechar",
+  "releaseNotes.items.googleMasked.title": "Dados de login do Google ficam ocultos nos relatórios",
+  "releaseNotes.items.googleMasked.body": "Um token de acesso ou de renovação do Google, uma chave secreta de cliente ou um código de login podia ficar legível em um relatório de erro, no arquivo de Exportar diagnóstico ou no resultado de uma ferramenta. Agora o Seira os troca por uma marca. Ainda assim, revise antes de compartilhar.",
   "releaseNotes.items.openCodeMoved.title": "Um chat com o OpenCode não fica mais travado",
   "releaseNotes.items.openCodeMoved.body": "Quando um bot no OpenCode 2 movia a sessão para outra pasta, as mensagens seguintes do chat podiam falhar sempre que o Seira reabria a sessão. Agora o chat continua em uma sessão nova com as mensagens anteriores. Resultados de ferramentas anteriores não são levados.",
   "releaseNotes.items.capHeldWork.title": "Limites de uso agora seguram trabalho já iniciado",
