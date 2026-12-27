@@ -350,6 +350,11 @@ describe("CLI startup lifecycle", () => {
     expect(await runOnboardingCommand({ ...options, command: "start" }, io, start)).toBe(1);
     expect(io.error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
     expect(start).not.toHaveBeenCalled();
+    vi.mocked(io.error).mockClear();
+    for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+    const prompts = {} as never;
+    await runOnboardingCommand({ ...options, command: "setup" }, io, start, { prompts }).catch(() => undefined);
+    expect(io.error.mock.calls.flat().join("\n"), "setup itself is not held up").not.toContain("too old for this command");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await runServe(options)).toBe(1);
     expect(error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);

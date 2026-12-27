@@ -20,6 +20,7 @@ vi.mock("./tailscale.ts", () => ({
   tailscaleServe: vi.fn(), clearLeftoverTailscaleServe: vi.fn(), explainTailscaleFailure: vi.fn(),
 }));
 vi.mock("./tunnel.ts", () => ({
+  fleetCredential: () => null, FLEET_CREDENTIAL_ENV: "FIXTURE",
   createTunnelAccount: mocks.createTunnelAccount, describeTunnelAccount: mocks.describeTunnelAccount,
   cleanupTunnelOrigin: vi.fn(), createTunnelOrigin: vi.fn(), describeTunnelState: vi.fn(),
   ensureCloudflared: vi.fn(), guardianEntry: vi.fn(), startTunnel: vi.fn(), tunnelAccess: vi.fn(),
@@ -254,5 +255,13 @@ describe("seira status", () => {
       expect(log).not.toHaveBeenCalled();
       expect(error.mock.calls.join("\n")).toContain("is too old for this command. Stop it, then start it again with this version");
     }
+  });
+
+  it("does not call another program that answers in JSON a running Seira", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: "Not Found" }, { status: 404 }));
+    const log = vi.fn(), error = vi.fn();
+    expect(await runStatus({ ...options, command: "status" }, { log, error, ask: async () => "" })).toBe(1);
+    expect(log.mock.calls.join("\n")).not.toContain("undefined");
+    expect(error.mock.calls.join("\n")).toContain("No Seira server is running here");
   });
 });

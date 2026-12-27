@@ -428,7 +428,8 @@ export async function runSessions(options: CliOptions): Promise<number> {
 export async function runStatus(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
   const old = await oldServerLine(options.port, cliCommand("serve"));
   if (old) return io.error(old), 1;
-  const body: any = await fetch(`http://127.0.0.1:${options.port}${sentWireName("environmentPath")}`).then((r) => r.json()).catch(() => null);
+  const described = await api(options.port, sentWireName("environmentPath")).catch(() => null);
+  const body = described?.status === 200 ? described.body : null;
   if (body && options.json) io.log(JSON.stringify(body, null, 2));
   if (!body) io.error(`No Seira server is running here. Start it: ${cliCommand("serve")}`);
   if (body && !options.json) {
