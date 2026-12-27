@@ -23,7 +23,7 @@ beforeAll(async () => {
     for await (const chunk of req) raw += chunk;
     requests.push({ path: req.url ?? "", body: raw ? JSON.parse(raw) : undefined });
     const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
-    if (req.url === "/.well-known/openmausbot/environment") return send(200, { environmentId: "env-1", label: "Sandbox", version: "0.1.109" });
+    if (req.url === "/.well-known/seira/environment") return send(200, { environmentId: "env-1", label: "Sandbox", version: "0.1.109" });
     if (req.url === "/api/auth/pairing") return send(200, { code: "ABCD-EFGH-JKLM" });
     if (req.url === "/api/auth/pair") {
       const body = JSON.parse(raw);
@@ -58,7 +58,7 @@ describe("connect", () => {
     const result = JSON.parse(out[0]!);
     expect(result).toMatchObject({ ok: true, tokenFile: file, workspace: { label: "Sandbox", environmentId: "env-1" }, session: { label: "CI runner", scopes: ["admin", "client"] } });
     expect(JSON.stringify([out, err])).not.toContain("seira_sess_secret_token_value");
-    expect(requests.map((request) => request.path)).toEqual(["/.well-known/openmausbot/environment", "/api/auth/pairing", "/api/auth/pair"]);
+    expect(requests.map((request) => request.path)).toEqual(["/.well-known/seira/environment", "/api/auth/pairing", "/api/auth/pair"]);
     expect(requests[1]!.body).toEqual({ label: "CI runner", device: "computer" });
   });
 
@@ -106,4 +106,23 @@ describe("connect", () => {
     expect(bare.err[0]).toContain("give the server's address too");
   });
 
+  it("tells a server too old for this command from no server, and sends it no code", async () => {
+    const paths: string[] = [];
+    const old = createServer((req, res) => {
+      paths.push(req.url ?? "");
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "forbidden: loopback host required (pair this device to use the server remotely)" }));
+    });
+    await new Promise<void>((ready) => old.listen(0, "127.0.0.1", ready));
+    try {
+      const at = `http://127.0.0.1:${(old.address() as AddressInfo).port}`;
+      const { io, err } = capture();
+      expect(await runHeadless(["connect", at, "--code", "ABCD-EFGH-JKLM", "--out", join(dir, "token-old")], { io, env: {} })).toBe(5);
+      expect(err.join("\n")).toContain(`the Seira server at ${at} is too old for this command`);
+      expect(err.join("\n")).toContain("update Seira on that server");
+      expect(paths).toEqual(["/.well-known/seira/environment"]);
+    } finally {
+      await new Promise((done) => old.close(done));
+    }
+  });
 });

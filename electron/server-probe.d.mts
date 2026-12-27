@@ -1,6 +1,6 @@
 import type { ServerInputProblem, ServerTransport } from "./server-address.mjs";
 
-export type ServerProbeProblem = ServerInputProblem | "unreachable" | "dns" | "certificate" | "notSeira" | "desktopApp" | "loopback" | "localNetwork"
+export type ServerProbeProblem = ServerInputProblem | "unreachable" | "dns" | "certificate" | "notSeira" | "tooOld" | "desktopApp" | "loopback" | "localNetwork"
   | "desktopAppTailnet" | "tailscaleOff" | "otherTailnet" | "magicDnsOff" | "tailnetBlocked" | "tailnetSilent";
 export type ServerProbe =
   | { outcome: "found"; origin: string; label: string; version: string | null; transport: ServerTransport; code: string | null; credential: string | null }

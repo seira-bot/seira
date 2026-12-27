@@ -5,6 +5,8 @@ import { oneLine, shortId } from "./output.ts";
 import { stopConversation } from "./run.ts";
 import { runsAsRoot } from "../run-as-root.ts";
 import { acceptedWireNames, sentWireName } from "../../electron/phone-wire-names.mjs";
+import { isOldServerRefusal } from "../../electron/old-server.mjs";
+import { serverWords } from "./client.ts";
 
 type Rec = Record<string, any>;
 
@@ -31,8 +33,12 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
   const availableEngines = instances.filter((instance) => instance.snapshot?.state === "available").map((instance) => instance.instanceId);
   const availableCount = typeof models?.counted === "number" ? models.counted : availableEngines.length;
   const quietly = <T>(read: Promise<T>) => read.catch(() => null);
+  let refusedAsOld = false;
   const [server, session, config] = await Promise.all([
-    quietly(client.json<Rec>(sentWireName("environmentPath"))),
+    client.json<Rec>(sentWireName("environmentPath")).catch((error: { status?: number; message?: string }) => {
+      refusedAsOld = isOldServerRefusal(error?.status ?? 0, serverWords(error?.message ?? ""));
+      return null;
+    }),
     quietly(client.json<Rec>("/api/auth/session")),
     quietly(client.json<Rec>("/api/config")),
   ]);
@@ -40,8 +46,10 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
   const warnings: string[] = [];
   const isSeira = acceptedWireNames("healthApp").includes(health.app);
   if (!isSeira) problems.push(`${client.baseUrl} answered, but it is not Seira`);
-  const tooOld = Boolean(server) && server!.capabilities?.jobs !== true;
-  if (tooOld) problems.push(`Seira ${server!.version ?? "(unknown version)"} is too old for the headless commands: it cannot report a conversation's job`);
+  const noJobs = Boolean(server) && server!.capabilities?.jobs !== true;
+  const tooOld = noJobs || refusedAsOld;
+  if (refusedAsOld) problems.push(`the Seira server at ${client.baseUrl} is too old for this command: update it first`);
+  if (noJobs) problems.push(`Seira ${server!.version ?? "(unknown version)"} is too old for the headless commands: it cannot report a conversation's job`);
   if (isSeira && !availableCount) problems.push("no engine is available: set one up with `seira engine set KIND --key-env VAR`");
   if (session?.kind === "session" && typeof session.expiresAt === "number" && session.expiresAt - Date.now() < 14 * DAY) {
     warnings.push(`this session expires in ${Math.max(0, Math.floor((session.expiresAt - Date.now()) / DAY))} days: get a new one with seira connect`);

@@ -33,16 +33,16 @@ const fetchFrom = (routes) => async (url) => {
 };
 
 test("a check sorts a server into connected, a passing problem, or one that needs the person", async () => {
-  const ok = await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }));
+  const ok = await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }));
   assert.deepEqual(ok, { kind: "ok", version: "0.1.140", install: "docker" });
   assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({})), { kind: "transient" });
-  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("", { status: 502 }) })), { kind: "transient" });
-  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("", { status: 401 }) })),
+  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": () => new Response("", { status: 502 }) })), { kind: "transient" });
+  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": () => descriptor(), "/api/auth/session": () => new Response("", { status: 401 }) })),
     { kind: "blocked", reason: "signedOut" });
   let asked = 0;
   assert.deepEqual(await checkServer("http://203.0.113.9:8799", async () => { asked++; return descriptor(); }), { kind: "blocked", reason: "insecure" });
   assert.equal(asked, 0, "nothing is sent to a public http address");
-  assert.equal((await checkServer("http://192.168.1.20:8799", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }))).kind, "ok");
+  assert.equal((await checkServer("http://192.168.1.20:8799", fetchFrom({ "/.well-known/seira/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }))).kind, "ok");
 });
 
 function clock() {
@@ -159,4 +159,20 @@ test("the network coming back, the app in front and a wake each retry; the page'
   tick();
   tick();
   assert.deepEqual(calls, ["sync", "sync", ["retry", "vps"], "sync", ["retry", undefined], ["retry", undefined], ["retry", undefined], ["retry", undefined]]);
+});
+
+test("a saved server too old for this app says so, and its update shows by itself within a minute", async () => {
+  const old = () => new Response(JSON.stringify({ error: "forbidden: loopback host required (pair this device to use the server remotely)" }), { status: 403 });
+  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": old })), { kind: "tooOld" });
+  assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": () => new Response("{}", { status: 404 }) })), { kind: "transient" });
+  const results = [{ kind: "tooOld" }];
+  const h = harness(results);
+  h.status.sync();
+  await settle();
+  assert.deepEqual(h.status.list(), [{ id: "vps", state: "tooOld", since: 0, version: null, behind: false, install: null }]);
+  assert.deepEqual(h.c.pending(), [RECONNECT.healthyMs]);
+  results[0] = { kind: "ok", version: "0.1.147", install: "npx" };
+  await h.c.advance(RECONNECT.healthyMs);
+  await settle();
+  assert.equal(h.status.list()[0].state, "connected");
 });

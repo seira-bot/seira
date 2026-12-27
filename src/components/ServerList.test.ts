@@ -64,6 +64,14 @@ it("each saved server says how it is reached and how it is doing, with one thing
   expect(environments.retry).toHaveBeenCalledWith("mini");
 });
 
+it("a server too old for this app says that it needs an update, with Try now for afterwards", async () => {
+  statuses = [{ id: "vps", state: "tooOld", since: 0, version: null, behind: false, install: null }];
+  await mount();
+  expect(row("vps").querySelector("[data-server-state]")?.textContent).toBe("Too old for this app · update Seira on the serverTry now");
+  await click(buttonIn(row("vps").querySelector("[data-server-state]")!, "Try now"));
+  expect(environments.retry).toHaveBeenCalledWith("vps");
+});
+
 it("the update note shows only for a server behind this app, with the command that fits its install, and hides", async () => {
   await mount();
   const notes = [...host.querySelectorAll("[data-server-behind]")];

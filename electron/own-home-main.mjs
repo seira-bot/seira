@@ -11,6 +11,7 @@ import { freezeAnswer } from "./one-home-main.mjs";
 import { awayIn, createOneHome, parseJournal } from "./one-home.mjs";
 import nativeText from "./native-text.cjs";
 import { sentWireName } from "./phone-wire-names.mjs";
+import { isOldServerRefusal } from "./old-server.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const ORIGIN = /^https?:\/\/[^/\s]+$/u;
@@ -60,7 +61,7 @@ export function serverRequests(place, fetchImpl) {
       const [session, described] = await Promise.all([request("GET", "/api/auth/session").then(answer), request("GET", sentWireName("environmentPath")).then(answer)]);
       const signedIn = session.ok && session.body?.kind === "session";
       return { signedIn, own: signedIn && session.body.own === true, environmentId: typeof described.body?.environmentId === "string" ? described.body.environmentId : null,
-        takesMove: Number(described.body?.capabilities?.move) >= 1, status: session.status };
+        tooOld: isOldServerRefusal(described.status, described.body?.error), takesMove: Number(described.body?.capabilities?.move) >= 1, status: session.status };
     },
   };
 }
@@ -70,6 +71,7 @@ export async function openServerSession(chosen, fetchImpl, t = nativeText.englis
   const server = serverRequests(chosen, fetchImpl);
   const who = await server.who();
   if (!who.signedIn) throw tagged(t("native.home.signedOut", { name: chosen.name }), "signed_out", { status: who.status === 403 ? 403 : 401 });
+  if (who.tooOld) throw tagged(t("native.home.updateServer", { name: chosen.name }), "too_old");
   if (who.environmentId !== chosen.environmentId) throw tagged(t("native.home.serverChanged", { name: chosen.name }), "other_server");
   if (!who.own) throw tagged(t("native.home.otherPeople", { name: chosen.name }), "not_own");
   return {

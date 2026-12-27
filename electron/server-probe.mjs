@@ -3,6 +3,7 @@
 import { EXAMPLE_ADDRESS, isLoopbackHost, parseServerInput, serverTransport } from "./server-address.mjs";
 import { bareAddress, inTailscaleRange, isTailnetName } from "./tailnet.mjs";
 import { sentWireName } from "./phone-wire-names.mjs";
+import { isOldServerRefusal } from "./old-server.mjs";
 import { isPlainOriginText } from "./pair-link.mjs";
 
 const DESCRIPTOR = sentWireName("environmentPath");
@@ -24,6 +25,7 @@ export const CONNECT_PROBLEM_KEYS = Object.freeze({
   dns: "native.connect.dns",
   certificate: "native.connect.certificate",
   notSeira: "native.connect.notSeira",
+  tooOld: "native.connect.tooOld",
   desktopApp: "native.connect.desktopApp",
   desktopAppTailnet: "native.connect.desktopAppTailnet",
   loopback: "native.connect.loopback",
@@ -96,17 +98,18 @@ async function readSmallBody(response) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** A desktop app's companion refusal is a small JSON body; anything larger or not shaped like it isn't one. */
-async function isDesktopAppRefusal(response) {
+/** Who refused: Seira's own refusals are a small JSON body; anything larger or not shaped like one is another program's. */
+async function refusalKind(response) {
   if (Number(response.headers?.get?.("content-length")) > REFUSAL_MAX_BYTES) {
     void response.body?.cancel().catch(() => {});
-    return false;
+    return "notSeira";
   }
   const text = await readSmallBody(response).catch(() => null);
-  if (text === null) return false;
+  if (text === null) return "notSeira";
   let error;
-  try { error = JSON.parse(text)?.error; } catch { return false; }
-  return typeof error === "string" && DESKTOP_APP_REFUSAL.test(error);
+  try { error = JSON.parse(text)?.error; } catch { return "notSeira"; }
+  if (response.status === 401 && typeof error === "string" && DESKTOP_APP_REFUSAL.test(error)) return "desktopApp";
+  return isOldServerRefusal(response.status, error) ? "tooOld" : "notSeira";
 }
 
 async function describe(origin, fetchImpl, timeoutMs) {
@@ -116,8 +119,7 @@ async function describe(origin, fetchImpl, timeoutMs) {
   } catch (error) {
     return { ok: false, kind: failureKind(error) };
   }
-  if (response.status === 401) return { ok: false, kind: await isDesktopAppRefusal(response) ? "desktopApp" : "notSeira" };
-  if (!response.ok) return { ok: false, kind: "notSeira" };
+  if (!response.ok) return { ok: false, kind: await refusalKind(response) };
   const body = await response.json().catch(() => null);
   if (typeof body?.environmentId !== "string" || !body.environmentId) return { ok: false, kind: "notSeira" };
   return { ok: true, environmentId: body.environmentId, label: typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : new URL(origin).host,
@@ -127,7 +129,7 @@ async function describe(origin, fetchImpl, timeoutMs) {
 /**
  * Reads the sheet's fields and finds the server: `{ outcome: "found", origin, label, version, transport, code, credential }`,
  * or `{ outcome: "problem", problem, host?, code? }` with one of parseServerInput's problems or: unreachable, dns,
- * certificate, notSeira, desktopApp (another computer's Seira desktop app, which can't be a server), loopback (an address on this computer that is this app's own workspace, or nothing at all).
+ * certificate, notSeira, tooOld (a Seira server that needs an update first), desktopApp (another computer's Seira desktop app, which can't be a server), loopback (an address on this computer that is this app's own workspace, or nothing at all).
  * `ownEnvironmentId()`: this app's own local workspace, so a "this computer" link copied off a server is caught.
  */
 export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnvironmentId = async () => null, timeoutMs = 6_000, platform = process.platform, tailnet = () => true, magicDns = async () => null }) {
@@ -145,10 +147,10 @@ export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnv
       const kind = found.kind === "noRoute" ? "unreachable" : found.kind;
       // macOS 15 blocks an app from the local network until the person allows it, and the request then just fails.
       const blockedOnMac = platform === "darwin" && serverTransport(origin) === "private-http" && (kind === "unreachable" || kind === "timeout");
-      // Once a candidate turned out to be another computer's desktop app, that's the problem to report.
-      if (failure?.problem === "desktopApp") continue;
-      const onTailnet = loopback || found.kind === "certificate" || found.kind === "notSeira" ? null : await tailnetCause({ hostname, kind: found.kind, platform, tailnet, magicDns });
-      const problem = loopback ? { problem: "loopback", host } : onTailnet ? { problem: onTailnet, host } : blockedOnMac ? { problem: "localNetwork", host }
+      // Once a candidate turned out to be another computer's desktop app or an older server, that's the problem to report.
+      if (failure?.problem === "desktopApp" || failure?.problem === "tooOld") continue;
+      const onTailnet = loopback || found.kind === "certificate" || found.kind === "notSeira" || found.kind === "tooOld" ? null : await tailnetCause({ hostname, kind: found.kind, platform, tailnet, magicDns });
+      const problem = loopback && kind !== "tooOld" ? { problem: "loopback", host } : onTailnet ? { problem: onTailnet, host } : blockedOnMac ? { problem: "localNetwork", host }
         : { problem: kind === "refused" || kind === "timeout" ? "unreachable" : kind, host, ...(kind === "refused" || kind === "timeout" ? { reason: kind } : {}) };
       // A later guess at a tailnet name that just didn't answer says less than whatever an earlier one said.
       if (!(failure && problem.problem === "tailnetSilent")) failure = problem;

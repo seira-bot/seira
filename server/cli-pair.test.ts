@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverPairingLink } from "../shared/pairing-link.ts";
-import { runPair, type CliOptions } from "./cli.ts";
+import { runPair, runStatus, type CliOptions } from "./cli.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -59,8 +59,8 @@ beforeEach(() => {
       if (init?.method === "POST") return Response.json({ code, expiresAt: Date.now() + 300_000, url: `${advertisedOrigin}/pair#code=${code}` });
       return Response.json({ pairings: [], publicUrl });
     }
-    if (url === `${local}/.well-known/openmausbot/environment`) return Response.json({ environmentId: workspaceId });
-    if ([advertisedOrigin, explicitOrigin].some((origin) => url === `${origin}/.well-known/openmausbot/environment`)) {
+    if (url === `${local}/.well-known/seira/environment`) return Response.json({ environmentId: workspaceId });
+    if ([advertisedOrigin, explicitOrigin].some((origin) => url === `${origin}/.well-known/seira/environment`)) {
       return Response.json({ environmentId: remoteWorkspaceId });
     }
     // No real network fallback is allowed, including stale saved addresses.
@@ -239,5 +239,20 @@ describe("pair --ttl", () => {
     const posted = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(posted![1]!.body))).toEqual({ ttlMs: 86_400_000 });
     expect(printed()).toMatch(/until tomorrow /);
+  });
+});
+
+describe("seira status", () => {
+  it("names a running server that is too old for this command, and prints no made-up details", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      expect(String(input)).toBe(`http://127.0.0.1:${options.port}/.well-known/seira/environment`);
+      return Response.json({ error: "no route: GET /.well-known/seira/environment" }, { status: 404 });
+    });
+    for (const json of [false, true]) {
+      const log = vi.fn(), error = vi.fn();
+      expect(await runStatus({ ...options, command: "status", json }, { log, error, ask: async () => "" })).toBe(1);
+      expect(log).not.toHaveBeenCalled();
+      expect(error.mock.calls.join("\n")).toContain("is too old for this command. Stop it, then start it again with this version");
+    }
   });
 });

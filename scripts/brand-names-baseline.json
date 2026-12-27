@@ -153,16 +153,9 @@
     "1d6fff6168a1db22",
     "8516a730b46b495b"
   ],
-  "electron/bot-link-main.node-test.mjs": [
-    "043280a91bf6d462"
-  ],
   "electron/chat-link.node-test.mjs": [
     "21d40f77a956d560",
     "3ed0a22faf650719"
-  ],
-  "electron/clean-workspace.node-test.mjs": [
-    "3bbf02979c15fe80",
-    "8c0b6dc53f5fd315"
   ],
   "electron/cloud-account.mjs": [
     "50fe06cfc17dcb3f"
@@ -170,29 +163,11 @@
   "electron/cloud-account.node-test.mjs": [
     "7d3d0fa8857990c1"
   ],
-  "electron/cloud-first-open.node-test.mjs": [
-    "5ef99553d67fedac"
-  ],
-  "electron/cloud-lending.node-test.mjs": [
-    "42b6ccece4add34b"
-  ],
   "electron/cloud-power.node-test.mjs": [
     "5c58d153da82ee6e",
     "877e5930590fc596",
     "9806c80e2eb36d95",
     "ba615e59011b4d1e"
-  ],
-  "electron/cloud-send-big.node-test.mjs": [
-    "07d9a0215ac9dcda",
-    "07d9a0215ac9dcda",
-    "930c0f61a6cea62a"
-  ],
-  "electron/cloud-send-move.node-test.mjs": [
-    "7582147bac46eee1",
-    "f54ce1687164d753"
-  ],
-  "electron/cloud-send-team.node-test.mjs": [
-    "07d9a0215ac9dcda"
   ],
   "electron/cloud-sync-client.node-test.mjs": [
     "a52c30e2a82d7bbc"
@@ -209,12 +184,6 @@
     "941f8533eb1e72c4",
     "e8fb0dfe2d229d0b"
   ],
-  "electron/computer-asks.node-test.mjs": [
-    "649d35bca95ded01"
-  ],
-  "electron/computer-sharing-races.node-test.mjs": [
-    "3b38d6e709308b5d"
-  ],
   "electron/desktop-companion-client.test.mjs": [
     "033da090707de32e",
     "0a236ae946b0e42e",
@@ -226,10 +195,6 @@
   ],
   "electron/fixtures/home-window-world.mjs": [
     "1aa81ff79b3713f0"
-  ],
-  "electron/home-window.node-test.mjs": [
-    "8ea19042030e9747",
-    "a2c3a4c9cf53054e"
   ],
   "electron/included-pages.test.mjs": [
     "c53fd2778442a885"
@@ -342,31 +307,12 @@
     "f2f0a42290bd74d1",
     "fa70d6392870e441"
   ],
-  "electron/lend-automatically.node-test.mjs": [
-    "0e7bd6d3786368ab"
-  ],
-  "electron/lend-own-server.node-test.mjs": [
-    "2369b1fa301658f6"
-  ],
-  "electron/lending-accounts.node-test.mjs": [
-    "e2447ec016bd05a8"
-  ],
-  "electron/lending-goodbyes.node-test.mjs": [
-    "d441a261b8f6f830"
-  ],
-  "electron/lending-guards.node-test.mjs": [
-    "fb14ea1fa0d8fe1c"
-  ],
   "electron/open-at-login.node-test.mjs": [
     "52ec993c402f7a61",
     "52ec993c402f7a61",
     "7d80b9fcee018dca",
     "f243cfb965e0ab72",
     "f3ee26e5dc2c83eb"
-  ],
-  "electron/own-home-main.node-test.mjs": [
-    "d6ccaf252cd22a44",
-    "f162f6d13bd7084a"
   ],
   "electron/phone-wire-names.mjs": [
     "24e3b9749498e8b2",
@@ -389,21 +335,6 @@
   ],
   "electron/server-boot-probe.node-test.mjs": [
     "a4849306757ee5ee"
-  ],
-  "electron/server-status.node-test.mjs": [
-    "40e2f7f10029abcc",
-    "5108125dd482a3c9",
-    "5dbcc76393572308",
-    "f1f8187979168b97"
-  ],
-  "electron/shared-computer-access.node-test.mjs": [
-    "6c9953a924486e08"
-  ],
-  "electron/sharing-persistence.node-test.mjs": [
-    "39ec9faebd5b1b11"
-  ],
-  "electron/use-my-mac.node-test.mjs": [
-    "0e7bd6d3786368ab"
   ],
   "evals/live/judge/prompts/open-ended-v1.md": [
     "1a052a44b627f234"
@@ -498,18 +429,6 @@
   "server/cli-data-move.test.ts": [
     "1a93e73ee927124f"
   ],
-  "server/cli-lifecycle.test.ts": [
-    "11ec45616cd2ddfa",
-    "2390eb0fb32e145b",
-    "5fa635feb35f88c9",
-    "8634540c8cc47325",
-    "b73ebdaac17b843d",
-    "f086627b3b7e7590"
-  ],
-  "server/cli-pair.test.ts": [
-    "c250db2eefcad1dd",
-    "d0edb4cceb63e20b"
-  ],
   "server/cli.test.ts": [
     "55c0d3a0d66b64ca",
     "9cbf1eba4618f790"
@@ -563,13 +482,6 @@
   "server/drivers/muse-code.test.ts": [
     "53c61890abacec95",
     "749160346103a9fe"
-  ],
-  "server/headless/connect.test.ts": [
-    "2ab15c3ea9468c6a",
-    "60d18ddc1eb5b5ea"
-  ],
-  "server/headless/doctor.test.ts": [
-    "2c5b172460f1fc46"
   ],
   "server/host/room-transcript.test.ts": [
     "a5db04cf704fa18e",
@@ -636,9 +548,6 @@
     "4502bd31a20dcea9",
     "d0a3d3d6e376ef28"
   ],
-  "server/one-home-outdated.e2e.test.ts": [
-    "17f1db0bf459488b"
-  ],
   "server/org-library.test.ts": [
     "7c1875b09065d09c"
   ],
@@ -679,15 +588,11 @@
     "14279d37e940a57b",
     "1fdac1b95b0b5b59",
     "62f0b04e83db6813",
-    "8db2336acb829343",
     "a1764f1daacbeb51",
     "a79241cee439b25e",
     "af9e262b8d5a1f1f",
     "b36071de07a27050",
     "d9933b443b54644c"
-  ],
-  "server/phone-wire-names.test.ts": [
-    "76b554a147c46121"
   ],
   "server/records-block.test.ts": [
     "0063aab924f2e508",

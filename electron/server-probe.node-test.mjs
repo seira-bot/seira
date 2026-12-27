@@ -170,3 +170,26 @@ test("a 401 body whose cancellation never settles does not hold up the probe", a
     assert.equal((await probeServer({ address: "seira.example.com", fetch: fakeFetch({ "https://seira.example.com": stuck }).fetch })).problem, "notSeira");
   }
 });
+
+const refusal = (status, error) => () => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
+
+test("a Seira server too old for this app is named as one that needs an update, not as no Seira server", async () => {
+  const pairFirst = refusal(403, "forbidden: this request came through a proxy (pair this device to use the server remotely)");
+  assert.deepEqual(await probeServer({ address: "https://seira.example.com", fetch: fakeFetch({ "https://seira.example.com": pairFirst }).fetch }), { outcome: "problem", problem: "tooOld", host: "seira.example.com" });
+  const noRoute = refusal(404, "no route: GET /.well-known/seira/environment");
+  assert.deepEqual(await probeServer({ address: "http://127.0.0.1:8799", fetch: fakeFetch({ "http://127.0.0.1:8799": noRoute }).fetch }), { outcome: "problem", problem: "tooOld", host: "127.0.0.1:8799" });
+  for (const origin of ["https://192.168.1.30:8799", "http://192.168.1.30:8799"]) {
+    assert.equal((await probeServer({ address: "192.168.1.30:8799", fetch: fakeFetch({ [origin]: pairFirst }).fetch, platform: "darwin" })).problem, "tooOld", "the other guess that did not answer says less");
+  }
+  assert.equal((await probeServer({ address: "http://macmini.tail1234.ts.net:8799", fetch: fakeFetch({ "http://macmini.tail1234.ts.net:8799": pairFirst }).fetch, tailnet: () => false })).problem, "tooOld");
+  assert.equal((await probeServer({ address: "https://seira.example.com", fetch: fakeFetch({ "https://seira.example.com": refusal(404, "Not Found") }).fetch })).problem, "notSeira");
+});
+
+test("only the current path is asked, and a server that is too old is never opened", async () => {
+  const asked = [], opened = [];
+  const connect = createServerConnect({ fetch: async (url) => { asked.push(new URL(url).pathname); return refusal(404, "no route: GET /.well-known/seira/environment")(); }, ownEnvironmentId: async () => null,
+    ask: async () => true, open: (found) => opened.push(found), t: (key, params) => `${key} ${params.host}` });
+  assert.equal((await connect.connect("https://seira.example.com", "abcd-efgh-jklm")).problem, "tooOld");
+  await assert.rejects(connect.connectAsking("https://seira.example.com"), /native\.connect\.tooOld seira\.example\.com/);
+  assert.deepEqual([asked, opened], [["/.well-known/seira/environment", "/.well-known/seira/environment"], []]);
+});

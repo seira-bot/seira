@@ -56,6 +56,7 @@ import { signInFromEnv, type AppConfig } from "./config.ts";
 import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, openTunnelCredentials, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
 import { planTunnel, type TunnelPlan } from "./cli-tunnel-plan.ts";
 import { acceptedWireNames, sentWireName } from "../electron/phone-wire-names.mjs";
+import { isOldServerRefusal } from "../electron/old-server.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export interface CliOptions {
@@ -426,7 +427,12 @@ export async function runSessions(options: CliOptions): Promise<number> {
 }
 
 export async function runStatus(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
-  const body: any = await fetch(`http://127.0.0.1:${options.port}${sentWireName("environmentPath")}`).then((r) => r.json()).catch(() => null);
+  const described = await api(options.port, sentWireName("environmentPath")).catch(() => null);
+  if (isOldServerRefusal(described?.status ?? 0, described?.body?.error)) {
+    io.error(`The Seira server on port ${options.port} is too old for this command. Stop it, then start it again with this version: ${cliCommand("serve")}`);
+    return 1;
+  }
+  const body: any = described?.status === 200 ? described.body : null;
   if (body && options.json) io.log(JSON.stringify(body, null, 2));
   if (!body) io.error(`No Seira server is running here. Start it: ${cliCommand("serve")}`);
   if (body && !options.json) {
