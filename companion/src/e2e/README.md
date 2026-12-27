@@ -324,7 +324,8 @@ own the `sid`, and a `sid` is single-use with a 10 s life. The relay then splice
 | Handshake deadline | 10 s, both ends |
 | yamux ping | Every 20 s; dead if no answer in 10 s |
 | Relay WebSocket ping (to every socket it owns) | Every 20 s; dead if no pong in 10 s |
-| Phone direct attempt timeout / relay attempt timeout | 5 s / 10 s |
+| Phone direct attempt timeout | 5 s |
+| Phone relay attempt timeout | 10 s to open the WebSocket, then 15 s for `ready`. The relay waits 10 s for the host's data socket, so its 4408 arrives before the phone gives up |
 | Host reconnect after loss | Immediate, then 1, 2, 4 … 60 s with ±20% jitter. The count resets only after a control socket has stayed connected 30 s, so a relay that accepts and then drops the socket at once is not redialled in a loop. After 4429, at least 30 s |
 | Host waits for `hello` | 15 s after dialling; then the socket is dropped and the next node dialled with the backoff above |
 | Host liveness check | Every 2 min ±20% while connected, and when the network changes: an `auth` with the current token, answered by `hello` within 10 s, or the socket is dropped and dialled again with the backoff above, after at least a random 0–5 s |
