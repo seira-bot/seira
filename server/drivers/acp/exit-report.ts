@@ -29,8 +29,9 @@ export function exitInWords(code: number | null, signal: NodeJS.Signals | null =
 
 // Beyond shared/redact.ts: what a sign-in prints. A link's query (state, code, PKCE challenge), Google's token and code
 // shapes, a value after a secret-sounding name, and any long opaque run.
-// A redaction mark holds spaces, so a link reads it as one piece.
-const LINK_QUERY = /\b(https?:\/\/(?:«redacted[^«»\r\n]*»|[^\s?#"'<>])+)[?#](?:«redacted[^«»\r\n]*»|[^\s"'<>])*/gi;
+// A redaction mark holds spaces, so a link reads it as one piece. The piece requires the space: a mark without one
+// would also match character by character, and many of them would backtrack exponentially.
+const LINK_QUERY = /\b(https?:\/\/(?:«redacted [^«»\r\n]*»|[^\s?#"'<>])+)[?#](?:«redacted [^«»\r\n]*»|[^\s"'<>])*/gi;
 const GOOGLE_SHAPES = [/\bya29\.[\w.-]+/g, /\b1\/\/[\w.-]{16,}/g, /\b4\/[\w-]{16,}/g, /\bGOCSPX-[\w-]+/g];
 const SECRET_NAME = "(code|state|token|secret|password|passwd|verifier|challenge|credential|cookie|session|key|auth)";
 // After `=` a value is masked from four characters (a six-digit code); after a colon, prose like "Error code: ENOENT" stays.

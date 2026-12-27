@@ -76,6 +76,15 @@ describe("masking an engine's diagnostic lines", () => {
     }
   });
 
+  it("reads a link holding many redaction marks without stalling", () => {
+    for (const mark of ["«redacted»", "«redacted 1 chars»", "«redacted "]) {
+      const started = performance.now();
+      maskDiagnosticLine(`GET https://example.test/${mark.repeat(2000)}`);
+      expect(performance.now() - started, mark).toBeLessThan(1000);
+    }
+    expect(maskDiagnosticLine("GET https://example.test/«redacted»/cb?other=private-tail done")).not.toContain("private-tail");
+  });
+
   it("caps a long line", () => {
     expect(maskDiagnosticLine(`fatal: ${"word ".repeat(200)}`).length).toBeLessThanOrEqual(301);
   });
