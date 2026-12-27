@@ -1,8 +1,27 @@
 diff --git a/scripts/testing/automations-journey.ui.e2e.test.ts b/scripts/testing/automations-journey.ui.e2e.test.ts
-index c1302c9..fa1d8ab 100644
+index c1302c99eb..cbcaf5b9e2 100644
 --- a/scripts/testing/automations-journey.ui.e2e.test.ts
 +++ b/scripts/testing/automations-journey.ui.e2e.test.ts
-@@ -138,7 +138,14 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+@@ -16,6 +16,7 @@ import { freePortBlock } from "../../server/testing/ports.ts";
+ import { launchRestartableServer, type RestartableServer } from "../../server/testing/restartable-server.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv, type UiHandle } from "./control-seira-ui.ts";
++import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
+ import { mountPreview } from "./preview-fixture.ts";
+ import { readJsonLines } from "../../server/testing/json-lines.ts";
+ 
+@@ -57,7 +58,9 @@ type App = Awaited<ReturnType<typeof openApp>>;
+       return response.json();
+     };
+     const bot = (await api("GET", "/api/bots?messages=0")).bots[0];
+-    const setReply = (fail: boolean) => writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script: [{ key: "check", match: ["Check notification history."], repeat: true, steps: [], ...(fail ? { failWith: "Provider disconnected." } : { reply: "Nothing new." }) }] } }));
++    const setReply = (fail: boolean) => writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script: [{ key: "check", match: ["Check notification history."], repeat: true, steps: [], ...(fail ? { failWith: "Provider disconnected." } : { reply: "Nothing new." }) },
++      // A failed run starts once more by itself, without repeating the instructions; that start must fail the same way.
++      ...(fail ? [{ key: "check-retry", match: ["[Seira: this run's first start"], repeat: true, steps: [], failWith: "Provider disconnected." }] : [])] } }));
+     const { routine } = await api("POST", "/api/routines", { name: "Keep an eye on my day", prompt: "Check notification history.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+     let failedId = "";
+     for (let index = 0; index < 7; index++) {
+@@ -138,7 +141,14 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
    const openAutomations = async () => {
      // A narrow window keeps the sidebar behind its menu button.
      await evaluate(`document.querySelector('button[aria-label="Open bot list"]')?.click(); true`);
@@ -18,8 +37,121 @@ index c1302c9..fa1d8ab 100644
      await expect.poll(() => text("main h1"), { timeout: 15_000 }).toBe("Automations");
    };
    /** Opens a bot's chat; with `thread`, that conversation, as a person would from the bot's thread list. */
+@@ -193,11 +203,12 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     await select("Who should do it?", "Scout");
+     await screenshot("new-box");
+     await click("Set it up");
+-    await expect.poll(() => cardText(SCHEDULE), { timeout: 30_000 }).toContain("Next: today 9:00 AM");
+-    expect(await cardText(SCHEDULE)).toMatch(/^Set up: Every day at 9 AM, Scout sends you a summary of your inbox\nNext: (today|tomorrow) 9:00 AM/);
++    await expect.poll(() => cardText(SCHEDULE), { timeout: 30_000 }).toContain("First run today 9:00 AM");
++    expect(await cardText(SCHEDULE)).toMatch(/^Set up: Every day at 9 AM, Scout sends you a summary of your inbox\nFirst run (today|tomorrow) 9:00 AM/);
+     await screenshot("chat-card");
+     await openAutomations();
+-    await expect.poll(() => rowText(SCHEDULE)).toMatch(/Working · hasn't run yet · next: (today|tomorrow) 9:00 AM/);
++    await expect.poll(() => rowText(SCHEDULE)).toMatch(/First run (today|tomorrow) 9:00 AM/);
++    expect(await rowStatus(SCHEDULE)).toBe("working");
+     await screenshot("list-one");
+ 
+     // 2. From chat: "whenever our form sends a lead" → the card → Copy address → a real call with the right secret runs
+@@ -250,7 +261,10 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+       expect(await rowStatus(sentence)).toBe("paused");
+       expect(await flip(sentence)).toBe("false");
+       await expect.poll(() => rowStatus(sentence)).toBe("working");
+-      if (sentence === SCHEDULE) expect(await rowText(sentence)).toMatch(/Working · hasn't run yet · next: (today|tomorrow) 9:00 AM/);
++      if (sentence === SCHEDULE) {
++        expect(await rowText(sentence)).toMatch(/First run (today|tomorrow) 9:00 AM/);
++        expect(await rowStatus(sentence)).toBe("working");
++      }
+       await reload();
+       await openAutomations();
+       expect(await rowStatus(sentence)).toBe("working");
+@@ -271,7 +285,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     expect(await panel()).toMatch(/^.+\nPaused\n/);
+     await clickIn('aside[aria-label="Automation"]', "Resume");
+     await expect.poll(panel).toMatch(/^.+\nWorking\n/);
+-    await expect.poll(() => rowText(SCHEDULE)).toMatch(/next: (today|tomorrow) 9:00 AM/);
++    await expect.poll(() => rowText(SCHEDULE)).toMatch(/First run (today|tomorrow) 9:00 AM/);
+     await click("Close");
+ 
+     await openChat("Scout", MAIN);
+@@ -282,7 +296,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     await openChat("Scout", MAIN);
+     await expect.poll(() => cardText(SCHEDULE)).toMatch(/\nPaused\nResume/);
+     expect(await clickCard(SCHEDULE, "Resume")).toBe(true);
+-    await expect.poll(() => cardText(SCHEDULE)).toMatch(/\nNext: (today|tomorrow) 9:00 AM\nPause/);
++    await expect.poll(() => cardText(SCHEDULE)).toMatch(/\nFirst run (today|tomorrow) 9:00 AM\nPause/);
+     expect(await clickCard(FORM, "Pause")).toBe(true);
+     await expect.poll(() => cardText(FORM)).toMatch(/\nPaused\nResume/);
+     expect(await clickCard(FORM, "Resume")).toBe(true);
+@@ -320,7 +334,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     // 6. A run that fails because the bot is signed out puts it first under Needs you, with the one button that fixes it,
+     // and its future days on the calendar say so too.
+     await say("Scout", "every day at 5pm, check the sales inbox", MAIN);
+-    await expect.poll(() => cardText(FAILING), { timeout: 30_000 }).toContain("Next:");
++    await expect.poll(() => cardText(FAILING), { timeout: 30_000 }).toContain("First run ");
+     await openAutomations();
+     await openRow(FAILING);
+     await clickIn('aside[aria-label="Automation"]', "Run now");
+@@ -356,7 +370,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+ 
+     // 8. Deleting a bot takes its automations with it: off the list, off the calendar, and nothing of it runs.
+     await say("Ledger", "every morning, summarize my inbox");
+-    await expect.poll(() => cardText("Every day at 9 AM, Ledger sends you a summary of your inbox"), { timeout: 30_000 }).toContain("Next:");
++    await expect.poll(() => cardText("Every day at 9 AM, Ledger sends you a summary of your inbox"), { timeout: 30_000 }).toContain("First run ");
+     await say("Ledger", "whenever our form sends a lead, draft a follow-up");
+     await expect.poll(() => cardText("When your sales form sends something, Ledger drafts a follow-up for the lead"), { timeout: 30_000 }).toContain("Hasn't run yet");
+     await openAutomations();
+@@ -383,7 +397,7 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     // 9. Restart the server mid-way: everything is still there, in the same state, and a schedule still runs on time.
+     const dueAt = Date.now() + 45_000;
+     await api("POST", "/api/routines", { name: "Lead count", prompt: "Count the new leads.", botId: scout, schedule: { type: "interval", everyMinutes: 60, anchorAt: dueAt } });
+-    await expect.poll(() => rowText("Scout counts the new leads")).toContain("next: today");
++    await expect.poll(() => rowText("Scout counts the new leads")).toContain("First run today");
+     const before = await evaluate(`[...document.querySelectorAll("[data-automation]")].map((item) => item.dataset.automationStatus + " " + item.innerText.split("\\n")[0])`);
+     await live.stop();
+     await live.start();
+@@ -620,6 +634,7 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server", "testing", "fak
+     expect([...after.routines, ...after.webhooks].filter((item) => item.botId === ledger)).toEqual([]);
+     await screenshot("cloud-bot-deleted");
+   } catch (error) {
++    if (app) await saveFailureState("49-automations-cloud", controlPage(app.ui), [{ name: "Skip setup" }]);
+     await app?.screenshot("failure").catch(() => {});
+     throw error;
+   } finally {
+diff --git a/scripts/testing/bot-tools-ui.e2e.test.ts b/scripts/testing/bot-tools-ui.e2e.test.ts
+index b1f1bc0486..b40020bc86 100644
+--- a/scripts/testing/bot-tools-ui.e2e.test.ts
++++ b/scripts/testing/bot-tools-ui.e2e.test.ts
+@@ -116,9 +116,12 @@ describe("bot setup and tools in the real renderer", () => {
+     expect((await runControlSeira(["wait", "--bot", created[0].id, "--timeout", "20", "--url", info.url]) as { status: string }).status).toBe("settled");
+     await openApps();
+     expect(await evaluate("Boolean(document.querySelector('[data-simple-mcp]'))")).toBe(false);
+-    const settingsPage = () => evaluate("document.querySelector('[data-settings-page][aria-current=\"page\"]')?.getAttribute('data-settings-page') ?? null");
++    // Simple's nav has no Spending entry, so read the page the dialog itself shows.
++    const settingsPage = () => evaluate("document.querySelector('[data-settings-page-open]')?.getAttribute('data-settings-page-open') ?? null");
++    const advancedOn = () => evaluate("document.querySelector('[data-settings-page-open]')?.hasAttribute('data-settings-advanced') ?? null");
+     const searchValue = () => evaluate("document.querySelector('[data-settings-search]')?.value ?? null");
+-    // The panel's Usage row shows what this bot has spent and opens Settings on Spending, in Advanced mode.
++    // The panel's Usage row shows what this bot has spent and opens Settings on Spending
++    // without changing the selected view (#1407).
+     const openPanelUsage = async () => {
+       await openPanel();
+       // Back out of any page to the panel's tabs, then to Details.
+@@ -135,11 +138,10 @@ describe("bot setup and tools in the real renderer", () => {
+       expect(cost).toHaveLength(1);
+       await ui("click", "--ref", `@${cost[0][0]}`);
+       await expect.poll(settingsPage, { timeout: 10_000 }).toBe("usage");
++      expect(await advancedOn()).toBe(false);
+     };
+     // The bot panel's close button has the same name, so press the one in the Settings dialog.
+     const closeSettings = async () => {
+-      // Spending is an Advanced page, so opening it turned Advanced mode on; Simple's chat head comes back with it off.
+-      await evaluate("document.querySelector('[data-settings-advanced-switch][aria-checked=\"true\"]')?.click(); true");
+       await evaluate("document.querySelector('[data-settings-search]').closest('[role=dialog]').querySelector('button[aria-label=\"Close settings\"]').click(); true");
+       await expect.poll(() => evaluate("Boolean(document.querySelector('[data-settings-search]'))"), { timeout: 10_000 }).toBe(false);
+     };
 diff --git a/scripts/testing/cline-ui.e2e.test.ts b/scripts/testing/cline-ui.e2e.test.ts
-index cc55939..5606db6 100644
+index cc55939088..b3417e2843 100644
 --- a/scripts/testing/cline-ui.e2e.test.ts
 +++ b/scripts/testing/cline-ui.e2e.test.ts
 @@ -4,6 +4,7 @@ import { closeBrowserSession } from "../../server/browser-engine.ts";
@@ -30,7 +162,25 @@ index cc55939..5606db6 100644
  
  const enabled = process.env.SEIRA_UI_E2E === "1";
  
-@@ -54,6 +55,7 @@ const enabled = process.env.SEIRA_UI_E2E === "1";
+@@ -31,10 +32,14 @@ const enabled = process.env.SEIRA_UI_E2E === "1";
+       await expect.poll(() => evaluate("document.querySelector('textarea[aria-label=\"Message Cline specialist\"]') !== null"), { timeout: 15_000 }).toBe(true);
+       await evaluate("document.querySelector('button[data-tour=\"model\"]').click(); true");
+       await expect.poll(() => evaluate("document.querySelector('[data-model-picker-content]') !== null")).toBe(true);
+-      const provider = `[...document.querySelectorAll('[data-model-picker-content] button')].find(button => button.getAttribute('aria-label') === ${JSON.stringify(clineName)} || button.textContent.trim().endsWith(${JSON.stringify(clineName)}))`;
++      // Simple lists each provider's models under its heading; only Advanced has a provider button to open first.
++      const provider = advanced
++        ? `[...document.querySelectorAll('[data-model-picker-content] button')].find(button => button.getAttribute('aria-label') === ${JSON.stringify(clineName)} || button.textContent.trim().endsWith(${JSON.stringify(clineName)}))`
++        : `[...document.querySelectorAll('[data-model-picker-content] [data-simple-provider="cline"]')].find(group => group.textContent.includes(${JSON.stringify(clineName)}))`;
+       await expect.poll(() => evaluate(`${provider} !== undefined`), { timeout: 15_000, message: `Cline provider in ${advanced ? "Advanced" : "Simple"} picker` }).toBe(true);
+-      await evaluate(`${provider}.click(); true`);
+-      const model = "[...document.querySelectorAll('[data-model-picker-content] button')].find(button => button.textContent.includes('Cline default (configured)') && !button.hasAttribute('data-follow-bot-model'))";
++      if (advanced) await evaluate(`${provider}.click(); true`);
++      const scope = advanced ? "[data-model-picker-content] button" : '[data-model-picker-content] [data-simple-provider="cline"] button';
++      const model = `[...document.querySelectorAll(${JSON.stringify(scope)})].find(button => button.textContent.includes('Cline default (configured)') && !button.hasAttribute('data-follow-bot-model'))`;
+       await expect.poll(() => evaluate(`${model}?.textContent ?? ''`), { timeout: 15_000 }).toContain("Cline default (configured)");
+       expect(await evaluate("document.querySelector('[data-model-picker-content]').textContent")).not.toContain("Run this agent with a model already on your machine.");
+       await browser("screenshot", `${fixture.info.logPath}.cline-picker-${advanced ? "advanced" : "simple"}.png`);
+@@ -54,6 +59,7 @@ const enabled = process.env.SEIRA_UI_E2E === "1";
      }, { timeout: 15_000 }).toBe(true);
      expect((await browser("console")).messages).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "error" })]));
    } finally {
@@ -38,8 +188,23 @@ index cc55939..5606db6 100644
      await closeBrowserSession(tools.binary, env);
      await preview?.close();
      await fixture.close();
+diff --git a/scripts/testing/cloud-preview.tsx b/scripts/testing/cloud-preview.tsx
+index 448e1716cf..3978bc52e5 100644
+--- a/scripts/testing/cloud-preview.tsx
++++ b/scripts/testing/cloud-preview.tsx
+@@ -70,7 +70,9 @@ window.fetch = async (input, init) => {
+   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+     status, headers: { "content-type": "application/json" },
+   });
+-  if (/^\/api\/bots\/[\w-]+\/computer$/.test(path)) return json({ surface: surfaceScenario === "auto-vm" ? "vm" : "cloud", configured: true });
++  // A cloud computer that is already running. The fixture used to say so with
++  // the removed provider's idle state (#330, #380); the panel now reads `ready`.
++  if (/^\/api\/bots\/[\w-]+\/computer$/.test(path)) return json({ surface: surfaceScenario === "auto-vm" ? "vm" : "cloud", configured: true, ready: true });
+   if (path.endsWith("/local-computer/start")) {
+     transport.vmStarts++;
+     vmRunning = true;
 diff --git a/scripts/testing/cloud-send-fixture.ts b/scripts/testing/cloud-send-fixture.ts
-index 0e6723c..4e264c7 100644
+index 0e6723c97b..4e264c7f78 100644
 --- a/scripts/testing/cloud-send-fixture.ts
 +++ b/scripts/testing/cloud-send-fixture.ts
 @@ -274,7 +274,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
@@ -52,16 +217,21 @@ index 0e6723c..4e264c7 100644
      });
      children.add(child);
 diff --git a/scripts/testing/control-seira-ui.e2e.test.ts b/scripts/testing/control-seira-ui.e2e.test.ts
-index cf7dbb2..f5f9164 100644
+index cf7dbb2a8d..46e2f66bab 100644
 --- a/scripts/testing/control-seira-ui.e2e.test.ts
 +++ b/scripts/testing/control-seira-ui.e2e.test.ts
-@@ -101,6 +101,21 @@ const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =
+@@ -101,6 +101,26 @@ const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =
      .filter(([, element]) => element.name === name && (!role || element.role === role))
      .map(([id]) => `@${id}`);
  
 +/** A message's author head has the same name as the chat header's pill, so take the header's own. */
 +const openHeaderProfile = (handle: string) => expect.poll(async () => (await ui("eval", handle, "--js",
 +  `(() => { const pill = document.querySelector('[data-look="chat-header"] button[aria-label="Open Pepper\\'s profile"]'); pill?.click(); return Boolean(pill); })()`,
++)).result, { timeout: 5_000 }).toBe(true);
++
++/** The panel opens on Activity; Find in conversation and Inspector are rows on its Details tab. */
++const openDetailsTab = (handle: string) => expect.poll(async () => (await ui("eval", handle, "--js",
++  `(() => { const tab = document.querySelector('[data-panel-tab="details"]'); tab?.click(); return Boolean(tab); })()`,
 +)).result, { timeout: 5_000 }).toBe(true);
 +
 +/** The account menu's entry shares its name with another button, so take the menu item's own ref. */
@@ -77,16 +247,17 @@ index cf7dbb2..f5f9164 100644
  describe("control-seira ui drives the real renderer", () => {
    let launched: Launched | undefined;
  
-@@ -118,7 +133,7 @@ describe("control-seira ui drives the real renderer", () => {
+@@ -118,7 +138,8 @@ describe("control-seira ui drives the real renderer", () => {
      await ui("press", info.ui, "--keys", "Enter");
      await ui("wait-settle", info.ui, "--timeout", "60");
      // The chat's ⋯ items live in the bot panel, which the chat header's pill opens.
 -    await ui("click", info.ui, "--name", "Open Pepper's profile");
 +    await openHeaderProfile(info.ui);
++    await openDetailsTab(info.ui);
      await ui("click", info.ui, "--name", "Find in conversation");
      await ui("type", info.ui, "--name", "Find in this conversation", "--text", "zebra");
      const highlighted = async () => (await ui("eval", info.ui, "--js", "[...CSS.highlights.get('search-result-text') ?? []][0]?.toString() ?? null")).result;
-@@ -196,7 +211,7 @@ describe("control-seira ui drives the real renderer", () => {
+@@ -196,7 +217,7 @@ describe("control-seira ui drives the real renderer", () => {
        return true;
      })()`);
      await click("You");
@@ -95,17 +266,32 @@ index cf7dbb2..f5f9164 100644
      // Settings is a lazy chunk: it paints once the chunk arrives. Keys sit on the AI page, under Other services.
      await expect.poll(() => evaluate(`(() => {
        document.querySelector('[data-settings-page="ai"]')?.click();
-@@ -347,7 +362,7 @@ describe("control-seira ui drives the real renderer", () => {
+@@ -315,9 +336,11 @@ describe("control-seira ui drives the real renderer", () => {
+     const transcript = tree.slice(transcriptStart);
+     expect(transcript).toContain('StaticText "hello"'); // the sent turn
+     expect(transcript).toContain(`StaticText "${REPLY}"`);
+-    // The scripted Bash calls, in plain words, and the turn's count of them.
++    // The scripted Bash calls, in plain words. Simple mode folds the two that
++    // succeeded into the turn's card and keeps the failed one as its own chip (#244).
+     expect(transcript).toContain('StaticText "Run a command"');
+-    expect(transcript).toContain("Did 3 tool calls");
++    expect(transcript).toContain('StaticText "2 steps · Run a command ×2"');
++    expect(transcript.split('button "Run a command · Failed · Tool details"')).toHaveLength(2);
+     expect(tree).not.toContain("Not logged in");
+     expect(tree).not.toContain("Execution timeline");
+     expect(await runControlSeira(["doctor", "--url", info.url])).toMatchObject({ ok: true });
+@@ -347,7 +370,8 @@ describe("control-seira ui drives the real renderer", () => {
      expect(png.length).toBeGreaterThan(1_000);
      expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
  
 -    await ui("click", info.ui, "--name", "Open Pepper's profile");
 +    await openHeaderProfile(info.ui);
++    await openDetailsTab(info.ui);
      await ui("click", info.ui, "--name", "Inspector");
      // A local page fetches a screen when it opens, so the panel arrives just after the click.
      const inspected = await vi.waitFor(async () => {
 diff --git a/scripts/testing/control-seira-ui.ts b/scripts/testing/control-seira-ui.ts
-index de7523d..65ac8e7 100644
+index de7523d51e..65ac8e7f86 100644
 --- a/scripts/testing/control-seira-ui.ts
 +++ b/scripts/testing/control-seira-ui.ts
 @@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
@@ -173,8 +359,74 @@ index de7523d..65ac8e7 100644
        // closeBrowserSession waits until the daemon is really gone; a plain
        // `close` only acknowledges. Both are scoped to this fixture's HOME.
        if (!await closeBrowserSession(opened.binary, opened.env)) {
+diff --git a/scripts/testing/cron-routines-ui.e2e.test.ts b/scripts/testing/cron-routines-ui.e2e.test.ts
+index 1ac243a6d4..c27738cf32 100644
+--- a/scripts/testing/cron-routines-ui.e2e.test.ts
++++ b/scripts/testing/cron-routines-ui.e2e.test.ts
+@@ -62,9 +62,10 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+   const callOptions = await repeatOptions();
+   for (const choice of ["monthly", "yearly", "cron"]) expect(callOptions).not.toContain(choice);
+   await click("Routine");
+-  expect(await evaluate("document.body.innerText")).toContain("Bot’s current setup");
+-  expect(await evaluate("document.body.innerText")).toContain("Runs the whole job on the bot's cloud desktop");
+-  expect(await evaluate("document.body.innerText")).toContain("including a self-hosted VPS");
++  // #330 removed the cloud-desktop choice: a routine keeps the bot's current setup, so the form offers no
++  // place to pick. The saved routine's runOn is checked below.
++  expect(await evaluate("[...document.querySelectorAll('[role=dialog] button')].filter(button => /^(Bot’s current setup|Cloud desktop)/.test(button.textContent)).length")).toBe(0);
++  expect(await evaluate("document.body.innerText")).not.toContain("Runs the whole job on the bot's cloud desktop");
+   expect(await repeatOptions()).toEqual(expect.arrayContaining(["monthly", "yearly", "cron"]));
+   // A one-time routine has no schedule to run beside, so it isn't offered.
+   expect(await evaluate(`${startupBox} === null`)).toBe(true);
+@@ -91,7 +92,7 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+   await click("Save");
+   await expect.poll(routines).toHaveLength(1);
+   const monthly = (await routines())[0];
+-  expect(monthly).toMatchObject({ name: "Monthly close", overlap: "queue", runOnStartup: true, prompt: "Summarize this fixture only.", schedule: { type: "cron", expression: "0 9 L * *", timeZone: "UTC" } });
++  expect(monthly).toMatchObject({ name: "Monthly close", runOn: "seira", overlap: "queue", runOnStartup: true, prompt: "Summarize this fixture only.", schedule: { type: "cron", expression: "0 9 L * *", timeZone: "UTC" } });
+   await click("Monthly close");
+   await click("Edit");
+   expect(await evaluate("document.querySelector('select[aria-label=Repeat]').value")).toBe("monthly");
+diff --git a/scripts/testing/dictation.e2e.test.ts b/scripts/testing/dictation.e2e.test.ts
+index 61caed5d55..7e62aa4d2f 100644
+--- a/scripts/testing/dictation.e2e.test.ts
++++ b/scripts/testing/dictation.e2e.test.ts
+@@ -41,8 +41,10 @@ describe("dictation in the isolated real browser", () => {
+     await expect.poll(input).toBe("架空の一文目。 架空の二文目。");
+     await evaluate('window.dictationFixture.hear({text:"",partial:true}); true');
+     expect(await input()).toBe("架空の一文目。 架空の二文目。");
+-    expect(await button("Stop dictation")).toBe(true);
+-    await click("Send message");
++    expect(await evaluate('Boolean(document.querySelector(\'[data-composer-dictation] button[title="Stop dictation (Esc)"]\'))')).toBe(true);
++    // The desktop bar has no send arrow while listening; Enter in the message box is the way to send mid-dictation.
++    await evaluate('document.querySelector("textarea").focus(); true');
++    await ui("press", "--keys", "Enter");
+     await expect.poll(input).toBe("");
+     expect((await evaluate("window.dictationFixture.stats()")).capturing).toBe(false);
+     await evaluate('window.dictationFixture.late("架空の一文目。 架空の二文目。"); window.dictationFixture.hear({text:"送信後の独り言。",partial:true}); true');
+diff --git a/scripts/testing/direct-coordination-ui.e2e.test.ts b/scripts/testing/direct-coordination-ui.e2e.test.ts
+index f6025d18af..e55a9c6069 100644
+--- a/scripts/testing/direct-coordination-ui.e2e.test.ts
++++ b/scripts/testing/direct-coordination-ui.e2e.test.ts
+@@ -8,6 +8,7 @@ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+ import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
+@@ -82,6 +83,9 @@ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserB
+     const evidence = { source: parent.messages, receipt, selectedThread: selected.threadId, final: await snapshot(), screenshot };
+     writeFileSync(info.logPath + ".direct-coordination.json", JSON.stringify(evidence, null, 2));
+     console.log("Direct coordination UI evidence:", info.logPath + ".direct-coordination.json");
++  } catch (error) {
++    if (info!) await saveFailureState("23-direct-coordination", controlPage((verb, ...args) => runControlSeira(["ui", verb, "--ui", info.ui, ...args]) as Promise<any>), [{ name: "Sent to Engineer" }]);
++    throw error;
+   } finally {
+     await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
+     await removeTempDir(temporary);
 diff --git a/scripts/testing/included-hosting-ui.e2e.test.ts b/scripts/testing/included-hosting-ui.e2e.test.ts
-index 8994b69..a02c17f 100644
+index 8994b6988b..e1cd8c0e47 100644
 --- a/scripts/testing/included-hosting-ui.e2e.test.ts
 +++ b/scripts/testing/included-hosting-ui.e2e.test.ts
 @@ -19,7 +19,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
@@ -186,7 +438,15 @@ index 8994b69..a02c17f 100644
  import { fixtureApi } from "./preview-fixture.ts";
  
  const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-@@ -95,7 +95,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+@@ -88,14 +88,14 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+       if (!await press('[data-sidebar-nav="published-apps"]')) throw new Error("the Tools section has no Estates entry");
+       await until(() => evaluate(`Boolean(document.querySelector('[data-published-apps]:not([data-published-apps="loading"])'))`), "the Estates page to load");
+     };
+-    const reopen = async () => { await press('button[aria-label="Back"]'); await openPage(); };
++    const reopen = async () => { await press('main > header button[aria-label="Back"]'); await openPage(); };
+     const cards = () => evaluate(`[...document.querySelectorAll('[data-published-app]')].map((card) => card.querySelector('h2').textContent)`) as Promise<string[]>;
+     const count = () => evaluate(`document.querySelector('[data-included-apps]')?.textContent ?? null`) as Promise<string | null>;
+     const buttons = (card: string) => evaluate(`[...document.querySelectorAll('${card} button')].map((one) => one.getAttribute("aria-label") ?? one.textContent.trim())`) as Promise<string[]>;
      mkdirSync(evidenceDir, { recursive: true });
      await viewport(1280, 860);
      await evaluate(`localStorage.setItem("seira-advanced-mode", "1"); window.dispatchEvent(new StorageEvent("storage", { key: "seira-advanced-mode" })); true`);
@@ -196,7 +456,7 @@ index 8994b69..a02c17f 100644
      // Nothing published yet: the page already says what the plan includes.
      await openPage();
 diff --git a/scripts/testing/one-workspace-fixture.ts b/scripts/testing/one-workspace-fixture.ts
-index ff1e606..6da6091 100644
+index ff1e6061ca..6da6091f0e 100644
 --- a/scripts/testing/one-workspace-fixture.ts
 +++ b/scripts/testing/one-workspace-fixture.ts
 @@ -44,6 +44,7 @@ import { NOTICES } from "../../src/lib/notices.ts";
@@ -259,8 +519,36 @@ index ff1e606..6da6091 100644
      }
      return response;
    };
+diff --git a/scripts/testing/org-library-ui.e2e.test.ts b/scripts/testing/org-library-ui.e2e.test.ts
+index 9e9095b83d..53e24e4595 100644
+--- a/scripts/testing/org-library-ui.e2e.test.ts
++++ b/scripts/testing/org-library-ui.e2e.test.ts
+@@ -3,13 +3,14 @@ import { createHash, randomBytes } from "node:crypto";
+ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { fileURLToPath } from "node:url";
+-import { afterAll, describe, expect, it } from "vitest";
++import { afterAll, describe, expect, it, onTestFailed } from "vitest";
+ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import { canonicalJson, parsePackageDocument } from "../../shared/package-format.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { request } from "../mcp-server.ts";
+ import { UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const FIXTURES = join(ROOT, "shared", "package-fixtures");
+@@ -66,6 +67,7 @@ describe("the organization library in the real renderer", () => {
+       try { info = JSON.parse(stdout); return Boolean(info.ui); } catch { return false; }
+     }, { timeout: launchTimeout, interval: 250 }).toBe(true);
+     const ui = (verb: string, ...args: string[]) => runControlSeira(["ui", verb, "--ui", info.ui, ...args]) as Promise<Record<string, any>>;
++    onTestFailed(() => saveFailureState("43-org-library", controlPage(ui), [{ name: "Bot settings" }, { name: "profile" }]), 60_000);
+     const click = (name: string) => ui("click", "--name", name);
+     const press = (keys: string) => ui("press", "--keys", keys);
+     const snapshot = async () => (await ui("snapshot")).snapshot as string;
 diff --git a/scripts/testing/published-apps-ui.e2e.test.ts b/scripts/testing/published-apps-ui.e2e.test.ts
-index ed54bfc..c28cc52 100644
+index ed54bfcbff..bae5d89c06 100644
 --- a/scripts/testing/published-apps-ui.e2e.test.ts
 +++ b/scripts/testing/published-apps-ui.e2e.test.ts
 @@ -18,7 +18,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
@@ -281,22 +569,70 @@ index ed54bfc..c28cc52 100644
      await shot("tools-menu-desktop");
      await openPage();
      expect(await cards()).toEqual([]);
+@@ -144,7 +144,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+     expect(JSON.stringify(listed)).not.toContain(TOKEN);
+ 
+     // The page: one card each, the public one drawn live and small, the login-only one as a plain tile.
+-    await press('button[aria-label="Back"]');
++    await press('main > header button[aria-label="Back"]');
+     await openPage();
+     expect((await cards()).sort()).toEqual(["Bakery order page", "Staff rota"]);
+     const card = (id: string) => `[data-published-app="netlify-${info.botId}-${id}"]`;
 diff --git a/scripts/testing/rail-profile-ui.e2e.test.ts b/scripts/testing/rail-profile-ui.e2e.test.ts
-index 152c9b9..fe537d7 100644
+index 152c9b9dc8..45930dd32f 100644
 --- a/scripts/testing/rail-profile-ui.e2e.test.ts
 +++ b/scripts/testing/rail-profile-ui.e2e.test.ts
-@@ -19,6 +19,9 @@ import { launchCloudSendFixture, type CloudSendFixture } from "./cloud-send-fixt
+@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
+ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+-import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { afterAll, beforeAll, describe, expect, it, onTestFailed } from "vitest";
+ import { cleanWorkspaceConfig, profileDir, profilesDir } from "../../electron/clean-workspace.mjs";
+ import { parseCloudList } from "../../electron/cloud-list.mjs";
+ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+@@ -19,6 +19,10 @@ import { launchCloudSendFixture, type CloudSendFixture } from "./cloud-send-fixt
  import { ensureUiBrowser, UI_TOOLS_DIR } from "./control-seira-ui.ts";
  import { launchHomeWorld, shotsDir, welcomed, type HomeWorld } from "./one-workspace-fixture.ts";
  import { decodePng, encodePng } from "./png.ts";
 +import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++import { saveFailureState, type ProbeTarget } from "./ui-failure-probe.ts";
 +
 +keepScreensOnFailure();
  
  const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
  if (!enabled) console.info("skipping the rail workspaces UI e2e: set SEIRA_UI_E2E=1 to install the pinned browser");
+@@ -422,6 +426,12 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
+   let world: HomeWorld;
+   let shots = "";
+   const { until, page, tiles, onLocal, picture, click, menu, key, bots } = harness(() => ({ world, shots }));
++  /** Both pages of the window, if the running test fails. */
++  const keepStateOnFailure = (label: string, targets: ProbeTarget[]) => onTestFailed(async () => {
++    for (const [name, tab] of [["window", world.window], ["rail", world.rail!]] as const) {
++      await saveFailureState(label, { name, evaluate: (js) => tab.evaluate(js), screenshot: (file) => tab.screenshot(file) }, targets);
++    }
++  }, 60_000);
+ 
+   beforeAll(async () => {
+     fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-local-${randomBytes(12).toString("hex")}` });
+@@ -440,6 +450,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
+   afterAll(async () => { await world?.close(); await fx?.close(); }, hostTimeout(60_000));
+ 
+   it("one place, no rail; the Server menu's New workspace asks a name on this computer's page, Escape leaves, Create makes it and the rail appears", async () => {
++    keepStateOnFailure("13-rail-naming-step", [{ selector: '[data-place-add="local"]' }, { selector: "[data-place-add-sheet]" }]);
+     await world.home.show();
+     await until(async () => onLocal() && (await bots()).includes("Atlas"), Boolean, 60_000, "This computer's page");
+     expect(world.railList()).toEqual([]);
+@@ -463,6 +474,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
+   }, hostTimeout(240_000));
+ 
+   it("This computer and Work both ways, each as it was; removing the open one goes back to This computer and the rail goes with it", async () => {
++    keepStateOnFailure("14-rail-both-ways", [{ selector: '[data-rail-place="local"]' }, { selector: '[data-rail-place="profile:work"]' }]);
+     await click('[data-rail-place="local"]');
+     await until(async () => (await bots()).includes("Atlas") && world.running() === fx.desktopDataDir, Boolean, 90_000, "This computer again");
+     expect((await tiles()).find((tile) => tile.current)?.id).toBe("local");
 diff --git a/scripts/testing/routine-run-feedback-ui.e2e.test.ts b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
-index f724f00..39f832b 100644
+index f724f0008a..bfbc0cf396 100644
 --- a/scripts/testing/routine-run-feedback-ui.e2e.test.ts
 +++ b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
 @@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
@@ -307,17 +643,150 @@ index f724f00..39f832b 100644
  
  let child: ChildProcess | undefined;
  afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
-@@ -22,6 +23,8 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+@@ -22,40 +23,82 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
    const response = await fetch(`${fixture!.url}/api/routines`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Feedback fixture", prompt: "Reply with the fixture response.", botId: fixture!.botId, enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } }) });
    expect(response.ok).toBe(true);
    const { routine } = await response.json();
 +  // The Tools section exists in Advanced mode only.
 +  await ui("eval", "--js", ENABLE_ADVANCED_UI);
    await click("Tools"); await click("Automations"); await click("List");
-   await expect.poll(() => evaluate('!!document.querySelector(\'article[aria-label="Feedback fixture"] button\')')).toBe(true);
-   await evaluate('document.querySelector(\'article[aria-label="Feedback fixture"] button\').click()');
+-  await expect.poll(() => evaluate('!!document.querySelector(\'article[aria-label="Feedback fixture"] button\')')).toBe(true);
+-  await evaluate('document.querySelector(\'article[aria-label="Feedback fixture"] button\').click()');
++  await expect.poll(() => evaluate(`!!document.querySelector('li[data-automation="${routine.id}"] button')`)).toBe(true);
++  await evaluate(`document.querySelector('li[data-automation="${routine.id}"] button').click()`);
+   // Delay only this fixture's run POST; two queued clicks must still send once.
+-  await evaluate(`window.fixtureFetch = window.fetch; window.runPosts = 0; window.fetch = async (...args) => { if (String(args[0]).endsWith('/${routine.id}/run')) { window.runPosts++; await new Promise(resolve => window.releaseRun = resolve); } return window.fixtureFetch(...args); }; const button = [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Run now'); button.click(); button.click();`);
+-  const dialog = () => evaluate('document.querySelector("[role=dialog]")?.innerText ?? ""');
++  await evaluate(`window.fixtureFetch = window.fetch; window.runPosts = 0; window.fetch = async (...args) => { if (String(args[0]).endsWith('/${routine.id}/run')) { window.runPosts++; await new Promise(resolve => window.releaseRun = resolve); } return window.fixtureFetch(...args); }; const button = [...document.querySelectorAll('aside[aria-label="Automation"] button')].find(b => b.textContent.trim() === 'Run now'); button.click(); button.click();`);
++  const dialog = () => evaluate('document.querySelector(\'aside[aria-label="Automation"]\')?.innerText ?? ""');
+   await expect.poll(dialog).toContain("Starting…");
+   await expect.poll(() => evaluate('window.runPosts')).toBe(1);
+   await evaluate('window.releaseRun()');
+-  await expect.poll(dialog, { timeout: 30_000 }).toContain("Completed");
+-  expect(await dialog()).toContain("Open thread");
+-  const { runs } = await fetch(`${fixture!.url}/api/routines`).then(r => r.json());
+-  expect(runs.filter((run: any) => run.routineId === routine.id)).toHaveLength(1);
+-  expect(await dialog()).toContain("hello from fake claude");
++  // The panel lists recent runs, newest first: one button per run, which opens that run's conversation.
++  const entrySelector = 'aside[aria-label="Automation"] section > ul > li > button';
++  const entries = (): Promise<{ text: string; title: string; disabled: boolean }[]> => evaluate(`[...document.querySelectorAll('${entrySelector}')].map(b => ({ text: b.innerText, title: b.title, disabled: b.disabled }))`);
++  const routineRuns = async (): Promise<any[]> => (await fetch(`${fixture!.url}/api/routines`).then(r => r.json())).runs.filter((run: any) => run.routineId === routine.id);
++  const expectFinishedEntry = async (index: number) => {
++    await expect.poll(async () => (await entries())[index]?.text ?? "", { timeout: 30_000 }).toContain("✓");
++    const entry = (await entries())[index]!;
++    expect(entry.text).toContain("hello from fake claude");
++    expect(entry).toMatchObject({ title: "Open", disabled: false });
++  };
++  // Opens the entry, checks the conversation now shown is that run's own, then returns to the panel.
++  const expectEntryOpens = async (index: number, run: { threadId?: string }) => {
++    expect(run.threadId).toBeTruthy();
++    await evaluate(`document.querySelectorAll('${entrySelector}')[${index}].click()`);
++    await expect.poll(() => evaluate(`new URLSearchParams(location.search).get("thread")`), { timeout: 30_000 }).toBe(run.threadId);
++    await expect.poll(() => evaluate(`[...document.querySelectorAll('[data-citation-thread="${run.threadId}"]')].some(n => n.innerText.includes("hello from fake claude"))`), { timeout: 30_000 }).toBe(true);
++    expect(await evaluate(`[...document.querySelectorAll('[data-citation-thread]')].every(n => n.dataset.citationThread === "${run.threadId}")`)).toBe(true);
++    await click("Automations");
++    await expect.poll(() => evaluate(`!!document.querySelector('li[data-automation="${routine.id}"] button')`)).toBe(true);
++    await evaluate(`document.querySelector('li[data-automation="${routine.id}"] button').click()`);
++    await expect.poll(async () => (await entries()).length).toBeGreaterThan(index);
++  };
++  await expectFinishedEntry(0);
++  // Two quick clicks are still one execution, in the records and in the list.
++  const firstRuns = await routineRuns();
++  expect(firstRuns).toHaveLength(1);
++  expect(await entries()).toHaveLength(1);
++  const firstRun = firstRuns[0];
++  expect(firstRun.prompt).toBe("Reply with the fixture response.");
++  await expectEntryOpens(0, firstRun);
+   // A newer run of the same routine must not replace the run we started here.
+   const changed = await fetch(`${fixture!.url}/api/routines/${routine.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "A different competing run." }) });
+   expect(changed.ok).toBe(true);
+   const competing = await fetch(`${fixture!.url}/api/routines/${routine.id}/run`, { method: "POST" });
+   expect(competing.ok).toBe(true);
+   const { run: competingRun } = await competing.json();
+-  await expect.poll(async () => {
+-    const snapshot = await fetch(`${fixture!.url}/api/routines`).then(r => r.json());
+-    return snapshot.runs.find((run: any) => run.id === competingRun.id)?.status;
+-  }, { timeout: 30_000 }).toBe("completed");
+-  expect(await dialog()).toContain("Reply with the fixture response.");
+-  expect(await dialog()).not.toContain("A different competing run.");
+-  // An unsuccessful new attempt must show its error, not the previous success.
++  await expect.poll(async () => (await routineRuns()).find((run: any) => run.id === competingRun.id)?.status, { timeout: 30_000 }).toBe("completed");
++  await expect.poll(async () => (await entries()).length).toBe(2);
++  await expectFinishedEntry(0);
++  await expectFinishedEntry(1);
++  const both = await routineRuns();
++  const competingRecord = both.find((run: any) => run.id === competingRun.id);
++  const firstRecord = both.find((run: any) => run.id === firstRun.id);
++  expect(firstRecord).toMatchObject({ threadId: firstRun.threadId, prompt: "Reply with the fixture response." });
++  expect(competingRecord.prompt).toBe("A different competing run.");
++  expect(competingRecord.threadId).not.toBe(firstRun.threadId);
++  await expectEntryOpens(0, competingRecord);
++  await expectEntryOpens(1, firstRecord);
++  // An unsuccessful new attempt must show its error, not add or repeat a success.
+   await evaluate(`window.fetch = (...args) => String(args[0]).endsWith('/${routine.id}/run') ? Promise.resolve(new Response(JSON.stringify({error:'Fixture run rejected'}), {status:409, headers:{'Content-Type':'application/json'}})) : window.fixtureFetch(...args)`);
++  const beforeRejected = await entries();
+   await click("Run now");
+-  await expect.poll(dialog).toContain("Fixture run rejected");
+-  expect(await dialog()).not.toContain("Completed");
++  const alertText = () => evaluate('document.querySelector(\'aside[aria-label="Automation"] [role="alert"]\')?.innerText ?? ""');
++  await expect.poll(alertText).toContain("Fixture run rejected");
++  await expect.poll(dialog).not.toContain("Starting…");
++  expect(await alertText()).toContain("Fixture run rejected");
++  expect((await entries()).map(entry => entry.text)).toEqual(beforeRejected.map(entry => entry.text));
++  expect(await routineRuns()).toHaveLength(2);
+   await evaluate('window.fetch = window.fixtureFetch');
+   await click("Run now");
+-  await expect.poll(dialog, { timeout: 30_000 }).toContain("Completed");
+-  expect(await dialog()).toContain("A different competing run.");
++  await expect.poll(async () => (await entries()).length, { timeout: 30_000 }).toBe(3);
++  await expectFinishedEntry(0);
++  expect(await alertText()).toBe("");
++  const retried = (await routineRuns()).find((run: any) => run.id !== firstRun.id && run.id !== competingRun.id);
++  expect(retried.prompt).toBe("A different competing run.");
++  await expectEntryOpens(0, retried);
+   if (process.env.SEIRA_RUN_FEEDBACK_SCREENSHOT) await ui("screenshot", "--out", process.env.SEIRA_RUN_FEEDBACK_SCREENSHOT);
+ }, 180_000);
+diff --git a/scripts/testing/slack-management-ui.e2e.test.ts b/scripts/testing/slack-management-ui.e2e.test.ts
+index b95ed951c7..10ce59a370 100644
+--- a/scripts/testing/slack-management-ui.e2e.test.ts
++++ b/scripts/testing/slack-management-ui.e2e.test.ts
+@@ -4,11 +4,12 @@ import { spawn, type ChildProcess } from "node:child_process";
+ import { existsSync } from "node:fs";
+ import { join } from "node:path";
+ import { fileURLToPath } from "node:url";
+-import { afterAll, describe, expect, it } from "vitest";
++import { afterAll, describe, expect, it, onTestFailed } from "vitest";
+ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { ENABLE_ADVANCED_UI, UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const binary = resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env });
+@@ -37,6 +38,7 @@ describe("Slack management in agent settings", () => {
+     }, { timeout: launchTimeout, interval: 250 }).toBe(true);
+     const fixture = info!;
+     const ui = (verb: string, ...args: string[]) => runControlSeira(["ui", verb, "--ui", fixture.ui, ...args]) as Promise<Record<string, any>>;
++    onTestFailed(() => saveFailureState("38-slack-row", controlPage(ui), [{ name: "profile" }, { selector: "[data-bot-settings-section=slack]" }]), 60_000);
+     await ui("eval", "--js", ENABLE_ADVANCED_UI);
+     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
+     const snapshot = async () => (await ui("snapshot")).snapshot as string;
+diff --git a/scripts/testing/team-access-ui.e2e.test.ts b/scripts/testing/team-access-ui.e2e.test.ts
+index fb06e31256..c7893b7d5d 100644
+--- a/scripts/testing/team-access-ui.e2e.test.ts
++++ b/scripts/testing/team-access-ui.e2e.test.ts
+@@ -53,7 +53,7 @@ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserB
+     await api("/api/sidebar-sections", { name: "Empty delivery" }, "POST");
+     await ui("eval", "--js", "location.reload(); true");
+     await expect.poll(snapshot, { timeout: 15_000 }).toContain("Actions for Clive");
+-    await clickRole("button", /^Clive .*Rename Clive\b/);
++    await clickRole("button", "Clive · Chief of Staff");
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain("Open Clive's profile");
+     await clickRole("button", "Open Clive's profile");
+     await click("Permissions");
 diff --git a/scripts/testing/team-conversation-share-ui.e2e.test.ts b/scripts/testing/team-conversation-share-ui.e2e.test.ts
-index e9dd203..7aae1ed 100644
+index e9dd203a2f..a0612c9473 100644
 --- a/scripts/testing/team-conversation-share-ui.e2e.test.ts
 +++ b/scripts/testing/team-conversation-share-ui.e2e.test.ts
 @@ -16,6 +16,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
@@ -330,22 +799,128 @@ index e9dd203..7aae1ed 100644
  
  const enabled = process.env.SEIRA_UI_E2E === "1";
  if (!enabled) console.info("skipping the conversation sharing UI e2e: set SEIRA_UI_E2E=1");
+@@ -87,7 +90,8 @@ async function openAs(who: Who, size: readonly [string, string]) {
+     async conversationAction(item: string) {
+       await expect.poll(async () => {
+         if (await clickText('[data-panel-card="conversation"] button', item)) return true;
+-        await evaluate(`(() => { if (!document.querySelector('[data-panel-card="conversation"]')) document.querySelector('[data-chathead-pill]')?.click(); return true; })()`);
++        // The panel opens on Activity; the conversation rows are on its Details tab.
++        await evaluate(`(() => { if (document.querySelector('[data-panel-card="conversation"]')) return true; const details = document.querySelector('[data-panel-tab="details"]'); if (details) details.click(); else document.querySelector('[data-chathead-pill]')?.click(); return true; })()`);
+         await evaluate(`(() => { const trigger = document.querySelector('[data-testid="chat-more"]'); (trigger?.closest('button') ?? trigger)?.click(); return true; })()`);
+         return clickText('[role="menuitem"]', item);
+       }, { timeout: 30_000, interval: 500 }).toBe(true);
+diff --git a/scripts/testing/team-lifecycle-ui.e2e.test.ts b/scripts/testing/team-lifecycle-ui.e2e.test.ts
+index dac0a62137..39f7473288 100644
+--- a/scripts/testing/team-lifecycle-ui.e2e.test.ts
++++ b/scripts/testing/team-lifecycle-ui.e2e.test.ts
+@@ -88,7 +88,8 @@ if (!enabled) console.log("skipping team lifecycle UI e2e: set SEIRA_UI_E2E=1 to
+       header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 120, clientY: 250 })); return true;
+     })()`);
+     await ui("eval", "--js", `localStorage.setItem('seira.sidebarCollapsedSections.v1', JSON.stringify(['section:Delivery'])); localStorage.setItem('seira.sidebarSectionOrder.v1', JSON.stringify(['section:Research','section:Delivery','section:Engineering'])); location.reload(); true`);
+-    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Delivery"');
++    // A collapsed department says how many bots it holds (#76); this one stays collapsed from here on.
++    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Delivery · 0"');
+     await teamMenu("Delivery");
+     await ui("press", "--keys", "Escape");
+     expect((await ui("eval", "--js", "document.activeElement.closest('[data-section]')?.dataset.section")).result).toBe("Delivery");
+@@ -100,17 +101,17 @@ if (!enabled) console.log("skipping team lifecycle UI e2e: set SEIRA_UI_E2E=1 to
+     await click("Rename department");
+     await type("Department name", "Dispatch");
+     await click("Save name");
+-    await expect.poll(snapshot).toContain('button "Dispatch"');
++    await expect.poll(snapshot).toContain('button "Dispatch · 0"');
+     expect((await ui("eval", "--js", "document.querySelector('[data-section=Dispatch] button')?.getAttribute('aria-expanded')")).result).toBe("false");
+     expect((await ui("eval", "--js", "JSON.parse(localStorage.getItem('seira.sidebarCollapsedSections.v1'))")).result).toContain("section:Dispatch");
+     expect((await ui("eval", "--js", "JSON.parse(localStorage.getItem('seira.sidebarSectionOrder.v1'))")).result).toEqual(["section:Research", "section:Dispatch", "section:Engineering"]);
+     await ui("eval", "--js", "location.reload(); true");
+-    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Dispatch"');
++    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Dispatch · 0"');
+     await teamMenu("Dispatch");
+     await click("Rename department");
+     await type("Department name", "Delivery");
+     await click("Save name");
+-    await expect.poll(snapshot).toContain('button "Delivery"');
++    await expect.poll(snapshot).toContain('button "Delivery · 0"');
+     await ui("eval", "--js", OPEN_SIDEBAR_TOOLS);
+     await click("Team map");
+     await manage("Delivery");
+@@ -157,7 +158,7 @@ if (!enabled) console.log("skipping team lifecycle UI e2e: set SEIRA_UI_E2E=1 to
+     expect((await api("/api/section-context?section=Delivery")).text).toBe("Research first, then build and review.");
+ 
+     await ui("eval", "--js", "location.reload(); true");
+-    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Delivery"');
++    await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Delivery · 2"');
+     await ui("eval", "--js", OPEN_SIDEBAR_TOOLS);
+     await click("Team map");
+     await manage("Delivery");
 diff --git a/scripts/testing/team-private-default-ui.e2e.test.ts b/scripts/testing/team-private-default-ui.e2e.test.ts
-index 9fb1ce1..c9c0256 100644
+index 9fb1ce19d9..3170c94258 100644
 --- a/scripts/testing/team-private-default-ui.e2e.test.ts
 +++ b/scripts/testing/team-private-default-ui.e2e.test.ts
-@@ -18,6 +18,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
+@@ -8,7 +8,7 @@
+ import { randomBytes } from "node:crypto";
+ import { mkdirSync } from "node:fs";
+ import { join } from "node:path";
+-import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { afterAll, beforeAll, describe, expect, it, onTestFailed } from "vitest";
+ 
+ import { WELCOME_VERSION } from "../../electron/onboarding-record.mjs";
+ import { hostTimeout } from "../../server/testing/host-timeout.ts";
+@@ -18,6 +18,10 @@ import { NOTICES } from "../../src/lib/notices.ts";
  import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "./cloud-send-fixture.ts";
  import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
  import { mountPreview, REPO_ROOT } from "./preview-fixture.ts";
 +import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++import { saveFailureState } from "./ui-failure-probe.ts";
 +
 +keepScreensOnFailure();
  
  const enabled = process.env.SEIRA_UI_E2E === "1";
  if (!enabled) console.info("skipping the private-until-shared UI e2e: set SEIRA_UI_E2E=1");
+@@ -278,6 +282,8 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
+     expect(made.status, JSON.stringify(made.body)).toBe(201);
+     const scratch = made.body.bot.id as string;
+     const rui = await openAs("rui", DESKTOP);
++    onTestFailed(() => saveFailureState("59-user-bot-menu", { name: "rui", evaluate: rui.evaluate, screenshot: (file) => rui.browser("screenshot", file) },
++      [{ selector: "[data-bot-menu]" }, { selector: "[data-sidebar-bot-row]" }]), 60_000);
+     await rui.ready();
+     const menu = async (id: string) => {
+       await rui.until(`document.querySelector('[data-sidebar-bot-row="${id}"]')`);
+@@ -374,10 +380,22 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
+   }, hostTimeout(480_000));
+ 
+   it("/?connect=bots opens Settings → Bot access for an admin, and nothing for a User", async () => {
++    // The link is used up: `connect` leaves the address, which then names only the conversation on screen
++    // (src/lib/connect-link.ts, src/hooks/use-thread-location.ts).
++    const addressNamesShownConversation = async (app: App) => {
++      await app.until("new URLSearchParams(location.search).has('thread')");
++      const query = new URLSearchParams(await app.evaluate<string>("location.search"));
++      expect([...query.keys()].sort(), "the address is left clean").toEqual(["bot", "thread"]);
++      const shown = (await botsOf(app.who)).find((bot) => bot.id === query.get("bot"));
++      expect(shown, "the address names a bot this person has").toBeDefined();
++      expect(query.get("thread")).toBe(shown!.threadId);
++      expect(await app.evaluate<string>(`document.querySelector('[data-chathead-pill] > span[dir="auto"]')?.textContent ?? ""`), "that bot is the one on screen").toBe(shown!.name);
++      expect(await app.evaluate<string[]>("[...document.querySelectorAll('[data-citation-thread]')].map((node) => node.dataset.citationThread).filter((id) => id !== new URLSearchParams(location.search).get('thread'))"), "no message of another thread is shown").toEqual([]);
++    };
+     for (const [size, name] of [[DESKTOP, "14-admin-bot-access-link-desktop"], [PHONE, "15-admin-bot-access-link-phone"]] as const) {
+       const olive = await openAs("olive", size, "?connect=bots");
+       await olive.until("document.querySelector('[data-access-overview]')");
+-      expect(await olive.evaluate<string>("location.search"), "the address is left clean").toBe("");
++      await addressNamesShownConversation(olive);
+       expect(await olive.evaluate<string[]>("[...document.querySelectorAll('[data-access-row]')].map((row) => row.dataset.accessRow)")).toEqual(expect.arrayContaining([quotes.id, scout]));
+       await olive.shot(name);
+       await olive.close();
+@@ -385,7 +403,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
+     const marta = await openAs("marta", DESKTOP, "?connect=bots");
+     await marta.ready();
+     await new Promise((resolve) => setTimeout(resolve, 3_000));
+-    expect(await marta.evaluate<string>("location.search")).toBe("");
++    await addressNamesShownConversation(marta);
+     expect(await marta.evaluate<boolean>("Boolean(document.querySelector('[data-access-overview]'))"), "a User is shown no Bot access").toBe(false);
+     expect(await marta.words()).not.toContain("Bot access");
+     await marta.shot("16-user-bot-access-link-does-nothing-desktop");
 diff --git a/scripts/testing/team-side-switch-ui.e2e.test.ts b/scripts/testing/team-side-switch-ui.e2e.test.ts
-index 2d86051..418f7d1 100644
+index 2d86051867..418f7d1b7c 100644
 --- a/scripts/testing/team-side-switch-ui.e2e.test.ts
 +++ b/scripts/testing/team-side-switch-ui.e2e.test.ts
 @@ -15,6 +15,9 @@ import { NOTICES } from "../../src/lib/notices.ts";
@@ -358,9 +933,111 @@ index 2d86051..418f7d1 100644
  
  const enabled = process.env.SEIRA_UI_E2E === "1";
  if (!enabled) console.info("skipping the Just me / Team UI e2e: set SEIRA_UI_E2E=1");
+diff --git a/scripts/testing/team-template-ui.e2e.test.ts b/scripts/testing/team-template-ui.e2e.test.ts
+index e5d740b3a6..b015714d4d 100644
+--- a/scripts/testing/team-template-ui.e2e.test.ts
++++ b/scripts/testing/team-template-ui.e2e.test.ts
+@@ -65,6 +65,19 @@ describe("additive template imports in the real renderer", () => {
+       };
+       return true;
+     })()`);
++    // The one change an import may make to a bot that was already here: a Chief that was in charge of every department
++    // (General included) is put in charge of the new one too (server/department-grants.ts). In this fixture that is the
++    // starter bot alone; the bot this test made Chief of "Existing work" runs one department and must not change.
++    const departments: string[] = ["", ...original.bots.map((bot: { section?: string }) => bot.section?.trim() || "")];
++    const inChargeOfAll = original.bots.filter((bot: { chiefOfStaff?: boolean; section?: string; managedSections?: string[] }) => {
++      const covered = [bot.section, ...(bot.managedSections ?? [])].map((name) => name?.trim() || "");
++      return bot.chiefOfStaff === true && departments.every((name) => covered.includes(name));
++    });
++    expect(inChargeOfAll).toHaveLength(1);
++    const chief = inChargeOfAll[0];
++    expect(chief.defaultBot).toBeTruthy();
++    expect(chief.id).not.toBe(info!.botId);
++    const granted: string[] = [];
+     for (const source of ["library", "folder"]) {
+       await click("New or share");
+       if (source === "library") {
+@@ -84,7 +97,11 @@ describe("additive template imports in the real renderer", () => {
+       await expect.poll(snapshot, { timeout: 10_000 }).toContain(`button "${section}"`);
+       const current = await api("/api/bots");
+       expect(current.bots.filter((bot: { section?: string }) => bot.section === section)).toHaveLength(2);
+-      for (const bot of original.bots) expect(withoutReadState(current.bots.find((value: { id: string }) => value.id === bot.id))).toEqual(withoutReadState(bot));
++      granted.push(section);
++      for (const bot of original.bots) {
++        const expected = bot.id === chief.id ? { ...bot, managedSections: [...chief.managedSections, ...granted] } : bot;
++        expect(withoutReadState(current.bots.find((value: { id: string }) => value.id === bot.id))).toEqual(withoutReadState(expected));
++      }
+       expect(withoutReadState(await control("messages", "--bot", info!.botId, "--limit", "10"))).toEqual(withoutReadState(transcript));
+       expect(await snapshot()).toContain('button "Existing work"');
+       expect(await snapshot()).toContain('button "Personal"');
+diff --git a/scripts/testing/thinking-timer-ui.e2e.test.ts b/scripts/testing/thinking-timer-ui.e2e.test.ts
+index 5920f70533..6c608eccc4 100644
+--- a/scripts/testing/thinking-timer-ui.e2e.test.ts
++++ b/scripts/testing/thinking-timer-ui.e2e.test.ts
+@@ -96,11 +96,14 @@ function elapsedSeconds(text: string): number {
+   return -1;
+ }
+ 
+-/** A bot's conversations are listed in its panel, which the chat header's pill opens; click it only while closed. */
++/** A bot's conversations are listed on its panel's Details tab. The chat header's pill opens the panel
++ * (click it only while closed), and it opens on Activity. */
+ async function openConversations(handle: string, name: string): Promise<void> {
+   await waitUntil(async () => (await ui("eval", handle, "--js", `(() => {
+     if (document.querySelector('[data-panel-card="conversations"] [data-sidebar-thread-row]')) return true;
+-    document.querySelector('[data-chathead-pill][aria-expanded="false"]')?.click();
++    const details = document.querySelector('[data-panel-tab="details"]');
++    if (details) details.click();
++    else document.querySelector('[data-chathead-pill][aria-expanded="false"]')?.click();
+     return false;
+   })()`)).result, 10_000, `${name}'s conversations to show`);
+ }
+diff --git a/scripts/testing/tool-selection-ui.e2e.test.ts b/scripts/testing/tool-selection-ui.e2e.test.ts
+index 1168f52489..022e7668ed 100644
+--- a/scripts/testing/tool-selection-ui.e2e.test.ts
++++ b/scripts/testing/tool-selection-ui.e2e.test.ts
+@@ -57,7 +57,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
+       })()`);
+     };
+     const scope = async (id = first.id) => (await bots()).find(bot => bot.id === id)?.toolScope;
+-    await selectBot(first.name); await click("Open settings"); await click("Access");
++    await selectBot(first.name); await click("Open settings"); await click("Access Let it choose");
+     expect(await snapshot()).toContain("All current tools");
+     await mode("custom");
+     await fill("Allow (one per line)", "native:*\nmcp:mail:read_notes");
+@@ -111,7 +111,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
+     await fill("Allow (one per line)", ""); await click("Save tool selection");
+     await expect.poll(snapshot).toContain("Saving tool selection…");
+     await selectBot(second.name);
+-    await click("Open settings"); await click("Access");
++    await click("Open settings"); await click("Access Let it choose");
+     await expect.poll(snapshot).toContain("All current tools");
+     await evaluate("window.rejectSelection(); true");
+     expect(await snapshot()).not.toContain("Late first-bot error");
+@@ -136,7 +136,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
+     expect(await evaluate("window.duplicateCreation.settings.toolScope")).toEqual({ allow: ["native:*"], deny: [] });
+     await expect.poll(async () => (await bots()).find(bot => bot.name === `${first.name} copy`)?.toolScope).toEqual({ allow: ["native:*"], deny: [] });
+ 
+-    await selectBot(first.name); await click("Open settings"); await click("Access");
++    await selectBot(first.name); await click("Open settings"); await click("Access Let it choose");
+     await runControlSeira(["send", "--bot", first.id, "--text", "Stay active for the settings test.", "--url", info.url]);
+     await expect.poll(async () => (await bots()).find(bot => bot.id === first.id)?.busy).toBe(true);
+     await expect.poll(async () => await snapshot()).toContain("Added access applies from its next turn");
+diff --git a/scripts/testing/trust-controls-ui.e2e.test.ts b/scripts/testing/trust-controls-ui.e2e.test.ts
+index 7cac4f6c0f..db0cfb9f0d 100644
+--- a/scripts/testing/trust-controls-ui.e2e.test.ts
++++ b/scripts/testing/trust-controls-ui.e2e.test.ts
+@@ -62,7 +62,7 @@ describe("trust controls in the real renderer", () => {
+ 
+     await click("More");
+     await click("Activity");
+-    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Nothing yet.");
++    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Nothing yet in this thread. Choose All threads to see everything Pepper did.");
+     await runControlSeira(["send", "--bot", bot.id, "--text", "Run the harmless fixture tool.", "--url", info.url]);
+     await runControlSeira(["wait", "--bot", bot.id, "--timeout", "20", "--url", info.url]);
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain("Ran a command");
 diff --git a/scripts/testing/ui-failure-evidence.ts b/scripts/testing/ui-failure-evidence.ts
 new file mode 100644
-index 0000000..2589eef
+index 0000000000..2589eef308
 --- /dev/null
 +++ b/scripts/testing/ui-failure-evidence.ts
 @@ -0,0 +1,42 @@
@@ -408,7 +1085,7 @@ index 0000000..2589eef
 +}
 diff --git a/scripts/testing/ui-failure-hook.ts b/scripts/testing/ui-failure-hook.ts
 new file mode 100644
-index 0000000..b549995
+index 0000000000..b5499952fe
 --- /dev/null
 +++ b/scripts/testing/ui-failure-hook.ts
 @@ -0,0 +1,10 @@
@@ -422,11 +1099,124 @@ index 0000000..b549995
 +    if (task.result?.state === "fail") await saveScreens(task.name);
 +  }, 30_000);
 +};
+diff --git a/scripts/testing/ui-failure-probe.ts b/scripts/testing/ui-failure-probe.ts
+new file mode 100644
+index 0000000000..12c14b206b
+--- /dev/null
++++ b/scripts/testing/ui-failure-probe.ts
+@@ -0,0 +1,69 @@
++// Evidence only, for a step that failed: the page's picture, what sits over its controls and which panels are open.
++// It runs after the failure, never touches the page's state, and swallows its own errors, so a test fails as it did before.
++import { mkdirSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++
++export interface ProbePage {
++  name: string;
++  evaluate(js: string): Promise<unknown>;
++  screenshot(file: string): Promise<unknown>;
++}
++
++/** A control the failed step was after: a CSS selector, or part of its accessible name. */
++export type ProbeTarget = { selector: string } | { name: string };
++
++/** A page driven through `control-seira ui`. */
++export const controlPage = (ui: (verb: string, ...args: string[]) => Promise<any>): ProbePage => ({
++  name: "app",
++  evaluate: async (js) => (await ui("eval", "--js", js)).result,
++  screenshot: (file) => ui("screenshot", "--out", file),
++});
++
++const PROBE = `((targets) => {
++  const words = (el) => (el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 120);
++  const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; };
++  const about = (el) => ({ tag: el.tagName.toLowerCase(), id: el.id || undefined, class: String(el.getAttribute("class") ?? "").slice(0, 160),
++    role: el.getAttribute("role") ?? undefined, name: words(el), data: Object.assign({}, el.dataset), box: box(el),
++    position: getComputedStyle(el).position, zIndex: getComputedStyle(el).zIndex, pointerEvents: getComputedStyle(el).pointerEvents,
++    disabled: el.disabled || undefined, inert: el.closest("[inert]") ? true : undefined });
++  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
++  const stack = (el) => { const r = el.getBoundingClientRect(); return document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).slice(0, 6); };
++  const controls = [...document.querySelectorAll('button, [role="button"], [role="tab"], [role="menuitem"], a[href], input, textarea, select, summary')];
++  const find = (target) => "selector" in target ? [...document.querySelectorAll(target.selector)]
++    : controls.filter((el) => words(el).includes(target.name)).sort((a, b) => Number(words(b) === target.name) - Number(words(a) === target.name));
++  return {
++    url: location.href,
++    viewport: { width: innerWidth, height: innerHeight },
++    focused: document.activeElement ? about(document.activeElement) : null,
++    targets: targets.map((target) => { const found = find(target); return { target, count: found.length,
++      found: found.slice(0, 4).map((el) => ({ ...about(el), shown: shown(el), atCentre: stack(el).map((top) => ({ ...about(top), isTargetOrInside: el.contains(top) })) })) }; }),
++    covered: controls.filter(shown).map((el) => ({ el, top: stack(el)[0] })).filter(({ el, top }) => top && !el.contains(top) && !top.contains(el))
++      .slice(0, 40).map(({ el, top }) => ({ control: about(el), by: about(top) })),
++    open: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], dialog[open], aside, [aria-expanded="true"], [aria-selected="true"], [data-bot-panel], [data-place-add-sheet], [data-bot-menu], [data-rail-menu], [data-settings-page-open]')]
++      .filter(shown).slice(0, 40).map((el) => ({ ...about(el), text: (el.innerText ?? "").slice(0, 400) })),
++    text: (document.body?.innerText ?? "").slice(0, 20000),
++  };
++})`;
++
++const CAPTURE_MS = 10_000;
++let saved = 0;
++
++const within = <T>(work: Promise<T>): Promise<T> => Promise.race([
++  work,
++  new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("capture timed out")), CAPTURE_MS).unref()),
++]);
++
++/** `screens/…-state-LABEL-PAGE.json` and `.png` under SEIRA_UI_EVIDENCE_DIR; nothing without it. */
++export async function saveFailureState(label: string, page: ProbePage, targets: ProbeTarget[]): Promise<void> {
++  const root = process.env.SEIRA_UI_EVIDENCE_DIR;
++  if (!root) return;
++  try {
++    const dir = join(root, "screens");
++    mkdirSync(dir, { recursive: true });
++    const at = new Date().toISOString();
++    const base = join(dir, `${at.replace(/[:.]/g, "-")}-${process.pid}-${++saved}-state-${label}-${page.name}`);
++    const state = await within(page.evaluate(`${PROBE}(${JSON.stringify(targets)})`)).catch((error: unknown) => `the page did not answer: ${String(error)}`);
++    writeFileSync(`${base}.json`, JSON.stringify({ label, at, state }, null, 2));
++    await within(page.screenshot(`${base}.png`)).catch(() => {});
++  } catch { /* evidence must never change the test's own failure */ }
++}
+diff --git a/scripts/testing/usage-details-ui.e2e.test.ts b/scripts/testing/usage-details-ui.e2e.test.ts
+index e50c37a628..e3e64b2e3a 100644
+--- a/scripts/testing/usage-details-ui.e2e.test.ts
++++ b/scripts/testing/usage-details-ui.e2e.test.ts
+@@ -7,6 +7,7 @@ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { ENABLE_ADVANCED_UI, agentBrowser, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
++import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
+@@ -124,6 +125,9 @@ if (!enabled) console.log("skipping usage details UI: set SEIRA_UI_E2E=1 to inst
+     const evidence = handle.logPath + ".usage-details.json";
+     writeFileSync(evidence, JSON.stringify({ url: handle.url, botId: handle.botId, settled, chip, geometry, consoleResult }, null, 2));
+     console.log(`Usage details renderer evidence: ${evidence}`);
++  } catch (error) {
++    if (info) await saveFailureState("46-usage-details", controlPage((verb, ...args) => runControlSeira(["ui", verb, "--ui", info!.ui, ...args]) as Promise<any>), [{ name: "More" }, { selector: "[role=menu]" }]);
++    throw error;
+   } finally {
+     if (child && child.exitCode === null && child.signalCode === null) await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
+   }
 diff --git a/scripts/testing/workspace-backup-ui.e2e.test.ts b/scripts/testing/workspace-backup-ui.e2e.test.ts
-index f7db89e..e8192ac 100644
+index f7db89e03a..731e7a3456 100644
 --- a/scripts/testing/workspace-backup-ui.e2e.test.ts
 +++ b/scripts/testing/workspace-backup-ui.e2e.test.ts
-@@ -93,7 +93,14 @@ describe("full backup Settings in the real renderer", () => {
+@@ -63,11 +63,13 @@ describe("full backup Settings in the real renderer", () => {
+         if (!path.startsWith('/api/workspace-backup/')) return originalFetch(input, init);
+         const fixture = window.backupFixture;
+         const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+-        fixture.calls.push({ path, body, rawFile: init.body instanceof File, type: init.headers?.['content-type'] });
++        fixture.calls.push({ path, body, rawBlob: init.body instanceof Blob, blobBytes: init.body instanceof Blob ? init.body.size : null, type: init.headers?.['content-type'] });
+         const reply = (value, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }));
+         if (path.endsWith('/status')) return reply({ busy: false, pendingRestore: fixture.pending });
+         if (path.endsWith('/export')) return reply({ id: 'download-stage', filename: 'fixture.seirabackup' });
+-        if (path.endsWith('/upload')) return reply({ id: 'uploaded-file' });
++        if (path.endsWith('/upload/start')) return reply({ id: 'uploaded-file' });
++        if (path.includes('/upload/uploaded-file/chunk?')) return reply({ ok: true });
++        if (path.endsWith('/upload/uploaded-file/finish')) return reply({ ok: true });
+         if (path.endsWith('/preview')) {
+           if (body.password !== 'fixture password 123') return reply({ error: 'Fixture password rejected' }, 400);
+           return reply({ id: 'validated-stage', summary: { format: 'seira.workspace-backup', version: 1, id: 'archive-id', createdAt: '2026-09-11T00:00:00Z', appVersion: '0.1.71', files: 12, directories: 4, bytes: 4321, bots: 3, groups: 2, threads: 7, messages: 21, warnings: ['Fixture warning: routines will be paused'], exclusions: ['Saved account credentials and connections', 'External CLI sign-ins', 'Remote VM disks'] } });
+@@ -93,7 +95,14 @@ describe("full backup Settings in the real renderer", () => {
      await expect.poll(snapshot).toContain('button "Close templates"');
      await click("Close templates");
      await click("You");
@@ -442,3 +1232,16 @@ index f7db89e..e8192ac 100644
      await expect.poll(snapshot, { timeout: 10_000 }).toContain('button "Import & export"');
      await click("Import & export");
      await expect.poll(snapshot, { timeout: 10_000 }).toContain("Export full backup");
+@@ -138,7 +147,11 @@ describe("full backup Settings in the real renderer", () => {
+     await click("Replace installation");
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain("and reopen it to finish");
+     expect(await evaluate("window.backupFixture.calls.find(call => call.path.endsWith('/restore')).body")).toEqual({ id: "validated-stage", confirmation: "REPLACE" });
+-    expect(await evaluate("window.backupFixture.calls.find(call => call.path.endsWith('/upload')).rawFile")).toBe(true);
++    // The file leaves as raw bytes: declared size, one part holding all of it, then finish.
++    expect(await evaluate("window.backupFixture.calls.find(call => call.path.endsWith('/upload/start')).body")).toEqual({ bytes: 23 });
++    expect(await evaluate("window.backupFixture.calls.filter(call => call.path.includes('/chunk?')).map(call => [call.path, call.rawBlob, call.blobBytes])"))
++      .toEqual([["/api/workspace-backup/upload/uploaded-file/chunk?offset=0&bytes=23", true, 23]]);
++    expect(await evaluate("window.backupFixture.calls.some(call => call.path.endsWith('/upload/uploaded-file/finish'))")).toBe(true);
+     expect(await evaluate("localStorage.getItem('seira-pending-workspace-restore')")).toBe("validated-stage");
+     console.log(JSON.stringify({ fixture: info, screenshot: evidence, archiveApi: "simulated; renderer controls real" }));
+     await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
