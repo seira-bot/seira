@@ -110,6 +110,13 @@ describe("a @devs report's redaction", () => {
       .toBe("see https://example.test/«redacted 27 chars»/cb?«redacted URL parameters» now");
   });
 
+  it("masks the credentials of a second URL that follows a redaction mark without a space", () => {
+    for (const userinfo of ["user:hunter2pw", "hunter2pw"]) {
+      const out = redactReportText(`https://a.test/«redacted 35 chars»,https://${userinfo}@b.test/y`, []);
+      expect(out, userinfo).toBe("https://a.test/«redacted 35 chars»,https://«redacted credentials»@b.test/y");
+    }
+  });
+
   it("is stable: redacting a redacted text changes nothing", () => {
     const once = redactReportText(`see https://u:p@h.example/x?y=1 and Cookie: a=b and Authorization: Basic Zm9vOmJhcg== and ${ANTHROPIC}`, []);
     expect(redactReportText(once, [])).toBe(once);

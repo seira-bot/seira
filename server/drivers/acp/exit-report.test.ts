@@ -85,6 +85,20 @@ describe("masking an engine's diagnostic lines", () => {
     expect(maskDiagnosticLine("GET https://example.test/«redacted»/cb?other=private-tail done")).not.toContain("private-tail");
   });
 
+  it("takes time in step with the length of a line that repeats a link's start", () => {
+    for (const piece of ["https://u:p@", "https://a«redacted 1 chars»", "https://"]) {
+      const half = piece.repeat(Math.floor((64 * 1024) / piece.length));
+      let started = performance.now();
+      maskDiagnosticLine(half);
+      expect(performance.now() - started, piece).toBeLessThan(1000);
+      const tail = new StderrTail();
+      started = performance.now();
+      tail.write(half);
+      tail.write(`${half}\n`);
+      expect(performance.now() - started, piece).toBeLessThan(1000);
+    }
+  });
+
   it("caps a long line", () => {
     expect(maskDiagnosticLine(`fatal: ${"word ".repeat(200)}`).length).toBeLessThanOrEqual(301);
   });

@@ -159,6 +159,13 @@ describe("buildDiagnosticsReport", () => {
       .toBe("GET https://example.test/«redacted 27 chars»/cb?«redacted URL parameters» done");
   });
 
+  it("masks the credentials of a second URL that follows a redaction mark without a space", () => {
+    for (const userinfo of ["user:hunter2pw", "hunter2pw"]) {
+      expect(redactSecretsInLine(`https://a.test/«redacted 35 chars»,https://${userinfo}@b.test/y`), userinfo)
+        .toBe("https://a.test/«redacted 35 chars»,https://«redacted credentials»@b.test/y");
+    }
+  });
+
   it("redacts desktop crash lines again before exporting them", () => {
     const report = buildDiagnosticsReport({
       appInfo,

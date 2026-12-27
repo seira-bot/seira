@@ -112,7 +112,7 @@ const URL_MASK = "«redacted URL parameters»";
 function redactUrl(url: string): string {
   const query = url.search(/[?#]/);
   const address = query < 0 ? url : url.slice(0, query);
-  return address.replace(/^(https?:\/\/)[^/@]*@/i, "$1«redacted credentials»@") + (query < 0 ? "" : `?${URL_MASK}`);
+  return address.replace(/(https?:\/\/)[^/@]*@/gi, "$1«redacted credentials»@") + (query < 0 ? "" : `?${URL_MASK}`);
 }
 
 /** The values of this server's own secret-named environment variables, wherever they appear. */

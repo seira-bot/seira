@@ -91,7 +91,7 @@ export function redactSecretsInLine(line) {
   out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
-    return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")
+    return address.replace(/(https?:\/\/)[^/]*@/gi, "$1«redacted credentials»@")
       + (query < 0 ? "" : "?«redacted URL parameters»");
   });
   const alreadyMasked = (value) => String(value).includes("«redacted");
