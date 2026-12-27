@@ -57,3 +57,18 @@ describe("redaction still masks what it masked before", () => {
     expect(holdsCredential("eyJshort.eyJshort.eyJshort")).toBe(false);
   });
 });
+
+describe("Google credential shapes run in time linear in the text", () => {
+  it.each([
+    ["access token: ya29., repeated", "ya29.".repeat(40_000)],
+    ["access token: a long dotted run", `ya29.${"a.".repeat(80_000)}`],
+    ["refresh token: 1//, repeated", "1//".repeat(60_000)],
+    ["refresh token: a long run with no digit", `1//${"a".repeat(200_000)}`],
+    ["client secret: GOCSPX-, repeated", "GOCSPX-".repeat(30_000)],
+    ["sign-in code: 4/0, repeated", "4/0".repeat(60_000)],
+    ["sign-in code: a long run in one case", `4/0${"a".repeat(200_000)}`],
+  ])("%s", (_name, text) => {
+    expect(elapsedMs(() => redactSecretsInText(text))).toBeLessThan(TIME_BOUND_MS);
+    expect(elapsedMs(() => holdsCredential(text))).toBeLessThan(TIME_BOUND_MS);
+  });
+});

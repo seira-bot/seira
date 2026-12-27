@@ -426,6 +426,7 @@ describe("encrypted full workspace backups", () => {
       "email.json.enc", "email-key",
       "connected-apps-installation.json", "estate-connection.json", "webhook-key",
       "whatsapp-agents.json.enc", "whatsapp-agent-key", "whatsapp-agent-grants/c0ffee00000000000000000000000000.0123456789abcdef0123456789abcdef",
+      "google-connection/tokens.enc", "google-connection/accounts.json", "google-connection/policy.json.123.05a7b3e0-1234.tmp", "google-connection/corrupt/tokens.enc.bak",
     ];
     for (const root of [source, target]) {
       for (const path of authPaths) {

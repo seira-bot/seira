@@ -64,6 +64,10 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\bnpm_[A-Za-z0-9]{20,}/g,
+  /\bya29\.(?=[A-Za-z0-9_.-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g, // google access tokens
+  /\b1(?:\\?\/|%2[Ff]){2}(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{28,}/g, // google refresh tokens, also escaped in JSON or a query; the floor keeps `1//` comments
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // google oauth client secrets
+  /\b4(?:\\?\/|%2[Ff])0(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{20,}/g, // google sign-in codes; mixed case keeps `4/0` fractions and hex paths
 ];
 const KEY_VALUE_PAIR =
   /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
@@ -80,10 +84,15 @@ const unquote = (value) => value.replace(/^["']|["']$/g, "");
 // String.raw keeps \s and \] intact when embedded in the env-name regexes below.
 const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 
+// The credentials of a link glued to an earlier one. Masked after every other rule: a mark made first would cut a
+// secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
+const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
+
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
-  out = out.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => {
+  // A redaction mark holds spaces, so a URL reads it as one piece.
+  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
     return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")
@@ -104,7 +113,7 @@ export function redactSecretsInLine(line) {
     alreadyMasked(value) ? _match : `${key}=${mask(unquote(value))}`,
   );
   for (const format of CREDENTIAL_TOKEN_FORMATS) out = out.replace(format, (found) => mask(found));
-  return out;
+  return out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
 }
 
 export function decodeLogTail(buffer, truncated = false) {

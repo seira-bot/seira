@@ -62,6 +62,43 @@ describe("masking an engine's diagnostic lines", () => {
     expect(masked).toContain("private auth code: «redacted");
   });
 
+  it("masks the whole query of a link that already holds a redaction mark, in the query or the path", () => {
+    const code = `4/${"0AbCdEfGhIjKlMnOpQrStUvWx"}`;
+    for (const line of [
+      `GET https://example.test/cb?code=${code}&other=private-tail done`,
+      "GET https://example.test/cb?code=«redacted 27 chars»&other=private-tail done",
+      "GET https://example.test/«redacted 27 chars»/cb?other=private-tail done",
+    ]) {
+      const masked = maskDiagnosticLine(line);
+      expect(masked, line).not.toContain("private-tail");
+      expect(masked, line).not.toContain("chars» chars»");
+      expect(masked, line).toMatch(/\?«redacted \d+ chars» done$/u);
+    }
+  });
+
+  it("reads a link holding many redaction marks without stalling", () => {
+    for (const mark of ["«redacted»", "«redacted 1 chars»", "«redacted "]) {
+      const started = performance.now();
+      maskDiagnosticLine(`GET https://example.test/${mark.repeat(2000)}`);
+      expect(performance.now() - started, mark).toBeLessThan(1000);
+    }
+    expect(maskDiagnosticLine("GET https://example.test/«redacted»/cb?other=private-tail done")).not.toContain("private-tail");
+  });
+
+  it("takes time in step with the length of a line that repeats a link's start", () => {
+    for (const piece of ["https://u:p@", "https://a«redacted 1 chars»", "https://"]) {
+      const half = piece.repeat(Math.floor((64 * 1024) / piece.length));
+      let started = performance.now();
+      maskDiagnosticLine(half);
+      expect(performance.now() - started, piece).toBeLessThan(1000);
+      const tail = new StderrTail();
+      started = performance.now();
+      tail.write(half);
+      tail.write(`${half}\n`);
+      expect(performance.now() - started, piece).toBeLessThan(1000);
+    }
+  });
+
   it("caps a long line", () => {
     expect(maskDiagnosticLine(`fatal: ${"word ".repeat(200)}`).length).toBeLessThanOrEqual(301);
   });

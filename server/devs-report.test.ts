@@ -103,6 +103,30 @@ describe("a @devs report's redaction", () => {
     expect(redactReportText(`upstream said ${HELD}!`, secrets)).toBe(`upstream said «redacted ${HELD.length} chars»!`);
   });
 
+  it("masks the whole query of a URL that already holds a redaction mark, in the query or the path", () => {
+    expect(redactReportText("see https://example.test/cb?code=«redacted 27 chars»&other=private-tail now", []))
+      .toBe("see https://example.test/cb?«redacted URL parameters» now");
+    expect(redactReportText("see https://example.test/«redacted 27 chars»/cb?other=private-tail now", []))
+      .toBe("see https://example.test/«redacted 27 chars»/cb?«redacted URL parameters» now");
+  });
+
+  it("masks the credentials of a second URL that follows a redaction mark without a space", () => {
+    for (const userinfo of ["user:hunter2pw", "hunter2pw"]) {
+      const out = redactReportText(`https://a.test/«redacted 35 chars»,https://${userinfo}@b.test/y`, []);
+      expect(out, userinfo).toBe("https://a.test/«redacted 35 chars»,https://«redacted credentials»@b.test/y");
+    }
+  });
+
+  it("keeps a named value masked when two URLs and the name run together without a space", () => {
+    for (const line of [
+      "POST https://a.test/cb&api_key=fictional-value&next=https://user:pw@b.test/y",
+      "https://a.test/cb|password=fictional-value|proxy=https://user:pw@b.test/y",
+      "https://a.test/cb,secret=https://user@b.test/hook/fictional-value",
+      "https://a.test,https://b.test,password=p@fictional-value",
+      "https://a.test/x,https://user:pa@fictional-value@b.test/y",
+    ]) expect(redactReportText(line, []), line).not.toContain("fictional-value");
+  });
+
   it("is stable: redacting a redacted text changes nothing", () => {
     const once = redactReportText(`see https://u:p@h.example/x?y=1 and Cookie: a=b and Authorization: Basic Zm9vOmJhcg== and ${ANTHROPIC}`, []);
     expect(redactReportText(once, [])).toBe(once);

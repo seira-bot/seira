@@ -62,6 +62,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|email\.json\.enc|email-key|webhook-key|whatsapp-agents\.json\.enc|whatsapp-agent-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A WhatsApp agent's grants stay with the destination: an old backup must never bring back a revoked one.
   if (/^whatsapp-agent-grants(?:\/|$)/.test(path)) return true;
+  // Google tokens, account details and bot grants share this folder, so that no file in it can leave or come back in a backup.
+  if (/^google-connection(?:\/|$)/.test(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // This server's own connection to the Estates service: a copy would be a second holder of a credential that rotates.

@@ -159,6 +159,21 @@ describe("workspace backup data boundary", () => {
   });
 });
 
+describe("Google connection files", () => {
+  it("leaves out the whole folder, whatever a file in it is called", () => {
+    for (const path of ["google-connection", "google-connection/tokens.enc", "google-connection/seal-key", "google-connection/accounts.json",
+      "google-connection/policy.json", "google-connection/tokens.enc.123.05a7b3e0-1234.tmp", "google-connection/corrupt/anything"]) {
+      expect(excludedWorkspaceAuthPath(path), path).toBe(true);
+    }
+  });
+
+  it("keeps a person's own files with a similar name", () => {
+    for (const path of ["google-connection.md", "google-connections/notes.md", "attachments/google-connection/x", "workspaces/bot/google-connection/notes.md"]) {
+      expect(excludedWorkspaceAuthPath(path), path).toBe(false);
+    }
+  });
+});
+
 describe("department access in a restore", () => {
   it("keeps the destination's grants: the file and its temporary copies are never taken from a backup", () => {
     expect(excludedWorkspaceAuthPath("department-access.json")).toBe(true);
