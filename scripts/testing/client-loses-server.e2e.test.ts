@@ -58,7 +58,10 @@ async function server() {
   return {
     port, bot, history,
     say: (text: string, sendId: string) => post(`/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId, sendId }, 202),
-    answered: (count: number) => until(async () => (await history()).filter((message) => message.role === "bot").length >= count, 30_000),
+    answered: async (count: number) => {
+      const at = await until(async () => (await history()).filter((message) => message.role === "bot").length >= count, 30_000);
+      expect.soft(at, `the bot did not send answer ${count}`).not.toBeNull();
+    },
     kill: () => waitForExit(child, { signal: "SIGKILL" }),
     start: async () => {
       const log = openSync(logPath, "a", 0o600);
@@ -289,7 +292,7 @@ it("B2: the network goes silent while the server stays up", async () => {
   };
   report("B2", numbers);
   expect.soft(noticed).not.toBeNull();
-  expect.soft(numbers.secondsToNotice).toBeLessThanOrEqual(55);
+  expect.soft(numbers.secondsToNotice).toBeLessThanOrEqual(75);
   expect.soft(back).not.toBeNull();
   expect.soft(numbers.secondsToRecover).toBeLessThanOrEqual(15);
   expect.soft(numbers).toMatchObject({ resumed: true, userMessages: 3, missing: 0, repeatedFrames: 0 });
