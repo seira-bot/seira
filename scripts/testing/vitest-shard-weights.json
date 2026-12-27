@@ -293,6 +293,7 @@
     "scripts/testing/browser-fill.e2e.test.ts": 1,
     "scripts/testing/browser-identity.e2e.test.ts": 1,
     "scripts/testing/browser-passkey.e2e.test.ts": 1,
+    "scripts/testing/client-loses-server.e2e.test.ts": 143,
     "scripts/testing/cline-native.e2e.test.ts": 1,
     "scripts/testing/cline-ui.e2e.test.ts": 1,
     "scripts/testing/cloud-preview.e2e.test.ts": 1,
