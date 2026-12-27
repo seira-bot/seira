@@ -40,10 +40,13 @@ in the server's own time zone.
   jobs (titles, memory upkeep), which only the server's caps stop.
 
 Nothing is cut off mid-turn. A turn that is running when the cap is reached
-finishes; a cap is checked only before new work starts, so the last turn can
-take the total past the limit. Work that already started carries on under a
-reached cap: a run whose hand-off comes back with its result, one whose owner
-answers a card it asked, or one a restart picks up again.
+finishes; a cap is checked only before a turn starts, so the last turns can
+take the total past the limit. Unattended work that already started waits too:
+a run whose hand-off comes back with its result, or one a restart picks up
+again, takes its next turn once the cap allows it. Its results are kept, and
+the wait does not make it time out. Work a person started carries on under a
+reached cap, and so does a run whose owner answers a card it asked. The later
+steps of a workflow run that already started carry on as well.
 
 ## What a person sees
 
@@ -83,7 +86,8 @@ Each piece of work the cap keeps from starting leaves one line:
 **At reset:** nothing is announced. When the UTC day or month rolls over,
 or the owner raises or removes the cap, covered work starts again by itself:
 the next scheduled run runs, the next call is answered. Repeating runs
-skipped meanwhile are not made up; a one-time run that waited runs now.
+skipped meanwhile are not made up; a one-time run that waited runs now, and
+started work that was held takes one turn with everything that came back.
 
 ## Where it is set
 
@@ -159,4 +163,4 @@ The last launches the isolated fixture with the scripted engine: a cap set
 through the API, a Bot API call refused with `429`, a routine's counted
 skipped row, the owner's own message still answered, and the work starting
 again once the cap is raised; and a webhook run whose hand-off comes back
-after the cap is reached finishing its work.
+after the cap is reached waiting, then finishing once the cap is raised.

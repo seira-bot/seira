@@ -4,18 +4,23 @@ import { mcpReconnectLine, retryBrokeredMcp } from "../../bot-box/broker-mcp.ts"
 import type { McpServerSpec, SendTurnInput } from "../../contracts.ts";
 import { mcpStartupReports } from "../../mcp-startup-reports.ts";
 import { SPAWNED_PROXIES } from "../../proxy-paths.ts";
+import { leftSessionNotice, rebuiltSessionNotice } from "../../resume-recovery.ts";
 import { conversationLanguage } from "../../server-lines.ts";
 import type { AcpSession } from "./turn-state.ts";
 import type { AcpMcpServer } from "../turn-mcp.ts";
+import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpFailureSupport } from "./failure-words.ts";
 import { acpMissingSession } from "./rpc-error.ts";
 
 type SetupMethod = "session/new" | "session/load" | "session/resume";
 type SetupParams = Record<string, unknown> & { mcpServers: AcpMcpServer[] };
 
+/** An earlier session that exists, but that this turn must not go on with. */
+export class SessionNotForThisTurn extends Error {}
+
 interface SessionSetup {
-  request(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void): Promise<unknown>;
-  support: AcpFailureSupport;
+  request(method: string, params: unknown, timeout: number, receive?: (result: any) => void): Promise<unknown>;
+  support: AcpFailureSupport & Pick<AcpDriverHooks, "acceptSession">;
   custom?: Record<string, McpServerSpec>;
   key: string;
   getSession?(): AcpSession;
@@ -38,6 +43,7 @@ export function mcpStartupNotice(session: AcpSession, turn: SendTurnInput) {
 
 export function acpSessionSetup({ request, support, custom, key, getSession, canRetry }: SessionSetup) {
   const failed: string[] = [];
+  let left = false;
 
   function customUrl(name: string) {
     const server = custom && Object.hasOwn(custom, name) ? custom[name] : undefined;
@@ -58,6 +64,12 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
 
   async function open(method: SetupMethod, params: SetupParams, timeout: number, receive: (result: any) => void) {
     const deadline = performance.now() + timeout;
+    if (getSession && typeof params.sessionId === "string") {
+      left = false;
+      const more = await support.acceptSession?.({ sessionId: params.sessionId, cwd: String(params.cwd) }, getSession().env,
+        (name, asked) => request(name, asked, Math.max(1, Math.ceil(deadline - performance.now()))));
+      params = { ...params, ...more };
+    }
     if (support.failedMcpServer && getSession) {
       const session = getSession();
       session.mcpReports?.close();
@@ -85,6 +97,7 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
   }
 
   function canRebuild(error: unknown, cursor: string): boolean {
+    left = error instanceof SessionNotForThisTurn;
     if (failed.length || support.failedMcpServer?.(error)) return false;
     const code = support.classifyError?.(error);
     if (code === "invalid_credentials" || code === "inactive_subscription") return false;
@@ -93,6 +106,7 @@ export function acpSessionSetup({ request, support, custom, key, getSession, can
 
   return {
     open, canRebuild, failed, started,
+    rebuiltNotice: (engine: string) => (left ? leftSessionNotice : rebuiltSessionNotice)(engine),
     // A reduced session must never satisfy the next turn's full server selection.
     get sessionKey() { return failed.length ? null : key; },
   };

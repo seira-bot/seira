@@ -352,6 +352,9 @@ export interface TurnRunner {
   /** The assignee lives in a place that cannot be reached now (a computer that is off or asleep). Queued work for it is
    * held by no window: neither the queue bound nor the tree's stall window runs while this is true. */
   away?(a: Assignment): boolean;
+  /** Why an assignment that already ran may not take its next turn yet (a usage cap). What came back for it is kept until it
+   * may, and while this gives a reason no window runs: neither the queue bound nor the tree's stall window. */
+  heldOff?(a: Assignment): string | undefined;
   /** Its bot works on another server, so a restart of this one does not cut its turn. */
   elsewhere?(a: Assignment): boolean;
 }

@@ -396,6 +396,9 @@ export function openDocumentStore(dataDir: string, options: {
         const before = JSON.parse(row.blocks as string) as DocumentBlock[];
         const applied = applyDocumentOps(before, input.ops, {
           author, seq, base, newId: () => `b${(nextB++).toString(36)}`, pictureOk: (name) => known.has(name) || input.pictureOk?.(name) === true,
+          // One person can have the document open in two windows. A page that names its saves finds its own again after a lost
+          // answer, so what is newer than its base came from elsewhere. Without a key it could be the page's own save.
+          checksOwn: author.kind === "person" && input.key !== undefined,
         });
         if (!applied.ok) return { ok: false, code: "refused", refused: applied.refused } as const;
         const titleChanged = renamed !== null && renamed !== titled.title;

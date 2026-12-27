@@ -808,7 +808,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
         asks.heard(env, Array.isArray(news?.asks) ? news.asks : []);
       } catch (error) {
         if (signal.aborted) return;
-        if (early.signal.aborted || error instanceof CloudAsleepError) continue;
+        // The Cloud may read a poll cut short after the next one. A next poll that it answers at once has one more behind it.
+        if (early.signal.aborted || error instanceof CloudAsleepError) { heard = -1; continue; }
         if (error?.status === 404) { olderClouds.set(env.id, now()); return; }
         failures++;
         try { await delay(LINK_RETRY_MS[Math.min(failures, LINK_RETRY_MS.length - 1)], undefined, { signal }); } catch { return; }

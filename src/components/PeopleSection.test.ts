@@ -96,6 +96,8 @@ describe("people on a workspace the organisation's Admin manages", () => {
       { entry: "ada@acme.test", role: "admin", isDomain: false, lastSeenAt: 1_000, devices: 1, turns: 0, costUsd: null },
       { entry: "bob@acme.test", role: "member", isDomain: false, lastSeenAt: 7_000, devices: 2, turns: 3, costUsd: 1.25 },
     ]);
+    const estimated = peopleFromSessions([{ email: "bob@acme.test", lastSeenAt: 1 }], [{ key: "user:bob@acme.test", turns: 3, costUsd: 1.25, estimatedUsd: 0.5 }]);
+    expect(renderToStaticMarkup(createElement(PortalPeople, { peopleUrl: null, people: estimated }))).toContain("~$1.25");
   });
 
   it("says where people are managed, links there safely, and offers nothing to edit", () => {

@@ -10,9 +10,9 @@ type Of<T extends ToService["type"]> = Extract<ToService, { type: T }>;
 /** A stand-in for the service that hosts the page where guests edit. It takes one credential and records all it gets. */
 export async function startFakeGuestService(credential: string) {
   const got: ToService[] = [], raw: string[] = [], dials: IncomingHttpHeaders[] = [];
-  let socket: WebSocket | null = null, confirms = true, refuses = false;
+  let socket: WebSocket | null = null, confirms = true, refuses = false, pongs = true, pinged = 0;
   const server = new WebSocketServer({
-    port: 0, host: "127.0.0.1", path: GUEST_CHANNEL_PATH, handleProtocols: (offered) => (offered.has(GUEST_CHANNEL_PROTOCOL) ? GUEST_CHANNEL_PROTOCOL : false),
+    autoPong: false, port: 0, host: "127.0.0.1", path: GUEST_CHANNEL_PATH, handleProtocols: (offered) => (offered.has(GUEST_CHANNEL_PROTOCOL) ? GUEST_CHANNEL_PROTOCOL : false),
     verifyClient: ({ req }: { req: { headers: IncomingHttpHeaders } }) => {
       dials.push(req.headers);
       return !refuses && req.headers.authorization === `Bearer ${credential}`;
@@ -21,6 +21,7 @@ export async function startFakeGuestService(credential: string) {
   await once(server, "listening");
   server.on("connection", (mine) => {
     socket = mine;
+    mine.on("ping", (data) => { pinged += 1; if (pongs) mine.pong(data); });
     mine.on("message", (data) => {
       const message = JSON.parse(String(data)) as ToService;
       raw.push(String(data));
@@ -33,6 +34,7 @@ export async function startFakeGuestService(credential: string) {
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     got, raw, dials, of,
+    pings: () => pinged,
     isConnected: () => socket !== null,
     send(message: FromService | object | string | Buffer): void {
       socket!.send(typeof message === "string" || Buffer.isBuffer(message) ? message : JSON.stringify(message));
@@ -41,6 +43,10 @@ export async function startFakeGuestService(credential: string) {
     drop: () => socket?.terminate(),
     /** Keeps the connection and reads nothing more from it, so it answers no ping. */
     pause: () => socket?.pause(),
+    /** Whether pings are answered, as they are at first. */
+    answer: (value: boolean) => { pongs = value; },
+    /** Answers a ping late. */
+    pong: () => socket!.pong(),
     /** Whether `close` is confirmed, as it is at first. */
     confirm: (value: boolean) => { confirms = value; },
     /** Whether new connections are turned away. */

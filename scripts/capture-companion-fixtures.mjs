@@ -52,6 +52,9 @@ const CARD_INPUT = {
   ],
 };
 
+const QUESTION_MARKER = "fixture question card";
+const QUESTION_INPUT = { question: "Which list gets the launch email?", choices: ["Warm leads", "All leads"] };
+
 const children = [];
 let home = "";
 
@@ -161,7 +164,10 @@ async function main() {
   }));
 
   const toolRoutes = join(home, "tool-routes.json");
-  writeFileSync(toolRoutes, JSON.stringify({ [CARD_MARKER]: [{ name: "suggest_tasks", server: "agents", input: CARD_INPUT }] }));
+  writeFileSync(toolRoutes, JSON.stringify({
+    [CARD_MARKER]: [{ name: "suggest_tasks", server: "agents", input: CARD_INPUT }],
+    [QUESTION_MARKER]: [{ name: "ask_user", server: "ogb", input: QUESTION_INPUT }],
+  }));
 
   const replyPlan = join(home, "reply-plan.json");
   if (workflowsOnly) writeFileSync(replyPlan, "{}");
@@ -387,6 +393,7 @@ async function main() {
   write("team-memory", memory.body);
 
   await captureTaskSuggestions();
+  if (!overviewOnly) await captureInbox();
   if (!overviewOnly) await captureContext();
 
   console.log("\nnot captured: options-card.json — needs a real approval from a real turn");
@@ -570,6 +577,29 @@ async function captureWorkflows(replyPlan) {
     "workflow-runs": history,
   }, names);
   for (const [name, body] of Object.entries(files)) write(name, body);
+}
+
+/** The inbox while one question waits: the row the phone matches its card with, and the news stays out of the file. */
+async function captureInbox() {
+  const created = await json(`${SIDECAR}/api/bots`, asDevice({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Mango" }),
+  }));
+  const mango = created.body.bot;
+  if (!mango) throw new Error(`could not create Mango: ${JSON.stringify(created.body)}`);
+  const sent = await fetch(`${SIDECAR}/api/bots/${mango.id}/messages`, asDevice({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: `Send the launch email, ${QUESTION_MARKER} please` }),
+  }));
+  if (!sent.ok) throw new Error(`could not send the question message: ${sent.status}`);
+  const inbox = await waitUntil("the question in the inbox", async () => {
+    const { status, body } = await json(`${SIDECAR}/api/inbox`, asDevice());
+    if (status !== 200) throw new Error(`could not read the inbox: ${status} ${JSON.stringify(body)}`);
+    return body.rows.some((row) => row.kind === "ask" && row.card) && body;
+  });
+  write("inbox", pinWorkflows({ ...inbox, rows: inbox.rows.filter((row) => row.kind === "ask") }, []));
 }
 
 async function captureTaskSuggestions() {

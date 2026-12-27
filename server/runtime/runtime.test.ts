@@ -223,6 +223,41 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
+  it("keeps what came back for work that is held off, past every window, and hands it over in one turn once it may go on", async () => {
+    const w = world(undefined, { queueMs: 1_000, stallMs: 1_000 });
+    let why: string | undefined = "the cap is reached";
+    w.runner.heldOff = a => a.assignee.botId === "chief" ? why : undefined;
+    const root = w.runtime.begin(beginReq({ origin: { kind: "routine", source: "routine" } }));
+    const a = ok(w.runtime.enqueue(toBot("a", root.id)));
+    const b = ok(w.runtime.enqueue(toBot("b", root.id)));
+    w.runtime.end(root.id, { ok: true, text: "Handed out" });
+    w.runtime.tick(); await flush();
+    w.runtime.tick(); await flush();
+    expect([w.store.get(a.id)?.status, w.store.get(b.id)?.status, w.store.get(root.id)?.status]).toEqual(["completed", "completed", "resume"]);
+    expect(w.runtime.pace()).toBe("parked");
+    for (let i = 0; i < 5; i += 1) { w.clock.advance(900); w.runtime.tick(); }
+    expect(w.store.get(root.id)?.status).toBe("resume");
+    expect(w.store.events(root.id).filter(e => e.kind === "held").map(e => e.detail)).toEqual(["the cap is reached"]);
+    expect(w.runner.runs.filter(r => r.a.id === root.id)).toEqual([]);
+    // The look that finds it free comes later than both windows.
+    w.clock.advance(5_000);
+    why = undefined;
+    w.runtime.tick(); await flush();
+    const resumed = w.runner.runs.filter(r => r.a.id === root.id);
+    expect(resumed.map(r => r.input.settled?.map(s => s.id))).toEqual([[a.id, b.id]]);
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done" });
+    invariants(w);
+  });
+
+  it("holds off only work that already ran: a first turn is the start's own check", async () => {
+    const w = world();
+    w.runner.heldOff = () => "the cap is reached";
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("a", root.id)));
+    w.runtime.tick(); await flush();
+    expect(w.store.get(child.id)?.status).toBe("completed");
+  });
+
   it("work held for a place that was away is not expired by the look that finds the place back: its queue window starts then", () => {
     const w = world(undefined, { queueMs: 1_000, stallMs: 1e9 });
     let away = true;

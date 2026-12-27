@@ -70,6 +70,19 @@ describe("the sidecar's end-to-end connection, through the real relay", () => {
     session.shutdown();
   });
 
+  it("tells a phone the paired phones and which ways in are on now", async () => {
+    const current = await state();
+    const session = await rig.viaRelay(current, deviceToken);
+    const list = async () => json(await http(session, "GET", "/api/companion/devices", { token: deviceToken }));
+    const { name, createdAt } = current.devices.find((device) => device.id === deviceId)!;
+    expect(await list()).toEqual({ devices: [{ name, pairedAt: createdAt, lastSeenAt: expect.any(Number), you: true }], ways: { wifi: true, anywhere: true } });
+    await rig.control("PUT", "/routes", { wifi: false, tailscale: false });
+    expect((await list()).ways).toEqual({ wifi: false, anywhere: true });
+    await rig.control("PUT", "/routes", { wifi: true, tailscale: false });
+    await waitFor(() => fetch(`http://127.0.0.1:${rig.companionPort}/api/health`).then((reply) => reply.ok, () => false));
+    session.shutdown();
+  });
+
   it("refuses another device's token inside a session", async () => {
     const pairing = await rig.control("POST", "/pairing");
     const other = await fetch(`http://127.0.0.1:${rig.companionPort}/api/pair`, {

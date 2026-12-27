@@ -1156,7 +1156,9 @@ its own files (its page, scripts and styles) of that server on this device, so
 the window goes there at once and shows the saved copy. When the server is
 back, the page loads again, with the server's own version. Without a saved
 copy, the app asks first, as before: **Try again**, **Remove from list** or
-**Cancel**. My Cloud, a team's Cloud and this computer keep no such files.
+**Cancel**. For a server on your tailnet, the question also says to check
+Tailscale on this computer before you remove the server. My Cloud, a team's
+Cloud and this computer keep no such files.
 **Sign out** and **Remove from list** delete them with the copy, also while the
 server is down. The app keeps them once a server runs a version that has this
 feature, and for a server at an `http://` address from the next time you start

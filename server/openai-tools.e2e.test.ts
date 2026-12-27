@@ -51,6 +51,8 @@ function expectMemoryInTurn(request: ChatRequest, text: string) {
   expect(turn.slice(-text.length)).toBe(text);
 }
 
+const CALLS_TOOL = ["allow", "deny", "cancel", "selected", "announced", "bad-args", "bad-args-secret"];
+const fixtureResult = (messages: ChatMessage[]) => messages.find((message) => message.role === "tool" && message.tool_call_id === "fixture-call");
 const SECRET_ARGS = `{"content":"${"x".repeat(484)}synthetic-fixture-key${"y".repeat(1_000)}`;
 
 it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls through real harness approval and continuation, preserving text and cancellation", async instanceId => {
@@ -71,20 +73,30 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
     for await (const chunk of req) body += chunk;
     const request = JSON.parse(body) as ChatRequest;
     if (isTitleCall(request)) { res.writeHead(500).end(); return; }
+    const name = request.tools?.find((tool) => tool.function.description?.includes("disposable verification artifact"))?.function.name;
+    const announcing = scenario === "announced" && !request.messages.some(message => message.role === "assistant" && message.content === ANNOUNCEMENT);
+    // A turn starts without an MCP server that is slow to start and lists its tools in a later round: call a tool that
+    // never asks until the fixture's own is there, and keep these rounds out of the ones that the test counts.
+    const harmless = request.tools?.find((tool) => tool.function.name.endsWith("list_room_targets"))?.function.name;
+    if (CALLS_TOOL.includes(scenario) && !announcing && !name && harmless) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: `early-${request.messages.length}`, type: "function", function: { name: harmless, arguments: "{}" } }] }, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
     requests.push(request);
     if (scenario === "tools-off" && "tools" in request) {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "This fixture model supports text only." } }));
       return;
     }
-    const toolResult = request.messages.find((message) => message.role === "tool");
-    const name = request.tools?.find((tool) => tool.function.description?.includes("disposable verification artifact"))?.function.name;
+    const toolResult = fixtureResult(request.messages);
     const call = { index: 0, id: "fixture-call", type: "function", function: { name: name ?? "fixture_write_file", arguments: '{"content":"verified"}' } };
     const frame = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (toolResult) {
       res.end(frame({ content: ["allow", "selected", "announced"].includes(scenario) ? "The artifact was created." : "The operation was denied." }, "stop") + "data: [DONE]\n\n");
-    } else if (scenario === "announced" && !request.messages.some(message => message.role === "assistant" && message.content === ANNOUNCEMENT)) {
+    } else if (announcing) {
       res.end(frame({ content: ANNOUNCEMENT }, "stop") + "data: [DONE]\n\n");
     } else if (scenario === "bad-args") {
       // Arguments that parse but are not an object: strict providers answer 400 if the call is replayed as sent.
@@ -169,8 +181,9 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(existsSync(artifact)).toBe(false);
         expect(requests).toHaveLength(before + (mode === "announced" ? 2 : 1));
         if (mode === "announced") {
-          expect(requests[before + 1]!.messages.at(-2)).toEqual({ role: "assistant", content: ANNOUNCEMENT });
-          expect(requests[before + 1]!.messages.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("called no tool") });
+          const { messages } = requests[before + 1]!, announced = messages.findIndex((message) => message.content === ANNOUNCEMENT);
+          expect(messages[announced]).toEqual({ role: "assistant", content: ANNOUNCEMENT });
+          expect(messages[announced + 1]).toMatchObject({ role: "user", content: expect.stringContaining("called no tool") });
         }
         const state = await api("GET", "/api/bots");
         const current = state.bots.find((item: any) => item.id === bot.id);
@@ -195,7 +208,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(requests).toHaveLength(before + (mode === "announced" ? 3 : 2));
         const continued = requests.at(-1)!;
         if (mode !== "announced") expect(delivered(continued)).toEqual(first);
-        const result = continued.messages.find((message) => message.role === "tool");
+        const result = fixtureResult(continued.messages);
         expect(result?.tool_call_id).toBe("fixture-call");
         expect(continued.messages.some((message) => message.role === "assistant" && message.tool_calls?.some((call) => call.id === result?.tool_call_id))).toBe(true);
         if (["allow", "selected", "announced"].includes(mode)) {
@@ -213,7 +226,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(settled.status).toBe("failed");
         expect(requests.length).toBeGreaterThanOrEqual(before + 2);
         const replayed = requests.slice(before + 1);
-        const result = replayed[0]!.messages.find((message) => message.role === "tool");
+        const result = fixtureResult(replayed[0]!.messages);
         expect(result?.tool_call_id).toBe("fixture-call");
         expect(JSON.parse(result?.content ?? "{}")).toEqual({ ok: false, result: `tool arguments are not complete JSON; you sent ${SECRET_ARGS.length} characters: {"content":"${"x".repeat(484)}[red … ${"y".repeat(500)}` });
         expect(result?.content).not.toContain("synt");
@@ -224,7 +237,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(settled.status).toBe("failed");
         expect(requests.length).toBeGreaterThanOrEqual(before + 2);
         const replayed = requests[before + 1]!.messages;
-        const result = replayed.find((message) => message.role === "tool");
+        const result = fixtureResult(replayed);
         expect(result?.tool_call_id).toBe("fixture-call");
         expect(replayed.find((message) => message.tool_calls?.some((call) => call.id === result?.tool_call_id))?.tool_calls?.[0]?.function?.arguments).toBe("{}");
         expect(JSON.parse(result?.content ?? "{}")).toEqual({ ok: false, result: 'tool arguments must be a JSON object; you sent 12 characters: ["verified"]' });

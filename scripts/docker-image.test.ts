@@ -321,6 +321,18 @@ describe("container images", () => {
     }
   });
 
+  it.each(["SEIRA_LOOPBACK_TRUST", "SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM"])("passes %s from .env to the server alone, in every compose file", (setting) => {
+    for (const file of ["../compose.yaml", "../deploy/docker-compose.yml", "../deploy/podman/compose.yaml"]) {
+      const { services } = parse(readFileSync(new URL(file, import.meta.url), "utf8"));
+      // No value, or an empty default: unset, the server behaves as if the setting were not there.
+      expect(services.seira.environment, file).toHaveProperty(setting);
+      expect([null, `\${${setting}:-}`], file).toContain(services.seira.environment[setting]);
+      for (const [name, service] of Object.entries<{ environment?: object }>(services)) {
+        if (name !== "seira") expect(Object.keys(service.environment ?? {}), `${file} ${name}`).not.toContain(setting);
+      }
+    }
+  });
+
   it("keeps an earlier install's data volume when .env names its old project, as the update note says", () => {
     const { name, volumes } = parse(readFileSync(new URL("../compose.yaml", import.meta.url), "utf8"));
     expect(name).toBe("${COMPOSE_PROJECT_NAME:-seira}");

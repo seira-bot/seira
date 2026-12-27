@@ -6,6 +6,7 @@ import type { RuntimeEvent } from "../contracts.ts";
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { audienceHome } from "../engine-homes/layout.ts";
 import * as procs from "../procs.ts";
+import { rebuiltSessionNotice } from "../resume-recovery.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
@@ -99,6 +100,7 @@ input.on("line", (line) => {
   if (id === undefined) return;
   if (method === "initialize") return send({ id, result: { schema: { fingerprint: "sha256:fake" }, grantedCapabilities: [] } });
   if (method === "model/list") return send({ id, result: { models: [{ modelId: "muse-fake-1.0", isDefault: true }] } });
+  if (method === "session/resume" && params.sessionId !== "s-1") return send({ id, error: { code: -32000, message: "no such session", data: { kind: "sessionNotFound" } } });
   if (method === "session/start") return send({ id, result: { session: { sessionId: "s-1", modelId: "muse-fake-1.0" } } });
   if (method === "turn/interrupt" && FAKE_MUSE_INTERRUPT === "refuse") {
     return send({ id, error: { code: -32000, message: "interrupt refused", data: { kind: "invalidState" } } });
@@ -204,6 +206,26 @@ describe.skipIf(process.platform === "win32")("Muse Code's process", () => {
       await instance.dispose();
     }
     expect(engine!.exitCode !== null || engine!.signalCode !== null).toBe(true);
+  }, 20_000);
+
+  it("says once that a conversation went on in a new session, and nothing for a first one", async () => {
+    const { cli } = fakeMuse();
+    const instance = await MuseCodeDriver.create({ instanceId: "museCode", displayName: "Muse Code", enabled: true, environment: {}, config: MuseCodeDriver.decodeConfig({ cli }) });
+    const events = recordEvents(instance.adapter);
+    const notices = async (turn: { threadId: string; text: string; resumeCursor?: string; recoveryText?: string }) => {
+      const { turnId } = await instance.adapter.sendTurn({ cwd: root, approvalMode: "full", ...turn });
+      expect(await events.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      return events.events.flatMap((event) => event.type === "runtime.notice" && event.turnId === turnId ? [event.message] : []);
+    };
+    try {
+      expect(await notices({ threadId: "t-first", text: "hi" })).toEqual([]);
+      expect(await notices({ threadId: "t-alone", text: "hi", resumeCursor: "gone", recoveryText: "hi" })).toEqual([]);
+      expect(await notices({ threadId: "t-gone", text: "and then?", resumeCursor: "gone", recoveryText: "User: hi\nUser: and then?" })).toEqual([rebuiltSessionNotice("Muse Code")]);
+      expect(await notices({ threadId: "t-gone", text: "more", resumeCursor: "s-1", recoveryText: "User: hi\nUser: more" })).toEqual([]);
+    } finally {
+      events.stop();
+      await instance.dispose();
+    }
   }, 20_000);
 
   describe("Stop", () => {

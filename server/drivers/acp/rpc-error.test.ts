@@ -15,6 +15,20 @@ describe("acpMissingSession", () => {
     expect(acpMissingSession(error, cursor)).toBe(true);
   });
 
+  it("accepts OpenCode 2's answer for a session that works in another folder, and for this session only", () => {
+    const answer = (sessionId: string, method = "session/load") => acpRpcError({
+      code: -32602,
+      message: `Invalid params: session ${sessionId} does not belong to cwd: /srv/project`,
+      data: { sessionId, cwd: "/srv/project", directory: "/srv/other" },
+    }, method);
+    expect(acpMissingSession(answer("ses_1"), "ses_1")).toBe(true);
+    expect(acpMissingSession(answer("ses_1", "session/resume"), "ses_1")).toBe(true);
+    expect(acpMissingSession(answer("ses_10"), "ses_1")).toBe(false);
+    expect(acpMissingSession(answer("ses_1", "session/prompt"), "ses_1")).toBe(false);
+    const model = { code: -32602, message: "Invalid params: model not found: a/b", data: { details: "session ses_1 does not belong to cwd: /srv/project" } };
+    expect(acpMissingSession(acpRpcError(model, "session/load"), "ses_1")).toBe(false);
+  });
+
   it("does not treat a bare invalidParams or another missing id as this session", () => {
     expect(acpMissingSession(acpRpcError({ code: -32602, message: "Invalid params" }, "session/load"), cursor)).toBe(false);
     expect(acpMissingSession(acpRpcError({ code: -32602, message: "Invalid params: model not found" }, "session/load"), cursor)).toBe(false);

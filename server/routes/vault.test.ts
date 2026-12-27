@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { LoginSummary } from "../../shared/logins.ts";
 import { BotLogins } from "../bot-logins.ts";
 import { json, readBody } from "../harness/http.ts";
 import { OnePasswordLogins, sdkOnePasswordClient } from "../onepassword.ts";
@@ -14,7 +15,7 @@ import { createVaultReaders } from "../host/vault-readers.ts";
 import { TEAM_READER, VaultStore } from "../vault-store.ts";
 import { createLoginRoutes } from "./logins.ts";
 import { dispatchRoutes } from "./table.ts";
-import { createVaultRoutes, VAULT_ERRORS } from "./vault.ts";
+import { createVaultRoutes, VAULT_ERRORS, type VaultRouteDeps } from "./vault.ts";
 
 const VALUE = "sk_test_fake-route-secret-1";
 const NEW_VALUE = "sk_test_fake-route-secret-2";
@@ -164,6 +165,79 @@ describe("the Vault routes", () => {
     await call("POST", "/api/vault/secrets", { name: "Stripe secret key", value: VALUE });
     expect((await call("GET", "/api/vault", undefined, "application/json", "member:p_phone000000000000000000")).body).toEqual({ logins: [], secrets: [], onePassword: { connected: false } });
     expect((await call("GET", "/api/vault")).body.secrets).toHaveLength(1);
+  });
+});
+
+describe("the Vault as a phone reads it", () => {
+  const BITWARDEN_LOGIN: LoginSummary = { id: "bitwarden:b1", site: "bank.example", hosts: ["login.bank.example"], exactHost: true, username: "bitwarden-user", hasTotp: true, source: "bitwarden", bots: "all", createdAt: 1, lastUsedAt: 2 };
+  const phoneAuth = (scopes: string[]) => ({ kind: "session", session: { id: "phone", pairedDevice: true }, via: "bearer", scopes }) as unknown as RequestAuth;
+  const COMPANION = { "x-seira-companion": "1" };
+
+  function vault() {
+    const never = (): never => { throw new Error("not a read"); };
+    const secrets: VaultRouteDeps["secrets"] = {
+      listSecrets: () => [{ id: "s1", name: "Stripe secret key", source: "card", bots: ["pepper"], refOnly: true, createdAt: 1, updatedAt: 2, lastUsedAt: 3, ...LATER }],
+      saveSecret: never, receiveSecret: never, updateSecret: never, removeSecret: never,
+    };
+    const onePassword: VaultRouteDeps["logins"]["onePassword"] = {
+      list: () => [{ id: "1password:v1:n1", site: "shop.example", hosts: ["shop.example"], exactHost: false, username: "onepassword-user", hasTotp: false, source: "1password", bots: ["quill"], createdAt: 1, onePassword: { item: "v1:n1", ownBots: false } }],
+      status: () => ({ connected: true, items: 1, vaults: [{ id: "v1", title: "Vault title", items: 1, bots: "all" }], error: "onepassword-error" }),
+      connect: never, refresh: never, disconnect: never, grant: never, grantItem: never, setItemGrants: never,
+    };
+    const deps: VaultRouteDeps = {
+      secrets, linked: () => [{ id: "bitwarden:n2", name: "Notion token", fields: ["field-name"], source: "linked", provider: "bitwarden", bots: "all", readOnly: true }],
+      logins: {
+        list: () => [{ id: "l1", site: "example.com", hosts: ["accounts.example.com"], exactHost: false, username: "alice@example.com", hasTotp: true, source: "settings", bots: ["pepper"], createdAt: 1, ...LATER }],
+        botExists: () => true, onePassword,
+        bitwarden: {
+          list: () => [BITWARDEN_LOGIN], status: () => ({ connected: true, server: "vault.private.example", account: "owner@example.com", items: 2, error: "bitwarden-error" }),
+          connect: never, disconnect: never, refresh: never,
+        },
+      },
+      reader: createVaultReaders({ team: false, audienceOf: () => "team", personOf: (auth) => auth.session.id }).viewer,
+    };
+    return async (auth: RequestAuth, headers: Record<string, string> = {}) => {
+      const answers: Array<{ status: number; body: unknown }> = [];
+      const url = new URL("http://localhost/api/vault");
+      const res = { setHeader() {}, headersSent: false, writableEnded: false } as unknown as ServerResponse;
+      await createVaultRoutes(deps)({ req: { headers } as unknown as IncomingMessage, res, url, path: url.pathname, method: "GET", auth, readBody,
+        json: (_res, status, body) => { answers.push({ status, body: JSON.parse(JSON.stringify(body)) }); } });
+      return answers[0]!;
+    };
+  }
+  /** A field the Vault gets one day. */
+  const LATER = { laterField: "later-value" };
+  const NAMES = {
+    logins: [
+      { site: "example.com", hasTotp: true, source: "settings", bots: ["pepper"] },
+      { site: "shop.example", hasTotp: false, source: "1password", bots: ["quill"] },
+      { site: "bank.example", hasTotp: true, source: "bitwarden", bots: "all" },
+    ],
+    secrets: [{ name: "Stripe secret key", bots: ["pepper"] }, { name: "Notion token", bots: "all" }],
+    onePassword: { connected: true },
+    bitwarden: { connected: true },
+  };
+
+  it("holds exactly the allowed fields, through the companion and paired with the server directly", async () => {
+    const read = vault();
+    const loopback: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+    expect(await read(loopback, COMPANION)).toEqual({ status: 200, body: NAMES });
+    expect(await read({ ...loopback, companionDevice: "dev_1" })).toEqual({ status: 200, body: NAMES });
+    expect(await read(phoneAuth(["admin", "client"]))).toEqual({ status: 200, body: NAMES });
+  });
+
+  it("stays whole for the desktop app and for a browser that is signed in here", async () => {
+    const read = vault();
+    const browser = { kind: "session", session: { id: "browser", pairedDevice: true }, via: "cookie", scopes: ["admin", "client"] } as unknown as RequestAuth;
+    for (const auth of [{ kind: "loopback", scopes: ["admin", "client"] } satisfies RequestAuth, browser]) {
+      expect(await read(auth)).toMatchObject({ status: 200, body: { logins: [{ username: "alice@example.com" }, {}, BITWARDEN_LOGIN], bitwarden: { account: "owner@example.com" } } });
+    }
+  });
+
+  it("is refused without the admin scope", async () => {
+    const read = vault();
+    expect(await read(phoneAuth(["client"]))).toEqual({ status: 403, body: { error: "Only the owner or an admin can see the Vault on a phone." } });
+    expect((await read({ kind: "loopback", scopes: ["client"], trust: "service" }, COMPANION)).status).toBe(403);
   });
 });
 

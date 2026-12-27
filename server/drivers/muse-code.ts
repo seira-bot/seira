@@ -19,6 +19,7 @@ import { newEventId, newId } from "../contracts.ts";
 import { augmentedPath, userHome } from "../env-path.ts";
 import { describeSpawnFailure, execCli, killCliTree, spawnCli, type CliOwner } from "../procs.ts";
 import { redactSecretsInText } from "../redact.ts";
+import { rebuiltSessionNotice } from "../resume-recovery.ts";
 import { makeOwnedTempFolder, removeOwnedTempFolder, sweepOrphanedTempFoldersOnce } from "../temp-folders.ts";
 import { answersAlone } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
@@ -547,7 +548,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
       finishTurn(state, active, { ok: false, stopReason: "interrupted" });
     };
 
-    const ensureSession = async (state: ThreadState, turn: SendTurnInput, turnId: string): Promise<{ text: string; rebuilt: boolean; started: boolean }> => {
+    const ensureSession = async (state: ThreadState, turn: SendTurnInput, turnId: string): Promise<{ text: string; rebuilt: boolean; carriesHistory?: boolean; started: boolean }> => {
       const cwd = turn.cwd ?? process.cwd();
       const servers = turnStdioMcpServers(turn);
       const mcpServers = Object.fromEntries(servers.map(server => [server.name,
@@ -602,7 +603,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
       state.model = typeof session.modelId === "string" ? session.modelId : model;
       state.approvalMode = approvalMode;
       const rebuilt = Boolean(resumeId && turn.recoveryText);
-      return { text: rebuilt ? turn.recoveryText! : turn.text, rebuilt, started: true };
+      const carriesHistory = rebuilt && turn.recoveryText!.trim() !== turn.text.trim();
+      return { text: rebuilt ? turn.recoveryText! : turn.text, rebuilt, carriesHistory, started: true };
     };
 
     const runTurn = async (state: ThreadState, turn: SendTurnInput, active: ActiveTurn) => {
@@ -613,6 +615,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         const sessionId = state.sessionId!;
         if (session.started) {
           emit({ type: "session.started", threadId, turnId: active.turnId, sessionId, model: state.model ?? turn.model ?? null, ...(session.rebuilt ? { rebuilt: true } : {}) });
+          if (session.carriesHistory) emit({ type: "runtime.notice", threadId, turnId: active.turnId, message: rebuiltSessionNotice("Muse Code") });
         }
         if (turn.model && turn.model !== state.model) {
           await host.connection.command("session/setModel", { sessionId, model: { modelId: turn.model, providerId: PROVIDER_ID } });

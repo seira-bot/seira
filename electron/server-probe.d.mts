@@ -11,6 +11,11 @@ export type ConnectOutcome = { outcome: "connected"; label: string } | Extract<S
 
 export declare function probeServer(input: { address: string; code?: string; fetch: typeof fetch; ownEnvironmentId?: () => Promise<string | null>; timeoutMs?: number; platform?: string; tailnet?: () => boolean; magicDns?: () => Promise<boolean | null> }): Promise<ServerProbe>;
 
+/** How a request failed, sorted from its error. */
+export type FailureKind = "dns" | "certificate" | "timeout" | "refused" | "noRoute" | "unreachable";
+export declare function failureKind(error: unknown): FailureKind;
+export declare function tailnetCause(input: { hostname: string; kind: string; platform?: string; tailnet: () => boolean; magicDns: () => Promise<boolean | null> }): Promise<Extract<ServerProbeProblem, "desktopAppTailnet" | "tailscaleOff" | "otherTailnet" | "magicDnsOff" | "tailnetBlocked" | "tailnetSilent"> | null>;
+
 export declare const CONNECT_PROBLEM_KEYS: Readonly<Record<ServerProbeProblem, `native.connect.${ServerProbeProblem}`>>;
 
 export declare function createServerConnect(deps: {

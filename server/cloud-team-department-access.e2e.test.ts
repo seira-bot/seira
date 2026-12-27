@@ -511,14 +511,16 @@ describe("a limited member's turns, files and keys", () => {
 
   it("AC-41: keeps a room Ada cannot see out of recall, Recent work and message reads in a conversation she reads", async () => {
     await grantAda();
+    // Letters that no hex id holds: the texts below carry random ids, and an id can contain any four digits.
+    const VENDOR_CODE = "ZQ7741";
     const mixed = ((await as("olive", "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; threadId: string }>).find((group) => group.id === mixedRoom)!;
     // Otter answers in the room, so the room is in Otter's Recent work.
-    const posted = await as("olive", "POST", `/api/groups/${mixedRoom}/messages`, { text: "Sales Otter, quartz harbor 7741 is the vendor code", threadId: mixed.threadId });
+    const posted = await as("olive", "POST", `/api/groups/${mixedRoom}/messages`, { text: `Sales Otter, quartz harbor ${VENDOR_CODE} is the vendor code`, threadId: mixed.threadId });
     expect(posted.status, JSON.stringify(posted.body)).toBe(202);
     const otterSpoke = async () => (await lines("olive", mixed.threadId) as Array<Line & { from?: { botId?: string } }>).some((line) => line.role === "bot" && line.from?.botId === otter.id);
     await expect.poll(otterSpoke, { timeout: 60_000 }).toBe(true);
     await expect.poll(idle, { timeout: 60_000 }).toBe(true);
-    const secret = (await lines("olive", mixed.threadId)).find((line) => line.text?.includes("7741"))!;
+    const secret = (await lines("olive", mixed.threadId)).find((line) => line.text?.includes(VENDOR_CODE))!;
     extend(otter.id, [call("O-RECALL", "SHARED-RECALL", [
       { tool: "session_search", arguments: { query: "quartz harbor", scope: "conversations" }, capture: { own: "message ([0-9a-f-]{36})\\] SHARED-RECALL" } },
       { tool: "session_search", arguments: { thread_id: mixed.threadId, message_id: secret.id }, expectError: true },
@@ -528,11 +530,11 @@ describe("a limited member's turns, files and keys", () => {
     await say("olive", otter, "SHARED-RECALL quartz harbor vendor", otter.threadId);
     await ran("O-RECALL");
     const [search, read, ownRead] = answers("O-RECALL", "session_search");
-    expect(search, search).not.toContain("7741");
-    expect(read, read).not.toContain("7741");
+    expect(search, search).not.toContain(VENDOR_CODE);
+    expect(read, read).not.toContain(VENDOR_CODE);
     expect(ownRead, "a message Ada may read opens in full").toContain("SHARED-RECALL");
     const shared = turnText("O-RECALL");
-    expect(shared, "auto recall").not.toContain("7741");
+    expect(shared, "auto recall").not.toContain(VENDOR_CODE);
     expect(shared, "Recent work").not.toContain("Sales and money");
     await expect.poll(idle, { timeout: 60_000 }).toBe(true);
   }, hostTimeout(180_000));

@@ -62,9 +62,10 @@ in. Up to 20 phones pair through the relay per server.
 Over the relay a phone speaks plain HTTP/1.1, carried in yamux streams inside a
 Noise session. On a desktop each stream lands on the companion sidecar, which
 checks its allowlist and device token and forwards to the harness over
-loopback. The sidecar answers three things itself: `POST /api/pair`,
-`GET /api/companion/endpoints`, and its computer-viewer relay. Everything else
-is the harness's own API.
+loopback. The sidecar answers a few things itself: `POST /api/pair`,
+`GET /api/companion/endpoints`, `GET /api/companion/devices`, the workspace
+routes under `/api/phones/self/workspaces`, and its computer-viewer relay.
+Everything else is the harness's own API.
 
 A self-hosted server is that harness, and the phone app already talks to it
 directly over HTTPS: the server answers `POST /api/pair` in the shape the

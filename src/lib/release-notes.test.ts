@@ -20,9 +20,15 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.240 and its shared copies", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.240");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["shareCopy", "documentPdf", "copySites", "serverReturn", "answeredAsks", "documentSaves", "linkedRestart", "pauseMessageEnds"]);
+  it("starts with 0.1.242 and the chats that OpenCode kept stuck", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.242");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["openCodeMoved", "capHeldWork", "otherWindow", "phoneInbox", "phoneTrashVault", "newSessionSaid", "envEveryCompose", "pausedAskSooner"]);
+  });
+  it("keeps your own version of a document block for 0.1.241", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.241")!.items.map(item => item.id)).toEqual(["openCodeUpdate", "openCodeAsks", "ownVersion", "newBrowserSites", "chatgptCredits", "paragraphOnce", "markdownNumbers", "tailscaleOff"]);
+  });
+  it("keeps the shared copies and the PDF for 0.1.240", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.240")!.items.map(item => item.id)).toEqual(["shareCopy", "documentPdf", "copySites", "serverReturn", "answeredAsks", "documentSaves", "linkedRestart", "pauseMessageEnds"]);
   });
   it("keeps the folder limits and the document editor for 0.1.239", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.239")!.items.map(item => item.id)).toEqual(["openCodeFolders", "documentEditor", "documentPictures", "documentStart", "documentPointing", "whiteboardTriangle", "ownFormats", "boardNarrow", "openCodeLimits", "savedCopyRetry", "routineResults", "pauseTriesAll"]);

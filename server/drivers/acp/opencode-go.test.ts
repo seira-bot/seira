@@ -9,11 +9,11 @@ import { signedOutStop } from "../../host/limit-takeover.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { runtimeNoticeTool } from "../../chat-notices.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { openCode2Answer } from "../../testing/opencode-answers.ts";
 import {
   canRunOpenCode,
   catalogFromOpenCodeSession,
   classifyOpenCodeError,
-  configuredOpenCodeFolderAction,
   createOpenCodeDriver,
   describeOpenCodeAccountError,
   discoverOpenCodeModels,
@@ -1308,30 +1308,6 @@ describe("OpenCode access to folders Seira owns", () => {
     expect(seiraOwnsWorkingFolder(`${TASK_WORKSPACES_DIR}-elsewhere`)).toBe(false);
   });
 
-  it("keeps the person's single folder rule ahead of Seira's folders", () => {
-    const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-folder-rule-"));
-    try {
-      const configDir = join(scratch, "config", "opencode");
-      mkdirSync(configDir, { recursive: true });
-      writeFileSync(join(configDir, "opencode.jsonc"), [
-        "{",
-        "  // the person's own rule",
-        '  "permission": { "external_directory": "deny", /* no folders */ "bash": "ask", },',
-        "}",
-      ].join("\n"));
-      const env = { HOME: scratch, XDG_CONFIG_HOME: join(scratch, "config") };
-      const project = join(scratch, "project", "src");
-      mkdirSync(project, { recursive: true });
-      expect(configuredOpenCodeFolderAction(env, project, true)).toBe("deny");
-      writeFileSync(join(scratch, "project", "opencode.json"), JSON.stringify({ permission: { external_directory: { "/srv/*": "allow" } } }));
-      expect(configuredOpenCodeFolderAction(env, project, true)).toBeUndefined();
-      expect(configuredOpenCodeFolderAction(env, project, false)).toBe("deny");
-      expect(configuredOpenCodeFolderAction({ ...env, OPENCODE_CONFIG_CONTENT: '{"permission":{"external_directory":"ask"}}' }, project, false)).toBe("ask");
-    } finally {
-      void removeTempDir(scratch);
-    }
-  });
-
   it("carries the person's deny into a turn's folder policy", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "seira-opencode-deny-"));
     const dump = join(scratch, "env.json");
@@ -1351,10 +1327,8 @@ describe("OpenCode access to folders Seira owns", () => {
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const env = (JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env;
       expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-      expect(Object.entries(JSON.parse(env.OPENCODE_PERMISSION).external_directory)).toEqual([
-        ["*", "deny"],
-        ...openCodeOwnedDirectories("bot-7", cwd).flatMap((directory) => [[directory, "allow"], [join(directory, "*"), "allow"]]),
-      ]);
+      const says = (folder: string) => openCode2Answer({ settings: [{ permission: { external_directory: "deny" } }], content: env.OPENCODE_CONFIG_CONTENT }, "external_directory", join(folder, "*"));
+      expect([says("/srv/other"), ...openCodeOwnedDirectories("bot-7", cwd).map(says)]).toEqual(["deny", "allow", "allow"]);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1381,24 +1355,10 @@ describe("OpenCode access to folders Seira owns", () => {
         folders: { limited: true, grants: [{ path: readOnly, write: false }, { path: canChange, write: true }] } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      const given = JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions as Array<{ action: string; resource: string; effect: string }>;
-      expect(given.filter((rule) => rule.action === "external_directory").map((rule) => [rule.resource, rule.effect])).toEqual(Object.entries(policy.external_directory));
-      expect(given).toContainEqual({ action: "edit", resource: join(readOnly, "**"), effect: "deny" });
-      expect(given.filter((rule) => rule.action === "edit").every((rule) => rule.effect === "deny")).toBe(true);
+      const says = (action: string, path: string) => openCode2Answer({ content: launched.OPENCODE_CONFIG_CONTENT }, action, path), change = approvalMode === "full" ? "allow" : "ask";
       expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-      const rules = Object.entries(policy.external_directory);
-      expect(rules[0]).toEqual(["*", "deny"]);
-      for (const directory of [readOnly, canChange]) {
-        expect(rules).toContainEqual([directory, "allow"]);
-        expect(rules).toContainEqual([join(directory, "*"), "allow"]);
-      }
-      expect(rules.at(-1)).toEqual([join(canChange, "*"), "allow"]);
-      expect(policy.edit[join(readOnly, "**")]).toBe("deny");
-      expect(policy.edit[readOnly]).toBe("deny");
-      expect(policy.edit[join(relative(cwd, readOnly), "**")]).toBe("deny");
-      expect(Object.keys(policy.edit).some((pattern) => pattern.includes("grant-can-change"))).toBe(false);
-      if (approvalMode === "full") expect(policy.edit["*"]).toBe("allow");
+      expect([scratch, readOnly, canChange, ...openCodeOwnedDirectories("bot-7", cwd)].map((folder) => says("external_directory", join(folder, "*")))).toEqual(["deny", "allow", "allow", "allow", "allow"]);
+      expect([join(readOnly, "a"), relative(cwd, join(readOnly, "a")), join(canChange, "a"), "a"].map((path) => says("edit", path))).toEqual(["deny", "deny", change, change]);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1420,10 +1380,8 @@ describe("OpenCode access to folders Seira owns", () => {
         folders: { limited: true, grants: [{ path: cwd, write: false }, { path: join(cwd, "api"), write: true }] }, heldBox: { holds: () => true } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
-      expect(policy.edit).toBe("allow");
-      expect(Object.entries(policy.external_directory)[0]).toEqual(["*", "deny"]);
+      const says = (action: string, path: string) => openCode2Answer({ content: launched.OPENCODE_CONFIG_CONTENT }, action, path);
+      expect([says("external_directory", "/srv/other/*"), says("edit", "a"), says("edit", "api/a")]).toEqual(["deny", "allow", "allow"]);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1444,7 +1402,7 @@ describe("OpenCode access to folders Seira owns", () => {
       await instance.adapter.sendTurn({ threadId: "t-unreadable", botId: "bot-7", text: "hi", model: "opencode/big-pickle", approvalMode, cwd, folders: { limited: true, grants: [] } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "*", effect: "deny" });
+      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions).toContainEqual({ action: "external_directory", resource: "*", effect: "deny" });
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1469,12 +1427,9 @@ describe("OpenCode access to folders Seira owns", () => {
         folders: { limited: false, grants: [{ path: join(scratch, "rw"), write: true }] } });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions).toContainEqual({ action: "external_directory", resource: join(scratch, "rw"), effect: "allow" });
+      const says = (action: string, path: string) => openCode2Answer({ content: launched.OPENCODE_CONFIG_CONTENT }, action, path);
       expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
-      expect(policy.external_directory["*"]).toBeUndefined();
-      expect(policy.external_directory[join(scratch, "rw")]).toBe("allow");
-      expect(policy).not.toHaveProperty("edit");
+      expect([says("external_directory", join(scratch, "rw", "*")), says("external_directory", "/srv/other/*"), says("edit", join(scratch, "rw", "a"))]).toEqual(["allow", "ask", "ask"]);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1500,19 +1455,15 @@ describe("OpenCode access to folders Seira owns", () => {
       await instance.adapter.sendTurn({ threadId: "t-permission", botId: "bot-7", text: "read the attachment", model: "opencode/big-pickle", approvalMode });
       expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const { env: launched } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
-      const policy = JSON.parse(launched.OPENCODE_PERMISSION);
-      if (full) expect(launched.OPENCODE_CONFIG_CONTENT).toBeUndefined();
-      else expect(JSON.parse(launched.OPENCODE_CONFIG_CONTENT).permissions[0]).toEqual({ action: "external_directory", resource: "/srv/shared/*", effect: "deny" });
+      expect(launched.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
       if (full) {
-        expect(policy).toMatchObject({ "*": "allow", external_directory: "allow" });
+        expect(launched.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+        expect(JSON.parse(launched.OPENCODE_PERMISSION)).toMatchObject({ "*": "allow", external_directory: "allow" });
         return;
       }
-      expect(JSON.parse(readFileSync(dump, "utf8")).env.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
-      expect(policy.bash).toBe("ask");
-      expect(Object.entries(policy.external_directory)).toEqual([
-        ["/srv/shared/*", "deny"],
-        ...openCodeOwnedDirectories("bot-7").flatMap((directory) => [[directory, "allow"], [join(directory, "*"), "allow"]]),
-      ]);
+      const says = (action: string, path: string) => openCode2Answer({ content: launched.OPENCODE_CONFIG_CONTENT }, action, path);
+      expect(["/srv/shared/*", "/srv/other/*", ...openCodeOwnedDirectories("bot-7").map((folder) => join(folder, "*"))].map((path) => says("external_directory", path))).toEqual(["deny", "ask", "allow", "allow"]);
+      expect([says("shell", "ls"), says("edit", "a")]).toEqual(["ask", "ask"]);
     } finally {
       recorder.stop();
       await instance.dispose();
@@ -1544,7 +1495,7 @@ describe("OpenCode session variants", () => {
         HOME: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch,
         OPENCODE_API_KEY: "fixture-key", FAKE_ACP_MODELS: [model, secondModel, plainModel].join(","),
         FAKE_ACP_VARIANTS: JSON.stringify(variants), FAKE_ACP_DUMP: dump,
-        FAKE_ACP_RPC_DUMP: `${dump}.methods.json`, ...environment,
+        FAKE_ACP_RPC_DUMP: `${dump}.methods.json`, FAKE_ACP_SESSIONS_FILE: `${dump}.sessions.json`, ...environment,
       },
     });
     const recorder = recordEvents(instance.adapter);
@@ -1567,7 +1518,9 @@ describe("OpenCode session variants", () => {
     let promptsBefore = 0;
     let pidBefore: number | undefined;
     const prompted = () => dumpPid() === pidBefore ? promptCount() > promptsBefore : promptCount() > 0;
-    return { instance, recorder, run, calls, prompted, dump };
+    /** Earlier sessions that OpenCode still has, by the folder in which each works. */
+    const keep = (folder: string, ...sessions: string[]) => writeFileSync(`${dump}.sessions.json`, JSON.stringify(Object.fromEntries(sessions.map((id) => [id, { cwd: folder }]))));
+    return { instance, recorder, run, calls, prompted, dump, keep };
   };
   afterEach(async () => {
     for (const entry of fixtures.splice(0)) {
@@ -1641,6 +1594,7 @@ describe("OpenCode session variants", () => {
     const before = f.calls().length;
     const folder = join(dirname(f.dump), "resumed-thread");
     mkdirSync(folder);
+    f.keep(folder, "native-resumed");
     const { done, events } = await f.run({ threadId: "resumed-thread", cwd: folder, resumeCursor: "native-resumed", variant: "high" });
     expect(done).toMatchObject({ ok: true, threadId: "resumed-thread" });
     expect(f.calls().slice(before).map((entry) => entry.params)).toEqual([{ sessionId: "native-resumed", configId: "effort", value: "high" }]);
@@ -1665,10 +1619,11 @@ describe("OpenCode session variants", () => {
   });
 
   it("keeps simultaneous conversations and their selected variants separate", async () => {
-    const f = await fixture({ [model]: variantConfig(["low", "high"]) });
+    const f = await fixture({ [model]: variantConfig(["low", "high"]) }), cwd = dirname(f.dump);
+    f.keep(cwd, "native-a", "native-b");
     const results = await Promise.all([
-      f.run({ threadId: "conversation-a", resumeCursor: "native-a", variant: "high" }),
-      f.run({ threadId: "conversation-b", resumeCursor: "native-b", variant: "low" }),
+      f.run({ threadId: "conversation-a", cwd, resumeCursor: "native-a", variant: "high" }),
+      f.run({ threadId: "conversation-b", cwd, resumeCursor: "native-b", variant: "low" }),
     ]);
     for (const [index, result] of results.entries()) {
       const threadId = index === 0 ? "conversation-a" : "conversation-b";

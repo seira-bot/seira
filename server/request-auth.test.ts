@@ -1191,4 +1191,12 @@ describe("an unpaired request that came through a proxy", () => {
   it("lets a paired client session read the phone route list", () => {
     expect(requiredScope("GET", "/api/companion/endpoints")).toBe("client");
   });
+  it("needs the admin scope to read who can sign in", () => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) expect(requiredScope(method, "/api/people/summary"), method).toBe("admin");
+  });
+  it("lets a paired client session ask for the paired phones, and change nothing there", () => {
+    expect(requiredScope("GET", "/api/companion/devices")).toBe("client");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) expect(requiredScope(method, "/api/companion/devices"), method).toBe("admin");
+    for (const path of ["/api/companion", "/api/companion/devices/d1", "/api/devices", "/api/auth/sessions"]) expect(requiredScope("GET", path), path).toBe("admin");
+  });
 });

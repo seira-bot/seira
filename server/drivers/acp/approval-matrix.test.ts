@@ -11,6 +11,7 @@ import { ensureDirs } from "../../config.ts";
 import type { ProviderDriver } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
+import { openCode2Answer } from "../../testing/opencode-answers.ts";
 import type { AcpConfig } from "./core.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -59,6 +60,7 @@ describe("remaining ACP approval mappings", () => {
         FAKE_ACP_MODE: "permission",
         FAKE_ACP_DUMP: dump,
         FAKE_ACP_RPC_DUMP: rpcDump,
+        FAKE_ACP_SESSIONS_FILE: join(scratch, "sessions.json"),
         OPENCODE_API_KEY: "fixture-only",
         OPENCODE_PERMISSION: '{"external_directory":"ask"}',
       },
@@ -85,12 +87,11 @@ describe("remaining ACP approval mappings", () => {
         if (respawned) {
           expect(JSON.parse(readFileSync(dump, "utf8")).argv).toEqual([...argv, ...(native?.[approvalMode] ?? [])]);
           if (driver === OpenCodeDriver) {
-            const permission = JSON.parse(JSON.parse(readFileSync(dump, "utf8")).env.OPENCODE_PERMISSION);
-            if (approvalMode === "full") expect(permission).toMatchObject({ "*": "allow", external_directory: "allow", read: "allow", bash: "allow", edit: "allow" });
-            else expect(permission).toEqual({ external_directory: {
-              "*": "ask",
-              ...Object.fromEntries(openCodeOwnedDirectories().flatMap((directory) => [[directory, "allow"], [join(directory, "*"), "allow"]])),
-            } });
+            const { env } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
+            const says = (action: string, resource: string) => openCode2Answer({ content: env.OPENCODE_CONFIG_CONTENT }, action, resource);
+            if (approvalMode === "full") expect(JSON.parse(env.OPENCODE_PERMISSION!)).toMatchObject({ "*": "allow", external_directory: "allow", read: "allow", bash: "allow", edit: "allow" });
+            else expect(["shell", "edit", "external_directory"].map((action) => says(action, "/srv/x/*"))).toEqual(["ask", "ask", "ask"]);
+            for (const directory of openCodeOwnedDirectories()) expect(says("external_directory", join(directory, "*"))).toBe("allow");
           }
         }
         // A respawn rewrites the rpc dump and a reuse appends to it, so only methods past the baseline are this turn's.

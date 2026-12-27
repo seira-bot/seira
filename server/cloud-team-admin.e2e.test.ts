@@ -120,6 +120,8 @@ it("an Owner or Admin's paired session (as the Admin holds one) sets a team key 
   const saved = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"));
   expect([saved.openai?.key, saved.mcpServers, saved.language]).toEqual(["sk-team-key-never-shown", {}, undefined]);
   // The language is the team's (SEIRA_CLOUD_TEAM_LANGUAGE), though config.json sets none.
+  expect(await admin("GET", "/api/people/summary")).toMatchObject({ status: 200, body: { state: "teamCloud", people: [] } });
+  expect((await user("GET", "/api/people/summary")).status).toBe(403);
   const settings = await admin("GET", "/api/config");
   expect([settings.status, settings.body.language]).toEqual([200, "de"]);
 }, 30_000);

@@ -46,12 +46,17 @@ server writes one log line for it.
 | Bot box (Linux: a Cloud home for every bot, a computer for limited bots; [bot-box.md](bot-box.md#chosen-folders)) | Bound read-only, also inside a folder bound read-write | Bound read-write | Every command the engine runs sees only these folders. `HOME` is an empty private folder. Engine sign-ins come back read-write, program installs and git settings read-only |
 | Claude Code | `--add-dir` and `permissions.additionalDirectories`; `Edit`, `Write` and `NotebookEdit` denied under it | `--add-dir` and `permissions.additionalDirectories` | Reads and writes outside the working folders blocked. Claude Code 2.1.330 or later; an older known version refuses the turn with "Update Claude Code to let this bot use only its chosen folders." |
 | Codex | Not a writable root | Added to `writableRoots` of a workspace-write sandbox | Full access runs in workspace-write with network on, so only the working folder and Can change folders are writable. In the bot box, the box takes the place of this sandbox ([bot-box.md](bot-box.md#codex-in-the-box)) |
-| OpenCode | Allowed in `external_directory`; `edit` denied under it | Allowed in `external_directory` | Every other outside folder denied |
+| OpenCode | Allowed in `external_directory`; `edit` denied under it | Allowed in `external_directory` | Every other outside folder denied, and `read` and `edit` denied in the rest of the repository around the working folder |
 | Antigravity | Its file reads through Seira are allowed; its file writes through Seira are refused | Its file reads and writes through Seira are allowed | Its file calls through Seira always stay inside the working folder and the chosen folders. Its own commands are not limited; use the bot box |
 | Seira's own file tools (attach, show, the file tools of in-process chat engines; on a server without the desktop app, OpenAI-compatible API bots get `files_list_files`, `files_read_file`, `files_write_file` and `files_make_folder` for the chosen folders only) | Files can be shown and attached; a write is refused | Files can be shown, attached and written | A path outside the working folder, the bot's own folder and the chosen folders is refused |
 | Publishing an app | A read-only folder is never a source, and no app record is written inside one | Can be a source | No change |
 
 A kept engine process starts again on the bot's next turn when its folders change.
+
+With limited or read-only folders, a turn of OpenCode 2 has no tools for OpenCode's own sessions, worktrees and planned
+runs. Its tools for the resources of MCP servers stay. The conversation goes on in the same OpenCode session when that
+session was only used like this or at an Ask level, in the same working folder. Otherwise it goes on in a new session, with
+the earlier messages.
 
 ## What it does not do
 
@@ -74,13 +79,17 @@ A kept engine process starts again on the bot's next turn when its folders chang
   matching.
 - **OpenCode project settings.** When a bot's folders are limited or read-only, OpenCode does not read the project's own
   settings: `opencode.json`, `.opencode/`, `.claude/` and `.agents/`, with their agents, skills and MCP servers. OpenCode 1
-  still reads the skills in `.claude/` and `.agents/`. The bot still gets each `AGENTS.md` or `CLAUDE.md` from the
-  repository's root down to the working folder, or only the one in the working folder when there is no repository. Your
-  own global settings stay.
-- **Your own OpenCode 1.** Seira installs OpenCode 2, but an OpenCode 1 of your own works too. It takes the folder rules
-  from `OPENCODE_PERMISSION`. Your own OpenCode 1 settings can still allow more than the folder setting. Prefer OpenCode 2
-  for a bot with limited folders.
-- **OpenCode path forms.** The `edit` deny rules use three path forms. Not every OpenCode version was checked against them.
+  cannot leave all of them out. The bot still gets each `AGENTS.md` or `CLAUDE.md` from the repository's root down to the
+  working folder, or only the one in the working folder when there is no repository. Your own global settings stay.
+- **Your own OpenCode 1.** Seira installs OpenCode 2, but an OpenCode 1 of your own works too. The folder rules
+  come after the permission rules in your own settings, for every agent. Use OpenCode 2 or the bot box for a limited bot
+  that works in a project you don't trust.
+- **OpenCode and the rest of the repository.** When the working folder is a folder inside a repository, the file tools of a
+  limited bot read and change only the working folder and the chosen folders of that repository. In the bot box, everything
+  that the bot runs sees only these folders.
+- **OpenCode and links.** OpenCode's file tools follow a link inside the project that points outside.
+- **OpenCode path forms.** The `edit` deny rules use three path forms, and a fourth one for OpenCode 1. Not every OpenCode
+  version was checked against them.
 - **A folder swap during a call.** Seira's file tools check a path and then use it. A folder swapped between the two
   steps is not caught. The bot box binds real paths when the process starts.
 - **More than one working folder per conversation.** A conversation still has one working folder.

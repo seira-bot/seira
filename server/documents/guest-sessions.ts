@@ -473,7 +473,7 @@ export function createGuestSessions(deps: {
     /** Null when no guest can edit and the service has confirmed that. A held version names only what is not allowed yet. */
     status(documentId: string): GuestSessionStatus | null {
       const one = ofDocument(documentId) ?? [...sessions.values()].find((other) => other.documentId === documentId);
-      return one ? { state: one.ending ? "ending" : "open", connected, editors: one.editors,
+      return one ? { state: one.ending ? "ending" : "open", connected: connected && channel.answers(), editors: one.editors,
         ...(one.held && !one.ending ? { held: { ...foundShown(one.held.found.filter(({ text }) => !one.allowed.includes(print(one.session, text)))), failed: one.held.failed } } : {}) } : null;
     },
     /** A start still checks this document. */
@@ -493,6 +493,8 @@ export function createGuestSessions(deps: {
           log("document guests: the newest change of an open document could not be saved");
         }
       }
+      // The last chance to save a Stop that could not be saved. Without it the next start would open the session again.
+      if (endUnsaved) saveEndQuietly();
       clearTimeout(saveTimer);
       channel.stop();
       connected = false;

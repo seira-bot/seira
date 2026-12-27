@@ -45,6 +45,59 @@ test("one that doesn't answer is the person's choice: Cancel stays put, Remove f
   assert.equal(retry.shown.length, 1);
 });
 
+const failing = (code) => async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code } }); };
+const plainDetail = (host) => `Nothing answers at ${host}. If that server is gone for good, remove it from your list. Your bots elsewhere aren't affected.`;
+async function detailFor(origin, deps) {
+  const { shown, dialog } = asked([2]);
+  const quiet = { tailnet: () => true, magicDns: async () => assert.fail("Tailscale is not asked"), forget: () => assert.fail("not asked to") };
+  assert.equal(await serverOpens({ ...office, origin }, { ...quiet, dialog, ...deps }), false);
+  assert.equal(shown.length, 1);
+  return shown[0].detail;
+}
+const tailnetName = "https://office.example-tailnet.ts.net";
+
+test("a tailnet server while Tailscale is off here: the dialog says so, and that the server may be down too", async () => {
+  for (const code of ["ENOTFOUND", "ETIMEDOUT", "ENETUNREACH"]) {
+    const detail = await detailFor(tailnetName, { fetch: failing(code), tailnet: () => false });
+    assert.match(detail, /^office\.example-tailnet\.ts\.net is on a Tailscale network, and Tailscale isn't connected on this computer\./, code);
+    assert.match(detail, /The server itself may also be down, so remove it from your list only if it's gone for good\./, code);
+  }
+});
+
+test("a tailnet server when the check can't confirm the cause: Tailscale is only a possible one", async () => {
+  const maybe = /^Nothing answers at .*\. Tailscale may be off or disconnected on this computer, or the server itself may be down\. Check Tailscale here and try again before you remove/;
+  for (const address of ["http://100.101.102.103:8799", "http://[fd7a:115c:a1e0::1]:8799"]) assert.match(await detailFor(address, { fetch: failing("ETIMEDOUT"), tailnet: () => false }), maybe, "the range alone proves no tailnet");
+  assert.match(await detailFor(tailnetName, { fetch: failing("ECONNREFUSED"), tailnet: () => false }), maybe, "a machine there refused, so there was a way to it");
+  assert.match(await detailFor(tailnetName, { fetch: answering(502), tailnet: () => false }), maybe);
+  assert.match(await detailFor(tailnetName, { fetch: gone, tailnet: () => { throw new Error("no interfaces"); } }), maybe);
+});
+
+test("a tailnet server that is down while Tailscale is connected here: Tailscale here is not blamed", async () => {
+  const connected = /^Tailscale is connected on this computer, but nothing answers at .*\. The server may be down or disconnected from Tailscale, or this computer may be signed in to a different tailnet\./;
+  for (const fetch of [failing("ETIMEDOUT"), failing("ECONNREFUSED"), failing("EHOSTUNREACH"), answering(502)]) assert.match(await detailFor(tailnetName, { fetch }), connected);
+  assert.match(await detailFor("http://100.101.102.103:8799", { fetch: failing("ETIMEDOUT") }), connected);
+  for (const magicDns of [async () => true, async () => null, async () => { throw new Error("no tool"); }]) assert.match(await detailFor(tailnetName, { fetch: failing("ENOTFOUND"), magicDns }), connected);
+});
+
+test("MagicDNS is named only when Tailscale says it is off, and a Tailscale that hangs doesn't hold the dialog", { timeout: 5_000 }, async () => {
+  const off = await detailFor(tailnetName, { fetch: failing("ENOTFOUND"), magicDns: async () => false });
+  assert.match(off, /can't be found because MagicDNS is off for your tailnet\..* The server itself may also be down/);
+  assert.match(await detailFor(tailnetName, { fetch: failing("ENOTFOUND"), magicDns: () => new Promise(() => {}), tailscaleTimeoutMs: 20 }), /^Tailscale is connected on this computer, but nothing answers/);
+});
+
+test("an address no tailnet owns keeps its words, and Tailscale isn't looked at", async () => {
+  const tailnet = () => assert.fail("Tailscale is not looked at");
+  for (const host of ["seira-u-gone.fly.dev", "192.168.1.20:8799", "ts.net.example.com"]) assert.equal(await detailFor(`http://${host}`, { fetch: failing("ENOTFOUND"), tailnet }), plainDetail(host));
+});
+
+test("Try again checks Tailscale anew", async () => {
+  const { shown, dialog } = asked([0, 2]);
+  const states = [false, true];
+  await serverOpens({ ...office, origin: tailnetName }, { fetch: failing("ETIMEDOUT"), dialog, forget: () => assert.fail("not asked to"), tailnet: () => states.shift() });
+  assert.match(shown[0].detail, /Tailscale isn't connected on this computer/);
+  assert.match(shown[1].detail, /^Tailscale is connected on this computer/);
+});
+
 test("the way back opens a saved server that answers, and gives up on one that left the list or a newer show() took over", async () => {
   const entry = { id: "vps", origin: office.origin };
   let opened = null;

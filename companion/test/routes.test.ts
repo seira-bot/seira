@@ -48,6 +48,8 @@ describe("what the app may do", () => {
     ["POST", "/api/instances/claude.work/claude-update"],
     ["GET", "/api/team-map"],
     ["GET", "/api/companion/endpoints"],
+    ["GET", "/api/companion/devices"],
+    ["GET", "/api/people/summary"],
     ["GET", "/api/bots"],
     ["POST", "/api/bots"],
     ["POST", "/api/bots/bot_123/duplicate"],
@@ -85,6 +87,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/tasks/th_1"],
     ["PATCH", "/api/bots/bot_123/tasks/th_1"],
     ["DELETE", "/api/bots/bot_123/tasks/th_1"],
+    ["GET", "/api/trash"],
+    ["POST", "/api/bots/bot_123/tasks/th_1/restore"],
+    ["POST", "/api/groups/room-1/tasks/th_1/restore"],
     ["PATCH", "/api/bots/bot_123/profile"],
     ["PATCH", "/api/bots/bot_123/model"],
     ["POST", "/api/bots/bot_123/avatar/generate"],
@@ -120,6 +125,7 @@ describe("what the app may do", () => {
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
     ["GET", "/api/needs-you/answered"],
+    ["GET", "/api/inbox"],
     ["GET", "/api/board"],
     ["POST", "/api/board/move"],
     ["POST", "/api/board/close"],
@@ -162,6 +168,7 @@ describe("what the app may do", () => {
     ["POST", "/api/limit-resets/continue"],
     ["GET", "/api/usage"],
     ["GET", "/api/storage"],
+    ["GET", "/api/vault"],
     ["GET", "/api/connectors/catalog"],
     ["GET", "/api/connectors/connected"],
     ["GET", "/api/connectors"],
@@ -212,6 +219,14 @@ describe("what it may not", () => {
     expect(ask("POST", "/api/board/close/extra")?.status).toBe(404);
   });
 
+  it("lets a paired phone read the inbox, and gives every other inbox request no route", () => {
+    expect(ask("POST", "/api/inbox")?.status).toBe(404);
+    expect(ask("GET", "/api/inbox/count")?.status).toBe(404);
+    for (const path of ["read-all", "done-all", "summary", "summary/hide", "summarizer", "m_1/read", "m_1/done", "m_1/not-decision"]) {
+      expect(ask("POST", `/api/inbox/${path}`)?.status, path).toBe(404);
+    }
+  });
+
   it("lets a paired phone add a todo, and gives every other todo request no route", () => {
     expect(ask("POST", "/api/todos", false)?.status).toBe(401);
     for (const [method, path] of [
@@ -236,6 +251,24 @@ describe("what it may not", () => {
     }
   });
 
+  it("lets a paired phone read the Trash and restore from it, and never remove a conversation for good", () => {
+    const restores = ["/api/bots/bot_123/tasks/th_1/restore", "/api/groups/room-1/tasks/th_1/restore"];
+    for (const [allowed, path] of [["GET", "/api/trash"], ...restores.map((path) => ["POST", path])] as Array<[string, string]>) {
+      expect(ask(allowed, path, false)?.status).toBe(401);
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", allowed.toLowerCase()]) {
+        if (method !== allowed) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+      }
+    }
+    for (const path of [
+      "/api/bots/bot_123/tasks/th_1/permanent", "/api/groups/room-1/tasks/th_1/permanent",
+      "/api/trash/", "/api/trash\n", "/API/trash", "/api/trash/th_1", "/api/sync/trash", "/api/sync/trash/restore",
+      ...restores.flatMap((path) => [`${path}/`, `${path}\n`, `${path}/permanent`, path.replace("/th_1", "/th_1%2F..")]),
+      "/api/rooms/room-1/tasks/th_1/restore",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
   it("lets a paired phone read the spending totals and the space bots use, and nothing else of either", () => {
     for (const path of ["/api/usage", "/api/storage"]) {
       expect(ask("GET", path, false)?.status).toBe(401);
@@ -248,6 +281,17 @@ describe("what it may not", () => {
       "/api/storage/tmp/clear", "/api/bots/bot_123/storage", "/api/plan-usage/history",
     ]) {
       for (const method of ["GET", "POST", "PUT", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
+    }
+  });
+
+  it("lets a paired phone read the Vault's names, and nothing else under it", () => {
+    expect(ask("GET", "/api/vault", false)?.status).toBe(401);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(ask(method, "/api/vault"), method).toEqual({ status: 404, error: `no route: ${method} /api/vault` });
+    for (const path of [
+      "/api/vault/", "/api/vault\n", "/API/vault", "//api/vault", "/api/vault%2Fsecrets", "/api/vault/secrets", "/api/vault/secrets/s1", "/api/vaults",
+      "/api/logins", "/api/logins/l1", "/api/logins/bitwarden", "/api/logins/1password",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual({ status: 404, error: `no route: ${method} ${path}` });
     }
   });
 
@@ -408,6 +452,32 @@ describe("what it may not", () => {
     expect(ask("GET", "/api/companion/endpoints")).toBeNull();
     expect(ask("POST", "/api/companion/endpoints")?.status).toBe(403);
     expect(ask("GET", "/api/companion/endpoints/extra")?.status).toBe(403);
+  });
+
+  it("lets a paired phone read the list of paired phones, and nothing else under those paths", () => {
+    expect(ask("GET", "/api/companion/devices", false)?.status).toBe(401);
+    expect(ask("GET", "/api/companion/devices")).toBeNull();
+    const refused = { status: 403, error: "Remote access settings are managed on the host computer" };
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(ask(method, "/api/companion/devices"), method).toEqual(refused);
+    for (const path of [
+      "/api/companion", "/api/companion/", "/api/companion/devices/", "/api/companion/devices/d1", "/api/companion/devices/d1/routes",
+      "/api/companion/devices%2Fd1", "/api/companion/pairing", "/api/companion/state", "/api/companion/routes",
+      "/api/devices", "/api/devices/", "/api/devices/d1", "/api/devices/d1/browser-control",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(ask(method, path), `${method} ${path}`).toEqual(refused);
+    }
+  });
+
+  it("lets a paired phone read who can sign in, and keeps every change to people on the computer", () => {
+    expect(ask("GET", "/api/people/summary", false)?.status).toBe(401);
+    expect(ask("GET", "/api/people/summary")).toBeNull();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(allowed(method, "/api/people/summary"), method).toBe(false);
+    for (const path of [
+      "/api/people", "/api/people/", "/api/people/summary/", "/api/people/summary/x", "/api/people/summary?full=1", "/api/people%2Fsummary",
+      "/api/people/plan", "/api/people/plan/key", "/api/people/plan/remove", "/api/people/invite", "/api/auth/sessions",
+    ]) {
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 
   it("keeps every change to a workflow on the computer", () => {

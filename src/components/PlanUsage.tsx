@@ -5,7 +5,7 @@ import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { UsageSummaryCard } from "./CloudUsageMeter";
-import { formatPlanSpend, type PlanSpend } from "@/lib/plan-spend";
+import { formatCreditBalance, formatPlanCredits, formatPlanSpend, type PlanCreditUse, type PlanSpend } from "@/lib/plan-spend";
 
 interface PlanWindow {
   available: boolean;
@@ -20,6 +20,7 @@ interface PlanExtra {
   usedPercent: number;
   resetsAt: string | null;
   spend?: PlanSpend;
+  creditUse?: PlanCreditUse;
 }
 
 interface PlanModelUsage {
@@ -38,6 +39,7 @@ interface PlanProvider {
   weekly: PlanWindow;
   extra: PlanExtra[];
   models?: PlanModelUsage[];
+  creditBalance?: number | "unlimited";
 }
 
 interface PlanUsageReport {
@@ -89,6 +91,7 @@ function windowLabel(label: string): string {
   if (label === "Weekly") return t("planUsage.weekly");
   if (label === "Monthly") return t("planUsage.monthly");
   if (label === "Monthly spend") return t("planUsage.monthlySpend");
+  if (label === "Monthly credits") return t("planUsage.monthlyCredits");
   return label;
 }
 
@@ -287,8 +290,8 @@ export function PlanUsage() {
                       key={`${extra.label}-${index}`}
                       label={windowLabel(extra.label)}
                       now={now}
-                      usedHeadline={Boolean(extra.spend)}
-                      detail={extra.spend ? formatPlanSpend(extra.spend) : undefined}
+                      usedHeadline={Boolean(extra.spend || extra.creditUse)}
+                      detail={extra.spend ? formatPlanSpend(extra.spend) : extra.creditUse ? formatPlanCredits(extra.creditUse) : undefined}
                       window={{
                         available: true,
                         remainingPercent: extra.remainingPercent,
@@ -297,6 +300,12 @@ export function PlanUsage() {
                       }}
                     />
                   ))}
+                  {provider.creditBalance !== undefined && (
+                    <div data-plan-credits className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-3">
+                      <div className="text-[12px] text-ink-secondary">{t("planUsage.credits")}</div>
+                      <div className="text-[13px] tabular-nums text-ink">{formatCreditBalance(provider.creditBalance)}</div>
+                    </div>
+                  )}
                   {(provider.models ?? []).length > 0 && (
                     <div className="mt-1 flex flex-col gap-2">
                       <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t("planUsage.byModel")}</div>

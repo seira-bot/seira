@@ -5,7 +5,7 @@
  * see a saved secret as a list row, never its value.
  */
 import { CUSTOM_SECRET_LABEL_MAX } from "./credential-request.ts";
-import type { LoginBots, OnePasswordItemRef } from "./logins.ts";
+import type { LoginBots, LoginSource, OnePasswordItemRef } from "./logins.ts";
 
 /** One saved secret as Settings shows it. There is no value field, and no
  * route ever returns one: a saved value is only ever replaced. */
@@ -54,4 +54,14 @@ export interface VaultChoice {
   name: string;
   /** Who it is linked from, such as 1password; absent for one saved in the Vault. */
   provider?: string;
+}
+
+/** GET /api/vault as a paired phone gets it. Security invariant: names only, so no username, no account or server of a
+ * password manager, no error text and no item id. */
+export interface VaultNames {
+  logins: Array<{ site: string; hasTotp: boolean; source: LoginSource; bots: LoginBots }>;
+  secrets: Array<{ name: string; bots: LoginBots }>;
+  onePassword: { connected: boolean };
+  /** Absent on a server that cannot link Bitwarden. */
+  bitwarden?: { connected: boolean };
 }

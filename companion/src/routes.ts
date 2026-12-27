@@ -98,6 +98,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/team-map$/ },
   // Sidecar-owned: the proxy answers it locally.
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },
+  // Sidecar-owned too, read only: names and times of the paired phones. Pairing, removal and every permission stay with the host.
+  { method: "GET", path: /^\/api\/companion\/devices$/ },
+  // Who can sign in, to read only: addresses, roles, last seen and device counts. Every change to people stays with the host.
+  { method: "GET", path: /^\/api\/people\/summary$/ },
 
   { method: "GET", path: /^\/api\/bots$/ },
   { method: "POST", path: /^\/api\/bots$/ },
@@ -144,6 +148,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
+  // The way back from the deletes above and below: the Trash, and one conversation out of it. The harness lists and restores
+  // only what the person may change. Removing one for good (`DELETE …/permanent`) stays on the host.
+  { method: "GET", path: /^\/api\/trash$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/restore$/ },
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/restore$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
   // Read-only: no settings reachable through it.
@@ -168,7 +177,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },
-  // The harness validates the live catalog and refuses changes mid-turn.
+  // The harness validates the live catalog and refuses changes mid-turn. Backup models and the prompt cache go here too:
+  // both can raise costs, so the harness asks for the admin scope.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/model$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/avatar\/generate$/ },
   // The proxy applies a second, per-device capability check.
@@ -212,6 +222,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
 
   // Read-only: questions and approvals already answered, without tool input. Other card kinds are left out.
   { method: "GET", path: /^\/api\/needs-you\/answered$/ },
+  // Read-only: what waits for the person, the same list as the desktop's Inbox. Its count, marks and summary stay closed.
+  { method: "GET", path: /^\/api\/inbox$/ },
   { method: "GET", path: /^\/api\/board$/ },
   // A move can start a todo or put a finished one back in its queue, as the same person can on the computer.
   { method: "POST", path: /^\/api\/board\/(?:close|move)$/ },
@@ -295,6 +307,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // stay closed. The harness gives a companion the groupings by bot and by model only.
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/storage$/ },
+  // Read only: the names in the Vault. The harness gives a companion no username, account or address. Adding, changing and
+  // deleting stay with the host.
+  { method: "GET", path: /^\/api\/vault$/ },
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing
   // conversation, less than POST /api/routines already allows.
   { method: "POST", path: /^\/api\/limit-resets\/continue$/ },

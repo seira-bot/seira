@@ -366,6 +366,9 @@ Allowed in the first release:
   mode.
 - Send messages, interrupt bots, answer approvals/questions, and mark chats
   read.
+- Read what waits for the person, the same list as the desktop's Inbox (`GET /api/inbox`): each open question and
+  approval with the conversation that asked, and the news. Read only. The count, the marks and the summary stay on the
+  computer.
 - List the questions and approvals already answered
   (`GET /api/needs-you/answered`): what was asked, the answer, who gave it and
   when it was asked, for the last 30 days, 20 unless `limit` says otherwise and
@@ -448,6 +451,83 @@ Allowed in the first release:
   the computer. An older computer answers 404. A phone that is paired with a
   server directly needs the admin scope for this and for the spending totals;
   it gets 403 without it.
+- Read the names in the Vault (`GET /api/vault`, no query). `logins` holds one
+  entry per saved login: `site`, `hasTotp` (a 2FA key is saved), `source`
+  (`card`, `settings`, `1password` or `bitwarden`) and `bots`. `secrets` holds
+  `name` and `bots` of each saved secret. `bots` is `all`, or a list of bot ids;
+  leave out an id that the phone does not know. `onePassword` and `bitwarden`
+  hold only `connected`, and `bitwarden` is absent on a server that cannot link
+  it. The answer never holds a password, a secret's value, a 2FA key, a
+  username, an account or server address, an error text or an item id. Show a
+  `source` that the phone does not know without a label, and keep nothing of the
+  answer after the page closes. A phone that is paired with a server directly
+  gets the same answer, and needs the admin scope: it gets 403 without it.
+  Adding, changing and deleting stay on the computer. An older computer answers
+  404. An older server that a phone is paired with directly answers with more
+  fields: ignore them.
+- Read the Trash (`GET /api/trash`, no query) and restore one conversation from
+  it (`POST /api/bots/:id/tasks/:thread/restore`, or `/api/groups/…` for a
+  group, no body). `threads` holds the conversations that the person may change,
+  with the last deleted one first. A phone uses `kind` (`bot` or `room`),
+  `ownerId` and `ownerName` (the bot or the group), `task.threadId`,
+  `task.title` and `purgeAt`, the time in epoch milliseconds when the computer
+  removes the conversation for good. A restore answers with the `task` and its
+  `bot` or `group`. It gets 404 when the conversation is not in the Trash any
+  more or the person cannot see it, 409 when its removal has started, and 403
+  when it is another person's conversation: read the list again then. Restoring
+  does not bring back what the delete ended, such as a share. Removing a
+  conversation for good (`DELETE …/permanent`) cannot be undone and stays closed
+  to a phone that connects through the computer. An older computer answers 404
+  to the list: show no Trash then.
+- Read the list of paired phones (`GET /api/companion/devices`, no query).
+  `devices` holds one entry per phone: `name`, `pairedAt` and `lastSeenAt` in
+  epoch milliseconds (`lastSeenAt` is saved at most once a minute), and `you`,
+  true for the phone that asks. `ways` says which ways in are on: `wifi` (Same
+  Wi-Fi) and `anywhere` (Seira Relay, or an HTTPS address of the computer). The
+  answer never holds a device id, a token, a pairing code, a key, an address or
+  a permission. The companion answers it itself, and each phone gets the whole
+  list, because a phone that connects through the computer has the admin scope.
+  A phone that is paired with a server directly gets the phones paired with that
+  server, without `ways`; without the admin scope it gets only itself. A server
+  counts each device that signed in with a pairing code outside a browser, unless
+  the code was made for a computer, and a phone paired before servers marked
+  phones gets 404 until it pairs again. Pairing,
+  removing a phone and every permission stay on the computer. An older computer
+  answers 403, and an older server 404, or 403 without the admin scope: show no
+  list then.
+- Read who can sign in (`GET /api/people/summary`, no query). `state` says
+  whether there is a list: `listed` (this server keeps it), `managedElsewhere`
+  (an organization's Admin keeps it, and `people` holds who signed in here), or,
+  with an empty `people`, `notShared` (a computer that is not shared, or whose
+  sharing is not running now), `myCloud` (a personal Cloud, which only its owner
+  uses) and `teamCloud` (a Team Cloud, whose people are managed elsewhere). Show
+  no list for a `state` that the phone does not know. `people` holds one entry
+  per person: `entry` (an address, or an `@domain` entry that lets in everyone
+  there), `role` (`admin` or `member`), `lastSeenAt` in epoch milliseconds or
+  `null`, `devices` (how many are signed in now), and `via`, the `@domain` entry
+  that let in a person whom the list does not name. `places` holds `used` and
+  `limit`, which is `null` for no limit; it is absent where no plan applies. The
+  answer never holds a session id, a device name, a cost, Premium key data, an
+  invite link or who is trusted with full access. It needs the admin scope: a
+  phone that is paired with a server directly gets 403 without it, from an older
+  server too. Inviting, removing and every other change to people stay on the
+  computer. To an admin's phone, an older computer or server answers 404: show
+  no list then. Keep nothing of the answer after the page closes.
+- Change a bot's backup models and prompt cache (`PATCH /api/bots/:id/model`).
+  `fallback` is the whole list in order, up to five `{"instanceId","model"}`
+  entries; `[]` clears it, and an entry that repeats is saved once.
+  `cacheKeepWarm` is `true`, `false`, or `null` to follow the setting for all
+  bots. Send either field alone, both, or with the model fields; without them
+  the model stays as it is, and no thread needs to be chosen. The answer holds
+  the `bot`. An engine that the computer does not have gets 400, and then
+  nothing of the request is saved. A phone that is paired with a server directly
+  needs the admin scope for this whole request, as before. On a server that runs
+  without the desktop app, a phone that connects through the companion cannot
+  prove which device it is, so adding a backup model gets 409 while any bot
+  works: try again when every bot is idle. An older computer answers 400
+  (`unsupported model field:` and the first field it does not know): say then
+  that the computer needs an update. `PATCH /api/bots/:id` still refuses both
+  fields from a phone.
 - Pause or resume one department (`POST /api/sidebar-sections/paused` with
   `{"name":"…","paused":true}`), and read what is paused
   (`GET /api/sidebar-sections/paused`): `departments`, `bots`, `heldBots` and
@@ -490,7 +570,9 @@ Intentionally refused:
 - Reading credentials, arbitrary credential targets, and general provider
   configuration. The only credential write is the exact pending-card envelope
   above, and it feeds the existing desktop OS-encrypted save path.
-- Pairing, device revocation, or companion lifecycle control.
+- Pairing, device revocation, or companion lifecycle control. The list of
+  paired phones is to read only.
+- Every change to who can sign in. The list of people is to read only.
 - Local VM lifecycle, webhooks, connector service setup and removal, changes to
   a workflow, team import/export, and internal peer-agent routes.
 - Cloud computer provisioning, sleep, and shell execution.

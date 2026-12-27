@@ -17,6 +17,44 @@ export interface CompanionEndpointsSnapshot {
   e2e?: CompanionE2EDescriptor;
 }
 
+/** GET /api/companion/devices: the paired phones, to read only. A phone with the admin scope gets every one, and any
+ * other phone gets only itself. It names no id, address or permission. */
+export interface PairedPhoneList {
+  devices: Array<{
+    name: string;
+    /** Epoch milliseconds. */
+    pairedAt: number;
+    /** Epoch milliseconds. A computer or a server saves it at most once a minute. */
+    lastSeenAt: number;
+    /** The phone that asks. */
+    you: boolean;
+  }>;
+  /** Which ways in are on: Same Wi-Fi, and Anywhere (the relay or the computer's HTTPS address). A server has no such
+   * switches and leaves it out. */
+  ways?: { wifi: boolean; anywhere: boolean };
+}
+
+/** GET /api/people/summary: who can sign in to this computer or server, to read only, for the admin scope. */
+export interface PeopleSummary {
+  /** `listed`: this server keeps the list. `managedElsewhere`: an organization's Admin keeps it, and `people` holds who
+   * signed in here. The others have no list here, and `people` is empty: a computer that is not shared, a personal Cloud,
+   * and a Team Cloud, whose people are managed elsewhere. */
+  state: "listed" | "managedElsewhere" | "notShared" | "myCloud" | "teamCloud";
+  people: Array<{
+    /** An address, or an `@domain` entry that lets in everyone there. */
+    entry: string;
+    role: "admin" | "member";
+    /** Epoch milliseconds, or null for someone with no device signed in now. */
+    lastSeenAt: number | null;
+    /** The devices signed in now. */
+    devices: number;
+    /** The `@domain` entry that let this person in. Absent for someone the list names. */
+    via?: string;
+  }>;
+  /** How many people hold a place, and how many the plan allows: null for no limit. Absent where no plan applies. */
+  places?: { used: number; limit: number | null };
+}
+
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
 export interface PairedDevice {
   id: string;

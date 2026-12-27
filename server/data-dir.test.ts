@@ -110,9 +110,18 @@ describe.skipIf(process.platform === "win32")("ensurePrivateDir", () => {
     expect(() => ensurePrivateDir(dir, { chmod: () => {} })).toThrow(/could not be made private/u);
   });
 
-  it.skipIf(process.getuid?.() === 0)("stops on an open folder that another account owns, and leaves it alone", () => {
-    expect(() => ensurePrivateDir("/usr")).toThrow(/could not be made private/u);
-    expect(modeOf("/usr") & 0o022).toBe(0);
+  it("stops on an open folder that another account owns, and leaves it alone", () => {
+    const dir = join(root, "data");
+    mkdirSync(dir);
+    chmodSync(dir, 0o775);
+    // Only root can give a folder away, so the process poses as a different account instead.
+    const other = vi.spyOn(process, "getuid").mockReturnValue(statSync(dir).uid + 1);
+    try {
+      expect(() => ensurePrivateDir(dir)).toThrow(/could not be made private/u);
+    } finally {
+      other.mockRestore();
+    }
+    expect(modeOf(dir)).toBe(0o775);
   });
 });
 

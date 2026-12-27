@@ -83,6 +83,8 @@ const mine = (ops: unknown[], from = store) => from.write(id, { author: ADA, bas
 /** Turns editing on, for the document as it is now. */
 const begin = (one = id) => guests.start(one, { seq: store.summary(one)?.seq ?? 0, may: () => true });
 const texts = (from = store) => from.get(id)!.blocks.map((block) => block.text);
+/** The sessions that the service was told to close. A server says it again until the service confirms, so on a busy machine more than once. */
+const closes = () => [...new Set(service.of("close").map((one) => JSON.stringify(one)))].map((one) => JSON.parse(one) as unknown);
 const latest = () => service.of("version").at(-1);
 const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
 const savedSeq = () => JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions[0].seq as number;
@@ -119,7 +121,7 @@ describe("the messages between a server and the service", () => {
     await write(session, [set("b1", "g")]);
     await write(session, [set("nope", "g")]);
     guests.stop(id);
-    await until(() => expect(service.of("close")).toHaveLength(1));
+    await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     const all = service.raw.join("\n") + JSON.stringify(service.dials);
     for (const secret of ["ada@", "holiday", "t1", id, "guest-1", "threadId", "createdBy", root]) expect(all, secret).not.toContain(secret);
     expect(service.got.map((one) => Object.keys(one).sort().join())).toEqual(expect.arrayContaining(["document,session,type", "blocks,seq,session,title,type", "seq,session,type,writeId", "code,session,type,writeId", "session,type"]));
@@ -410,6 +412,18 @@ describe("Stop editing", () => {
     await until(() => expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toEqual([expect.objectContaining({ ending: true })]));
   });
 
+  it("is saved at the shutdown when it could not be saved before", async () => {
+    service.confirm(false);
+    ({ store, guests } = (stops.shift()!(), boot(dir, { againMs: 60_000 })));
+    await open();
+    const full = () => { throw new Error("disk is full"); };
+    vi.mocked(writeFileDurably).mockImplementationOnce(full);
+    vi.mocked(syncFolder).mockImplementationOnce(full);
+    expect(() => guests.stop(id)).toThrow("disk is full");
+    stops.shift()!();
+    expect(JSON.parse(readFileSync(join(dir, GUEST_SESSIONS_FILE), "utf8")).sessions).toEqual([expect.objectContaining({ ending: true })]);
+  });
+
   it("is not undone by a session that starts at once, and the late end of the old one does not end the new one", async () => {
     service.confirm(false);
     const session = await open();
@@ -462,7 +476,7 @@ describe("a session", () => {
     const session = await open();
     store.dropThread("t1");
     expect(ended).toEqual([id]);
-    await until(() => expect(service.of("close")).toEqual([{ type: "close", session }]));
+    await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     await until(() => expect(guests.status(id)).toBeNull());
   });
 
@@ -651,6 +665,106 @@ describe("the channel", () => {
     const at = (origin: string) => () => createGuestChannel({ origin, credential: () => null, connected() {}, disconnected() {}, message() {} });
     for (const origin of ["http://example.com", "http://127.0.0.1.example.com", "ftp://example.com"]) expect(at(origin), origin).toThrow("https");
     for (const origin of ["https://example.com", "http://127.0.0.1:1", "http://[::1]:1"]) expect(at(origin), origin).not.toThrow();
+  });
+
+  it("says once that the credential can't be read, and nothing of why", async () => {
+    stops.shift()!();
+    let fails = true;
+    ({ store, guests } = boot(dir, { channel: { origin: service.origin, credential: () => { if (fails) throw new Error(`Unexpected token in ${credential}`); return credential; }, retryMs: 5, retryMaxMs: 10 } }));
+    await begin();
+    await new Promise((done) => setTimeout(done, 80));
+    fails = false;
+    await until(() => expect(service.of("open")).toHaveLength(1));
+    expect(logs).toEqual(["document guests: the credential for the service could not be read"]);
+  });
+
+  it("says once for each outage that there is no connection", async () => {
+    const beat = { origin: service.origin, credential: () => credential, retryMs: 5, retryMaxMs: 10, heartbeatMs: 20 };
+    ({ store, guests } = (stops.shift()!(), boot(dir, { channel: beat })));
+    await open();
+    const line = (why: string) => `document guests: no connection to the service (${why}), trying again`;
+    const answered = async () => { const before = service.pings(); await until(() => expect(service.pings()).toBeGreaterThan(before + 1)); };
+    await answered();
+    service.refuse(true);
+    const dials = service.dials.length;
+    service.drop();
+    await until(() => expect(service.dials.length).toBeGreaterThan(dials + 2));
+    expect(logs).toEqual([line("closed with 1006")]);
+    service.refuse(false);
+    await until(() => expect(service.isConnected()).toBe(true));
+    await answered();
+    service.drop();
+    await until(() => expect(logs).toEqual([line("closed with 1006"), line("closed with 1006")]));
+    guests.stop(id);
+    await until(() => expect(guests.status(id)).toBeNull());
+    expect(logs).toHaveLength(2);
+  });
+
+  it("counts connections that drop at once as one outage, also when the service says something on each", async () => {
+    ({ store, guests } = (stops.shift()!(), boot(dir, { channel: { origin: service.origin, credential: () => credential, retryMs: 5, retryMaxMs: 10, heartbeatMs: 60_000 } })));
+    const session = await open();
+    for (let round = 1; round <= 5; round += 1) {
+      service.send({ type: "editors", session, count: round });
+      await until(() => expect(guests.status(id)!.editors).toBe(round));
+      service.drop();
+      await until(() => expect([service.dials.length, service.isConnected(), guests.status(id)]).toEqual([round + 1, true, expect.objectContaining({ connected: true, editors: 0 })]));
+    }
+    expect(logs).toHaveLength(1);
+  });
+
+  it("counts the unanswered pings of each connection for itself", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let up = 0;
+    const channel = createGuestChannel({ origin: service.origin, credential: () => credential, connected: () => { up += 1; }, disconnected() {}, message() {}, retryMs: 5, retryMaxMs: 10, heartbeatMs: 1_000 });
+    stops.push(() => channel.stop());
+    try {
+      service.answer(false);
+      channel.start();
+      await until(() => expect(up).toBe(1));
+      vi.advanceTimersByTime(5_000);
+      await until(() => expect(up).toBe(2));
+      expect(channel.answers()).toBe(true);
+      // The old connection waits for a goodbye that does not come, while the new one is up.
+      service.pause();
+      channel.stop();
+      channel.start();
+      await until(() => expect(up).toBe(3));
+      vi.advanceTimersByTime(1_000);
+      expect(channel.answers()).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      expect(channel.answers()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why the first connection fails", async () => {
+    service.refuse(true);
+    await begin();
+    await until(() => expect(service.dials.length).toBeGreaterThan(2));
+    expect(logs).toEqual(["document guests: no connection to the service (Unexpected server response: 401), trying again"]);
+  });
+
+  it("is out of reach when a ping stays unanswered, and back with a late answer on the same connection", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      ({ store, guests } = (stops.shift()!(), boot(dir, { channel: { origin: service.origin, credential: () => credential, heartbeatMs: 1_000 } })));
+      await open();
+      const reached = () => guests.status(id)!.connected;
+      service.answer(false);
+      vi.advanceTimersByTime(1_000);
+      expect(reached()).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      expect(reached()).toBe(false);
+      vi.advanceTimersByTime(2_000);
+      service.answer(true);
+      service.pong();
+      await until(() => expect(reached()).toBe(true));
+      vi.advanceTimersByTime(1_000);
+      expect([service.dials.length, service.isConnected(), logs]).toEqual([1, true, []]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("dials again when the service no longer answers", async () => {

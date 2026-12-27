@@ -195,7 +195,9 @@ case "$*" in
     exit 1 ;;
   "compose exec -T seira seira status") printf "Server seira running\\nSeira web address: %s (signed in as owner@example.com; serve it with seira serve --tunnel)\\n" "\${FAKE_STATUS_ADDRESS:-https://c-0123456789abcdef0123456789abcdef.seira.run}" ;;
   "compose logs --no-color seira") printf "%s\\n" "\${FAKE_TUNNEL_LOG:-}" ;;
-  "compose exec -T seira seira pair --label First admin --ttl 10m") printf 'Pairing code 123456 (valid 10 minutes)\\nLink           %s/pair#code=ZZZ\\n' "\${FAKE_PAIR_BASE:-https://c-0123456789abcdef0123456789abcdef.seira.run}" ;;
+  "compose exec -T seira seira pair --label First admin --ttl 10m")
+    if [ -n "\${FAKE_PAIR_REFUSED:-}" ]; then echo "This server does not treat commands on this computer as its owner" >&2; exit 1; fi
+    printf 'Pairing code 123456 (valid 10 minutes)\\nLink           %s/pair#code=ZZZ\\n' "\${FAKE_PAIR_BASE:-https://c-0123456789abcdef0123456789abcdef.seira.run}" ;;
 esac`,
 };
 
@@ -976,6 +978,47 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
       "::seira step pair start", "::seira pair https://c-0123456789abcdef0123456789abcdef.seira.run/pair#code=ZZZ", "::seira step pair done",
       "::seira done",
     ]);
+  });
+
+  const trusting = (value: string, more = "") => ({ install }: { install: string }) => {
+    mkdirSync(install, { recursive: true });
+    writeFileSync(join(install, ".env"), `SEIRA_LOOPBACK_TRUST=${value}\n${more}`);
+  };
+  const MAIL = "SEIRA_SIGNIN_EMAILS=owner@example.com\nSEIRA_SIGNIN_SMTP_URL=smtps://user:secret@smtp.example.test:465\n";
+
+  // Any value but "owner" and an empty one is service trust, as server/request-auth.ts reads it.
+  it.each(["service", " Service ", '"service"', "service # shared", "servce"])("points at the emailed sign-in, never at `seira pair`, when .env has SEIRA_LOOPBACK_TRUST=%s", (value) => {
+    const ready = tunnel(["--tunnel"], { signedIn: true, prepare: trusting(value, MAIL) });
+    expect(ready.status, ready.all).toBe(0);
+    expect(ready.all).not.toContain("seira pair");
+    expect(ready.all).not.toContain("pairing link");
+    expect(ready.stdout).toContain("open https://c-0123456789abcdef0123456789abcdef.seira.run/pair and sign in with an emailed code as: owner@example.com");
+    const bare = tunnel(["--tunnel"], { signedIn: true, prepare: trusting(value) });
+    expect(bare.status, bare.all).toBe(0);
+    expect(bare.all).not.toContain("seira pair");
+    expect(bare.stdout).toContain(`set SEIRA_SIGNIN_EMAILS, SEIRA_SIGNIN_SMTP_URL and SEIRA_SIGNIN_SMTP_FROM in ${bare.install}/.env`);
+  });
+
+  it.each(["", "owner", " Owner ", "owner # mine"])("still points at `seira pair` when .env has SEIRA_LOOPBACK_TRUST=%s", (value) => {
+    const result = tunnel(["--tunnel"], { signedIn: true, prepare: trusting(value) });
+    expect(result.status, result.all).toBe(0);
+    expect(result.stdout).toContain('seira pair --label "First admin"');
+  });
+
+  it("finishes with --events when service trust refuses the link, and gives the app the way in", () => {
+    const result = tunnel(["--tunnel", "--events"], { signedIn: true, prepare: trusting("service", MAIL), env: { FAKE_PAIR_REFUSED: "1" } });
+    expect(result.status, result.all).toBe(0);
+    const lines = eventLines(result.stdout);
+    expect(lines.at(-1)).toBe("::seira done");
+    expect(lines.at(-2)).toMatch(/^::seira step pair fail .*sign in with an emailed code as: owner@example\.com$/);
+    expect(lines.some((line) => /^::seira (pair|fail) /.test(line))).toBe(false);
+    expect(result.all).not.toContain("seira pair");
+  });
+
+  it("still fails with --events when the link cannot be made under owner trust", () => {
+    const result = tunnel(["--tunnel", "--events"], { signedIn: true, env: { FAKE_PAIR_REFUSED: "1" } });
+    expect(result.status).toBe(1);
+    expect(eventLines(result.stdout).at(-1)).toMatch(/^::seira fail The one-time sign-in link for the first admin could not be made\./);
   });
 
   it("does not print the pairing link when output is not a terminal and --events is not given", () => {

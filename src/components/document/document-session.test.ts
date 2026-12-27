@@ -29,12 +29,14 @@ let held: (() => void)[];
 let stored: Set<string>;
 /** The person's saves that the server names in a read. Null: a server from before saves had a key. */
 let saves: DocumentSave[] | null;
+/** Whether the server refuses a save over a change of the person's other window. One from before that rule does not. */
+let checksOwn: boolean;
 const PICTURE = "0f8fad5b-d9cb-469f-a165-70867728950e.png";
 let session: DocumentSession;
 
 /** The server: its own code for the ops, and the same answers. */
 function serverTakes(seq: number, ops: readonly DocumentOp[], author: DocumentBlock["by"] = by) {
-  const result = applyDocumentOps(doc.blocks, ops, { author, base: seq, seq: doc.seq + 1, newId: () => `b${++made}`, pictureOk: (name) => stored.has(name) });
+  const result = applyDocumentOps(doc.blocks, ops, { author, base: seq, seq: doc.seq + 1, newId: () => `b${++made}`, pictureOk: (name) => stored.has(name), checksOwn: checksOwn && author === by && saves !== null });
   if (!result.ok) return { doc, added: [], refused: result.refused.map(({ id, code }) => ({ ...(id ? { id } : {}), code })) };
   doc = { ...doc, seq: doc.seq + 1, blocks: result.blocks };
   return { doc, added: result.added, refused: null };
@@ -91,7 +93,7 @@ function type(letters: string) {
 const run = (command: Command) => session.run(command);
 const press = (key: string) => run(blockCommands[key]!);
 
-beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; deafness = 0; slow = false; held = []; stored = new Set(); saves = []; made = 100; });
+beforeEach(() => { vi.useFakeTimers(); writes = []; mishaps = []; deafness = 0; slow = false; held = []; stored = new Set(); saves = []; checksOwn = true; made = 100; });
 afterEach(() => { session.close(); vi.useRealTimers(); });
 
 describe("typing", () => {
@@ -436,6 +438,7 @@ describe("saving", () => {
     ["edit", () => { at(0, 3); type(" long text"); }, ["one long text", "two"]],
     ["deletion", () => { at(0, 0); run(deleteBlock(session.state.selection.from - 1)); }, ["two"]],
   ])("ends with its own %s whose answer got lost, when older news has the same person's other window in that block", async (_name, change, wanted) => {
+    checksOwn = false;
     for (const way of ["after it", "while it runs"]) {
       slow = false;
       open(text("one", "two"));
@@ -456,6 +459,7 @@ describe("saving", () => {
   });
 
   it("keeps a block whose deletion the person took back, when the deletion's answer got lost and older news changed the block", async () => {
+    checksOwn = false;
     open(text("one", "two"));
     mishaps = ["lost"];
     at(0, 0);
@@ -847,6 +851,14 @@ describe("saving", () => {
       botWrites({ op: "update", id: "b1", set: { text: bots } });
       await settle(700);
     }
+
+    it.each([["a bot", bot], ["another window of the person", by], ["a guest", { kind: "guest", id: "guest-1" }]] as const)("are kept when %s changes the paragraph", async (_who, author) => {
+      open(text("one", "two"));
+      at(0, 3); type("!");
+      expect(serverTakes(doc.seq, [{ op: "update", id: "b1", set: { text: "ONE" } }], author).refused).toBeNull();
+      await settle(700);
+      expect([shown(), mine(), session.note]).toEqual([["ONE", "two"], [["one!", 1]], "kept"]);
+    });
 
     it("stay under the block through more news, and go back in with one Undo of their own", async () => {
       open(text("one", "two"));
@@ -1336,6 +1348,31 @@ describe("saving", () => {
       session.receive(news());
       await settle(60_000);
       expect([shown(), lines().map(([, line]) => line)]).toEqual([["one!", "two 99"], ["one!", "two 99"]]);
+    });
+
+    it("lose no word, on two pages of one person that type in the same line, whatever arrives when", async () => {
+      for (let seed = 1; seed <= 40; seed += 1) {
+        let state = seed * 7919;
+        const random = (n: number) => { state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return (state >>> 8) % n; };
+        const { store, late, fates, page, read, words } = network();
+        const pages = [page(), page()], typed: string[] = [];
+        for (let step = 0; step < 24; step += 1) {
+          session = pages[random(2)]!;
+          const deed = random(5);
+          if (deed <= 2) { at(0, session.state.doc.child(0).content.size); typed.push(` w${step}e`); type(` w${step}e`); }
+          else if (deed === 3) fates.push((["late", "gone", "unanswered"] as const)[random(3)]!);
+          else if (late.length) late.splice(random(late.length), 1)[0]!();
+          await settle(random(1_500));
+          if (random(3) === 0) session.receive(await read());
+        }
+        fates.length = 0;
+        for (const deliver of late.splice(0)) { deliver(); await settle(random(700)); }
+        for (let wait = 0; wait < 3; wait += 1) { for (const one of pages) one.receive(await read()); await settle(31_000); }
+        const there = [...words(), ...pages.flatMap((one) => one.kept.map((version) => version.node.textContent))].join("|");
+        expect({ seed, gone: typed.filter((word) => !there.includes(word)) }).toEqual({ seed, gone: [] });
+        for (session of pages) { expect({ seed, lines: shown() }).toEqual({ seed, lines: words() }); session.close(); }
+        store.close();
+      }
     });
 
     it("leave each line once, on two pages of one person beside a bot, whatever arrives when", async () => {
