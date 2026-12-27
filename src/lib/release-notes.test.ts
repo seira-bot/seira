@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.243 and the Google values that reports hide", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.243");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["googleMasked"]);
+  it("starts with 0.1.244 and the update for a server with users", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.244");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["sharedServerUpdate", "todoChanges", "serverTooOld", "oldestImage"]);
+  });
+  it("keeps the Google values that reports hide for 0.1.243", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.243")!.items.map(item => item.id)).toEqual(["googleMasked"]);
   });
   it("keeps the chats that OpenCode kept stuck for 0.1.242", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.242")!.items.map(item => item.id)).toEqual(["openCodeMoved", "capHeldWork", "otherWindow", "phoneInbox", "phoneTrashVault", "newSessionSaid", "envEveryCompose", "pausedAskSooner"]);
