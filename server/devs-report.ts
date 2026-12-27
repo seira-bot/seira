@@ -108,11 +108,15 @@ export interface DevsReportInput {
 const URL_IN_TEXT = /\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>«»])+/gi;
 const URL_MASK = "«redacted URL parameters»";
 
+// The credentials of a URL glued to an earlier one. Masked after every other rule: a mark made first would cut a
+// secret's name from its value. A mark in it needs its space, so it reads one way.
+const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>\/«»])*@/gi;
+
 /** A URL keeps its scheme, host and path: credentials before the host, and its query and fragment, are masked. */
 function redactUrl(url: string): string {
   const query = url.search(/[?#]/);
   const address = query < 0 ? url : url.slice(0, query);
-  return address.replace(/(https?:\/\/)[^/@]*@/gi, "$1«redacted credentials»@") + (query < 0 ? "" : `?${URL_MASK}`);
+  return address.replace(/^(https?:\/\/)[^/@]*@/i, "$1«redacted credentials»@") + (query < 0 ? "" : `?${URL_MASK}`);
 }
 
 /** The values of this server's own secret-named environment variables, wherever they appear. */
@@ -136,7 +140,7 @@ export function redactReportText(text: string, secrets: readonly string[] = envi
     out = out.split(secret).join(token);
   }
   out = out.replace(URL_IN_TEXT, redactUrl);
-  out = maskPrivateAddresses(redactForExternalText(out));
+  out = maskPrivateAddresses(redactForExternalText(out)).replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
   for (const [token, masked] of held) out = out.split(token).join(masked);
   return out;
 }

@@ -84,6 +84,10 @@ const unquote = (value) => value.replace(/^["']|["']$/g, "");
 // String.raw keeps \s and \] intact when embedded in the env-name regexes below.
 const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 
+// The credentials of a link glued to an earlier one. Masked after every other rule: a mark made first would cut a
+// secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
+const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>\/«»])*@/gi;
+
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
@@ -91,7 +95,7 @@ export function redactSecretsInLine(line) {
   out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
-    return address.replace(/(https?:\/\/)[^/]*@/gi, "$1«redacted credentials»@")
+    return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")
       + (query < 0 ? "" : "?«redacted URL parameters»");
   });
   const alreadyMasked = (value) => String(value).includes("«redacted");
@@ -109,7 +113,7 @@ export function redactSecretsInLine(line) {
     alreadyMasked(value) ? _match : `${key}=${mask(unquote(value))}`,
   );
   for (const format of CREDENTIAL_TOKEN_FORMATS) out = out.replace(format, (found) => mask(found));
-  return out;
+  return out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
 }
 
 export function decodeLogTail(buffer, truncated = false) {

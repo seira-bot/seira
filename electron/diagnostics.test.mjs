@@ -166,6 +166,16 @@ describe("buildDiagnosticsReport", () => {
     }
   });
 
+  it("keeps a named value masked when two URLs and the name run together without a space", () => {
+    for (const line of [
+      "POST https://a.test/cb&api_key=fictional-value&next=https://user:pw@b.test/y",
+      "https://a.test/cb|password=fictional-value|proxy=https://user:pw@b.test/y",
+      "https://a.test/cb,secret=https://user@b.test/hook/fictional-value",
+      "https://a.test,https://b.test,password=p@fictional-value",
+      "https://a.test/x,https://user:pa@fictional-value@b.test/y",
+    ]) expect(redactSecretsInLine(line), line).not.toContain("fictional-value");
+  });
+
   it("redacts desktop crash lines again before exporting them", () => {
     const report = buildDiagnosticsReport({
       appInfo,

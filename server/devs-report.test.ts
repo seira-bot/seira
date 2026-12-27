@@ -117,6 +117,16 @@ describe("a @devs report's redaction", () => {
     }
   });
 
+  it("keeps a named value masked when two URLs and the name run together without a space", () => {
+    for (const line of [
+      "POST https://a.test/cb&api_key=fictional-value&next=https://user:pw@b.test/y",
+      "https://a.test/cb|password=fictional-value|proxy=https://user:pw@b.test/y",
+      "https://a.test/cb,secret=https://user@b.test/hook/fictional-value",
+      "https://a.test,https://b.test,password=p@fictional-value",
+      "https://a.test/x,https://user:pa@fictional-value@b.test/y",
+    ]) expect(redactReportText(line, []), line).not.toContain("fictional-value");
+  });
+
   it("is stable: redacting a redacted text changes nothing", () => {
     const once = redactReportText(`see https://u:p@h.example/x?y=1 and Cookie: a=b and Authorization: Basic Zm9vOmJhcg== and ${ANTHROPIC}`, []);
     expect(redactReportText(once, [])).toBe(once);
