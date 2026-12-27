@@ -127,7 +127,7 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     const unit = box.unit()!;
     expect(unit).toContain(`Image=${DIGEST}\n`);
     // systemd turns $$ into $, so the container's shell reads SEIRA_PORT from server.env at each check.
-    expect(unit).toContain("HealthCmd=curl -sf --max-time 4 http://127.0.0.1:$${SEIRA_PORT:-8799}/api/health | grep -q seira\n");
+    expect(unit).toContain("HealthCmd=curl -sf --max-time 4 http://127.0.0.1:$${SEIRA_PORT:-8799}/api/health\n");
     expect(unit).not.toContain("8811");
     expect(box.read(join(box.dir, "server.env"))).toContain("SEIRA_PORT=8811\n");
     expect(unit).toContain(`EnvironmentFile=${box.dir}/server.env\n`);
@@ -222,6 +222,15 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     const pinned = box.run([], { FAKE_IMAGE_VERSION: "v0.1.198" });
     expect(pinned.status).toBe(1);
     expect(pinned.stderr).toContain(`${older} Update this service first with: ${box.dir}/update.sh`);
+    expect(box.unit()).toBe(unit);
+
+    // An image of this machine's own, which is never pulled.
+    const keep = "seira-before-update:local";
+    writeFileSync(join(box.dir, ".env"), `SEIRA_IMAGE=${keep}\n`);
+    writeFileSync(join(box.fake, "local"), `${keep}\n`);
+    const local = box.run([], { FAKE_IMAGE_VERSION: "v0.1.198", FAKE_DIGESTS: "" });
+    expect(local.status).toBe(1);
+    expect(local.stderr).toContain(older);
     expect(box.unit()).toBe(unit);
   });
 

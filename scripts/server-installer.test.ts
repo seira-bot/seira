@@ -1172,6 +1172,14 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(relabelled.status).toBe(1);
     expect(relabelled.stderr).toContain("is Seira v0.1.198, which is older than v0.1.199");
     expect(relabelled.docker.some((call) => call.includes("compose up"))).toBe(false);
+    expect(readFileSync(join(relabelled.install, ".env"), "utf8")).not.toContain("SEIRA_IMAGE=");
+    const before = "ghcr.io/seira-bot/seira:v0.1.243";
+    const running = run(args, { env: { FAKE_STABLE: "200", FAKE_IMAGE_VERSION: "v0.1.198" }, prepare: ({ install }) => {
+      mkdirSync(install, { recursive: true });
+      writeFileSync(join(install, ".env"), `DOMAIN=seira.example.com\nSEIRA_IMAGE=${before}\n`);
+    } });
+    expect(running.stderr).toContain("is Seira v0.1.198, which is older than v0.1.199");
+    expect(readFileSync(join(running.install, ".env"), "utf8").match(/^SEIRA_IMAGE=.*$/gm)).toEqual([`SEIRA_IMAGE=${before}`]);
   });
 
   it("names the same oldest supported version as update.sh and the Podman installer", () => {

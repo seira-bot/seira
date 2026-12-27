@@ -422,7 +422,9 @@ Environment=SEIRA_PODMAN_SERVICE=$(shown_dir)
 ShmSize=512m
 # curl's own limit: Podman 4.9 does not end a check that hangs on a server that accepts and never answers. The port is
 # read in the container when the check runs (server.env's SEIRA_PORT); systemd turns the doubled dollar into one.
-HealthCmd=curl -sf --max-time 4 http://127.0.0.1:\$\${SEIRA_PORT:-8799}/api/health | grep -q seira
+# Any good answer counts, whatever name it gives: update.sh --rollback keeps this line, and v0.1.182 and older do not
+# give the name Seira. A check that failed there would stop that server again and again.
+HealthCmd=curl -sf --max-time 4 http://127.0.0.1:\$\${SEIRA_PORT:-8799}/api/health
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3

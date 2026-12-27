@@ -414,16 +414,18 @@ A server installed by Seira v0.1.174 to v0.1.181 moves to the current names firs
 
 The oldest supported server image is v0.1.199. `update.sh`, the **Update
 server** button and both installers start no older image, also with
-`--allow-older`, and name this version when they refuse one.
+`--allow-older`. `update.sh` and the installers name this version when they
+refuse one.
 
 - A server that runs an older version can still be updated. If the update
   fails, or with `--rollback`, `update.sh` puts back the version that ran
   before, whatever its age.
 - When the Docker or Podman install command finds an older version, update the
   server first with `update.sh` in its folder. Then run the command again.
-- An `update.sh` older than v0.1.213 needs the one-time command in
-  [From the app: Update server](#from-the-app-update-server) first. It gets the
-  current `update.sh` and `update-runner.sh`; later updates renew them.
+- With an `update.sh` older than v0.1.213, run `sudo ./update.sh` first. Then
+  use the one-time command in [From the app: Update server](#from-the-app-update-server)
+  with the version that runs now. It gets that version's `update.sh` and
+  `update-runner.sh`; later updates renew them.
 - A server installed by v0.1.174 to v0.1.181 moves to the current names first:
   see [Moving a server installed before v0.1.182](self-hosting.md#moving-a-server-installed-before-v01182).
 
@@ -453,7 +455,7 @@ and `update-runner.sh` with that release's and installs the button again, so
 the button always matches the server. When the two files cannot be downloaded,
 or the update stops before the button has them, the update still counts, and
 the next `sudo ./update.sh` finishes this work. An install whose `update.sh` is
-from v0.1.208 or older does not do this yet. Replace both files once with those
+older than v0.1.213 does not do all of this yet. Replace both files once with those
 of the version that runs (`X.Y.Z`), then install the button again:
 
 ```sh

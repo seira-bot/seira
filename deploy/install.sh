@@ -1838,6 +1838,7 @@ install_server() {
   fi
   write_compose
   if [ "$TUNNEL" != yes ]; then write_caddyfile; fi
+  image_before=$(env_value SEIRA_IMAGE)
   write_settings
   step_done
   step image
@@ -1845,6 +1846,8 @@ install_server() {
   compose_quietly pull -q || fail "Seira could not be downloaded (Docker's message is above). Check this server's outbound HTTPS, then run this again."
   downloaded=$(image_version)
   if [ -n "$downloaded" ] && version_older "${downloaded#v}" "$OLDEST_VERSION"; then
+    # The next `docker compose up` must not start it either.
+    if [ -n "$image_before" ]; then set_env SEIRA_IMAGE "$image_before"; else unset_env SEIRA_IMAGE; fi
     fail "The image $IMAGE is Seira $downloaded, which is older than v$OLDEST_VERSION, the oldest version that this installer can start. It was not started."
   fi
   step_done
@@ -1886,7 +1889,7 @@ install_server() {
   event address "$ADDRESS"
 }
 
-# Phase 1, only for an image that reads the earlier names alone: the earlier install's own update.sh brings it to the
+# Phase 1, only for an image older than OLDEST_VERSION: the earlier install's own update.sh brings it to the
 # newest release, with its copy of the data and its way back. The move after it never changes the version.
 update_legacy() {
   step image

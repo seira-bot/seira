@@ -396,6 +396,14 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.last().result).not.toBe("rollback-failed");
   });
 
+  it("takes back a new version that does not give the name Seira", () => {
+    const box = host({ oldNames: true });
+    const out = box.ask({ SEIRA_UPDATE_WAIT_S: "2" });
+    expect(out.stdout).toContain(`${NEW} is not healthy`);
+    expect(box.installed()).toBe(OLD);
+    expect(box.last()).toMatchObject({ result: "rolled-back", version: NEW });
+  });
+
   it("lets a version that has begun to answer finish its three answers after the time to wait is up", () => {
     const box = host();
     const out = box.ask({ SEIRA_UPDATE_WAIT_S: "0" });
