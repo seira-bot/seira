@@ -59,7 +59,8 @@ it("captures a member bot's room turn into its memory, sourced to the room, once
     expect(prompt).toContain('This is a group chat ("room") Lead is a member of.');
   } finally {
     await fixture.close();
-    rmSync(scratch, { recursive: true, force: true });
+    // A one-shot program that the server started can outlive it and still write its log here.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 120_000);
 
@@ -115,6 +116,7 @@ it("captures a Codex member bot's room turn through Codex's own background call"
       .toEqual([expect.objectContaining({ actor: "bot", via: "turn", threadId: group.threadId })]);
   } finally {
     await fixture.close();
-    rmSync(scratch, { recursive: true, force: true });
+    // A one-shot program that the server started can outlive it and still write its log here.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 120_000);

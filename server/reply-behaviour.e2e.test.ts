@@ -141,6 +141,7 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     expect(messages.find((message) => message.widget)?.widget?.settled).toBeUndefined();
   } finally {
     await fixture.close();
-    rmSync(scratch, { recursive: true, force: true });
+    // A one-shot program that the server started can outlive it and still write its log here.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 240_000);
