@@ -57,6 +57,7 @@ it("starts no capture call for a seira run --no-memory-upkeep job, and one for a
     expect(captures().join("\n")).not.toContain("report covers the harbour");
   } finally {
     await fixture.close();
-    rmSync(scratch, { recursive: true, force: true });
+    // A one-shot program that the server started can outlive it and still write its log here.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 120_000);
