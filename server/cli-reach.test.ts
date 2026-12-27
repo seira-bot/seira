@@ -51,7 +51,11 @@ describe("the Reach line", () => {
     const refused = fetching(() => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); });
     expect(await checkReach(8799, "https://seira.example.com", refused)).toEqual({ ok: false, kind: "unreachable", reason: "connection refused" });
     const old = (async () => Response.json({ error: "no route: GET /.well-known/seira/environment" }, { status: 404 })) as typeof fetch;
-    expect(await checkReach(8799, "https://seira.example.com", old)).toMatchObject({ kind: "unreachable", reason: expect.stringContaining("too old for this command") });
+    expect(await checkReach(8799, "https://seira.example.com", old)).toEqual({ ok: false, kind: "old-server" });
+    const lines = reachLines("public-url", "https://seira.example.com", 8799, "seira", { ok: false, kind: "old-server" }).join("\n");
+    expect(lines).toContain("too old for this command");
+    expect(lines).toContain("seira serve");
+    expect(lines).not.toContain("tunnel or proxy");
   });
 
   it("says what to fix when it doesn't, as a command that pastes", () => {

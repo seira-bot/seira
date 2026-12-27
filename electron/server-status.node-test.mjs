@@ -165,6 +165,9 @@ test("a saved server too old for this app says so, and its update shows by itsel
   const old = () => new Response(JSON.stringify({ error: "forbidden: loopback host required (pair this device to use the server remotely)" }), { status: 403 });
   assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": old })), { kind: "tooOld" });
   assert.deepEqual(await checkServer("https://seira.example.com", fetchFrom({ "/.well-known/seira/environment": () => new Response("{}", { status: 404 }) })), { kind: "transient" });
+  const sent = [];
+  await checkServer("https://seira.example.com", async (url, init) => { sent.push([new URL(url).pathname, init.credentials]); return new URL(url).pathname === "/api/auth/session" ? new Response("{}") : descriptor(); });
+  assert.deepEqual(sent, [["/.well-known/seira/environment", "omit"], ["/api/auth/session", "include"]], "the sign-in goes only to a server that said who it is");
   const results = [{ kind: "tooOld" }];
   const h = harness(results);
   h.status.sync();

@@ -46,7 +46,7 @@ import { browserSignInLines, desktopOwnedRefusal, formatSessions, pairingBlock, 
 import { cliCommand, cliPrefix } from "./cli-invocation.ts";
 import { stdinLoginEvents, type LoginEvents } from "./cli-login-events.ts";
 import { signInAccount } from "./cli-login-signin.ts";
-import { busyPortReachLines, checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
+import { busyPortReachLines, checkReach, envPublicUrl, lanProblem, oldServerLine, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
 import { restoreInProgress } from "./restore-progress.ts";
 import { runningServerLine } from "./data-dir-lease.ts";
@@ -56,7 +56,6 @@ import { signInFromEnv, type AppConfig } from "./config.ts";
 import { cleanupTunnelOrigin, controlPlaneProblem, createTunnelAccount, describeTunnelAccount, describeTunnelState, openTunnelCredentials, FLEET_CREDENTIAL_ENV, fleetCredential, startTunnel, type RunningTunnel } from "./tunnel.ts";
 import { planTunnel, type TunnelPlan } from "./cli-tunnel-plan.ts";
 import { acceptedWireNames, sentWireName } from "../electron/phone-wire-names.mjs";
-import { isOldServerRefusal } from "../electron/old-server.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export interface CliOptions {
@@ -427,12 +426,9 @@ export async function runSessions(options: CliOptions): Promise<number> {
 }
 
 export async function runStatus(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
-  const described = await api(options.port, sentWireName("environmentPath")).catch(() => null);
-  if (isOldServerRefusal(described?.status ?? 0, described?.body?.error)) {
-    io.error(`The Seira server on port ${options.port} is too old for this command. Stop it, then start it again with this version: ${cliCommand("serve")}`);
-    return 1;
-  }
-  const body: any = described?.status === 200 ? described.body : null;
+  const old = await oldServerLine(options.port, cliCommand("serve"));
+  if (old) return io.error(old), 1;
+  const body: any = await fetch(`http://127.0.0.1:${options.port}${sentWireName("environmentPath")}`).then((r) => r.json()).catch(() => null);
   if (body && options.json) io.log(JSON.stringify(body, null, 2));
   if (!body) io.error(`No Seira server is running here. Start it: ${cliCommand("serve")}`);
   if (body && !options.json) {
@@ -620,7 +616,7 @@ export function serverEntry(here = HERE): { command: string; args: string[]; sta
 export async function runServe(options: CliOptions, log: (line: string) => void = console.log): Promise<number> {
   const { browserEngineStatus, describeBrowserEngine } = await import("./browser-engine.ts");
   if (await serverUp(options.port)) {
-    console.error(`something already answers on http://127.0.0.1:${options.port}; use ${cliCommand("pair")} against it, or --port for a second server`);
+    console.error(await oldServerLine(options.port, cliCommand("serve")) ?? `something already answers on http://127.0.0.1:${options.port}; use ${cliCommand("pair")} against it, or --port for a second server`);
     return 1;
   }
   const running = runningServerLine(options.dataDir);
@@ -905,6 +901,8 @@ export async function runOnboardingCommand(
     if (interactive && options.open !== false) await (flow.open ?? openDashboard)(options.port);
     return 0;
   }
+  const old = options.command === "setup" ? null : await oldServerLine(options.port, cliCommand("serve"));
+  if (old) return io.error(old), 1;
   const { runSetup, isSetupComplete, readCliStartup, saveCliStartup } = await import("./cli-setup.ts");
   const prompts = flow.prompts ?? defaultSetupIo();
   try {

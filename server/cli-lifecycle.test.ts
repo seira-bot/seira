@@ -341,6 +341,22 @@ describe("CLI startup lifecycle", () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
+  it("names a running server that is too old for this command, and starts no setup or second server", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/api/health")
+      ? Response.json({ app: "seira", pid: childPid })
+      : Response.json({ error: "no route: GET /.well-known/seira/environment" }, { status: 404 })));
+    const start = vi.fn();
+    const io = { log: vi.fn(), error: vi.fn(), ask: vi.fn() };
+    expect(await runOnboardingCommand({ ...options, command: "start" }, io, start)).toBe(1);
+    expect(io.error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
+    expect(start).not.toHaveBeenCalled();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await runServe(options)).toBe(1);
+    expect(error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("does not mistake another workspace on the same port for this one", async () => {
     writeFileSync(join(dataDir, "environment-id"), workspaceId);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ app: "seira", pid: childPid }))

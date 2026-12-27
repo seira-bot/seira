@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isOldServerRefusal } from "./old-server.mjs";
+import { descriptorRefusal, isOldServerRefusal, UPDATE_SERVER } from "./old-server.mjs";
 
 // What Seira v0.1.181 answers at the current environment path, by who asks.
 const REFUSALS = [
@@ -21,6 +21,17 @@ test("no other answer reads as an older Seira server", () => {
   for (const [status, error] of [
     [404, "Not Found"], [404, undefined], [404, "no route: GET /other"], [401, "unauthorized"], [403, { toString: null }],
     [401, "pair this device from Remote access settings on the host computer"],
-    [200, REFUSALS[0][1]], [502, REFUSALS[0][1]], [403, `forbidden: ${"x".repeat(400)} pair this device again`],
+    [200, REFUSALS[0][1]], [502, REFUSALS[0][1]], [403, `forbidden: ${"x".repeat(400)} pair this device again`], [403, `forbidden: x; pair this device again${"x ".repeat(200)}`],
   ]) assert.equal(isOldServerRefusal(status, error), false, `${status} ${String(typeof error)}`);
+});
+
+test("a refused descriptor asks a known session for the server's update, anyone else to connect, and keeps every other failure", () => {
+  const refusal = (status) => Object.assign(new Error("refused"), { status });
+  for (const status of [401, 403]) {
+    assert.equal(descriptorRefusal({ kind: "session" }, refusal(status)).message, UPDATE_SERVER);
+    assert.equal(descriptorRefusal({ kind: "loopback" }, refusal(status)).problem, "connect-first");
+  }
+  const missing = refusal(404), asleep = new Error("asleep");
+  assert.equal(descriptorRefusal({ kind: "session" }, missing), missing);
+  assert.equal(descriptorRefusal({ kind: "session" }, asleep), asleep);
 });

@@ -193,3 +193,17 @@ test("only the current path is asked, and a server that is too old is never open
   await assert.rejects(connect.connectAsking("https://seira.example.com"), /native\.connect\.tooOld seira\.example\.com/);
   assert.deepEqual([asked, opened], [["/.well-known/seira/environment", "/.well-known/seira/environment"], []]);
 });
+
+test("a server that is too old ends the search: no other address of that name is asked or given the code", async () => {
+  const old = refusal(403, "forbidden: this request came through a proxy (pair this device to use the server remotely)");
+  for (const host of ["192.168.1.30:8799", "vps.tail1234.ts.net"]) {
+    const { fetch, asked } = fakeFetch({ [`https://${host}`]: old, [`http://${host}`]: () => descriptor("someone-else") });
+    assert.deepEqual(await probeServer({ address: host, code: "abcd-efgh-jklm", fetch, tailnet: () => true }), { outcome: "problem", problem: "tooOld", host });
+    assert.deepEqual(asked, [`https://${host}`]);
+  }
+});
+
+test("the desktop app's refusal counts only as a 401", async () => {
+  const other = refusal(403, "pair this device from Remote access settings on the host computer");
+  assert.equal((await probeServer({ address: "https://seira.example.com", fetch: fakeFetch({ "https://seira.example.com": other }).fetch })).problem, "notSeira");
+});

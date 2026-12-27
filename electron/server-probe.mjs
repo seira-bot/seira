@@ -147,13 +147,15 @@ export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnv
       const kind = found.kind === "noRoute" ? "unreachable" : found.kind;
       // macOS 15 blocks an app from the local network until the person allows it, and the request then just fails.
       const blockedOnMac = platform === "darwin" && serverTransport(origin) === "private-http" && (kind === "unreachable" || kind === "timeout");
-      // Once a candidate turned out to be another computer's desktop app or an older server, that's the problem to report.
-      if (failure?.problem === "desktopApp" || failure?.problem === "tooOld") continue;
+      // Once a candidate turned out to be another computer's desktop app, that's the problem to report.
+      if (failure?.problem === "desktopApp") continue;
       const onTailnet = loopback || found.kind === "certificate" || found.kind === "notSeira" || found.kind === "tooOld" ? null : await tailnetCause({ hostname, kind: found.kind, platform, tailnet, magicDns });
       const problem = loopback && kind !== "tooOld" ? { problem: "loopback", host } : onTailnet ? { problem: onTailnet, host } : blockedOnMac ? { problem: "localNetwork", host }
         : { problem: kind === "refused" || kind === "timeout" ? "unreachable" : kind, host, ...(kind === "refused" || kind === "timeout" ? { reason: kind } : {}) };
       // A later guess at a tailnet name that just didn't answer says less than whatever an earlier one said.
       if (!(failure && problem.problem === "tailnetSilent")) failure = problem;
+      // Security: the server is there. Another guess could reach a different one, or this one over plain http, with the code.
+      if (kind === "tooOld") break;
       continue;
     }
     if (loopback && found.environmentId === await ownEnvironmentId().catch(() => null)) return { outcome: "problem", problem: "loopback", host };
