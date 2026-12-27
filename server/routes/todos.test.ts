@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { TODO_NOTE_CHARS, TODO_TITLE_CHARS } from "../../shared/todo.ts";
 import type { Audience } from "../audience.ts";
 import type { ThreadOwner, VisibleSet } from "../bot-visibility.ts";
+import { createTodoPeople } from "../host/todo-writer.ts";
 import { createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "../host/todos-host.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { TodoStore, type TodoRecord } from "../todos.ts";
@@ -16,14 +17,14 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const BOTS: TodoBot[] = [{ id: "atlas", name: "Atlas" }, { id: "scout", name: "Scout" }];
 
-function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string } = {}) {
+function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string; userNamed?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "todo-routes-"));
   dirs.push(dir);
   let n = 0;
   const store = new TodoStore({ dataDir: dir, newId: () => `t${++n}` });
   const gated: unknown[] = [];
   const routines: TodoRoutines = options.routine ?? { create: () => ({ id: "r1" }), remove: () => true, update: () => null };
-  const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team" });
+  const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
     thread: (id: string) => !(options.hiddenThreads ?? []).includes(id),
@@ -217,6 +218,18 @@ describe("todo routes", () => {
     store.remove("o");
     expect((await call("POST", "/api/todos/o/restore")).status).toBe(403);
     expect(store.get("o")).toBeUndefined();
+  });
+
+  it("lists what a user changed in someone else's todo, and says what to do instead for a repeating one", async () => {
+    const { call, store, started } = setup({ userNamed: "Ana" });
+    const owners: TodoRecord = { id: "once", title: "Owner's", status: "queued", botId: "atlas", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "Owner" }, person: { key: "p_owner" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 };
+    store.insert(owners);
+    store.insert({ ...owners, id: "daily", repeat: { time: "09:00", weekdays: [] }, routineId: "r1" });
+    expect((await call("POST", "/api/todos/once/start")).body.todo).not.toHaveProperty("changes");
+    expect(started).toEqual(["once"]);
+    expect((await call("PATCH", "/api/todos/once", { title: "Ana's" })).body.todo).toMatchObject({ title: "Ana's", madeBy: { name: "Owner" }, changes: [{ name: "Ana", what: "title" }] });
+    expect(await call("PATCH", "/api/todos/daily", { title: "Ana's" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("ask an admin"), errorKey: "serverError.todo.repeats", errorCode: "SEI-CHAT-137" } });
+    expect(store.get("daily")).toMatchObject({ title: "Owner's", person: { key: "p_owner" } });
   });
 
   it("treats a todo the person may not read as a missing one (security)", async () => {

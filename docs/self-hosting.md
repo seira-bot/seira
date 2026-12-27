@@ -1758,6 +1758,22 @@ can't change settings, people or keys, and a department limit still holds.
   it starts. So an address you take out of `SEIRA_SIGNIN_MEMBER_EMAILS` and put
   back later comes back untrusted too.
 
+#### Todos that several people change
+
+A todo that runs once works as a conversation of whoever wrote it, so a user's
+todo has the limits of that user's conversation. The same limits hold once a
+user has changed someone else's todo:
+
+- What counts is the title, the note, and a move to a bot with a higher approval
+  level. A new time, place or status does not.
+- The limits stay when an admin or a trusted user changes the todo after that.
+  They end when it is back as its maker left it, for example with **Undo**. An
+  admin who wants the bot's own level adds a todo of their own.
+- A trusted user counts as an admin for as long as you trust them.
+
+The todo's activity on the Board lists what each user changed. Only its maker, an
+admin or a trusted user can change what a repeating todo does.
+
 ### Who may answer a card
 
 Approval cards are the provider's own (see the approval modes); Seira

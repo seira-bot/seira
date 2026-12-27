@@ -66,6 +66,16 @@ export interface Todo {
   finishedAt?: number;
   /** Who moved it to Done by hand. */
   closedBy?: TodoMaker;
+  /** What users of a self-hosted server changed in someone else's todo, oldest first. Absent once it is back as its maker
+   * left it. */
+  changes?: TodoChange[];
+}
+
+/** `bot`: they gave the todo to a bot with a higher approval level. */
+export interface TodoChange {
+  name: string;
+  at: number;
+  what: "title" | "note" | "bot";
 }
 
 /** GET /api/todos. `picker` is the bot that gives open todos to a bot, or null when the person picks. */

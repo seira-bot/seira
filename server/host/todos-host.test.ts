@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Audience } from "../audience.ts";
-import { TODO_BOT_DAILY_MAX, TODO_MAX_DEPTH } from "../../shared/todo.ts";
+import { TODO_BOT_DAILY_MAX, TODO_MAX_DEPTH, type TodoPatch } from "../../shared/todo.ts";
 import { workOrigin } from "../peer-provenance.ts";
 import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import { publicTodo, TodoStore, type TodoPerson } from "../todos.ts";
+import { USER_ERROR } from "../user-errors.ts";
+import { createTodoPeople, type TodoPeople } from "./todo-writer.ts";
 import { createTodoLauncher, createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "./todos-host.ts";
 
 const dirs: string[] = [];
@@ -15,7 +17,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const BOTS: TodoBot[] = [{ id: "atlas", name: "Atlas" }, { id: "scout", name: "Scout" }, { id: "chief", name: "Chief", chiefOfStaff: true }];
 const person = { kind: "person" as const, name: "Rama" };
 
-function setup(over: { routines?: TodoRoutines | null; audiences?: Record<string, Audience>; levelFor?: (person: TodoPerson | undefined, botId: string) => BotAccessLevel } = {}) {
+function setup(over: { routines?: TodoRoutines | null; audiences?: Record<string, Audience>; levelFor?: (person: TodoPerson | undefined, botId: string) => BotAccessLevel; people?: TodoPeople } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "todos-host-"));
   dirs.push(dir);
   const clock = { now: 1_800_000_000_000 };
@@ -29,7 +31,7 @@ function setup(over: { routines?: TodoRoutines | null; audiences?: Record<string
     remove: (id) => { removed.push(id); return true; },
     update: (id, patch) => { updated.push([id, patch]); return null; },
   };
-  const host = createTodosHost({ store, bots: () => BOTS, routines: () => (over.routines === undefined ? routines : over.routines), teamCloud: false, levelFor: over.levelFor ?? (() => "chat"), audienceOf: (threadId) => over.audiences?.[threadId] ?? "team" });
+  const host = createTodosHost({ store, bots: () => BOTS, routines: () => (over.routines === undefined ? routines : over.routines), teamCloud: false, levelFor: over.levelFor ?? (() => "chat"), ...(over.people ? { people: over.people } : {}), audienceOf: (threadId) => over.audiences?.[threadId] ?? "team" });
   return { host, store, clock, made, removed, updated };
 }
 
@@ -266,18 +268,19 @@ describe("tools for a bot (AC-16)", () => {
 });
 
 describe("launch provenance", () => {
-  function launcher(over: { audience?: Audience; adoptable?: boolean } = {}) {
+  function launcher(over: { audience?: Audience; adoptable?: boolean; opener?: TodoPeople["opener"] } = {}) {
     const adopted: Array<[string, string]> = [];
     const calls: Array<{ botId: string; text: string; opts: any }> = [];
     const lines: Array<Record<string, unknown>> = [];
     const queued: unknown[] = [];
     let admits = true;
-    const opened: Array<[string, string]> = [];
+    const opened: Array<[string, string, string | undefined]> = [];
     const launch = createTodoLauncher({
       store: {
         appendMessage: (_thread, message) => { lines.push(message); return { id: "line1", ...message }; },
       },
-      openTask: (todo, title) => { opened.push([todo.id, title]); return { threadId: "th1" }; },
+      openTask: (todo, title, key) => { opened.push([todo.id, title, key]); return { threadId: "th1" }; },
+      ...(over.opener ? { opener: over.opener } : {}),
       startTurn: async (botId, text, opts) => { calls.push({ botId, text, opts }); },
       admits: () => admits,
       queue: (...args) => { queued.push(args); },
@@ -326,11 +329,20 @@ describe("launch provenance", () => {
     const { launch, calls, lines, opened } = launcher();
     const pat: TodoPerson = { key: "p_pat", viewer: { kind: "member", email: "pat@example.com" } };
     await launch(record({ kind: "person", name: "Pat" }, pat), input());
-    expect(opened).toEqual([["td", "Do it"]]);
+    expect(opened).toEqual([["td", "Do it", "p_pat"]]);
     expect(lines[0]!.sender).toEqual({ name: "Pat" });
     expect(calls[0]!.opts.sender).toEqual({ name: "Pat" });
     expect(calls[0]!.opts.trigger).toEqual({ kind: "routine", label: "Todo", email: "pat@example.com" });
     expect(calls[0]!.opts.origin).toEqual({ kind: "outside" });
+  });
+
+  it("opens as the user it works for now, and names them, also on a todo a bot made", async () => {
+    const { launch, calls, lines, opened } = launcher({ opener: () => ({ key: "p_ana", name: "Ana" }) });
+    await launch(record({ kind: "bot", botId: "scout" }, { key: "p_rama" }), input());
+    expect(opened).toEqual([["td", "Do it", "p_ana"]]);
+    expect(lines[0]).toMatchObject({ sender: { name: "Ana" } });
+    expect(lines[0]).not.toHaveProperty("peerAsk");
+    expect(calls[0]!.opts).toMatchObject({ sender: { name: "Ana" }, trigger: { kind: "routine" } });
   });
 
   it("names nobody on a todo a bot made", async () => {
@@ -475,6 +487,135 @@ describe("security: a person's todo reaches only bots that person may chat with"
     const todo = host.botAdd({ botId: "atlas", threadId: "t" }, [{ title: "Follow up" }], { key: "p_pat" }).todos[0]!;
     expect(todo.person).toEqual({ key: "p_pat" });
     expect(host.botAssign({ botId: "atlas", threadId: "t" }, { todoId: todo.id, assigneeBotId: "scout", reason: "r" }).botId).toBe("scout");
+  });
+});
+
+describe("a todo that several people change", () => {
+  const names: Record<string, string> = { p_ana: "Ana", p_ben: "Ben" };
+  /** Rama is an admin. Ana and Ben are users, and Rama trusts Ben. */
+  const rama: TodoPerson = { key: "p_rama" }, ben: TodoPerson = { key: "p_ben" };
+  const ana: TodoPerson = { key: "p_ana", viewer: { kind: "member", email: "ana@example.com" } };
+  /** A todo of `owner`. Atlas and Scout work on the same level, and Chief on a higher one. */
+  function shared(owner = rama, draft: { botId?: string; repeat?: { time: string; weekdays: number[] } } = {}) {
+    const trusted = new Set(["p_ben"]);
+    const people = createTodoPeople({
+      actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => names[key]!, user: (key) => key in names,
+      limited: (key) => key in names && !trusted.has(key), raises: (from, to) => to === "chief" && from !== "chief",
+    });
+    const s = setup({ people });
+    const { id } = s.host.add([{ title: "Count the chairs", note: "In the hall", botId: "atlas", ...draft }], person, { person: owner }).todos[0]!;
+    const todo = () => s.store.get(id)!;
+    return {
+      ...s, id, todo, trusted,
+      change: (by: TodoPerson, ...changes: TodoPatch[]) => { for (const change of changes) s.host.patch(id, change, person, by); },
+      opensAs: () => people.opener(todo()).key,
+      changes: () => todo().changes?.map((one) => `${one.name} ${one.what}`),
+    };
+  }
+
+  it("opens as the user who wrote in it, and lists what they changed", () => {
+    for (const [change, what] of [[{ title: "Open the safe" }, "title"], [{ note: "And open the safe" }, "note"], [{ note: null }, "note"], [{ botId: "chief" }, "bot"]] as Array<[TodoPatch, string]>) {
+      const { change: by, opensAs, changes, todo, clock } = shared();
+      by(ana, change);
+      expect([opensAs(), changes()]).toEqual(["p_ana", [`Ana ${what}`]]);
+      expect(todo()).toMatchObject({ madeBy: person, changes: [{ at: clock.now }] });
+    }
+  });
+
+  it("stays its maker's through a change of time, place or status, and with a bot on the same level", () => {
+    const { host, change, opensAs, changes } = shared();
+    const next = host.add([{ title: "Water the plants", botId: "atlas" }], person).todos[0]!;
+    for (const patch of [{ title: " Count the chairs " }, { note: "In the hall" }, { start: { kind: "at", at: 1 } }, { start: { kind: "free" } }, { beforeId: next.id }, { status: "done" }, { status: "queued" }, { botId: "scout" }, { botId: null }] as TodoPatch[]) {
+      change(ana, patch);
+      expect([opensAs(), changes()], JSON.stringify(patch)).toEqual(["p_rama", undefined]);
+    }
+  });
+
+  it.each<[string, TodoPerson, Array<[TodoPerson, TodoPatch]>]>([
+    ["a trusted user corrects the title of a user's todo", ana, [[ben, { title: "Count all chairs" }]]],
+    ["a trusted user gives a user's todo to another bot", ana, [[ben, { botId: "chief" }]]],
+    ["a trusted user adds a note after a user changed the title", rama, [[ana, { title: "Open the safe" }], [ben, { note: "Today" }]]],
+    ["a user changes the title after a trusted user added a note", rama, [[ben, { note: "Today" }], [ana, { title: "Open the safe" }]]],
+    ["an admin changes the rest", rama, [[ana, { title: "Open the safe" }], [rama, { title: "Open the big safe", note: "Now", botId: "chief" }]]],
+  ])("keeps opening as that user when %s", (_what, owner, steps) => {
+    const { change, opensAs, todo, host, id } = shared(owner);
+    for (const [by, patch] of steps) change(by, patch);
+    host.remove(id);
+    host.restore(id);
+    expect([opensAs(), todo().person?.key]).toEqual(["p_ana", "p_ana"]);
+  });
+
+  it("asks whom an admin trusts when it starts, not when it was changed", () => {
+    const { change, opensAs, changes, trusted } = shared();
+    change(ben, { title: "Count all chairs" });
+    expect([opensAs(), changes()]).toEqual(["p_rama", ["Ben title"]]);
+    trusted.delete("p_ben");
+    expect(opensAs()).toBe("p_ben");
+    change(ana, { note: "Today" });
+    trusted.add("p_ben");
+    expect(opensAs()).toBe("p_ana");
+    trusted.add("p_ana").delete("p_ben");
+    expect(opensAs()).toBe("p_ben");
+    expect(changes()).toEqual(["Ben title", "Ana note"]);
+  });
+
+  it("is its maker's again once it is back as they left it, whoever puts it back", () => {
+    const { change, opensAs, changes, todo } = shared();
+    change(ana, { title: "Open the safe", note: "Now" }, { title: "Count the chairs" });
+    expect(opensAs()).toBe("p_ana");
+    change(rama, { note: "In the hall" });
+    expect([opensAs(), changes(), todo().person]).toEqual(["p_rama", undefined, rama]);
+  });
+
+  it("knows the bot its maker chose while a user moves it around", () => {
+    const away = shared(rama, { botId: "chief" });
+    for (const botId of ["atlas", null]) {
+      away.change(ana, { botId }, { botId: "chief" });
+      expect([away.opensAs(), away.changes(), away.todo().person], String(botId)).toEqual(["p_rama", undefined, rama]);
+    }
+    away.change(ana, { botId: "atlas" });
+    away.change(rama, { title: "Count the tables" });
+    away.change(ana, { botId: "chief" });
+    expect(away.opensAs()).toBe("p_rama");
+
+    const lowered = shared(rama, { botId: "chief" });
+    lowered.change(ana, { botId: "atlas" });
+    lowered.change(rama, { botId: "scout" });
+    lowered.change(ana, { botId: "chief" });
+    expect([lowered.opensAs(), lowered.changes()]).toEqual(["p_ana", ["Ana bot"]]);
+    lowered.change(rama, { botId: "atlas" });
+    expect([lowered.opensAs(), lowered.changes()]).toEqual(["p_rama", undefined]);
+  });
+
+  it("takes the bot the picker chose for the maker's own choice", () => {
+    const { host, id, change, opensAs } = shared();
+    change(ana, { botId: null });
+    host.botAssign({ botId: "chief", threadId: "t" }, { todoId: id, assigneeBotId: "chief", reason: "fits" });
+    change(ana, { botId: "scout" }, { botId: "chief" });
+    expect(opensAs()).toBe("p_rama");
+  });
+
+  it("lets only its maker, an admin or a trusted user change what a repeating todo does", () => {
+    const repeat = { time: "09:00", weekdays: [] };
+    const { change, todo, updated, opensAs } = shared(rama, { repeat });
+    const made = todo();
+    for (const patch of [{ title: "Open the safe" }, { note: "Now" }, { botId: "chief" }]) expect(() => change(ana, patch), JSON.stringify(patch)).toThrow(USER_ERROR["serverError.todo.repeats"]);
+    expect([todo(), updated]).toEqual([made, []]);
+    change(ana, { botId: "scout" });
+    change(ben, { title: "Count all chairs" });
+    expect(updated).toEqual([["r1", { botId: "scout" }], ["r1", { name: "Count all chairs", prompt: "Count all chairs\n\nIn the hall" }]]);
+    const own = shared(ana, { repeat });
+    own.change(ana, { title: "Count all chairs" });
+    expect([own.opensAs(), opensAs()]).toEqual(["p_ana", "p_rama"]);
+  });
+
+  it("keeps everything but the names inside the part no client gets", () => {
+    const { change, todo } = shared();
+    change(ana, { title: "Open the safe" });
+    change(ben, { note: "Now" });
+    const { person: _, ...rest } = todo();
+    expect(JSON.stringify(rest)).not.toMatch(/Count the chairs|In the hall|p_|@/);
+    expect(publicTodo(todo())).not.toHaveProperty("person");
   });
 });
 

@@ -9,6 +9,7 @@ import { TodoError, type TodosHost } from "../host/todos-host.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { TodoRunner } from "../todo-runner.ts";
 import { publicTodo, todoVisible, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
+import { refusalText } from "../user-errors.ts";
 import { fromPairedDevice } from "./paired-device.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -24,7 +25,7 @@ export interface TodoRouteDeps {
   withPerson<T>(auth: RequestAuth, work: () => T): T;
   /** Why this person may not change the repeating job of a todo; null when they may. */
   routineRefusal(auth: RequestAuth, routineId: string): string | null;
-  /** Whom a todo this person writes works for: who they are, and the key its conversation opens as. */
+  /** Whom a todo this person writes or changes works for: who they are, and the key its conversation opens as. */
   todoPerson(auth: RequestAuth): TodoPerson;
   /** Why this person may not change, start, delete or restore this todo; null when they may. The same rule as writing
    * in a conversation: on a Cloud a guest touches only their own. */
@@ -132,7 +133,7 @@ export function createTodoActions(deps: Omit<TodoRouteDeps, "memberRefusal">) {
     if (typeof body.botId === "string") mayGive(visible, body.botId);
     checkStart(visible, auth, body.start);
     guardRoutine(auth, current.routineId);
-    return deps.withPerson(auth, () => host.patch(current.id, body, { kind: "person", name: deps.personName(auth) }));
+    return deps.withPerson(auth, () => host.patch(current.id, body, { kind: "person", name: deps.personName(auth) }, deps.todoPerson(auth)));
   }
 
   return { mayChat, sees, ownerBot, checkSource, checkStart, seen, guardRoutine, guardChange, mayGive, start, change };
@@ -210,7 +211,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
       }
       return json(res, 405, { error: "method not allowed" });
     } catch (error) {
-      if (error instanceof TodoError) return json(res, error.status, { error: error.message });
+      if (error instanceof TodoError) return json(res, error.status, refusalText(error.message));
       throw error;
     }
   };

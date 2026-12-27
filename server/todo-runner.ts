@@ -3,6 +3,7 @@ import { createTodoLauncher, createTodosHost, TodoError, type TodoBot, type Todo
 import { TEAM_AUDIENCE, type Audience } from "./audience.ts";
 import { OUTSIDE } from "./peer-provenance.ts";
 import { redactSecretsInText } from "./redact.ts";
+import type { TodoPeople } from "./host/todo-writer.ts";
 import { publicTodo, readyQueue, TodoStore, type TodoRecord } from "./todos.ts";
 
 const TICK_MS = 30_000;
@@ -329,6 +330,7 @@ export interface TodosRuntimeDeps {
   };
   routines(): TodoRoutines | null;
   levelFor: TodosHostDeps["levelFor"];
+  people?: TodoPeople;
   openTask: TodoLauncherDeps["openTask"];
   pickerMayRead?: TodoRunnerDeps["pickerMayRead"];
   /** Whether the bot's AI account may go on in this conversation; a new one is opened where it may not. */
@@ -363,10 +365,11 @@ const PICKER_THREAD_TITLE = "Todos to hand out";
 export function createTodosRuntime(deps: TodosRuntimeDeps) {
   const store = new TodoStore({ dataDir: deps.dataDir });
   const bots = () => deps.store.bots.filter((bot) => !bot.home);
-  const host = createTodosHost({ store, bots, routines: deps.routines, teamCloud: deps.teamCloud, reachable: deps.reachable, levelFor: deps.levelFor, ...(deps.audience ? { audienceOf: deps.audience.of } : {}) });
+  const host = createTodosHost({ store, bots, routines: deps.routines, teamCloud: deps.teamCloud, reachable: deps.reachable, levelFor: deps.levelFor, ...(deps.people ? { people: deps.people } : {}), ...(deps.audience ? { audienceOf: deps.audience.of } : {}) });
   const botName = (botId: string) => deps.store.bots.find((bot) => bot.id === botId)?.name;
   const launch = createTodoLauncher({
     store: deps.store, openTask: deps.openTask, startTurn: deps.startTurn, admits: deps.admits, queue: deps.queue, botName,
+    ...(deps.people ? { opener: deps.people.opener } : {}),
     audienceOf: (todo) => host.audienceOf(todo),
     adoptable: (audience) => audience === TEAM_AUDIENCE || deps.audience?.adoptable(audience) === true,
     adopt: (threadId, audience) => { if (audience !== TEAM_AUDIENCE) deps.audience?.adopt(threadId, audience); },

@@ -17,6 +17,7 @@ const server = vi.hoisted(() => ({
   todos: [] as unknown[],
   picker: "cleo" as string | null,
   todoFails: false,
+  todoRefusal: null as Record<string, unknown> | null,
   todoWait: null as Promise<void> | null,
 }));
 const toasts = vi.hoisted(() => ({ list: [] as Array<{ text: string; actions?: Array<{ label: string; run: () => void }> }> }));
@@ -26,6 +27,7 @@ vi.mock("@/lib/power", async (importOriginal) => ({
 }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/live-events", () => ({ listenLiveFrames: () => () => {} }));
+const ApiError = vi.hoisted(() => class extends Error { body?: Record<string, unknown>; });
 vi.mock("@/state/api", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
@@ -35,12 +37,13 @@ vi.mock("@/state/api", () => ({
     if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
     if (path === "/api/todos" && init?.method === "POST") { await server.todoWait; if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
     if (path === "/api/todos/picker") return { ok: true };
+    if (server.todoRefusal && init?.method === "PATCH") throw Object.assign(new ApiError(), { body: server.todoRefusal });
     if (path.startsWith("/api/todos/") && init?.method === "PATCH") return { todo: server.todos.find((one) => (one as { id: string }).id === path.split("/").pop()) ?? {} };
     if (path.startsWith("/api/todos/")) return { ok: true };
     if (path === "/api/inbox") return inboxFixture.view();
     return {};
   }),
-  ApiError: class extends Error {},
+  ApiError,
 }));
 const inboxFixture = vi.hoisted(() => ({ view: () => null as unknown }));
 
@@ -99,7 +102,7 @@ const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEven
 
 beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
+  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; server.todoRefusal = null; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
   inboxFixture.view = () => inboxView([questionRow]);
   dispatch.mockClear();
   resetBoardForTest();
@@ -1183,6 +1186,24 @@ describe("the Board with todos", () => {
     expect(toast.text).toBe("Todo deleted.");
     await act(async () => { toast.actions![0]!.run(); }); await settle();
     expect(server.calls.some((call) => call.path === "/api/todos/a/restore")).toBe(true);
+  });
+
+  it("says why the server refused a new title or a move, where the server names the reason", async () => {
+    server.todoRefusal = { error: "x", errorKey: "serverError.todo.repeats", errorCode: "SEI-CHAT-137" };
+    const why = "Someone else made this repeating todo, so you can't change what it does. Add one of your own, or ask an admin. (SEI-CHAT-137)";
+    await mount(); await settle();
+    await click($("[data-board-card='todo:a']")); await settle();
+    await click($("[data-todo-title]"));
+    const input = $("[data-todo-panel='a'] input[type=text]") as HTMLInputElement;
+    await type(input, "Another title");
+    await key(input, "Enter"); await settle();
+    expect($("[data-todo-panel='a'] [role=alert]")!.textContent).toBe(why);
+    await click(buttonNamed("Move to…"));
+    await click([...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((one) => one.textContent!.includes("Cleo"))!); await settle();
+    expect(toasts.list.at(-1)!.text).toBe(why);
+    server.todoRefusal = {};
+    await key(input, "Enter"); await settle();
+    expect($("[data-todo-panel='a'] [role=alert]")!.textContent).toBe("Couldn't save this change. Try again.");
   });
 
   it("opens the new todo form when another page asks, also before the Board is on the screen", async () => {
