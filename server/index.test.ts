@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { ERROR_REF_FORMAT } from "../shared/error-ref.ts";
+import { GOOGLE_APP_MCP_SERVER, GOOGLE_APP_SLUG, GOOGLE_APP_TOOL_PREFIX } from "../shared/google-app.ts";
 import { GENERIC_PUBLIC_ERROR } from "./public-error.ts";
 import {
   Aes256Gcm,
@@ -11233,6 +11234,30 @@ describe("harness HTTP API", () => {
         github_app: GITHUB_TOOLS.map(({ name, description }) => ({ name, description })),
       },
     });
+  });
+
+  it("offers no Google connection tool, route or setting while its switch is off", async () => {
+    const tools = await api("GET", "/api/connectors/tools");
+    expect(Object.keys(tools.body.services)).not.toContain(GOOGLE_APP_SLUG);
+    expect(JSON.stringify(tools.body)).not.toContain(GOOGLE_APP_TOOL_PREFIX);
+    for (const method of ["GET", "POST", "DELETE"]) expect((await api(method, "/api/google-app")).status).toBe(404);
+    expect((await api("GET", "/api/config")).body.features).not.toHaveProperty("googleApp");
+
+    const created = await api("POST", "/api/bots", { name: "No Google", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+    expect(created.status).toBe(201);
+    const botId = created.body.bot.id;
+    try {
+      rmSync(fakeClaudeDump, { force: true });
+      expect((await api("POST", `/api/bots/${botId}/messages`, { text: "which tools do you have" })).status).toBe(202);
+      const dump = await readJsonFileWhenReady(fakeClaudeDump);
+      expect(JSON.stringify(dump)).toContain("mcpServers");
+      expect(JSON.stringify(dump)).not.toContain(GOOGLE_APP_MCP_SERVER);
+      expect(JSON.stringify(dump)).not.toContain(GOOGLE_APP_TOOL_PREFIX);
+    } finally {
+      await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
+      await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      rmSync(fakeClaudeDump, { force: true });
+    }
   });
 
   it.skipIf(process.platform === "win32")("stores the credentials file with owner-only permissions", () => {
