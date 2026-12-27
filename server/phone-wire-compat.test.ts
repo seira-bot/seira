@@ -53,10 +53,10 @@ describe("what the server and the desktop send to a phone", () => {
     expect(defaultHostName("a-machine")).toMatch(/^seira-[0-9a-f]{8}\.local$/);
   });
 
-  it("the server describes itself at the old path and answers health with the Seira name", async () => {
+  it("the server describes itself at the Seira path and answers health with the Seira name", async () => {
     const described = await api("GET", sentWireName("environmentPath"));
     expect(described.status).toBe(200);
-    expect(sentWireName("environmentPath")).toBe("/.well-known/openmausbot/environment");
+    expect(sentWireName("environmentPath")).toBe("/.well-known/seira/environment");
     const health = (await api("GET", "/api/health")).body;
     expect(health.app).toBe("seira");
     expect(health.legacyApp).toBe("openmausbot");

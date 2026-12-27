@@ -341,6 +341,27 @@ describe("CLI startup lifecycle", () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
+  it("names a running server that is too old for this command, and starts no setup or second server", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/api/health")
+      ? Response.json({ app: "seira", pid: childPid })
+      : Response.json({ error: "no route: GET /.well-known/seira/environment" }, { status: 404 })));
+    const start = vi.fn();
+    const io = { log: vi.fn(), error: vi.fn(), ask: vi.fn() };
+    expect(await runOnboardingCommand({ ...options, command: "start" }, io, start)).toBe(1);
+    expect(io.error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
+    expect(start).not.toHaveBeenCalled();
+    vi.mocked(io.error).mockClear();
+    for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+    const prompts = {} as never;
+    await runOnboardingCommand({ ...options, command: "setup" }, io, start, { prompts }).catch(() => undefined);
+    expect(io.error.mock.calls.flat().join("\n"), "setup itself is not held up").not.toContain("too old for this command");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await runServe(options)).toBe(1);
+    expect(error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("does not mistake another workspace on the same port for this one", async () => {
     writeFileSync(join(dataDir, "environment-id"), workspaceId);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ app: "seira", pid: childPid }))
@@ -357,7 +378,7 @@ describe("CLI startup lifecycle", () => {
       if (address.endsWith("/api/health")) {
         return ++healthRequests === 1 ? Response.json({}, { status: 503 }) : Response.json({ app: "seira", pid: childPid });
       }
-      if (address.endsWith("/.well-known/openmausbot/environment")) return Response.json({ environmentId: workspaceId, label: "fixture box" });
+      if (address.endsWith("/.well-known/seira/environment")) return Response.json({ environmentId: workspaceId, label: "fixture box" });
       expect(address).toBe(`http://127.0.0.1:${options.port}/api/auth/pairing`);
       expect(init?.method).toBe("POST");
       pairings.push(JSON.parse(String(init?.body)));
@@ -393,7 +414,7 @@ describe("CLI startup lifecycle", () => {
     expect(await runServe({ ...options, pair: true, phone: "android", publicUrl: "https://fixture.example.test" }, log)).toBe(0);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("no phone pairing code was created"));
     expect(requests.some((url) => url.includes("/api/auth/pairing"))).toBe(false);
-    expect(requests).toContain("https://fixture.example.test/.well-known/openmausbot/environment");
+    expect(requests).toContain("https://fixture.example.test/.well-known/seira/environment");
   });
 
   it("offers Android client pairing only after verifying the same workspace, without claiming it is connected", async () => {
@@ -418,7 +439,7 @@ describe("CLI startup lifecycle", () => {
         // the public address with --public-url and must build both from that.
         return Response.json({ code, url: null, expiresAt, credential, serverName: "fixture", hint: "set SEIRA_PUBLIC_URL" });
       }
-      expect(address).toMatch(/\/\.well-known\/openmausbot\/environment$/);
+      expect(address).toMatch(/\/\.well-known\/seira\/environment$/);
       expect(init?.method).not.toBe("POST");
       expect(init?.body).toBeUndefined();
       return Response.json({ environmentId: workspaceId });
@@ -429,9 +450,9 @@ describe("CLI startup lifecycle", () => {
     const requests = fetcher.mock.calls.map(([url]) => String(url));
     const pairingRequest = `http://127.0.0.1:${options.port}/api/auth/pairing`;
     expect(requests.filter((url) => url === pairingRequest)).toHaveLength(1);
-    expect(requests).toContain(`http://127.0.0.1:${options.port}/.well-known/openmausbot/environment`);
-    expect(requests).toContain(`${origin}/.well-known/openmausbot/environment`);
-    expect(requests.indexOf(`${origin}/.well-known/openmausbot/environment`)).toBeLessThan(requests.indexOf(pairingRequest));
+    expect(requests).toContain(`http://127.0.0.1:${options.port}/.well-known/seira/environment`);
+    expect(requests).toContain(`${origin}/.well-known/seira/environment`);
+    expect(requests.indexOf(`${origin}/.well-known/seira/environment`)).toBeLessThan(requests.indexOf(pairingRequest));
     const output = log.mock.calls.map(([line]) => line).join("\n");
     expect(output).toContain(`Pairing code   ${code}   works once, until`);
     expect(output).toContain("· chat and approvals");

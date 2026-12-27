@@ -3,6 +3,7 @@
 import { allowedServerOrigin, isLoopbackHost } from "../electron/server-address.mjs";
 import { reachableAddresses, type ReachableAddresses } from "./lan-address.ts";
 import { sentWireName } from "../electron/phone-wire-names.mjs";
+import { isOldServerRefusal } from "../electron/old-server.mjs";
 import { tailnetOrigin } from "../electron/tailnet.mjs";
 import { controlPlaneProblem } from "./tunnel.ts";
 
@@ -31,14 +32,16 @@ export function lanProblem(addresses: ReachableAddresses = reachableAddresses())
   return addresses.lan.length ? null : "--lan: this machine has no private network address, so --lan would reach nobody. Use --public-url, --domain or --tailscale.";
 }
 
-export type ReachCheck = { ok: true; at: number } | { ok: false; kind: "other-server" | "unreachable" | "certificate"; reason?: string };
+export type ReachCheck = { ok: true; at: number } | { ok: false; kind: "other-server" | "unreachable" | "certificate" | "old-server"; reason?: string };
 
 const CERTIFICATE_ERROR = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/;
 
 /** Whether `origin` answers with this server's own descriptor; never sends a code or a credential. */
 export async function checkReach(port: number, origin: string, fetchImpl: typeof fetch = fetch, now = Date.now): Promise<ReachCheck> {
   try {
-    const local = await (await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) })).json() as { environmentId?: unknown };
+    const answered = await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) });
+    const local = await answered.json() as { environmentId?: unknown; error?: unknown };
+    if (isOldServerRefusal(answered.status, local?.error)) return { ok: false, kind: "old-server" };
     const response = await fetchImpl(`${origin}${DESCRIPTOR}`, { signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store" });
     const remote = await response.json().catch(() => null) as { environmentId?: unknown } | null;
     if (typeof local.environmentId !== "string") return { ok: false, kind: "unreachable", reason: "this server didn't answer" };
@@ -51,13 +54,21 @@ export async function checkReach(port: number, origin: string, fetchImpl: typeof
   }
 }
 
+/** What to do when the Seira server on `port` is too old for this command; null when it is not, or nothing answers. */
+export async function oldServerLine(port: number, serve: string): Promise<string | null> {
+  const answered = await fetch(`http://127.0.0.1:${port}${DESCRIPTOR}`, { headers: { "x-seira-cli": "1" }, signal: AbortSignal.timeout(3_000) })
+    .then(async (response) => ({ status: response.status, body: await response.json() as { error?: unknown } | null })).catch(() => null);
+  if (!isOldServerRefusal(answered?.status ?? 0, answered?.body?.error)) return null;
+  return `The Seira server on port ${port} is too old for this command. Stop it, then start it again with this version: ${serve}`;
+}
+
 /** Checks again for up to `budgetMs`: a tunnel, a certificate or a tailnet name can take a few seconds to answer. */
 export async function waitForReach(port: number, origin: string, budgetMs = 15_000, check = checkReach, pause = (ms: number) => new Promise((done) => setTimeout(done, ms)), now = Date.now): Promise<ReachCheck> {
   const deadline = now() + budgetMs;
   let last: ReachCheck = { ok: false, kind: "unreachable" };
   do {
     last = await check(port, origin);
-    if (last.ok || last.kind === "other-server") return last;
+    if (last.ok || last.kind === "other-server" || last.kind === "old-server") return last;
     await pause(1_000);
   } while (now() < deadline);
   return last;
@@ -89,6 +100,7 @@ export function reachLines(route: Route, origin: string, port: number, prefix: s
   const address = byAddress ? [`           By address: ${byAddress}`] : [];
   const tailnetName = route === "tailscale" && isTailnetName(origin);
   if (check.ok) return [`Reach    ${origin}   ✓ answers as this server (${clock(check.at)})${NOTE[route] ? ` · ${NOTE[route]}` : ""}${tailnetName ? " · checked from this server; other devices need MagicDNS on" : ""}`, ...address];
+  if (check.kind === "old-server") return [`Reach    … ${origin} is not checked: the Seira server running here is too old for this command.`, `           Stop it, then start it again with this version: ${prefix} serve`];
   if (check.kind === "certificate") return [`Reach    ✗ ${origin} answers with a certificate that is not this server's.`, `           Another program answers on this address with its own certificate. Find it with: ss -ltnp 'sport = :${originPort(origin)}'`];
   if (check.kind === "other-server") {
     return [`Reach    ✗ ${origin} answers as a different server.`, route === "tailscale"

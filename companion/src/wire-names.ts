@@ -21,8 +21,8 @@ export type PhoneWireName = keyof typeof PHONE_WIRE_NAMES;
 export const PHONE_WIRE_SEND: Readonly<Record<PhoneWireName, "legacy" | "seira">> = {
   pairingCredentialPrefix: "seira",
   linkScheme: "seira",
-  // Servers of v0.1.181 and earlier answer only the old path. The desktop asks servers of every version.
-  environmentPath: "legacy",
+  // A server answers the old path too, because released desktop apps ask for it.
+  environmentPath: "seira",
   healthApp: "seira",
   // Phone apps 1.0.3 give their own alert the old id. A push and that alert must share one id.
   pushCollapsePrefix: "legacy",

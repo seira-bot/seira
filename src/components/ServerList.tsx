@@ -55,11 +55,12 @@ function StatusLine({ status, onTryNow, onPairAgain, onEdit }: { status: ServerS
   const text = status.state === "checking" ? t("servers.state.checking")
     : status.state === "reconnecting" ? t("servers.state.reconnecting")
     : status.state === "cantReach" ? t("servers.state.cantReach", { time: clock(status.since) })
+    : status.state === "tooOld" ? t("servers.state.tooOld")
     : status.state === "signedOut" ? t("servers.state.signedOut") : t("servers.state.insecure");
-  const blocked = status.state === "signedOut" || status.state === "insecure";
+  const blocked = status.state === "tooOld" || status.state === "signedOut" || status.state === "insecure";
   return <div data-server-state={status.state} className={blocked || status.state === "cantReach" ? "text-[12px] text-danger" : "text-[12px] text-ink-secondary"}>
     {text}
-    {status.state === "cantReach" && action(t("servers.tryNow"), onTryNow)}
+    {(status.state === "cantReach" || status.state === "tooOld") && action(t("servers.tryNow"), onTryNow)}
     {status.state === "signedOut" && action(t("servers.pairAgain"), onPairAgain)}
     {status.state === "insecure" && action(t("servers.editAddress"), onEdit)}
   </div>;

@@ -7,6 +7,7 @@ import { cliCommand } from "../cli-invocation.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import { namedServer } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { isOldServerRefusal } from "../../electron/old-server.mjs";
 import { sentWireName } from "../../electron/phone-wire-names.mjs";
 
 type Rec = Record<string, any>;
@@ -73,6 +74,9 @@ export async function connectVerb(ctx: VerbContext): Promise<VerbOutcome> {
     described = await call(candidate, sentWireName("environmentPath")).catch(() => null);
     origin = candidate;
     if (described?.status === 200 && typeof described.body.environmentId === "string") break;
+    if (isOldServerRefusal(described?.status ?? 0, described?.body?.error)) {
+      throw new HeadlessError(`the Seira server at ${origin} is too old for this command`, EXIT.unreachable, "update Seira on that server, then connect again");
+    }
   }
   const pairHint = `make a code on the server: ${PAIR_ON_SERVER}, then pass --code CODE`;
   let code = secret;

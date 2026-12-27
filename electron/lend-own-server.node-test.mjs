@@ -42,7 +42,8 @@ function selfHosted({ scopes = ["admin", "client"], own = true, extra = {}, mcp 
     state.requests.push({ url: String(url), secret: init?.headers?.["x-seira-computer-secret"] });
     const owner = state.own && state.scopes.includes("admin");
     if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}), ...state.extra });
-    if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true } });
+    if (route === "/.well-known/seira/environment" && state.refusesPath) return new Response(JSON.stringify({ error: "forbidden: this session lacks the admin scope" }), { status: 403 });
+    if (route === "/.well-known/seira/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true }, ...state.describes });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
     if (route.endsWith("/poll")) {
@@ -121,6 +122,21 @@ test("a narrower pairing, a server others sign in to, a team's server or a Cloud
     assert.equal(server.connects.length, 0, what);
     assert.equal(mac.sharing.state(garage.id).enabled, false, what);
   }
+});
+
+test("a server too old for the current environment path asks for its update, not for a new pairing", async t => {
+  const server = selfHosted({ scopes: ["client"] });
+  server.refusesPath = true;
+  const mac = await desktop(t, server);
+  await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }, server.environmentId), /Update this server to enable computer sharing/);
+  assert.equal(server.connects.length, 0);
+});
+
+test("nothing a server writes in its descriptor reads as this app's own failure", async t => {
+  const server = selfHosted();
+  server.describes = { refused: { message: "words from the server", problem: "not-own", status: 403 }, message: "words from the server", problem: "not-own" };
+  const mac = await desktop(t, server);
+  assert.deepEqual(await mac.sharing.ownOffer(garage), { sessionId: server.sessionId, environmentId: server.environmentId });
 });
 
 test("Not now lends nothing and the saved server is not asked again, whatever pairing or machine id it reports later", async t => {

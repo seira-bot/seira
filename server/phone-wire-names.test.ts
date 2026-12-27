@@ -16,12 +16,12 @@ describe("the copies of the phone wire names", () => {
     }
   });
 
-  it("sends the Seira value for four names and the old value for the path and the push id", () => {
+  it("sends the Seira value for every name but the push id", () => {
     expect(canonical.PHONE_WIRE_SEND).toEqual({
-      pairingCredentialPrefix: "seira", linkScheme: "seira", environmentPath: "legacy", healthApp: "seira",
+      pairingCredentialPrefix: "seira", linkScheme: "seira", environmentPath: "seira", healthApp: "seira",
       pushCollapsePrefix: "legacy", sessionTokenPrefix: "seira",
     });
-    expect(canonical.sentWireName("environmentPath")).toBe("/.well-known/openmausbot/environment");
+    expect(canonical.sentWireName("environmentPath")).toBe("/.well-known/seira/environment");
     expect(canonical.sentWireName("pushCollapsePrefix")).toBe("openmaus");
     expect(canonical.sentWireName("sessionTokenPrefix")).toBe("seira_sess_");
   });

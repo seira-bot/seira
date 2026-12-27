@@ -2,6 +2,7 @@
 // blocked on something only the person can fix. Clouds and teams are the Admin's to report, never checked here.
 import { allowedServerOrigin } from "./server-address.mjs";
 import { sentWireName } from "./phone-wire-names.mjs";
+import { isOldServerRefusal } from "./old-server.mjs";
 
 export const RECONNECT = Object.freeze({ baseMs: 2_000, capMs: 300_000, healthyMs: 60_000, cantReachAfterMs: 120_000, timeoutMs: 15_000, refocusMs: 5_000 });
 const INSTALLS = new Set(["npx", "global", "docker", "source", "podman-service"]);
@@ -28,15 +29,17 @@ export function versionBehind(server, app) {
 /**
  * One look at a saved server: `{ kind: "ok", version, install }`; `{ kind: "transient" }` for the network, a timeout or
  * a server restarting; `{ kind: "blocked", reason }` for a session it no longer takes (signedOut) or an address on the
- * open internet over plain http (insecure), where nothing is sent at all.
+ * open internet over plain http (insecure), where nothing is sent at all; `{ kind: "tooOld" }` for a Seira server that
+ * needs an update before this app can use it.
  */
 export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeoutMs) {
   if (!allowedServerOrigin(origin)) return { kind: "blocked", reason: "insecure" };
   const get = (path, init = {}) => fetchImpl(`${origin}${path}`, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(timeoutMs), ...init });
   try {
     const described = await get(sentWireName("environmentPath"), { credentials: "omit" });
-    const body = described.ok ? await described.json().catch(() => null) : null;
-    if (typeof body?.environmentId !== "string") return { kind: "transient" };
+    const body = await described.json().catch(() => null);
+    if (isOldServerRefusal(described.status, body?.error)) return { kind: "tooOld" };
+    if (!described.ok || typeof body?.environmentId !== "string") return { kind: "transient" };
     const session = await get("/api/auth/session", { credentials: "include", headers: { origin } });
     await session.body?.cancel?.().catch(() => {});
     if (session.status === 401 || session.status === 403) return { kind: "blocked", reason: "signedOut" };
@@ -50,7 +53,8 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
 
 /**
  * Keeps one timer per saved server. A reachable one is looked at again each minute; a passing problem retries with
- * `reconnectDelay` and reads "Can't reach" after two minutes; a blocked one waits for the person. `retry()` (a network
+ * `reconnectDelay` and reads "Can't reach" after two minutes; one too old for this app is looked at each minute, so its
+ * update shows by itself; a blocked one waits for the person. `retry()` (a network
  * change, the app coming to the front) looks at once at every server with a passing problem; `retry(id)` (Try now,
  * after Pair again) looks at that one whatever its state. `entries()`: the saved servers, `{ id, origin }`.
  */
@@ -74,6 +78,10 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
     if (result.kind === "ok") {
       if (row.state !== "connected") row.since = now();
       Object.assign(row, { state: "connected", attempt: 0, failingSince: null, version: result.version, install: result.install });
+      schedule(row, RECONNECT.healthyMs);
+    } else if (result.kind === "tooOld") {
+      if (row.state !== "tooOld") row.since = now();
+      Object.assign(row, { state: "tooOld", attempt: 0, failingSince: null, version: null, install: null });
       schedule(row, RECONNECT.healthyMs);
     } else if (result.kind === "blocked") {
       if (row.state !== result.reason) row.since = now();
