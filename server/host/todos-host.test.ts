@@ -206,6 +206,19 @@ describe("patch and delete", () => {
     expect(() => host.patch(todo.id, { botId: "scout" }, person)).toThrow(TodoError);
   });
 
+  it("stays deleted when its routine can't be made again, so Undo works once it can", () => {
+    let refused = false;
+    const routines: TodoRoutines = { create: () => { if (refused) throw new TodoError(409, "Not now."); return { id: "r" }; }, remove: () => true, update: () => null };
+    const { host, store } = setup({ routines });
+    const { id } = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    host.remove(id);
+    refused = true;
+    expect(() => host.restore(id)).toThrow("Not now.");
+    expect(store.live()).toEqual([]);
+    refused = false;
+    expect(host.restore(id)).toMatchObject({ id, routineId: "r" });
+  });
+
   it("deletes with its routine and restores with a new routine", () => {
     const { host, store, removed, made } = setup();
     const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;

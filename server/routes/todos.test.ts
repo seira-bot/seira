@@ -23,7 +23,10 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
   let n = 0;
   const store = new TodoStore({ dataDir: dir, newId: () => `t${++n}` });
   const gated: unknown[] = [];
-  const routines: TodoRoutines = options.routine ?? { create: () => ({ id: "r1" }), remove: () => true, update: () => null };
+  // As on the server, a routine changes only while a person asks.
+  let asking = false, made = 0;
+  const asked = <T>(answer: T): T => { if (!asking) throw new TodoError(403, "Only you can change a repeating job."); return answer; };
+  const routines: TodoRoutines = options.routine ?? { create: () => asked({ id: `r${++made}` }), remove: () => asked(true), update: () => asked(null) };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
@@ -40,7 +43,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
     changeRefusal: (_auth, todo) => options.changeRefusal?.(todo) ?? null,
     ...(options.readable ? { readable: (_auth: RequestAuth, todo: TodoRecord) => options.readable!(todo) } : {}),
     routineRefusal: () => options.routineRefusal ?? null,
-    withPerson: (auth, work) => { gated.push(auth.kind); return work(); },
+    withPerson: (auth, work) => { gated.push(auth.kind); asking = true; try { return work(); } finally { asking = false; } },
     ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}),
   });
   const call = async (method: string, path: string, body: unknown = {}, from: { auth?: RequestAuth; headers?: Record<string, string> } = {}) => {
@@ -172,6 +175,15 @@ describe("todo routes", () => {
     const { call, gated } = setup();
     await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
     expect(gated).toEqual(["loopback"]);
+  });
+
+  it("deletes a repeating todo with its routine, and brings it back with a new one", async () => {
+    const { call, store } = setup();
+    const { id } = (await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] })).body.todos[0];
+    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(store.live()).toEqual([]);
+    expect((await call("POST", `/api/todos/${id}/restore`)).body.todo).toMatchObject({ id, routineId: "r2" });
+    expect(store.live()).toHaveLength(1);
   });
 
   it("refuses the todo with the routine check's own reason (gate parity)", async () => {

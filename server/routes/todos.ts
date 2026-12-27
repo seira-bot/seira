@@ -21,7 +21,8 @@ export interface TodoRouteDeps {
   /** The bot or room that holds a conversation, from the server's own records; undefined for one it does not know. */
   threadOwner(threadId: string): ThreadOwner | undefined;
   personName: (auth: RequestAuth) => string;
-  /** Runs `work` so that any repeating job it makes is checked and recorded as this person's. */
+  /** Runs `work` so that any repeating job it makes, changes or removes is checked and recorded as this person's. The
+   * server refuses all three outside it. */
   withPerson<T>(auth: RequestAuth, work: () => T): T;
   /** Why this person may not change the repeating job of a todo; null when they may. */
   routineRefusal(auth: RequestAuth, routineId: string): string | null;
@@ -201,7 +202,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
         if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot change this bot's todos.");
         guardChange(auth, current);
         guardRoutine(auth, current.routineId);
-        host.remove(current.id);
+        deps.withPerson(auth, () => host.remove(current.id));
         return json(res, 200, { ok: true });
       }
       if (method === "PATCH") {
