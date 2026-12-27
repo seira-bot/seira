@@ -60,6 +60,7 @@ text and extra work can increase token usage.
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
 | `githubApp` | On | Shows GitHub in Apps so the person who connects it can give bots access to chosen repositories. | Tool calls reach GitHub only for repositories that the owner gave a bot. `SEIRA_GITHUB_APP=0` or `1` overrides the file. |
+| `googleApp` | Off | Reserved for a built-in Google connection, separate from the Google apps under Composio. Turning it on changes nothing yet. | None yet. |
 
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but
