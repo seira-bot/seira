@@ -60,7 +60,7 @@ services:
       # Unset, or left empty in .env, the server picks its own default.
       SEIRA_LOOPBACK_TRUST:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3

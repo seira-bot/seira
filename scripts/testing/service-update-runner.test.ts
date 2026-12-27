@@ -16,8 +16,8 @@ import { killRunnerSnippet, verifyCloseOfCutOffRun } from "./close-audit.ts";
 
 const RUNNER = join(import.meta.dirname, "..", "..", "deploy", "service-update-runner.sh");
 const PACKAGE = "@seira-bot/seira";
-const OLD = "0.1.150";
-const NEW = "0.1.151";
+const OLD = "0.1.250";
+const NEW = "0.1.251";
 const PORT = "18999";
 /** The name that Seira v0.1.181 and older give in their health answer and under /.well-known/. */
 const OLD_NAME = LEGACY_APP_NAME;
@@ -204,7 +204,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
       writeFileSync(join(box.data, name, "generated"), "cache");
     }
     // The runner never reads the request: none of this can choose a version, a flag or a path.
-    const out = box.ask({}, `--rollback\n--version 0.1.100\n${PACKAGE}@0.1.100\n--registry=https://evil.example\n$(touch ${box.file("pwned")})\n`);
+    const out = box.ask({}, `--rollback\n--version 0.1.210\n${PACKAGE}@0.1.210\n--registry=https://evil.example\n$(touch ${box.file("pwned")})\n`);
     expect(out.status, out.stderr).toBe(0);
     expect(existsSync(box.request)).toBe(false);
     expect(existsSync(box.file("pwned"))).toBe(false);
@@ -357,7 +357,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(pinned.installed()).toBe(OLD);
     expect(pinned.npm()).toEqual([]);
 
-    const waiting = host({ stable: "0.1.152", latest: "0.1.152" });
+    const waiting = host({ stable: "0.1.252", latest: "0.1.252" });
     expect(waiting.ask().status).toBe(0);
     expect(waiting.npm()).toEqual([]);
     expect(waiting.last()).toMatchObject({ result: "updated", version: OLD });
@@ -384,7 +384,7 @@ describe.skipIf(process.platform !== "linux")("deploy/service-update-runner.sh",
     expect(box.npm()).toHaveLength(1);
   });
 
-  it("counts an old version as healthy after a rollback when it answers and serves its environment under its old name only", () => {
+  it("counts an old version as healthy after a rollback when it answers under its old name and does not say its version", () => {
     const box = host({ oldNames: true });
     box.breakVersion(NEW);
     const out = box.ask();

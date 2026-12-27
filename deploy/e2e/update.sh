@@ -4,9 +4,10 @@
 # naming the next release by digest, the same again (nothing to do), --rollback, an update to an image that never
 # answers and damages the data (it must roll back and leave every file as it was), an update killed with SIGKILL while
 # it waits (the next run asks before it puts the data back), a rollback whose restore fails (data and copy untouched,
-# tried again on request), an update whose terminal hangs up half-way (it finishes), a refused downgrade, and a
-# `docker compose stop` that fails (no copy, nothing changed), and the Update server button (deploy/update-runner.sh
-# under systemd): a request the server writes, carrying flags and another image, still runs only the standard update.
+# tried again on request), an update whose terminal hangs up half-way (it finishes), a refused downgrade, a refused
+# version below the oldest supported one, a `docker compose stop` that fails (no copy, nothing changed), and the
+# Update server button (deploy/update-runner.sh under systemd): a request the server writes, carrying flags and
+# another image, still runs only the standard update.
 # In the installer's folder an update also replaces update.sh and update-runner.sh, and the button's copies of them.
 #   LAYOUT=installer  /opt/seira with compose.yaml and a ./data folder, as deploy/install.sh lays it out
 #   LAYOUT=checkout   a copy of deploy/ with docker-compose.yml and the named volume `data`
@@ -240,6 +241,10 @@ step "9. no older version without --allow-older"
 "${UPDATE[@]}" --version "$FROM" | tee "$OUT/9-older.txt"
 [ "${PIPESTATUS[0]}" = 5 ] || fail "going back to $FROM did not exit 5"
 [ "$(version)" = "$TO" ] || fail "a refused downgrade changed the version"
+"${UPDATE[@]}" --version 0.1.198 --allow-older | tee "$OUT/9-unsupported.txt"
+[ "${PIPESTATUS[0]}" = 4 ] || fail "going below the oldest supported version did not exit 4"
+grep -qF 0.1.199 "$OUT/9-unsupported.txt" || fail "the refusal does not name the oldest supported version"
+[ "$(version)" = "$TO" ] || fail "a refused unsupported version changed the version"
 
 step "10. when docker compose stop fails, no copy is taken and nothing changes"
 # A stand-in for the docker CLI that refuses `compose stop` and passes everything else to the real one.

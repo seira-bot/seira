@@ -2906,7 +2906,7 @@ changes it in the same folder.
 
 The installer does these steps:
 
-1. When the server runs a version older than v0.1.182, the installer runs
+1. When the server runs a version older than v0.1.199, the installer runs
    the earlier install's own `update.sh` first. That script copies the data
    first, and goes back to the earlier version if the update fails. If it
    fails, the installer moves nothing.
@@ -2967,6 +2967,10 @@ place of `git pull`.
    the data and the certificates stay.
 7. To add the button again: `sudo ./update-runner.sh --install`. If the earlier
    update policy exists, copy it to `/etc/seira/policy.json`.
+8. The current `update.sh` doesn't delete copies of the data that the earlier
+   one made. List them with `docker volume ls --filter "label=LABEL"`, where
+   `LABEL` is the label in the table. When Seira runs as you want, delete each
+   with `docker volume rm` and its name.
 
 ### The doctor: checking and repairing the data
 

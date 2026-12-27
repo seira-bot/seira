@@ -410,6 +410,23 @@ package, some hours after the release.
 A server installed by Seira v0.1.174 to v0.1.181 moves to the current names first: see
 [Moving a server installed before v0.1.182](self-hosting.md#moving-a-server-installed-before-v01182).
 
+### Oldest supported version
+
+The oldest supported server image is v0.1.199. `update.sh`, the **Update
+server** button and both installers start no older image, also with
+`--allow-older`, and name this version when they refuse one.
+
+- A server that runs an older version can still be updated. If the update
+  fails, or with `--rollback`, `update.sh` puts back the version that ran
+  before, whatever its age.
+- When the Docker or Podman install command finds an older version, update the
+  server first with `update.sh` in its folder. Then run the command again.
+- An `update.sh` older than v0.1.213 needs the one-time command in
+  [From the app: Update server](#from-the-app-update-server) first. It gets the
+  current `update.sh` and `update-runner.sh`; later updates renew them.
+- A server installed by v0.1.174 to v0.1.181 moves to the current names first:
+  see [Moving a server installed before v0.1.182](self-hosting.md#moving-a-server-installed-before-v01182).
+
 ### From the app: Update server
 
 On a Docker install, and on an npm install that runs as a systemd service, the server's admins can update it from **Update server** on the server's own page in Settings (its first
@@ -790,7 +807,7 @@ once are refused.
 
 ```sh
 ./update.sh --check            # what would change; changes nothing
-./update.sh --version 0.1.151  # one released version instead of the stable one
+./update.sh --version 0.1.243  # one released version instead of the stable one
 ./update.sh --rollback         # the version and the data from before the last update
 ./update.sh --allow-older      # go ahead although that version is not newer than the one running
 ```

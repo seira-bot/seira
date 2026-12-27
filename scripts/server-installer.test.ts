@@ -20,9 +20,9 @@ const CODE = "ABCD-1234-EFGH";
 const BOX_PASSED = '{"box":"bwrap","total":31,"passed":31,"failed":[],"results":[{"id":"config-hidden","ok":true},{"id":"messages-db-hidden","ok":true}]}';
 const BOX_FAILED = '{"box":"bwrap","total":31,"passed":30,"failed":["config-hidden"],"results":[{"id":"config-hidden","ok":false}]}';
 const FILES = "https://raw.githubusercontent.com/seira-bot/seira";
-const SOURCE = `${FILES}/v0.1.151`;
+const SOURCE = `${FILES}/v0.1.251`;
 const REAL_TOOLS = ["sed", "awk", "grep", "cat", "head", "tail", "tr", "sort", "cut", "mkdir", "mktemp", "chmod", "chown", "mv", "rm", "dirname", "sh", "stat", "install", "find", "cp", "rmdir", "sha256sum"];
-/** The earlier server's image as it runs (v0.1.190 unless a test says otherwise), and the one its update.sh brings. */
+/** The earlier server's image as it runs (v0.1.200 unless a test says otherwise), and the one its update.sh brings. */
 const OLD_IMAGE_ID = `sha256:${"e".repeat(64)}`;
 const OLD_DIGEST = `ghcr.io/seira-bot/seira@sha256:${"a".repeat(64)}`;
 const NEW_IMAGE_ID = `sha256:${"f".repeat(64)}`;
@@ -34,7 +34,7 @@ const CLAIM_EVENT_KEY = `sie_${"k".repeat(43)}`;
 const HEALTHY = {
   FAKE_UID: "0", FAKE_ARCH: "x86_64", FAKE_CPUS: "4", FAKE_FREE_GB: "80", FAKE_DOCKER: "27.3.1", FAKE_SECURITY: '["name=apparmor","name=seccomp,profile=builtin"]',
   FAKE_COMPOSE: "0", FAKE_PUBLIC_IP: "203.0.113.7", FAKE_LOCAL_IP: "10.0.0.5", FAKE_DNS: "203.0.113.7", FAKE_NOW: "1794268800", FAKE_THEIRS: "1794268790",
-  FAKE_STABLE: "404", FAKE_RELEASE: "v0.1.151", FAKE_RELEASE_STATUS: "200", FAKE_HEALTH: "healthy", FAKE_HTTPS: "seira",
+  FAKE_STABLE: "404", FAKE_RELEASE: "v0.1.251", FAKE_RELEASE_STATUS: "200", FAKE_HEALTH: "healthy", FAKE_HTTPS: "seira",
   FAKE_IMAGE_ENV: '["PATH=/usr/bin","HOME=/data","SEIRA_IMAGE=server"]', FAKE_BOX_CHECK: BOX_PASSED, FAKE_SOURCE: "published",
 };
 
@@ -147,9 +147,9 @@ case "$*" in
   compose*" ps -q seira") echo c1 ;;
   "image inspect -f {{json .Config.Env}} "*) echo "$FAKE_IMAGE_ENV" ;;
   "image inspect -f {{index .Config.Labels "*) case "$*" in
-      *" ${OLD_IMAGE_ID}" | *" ${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.190}" ;;
+      *" ${OLD_IMAGE_ID}" | *" ${OLD_DIGEST}") echo "\${FAKE_OLD_VERSION-v0.1.200}" ;;
       *" ${NEW_IMAGE_ID}" | *" ${NEW_DIGEST}") echo v0.1.203 ;;
-      *) echo "\${FAKE_IMAGE_VERSION-v0.1.151}" ;;
+      *) echo "\${FAKE_IMAGE_VERSION-v0.1.251}" ;;
     esac ;;
   "compose exec -T seira node dist-server/bot-box/box-check.js --public=none") echo "$FAKE_BOX_CHECK"; case "$FAKE_BOX_CHECK" in *'"failed":[]'*) ;; *) exit 1 ;; esac ;;
   "inspect --format {{.State.Health.Status}} c1") echo "$FAKE_HEALTH" ;;
@@ -337,7 +337,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     for (const line of [
       "operating system: Ubuntu 24.04.1 LTS", "processor: x86-64", "processor cores: 4", "memory: 7.7 GB", "Docker: 27.3.1, with Compose", "free disk: 80 GB",
       "ports 80 and 443: free", "user namespaces: on", "bots' sandbox: AppArmor is on, so this server can be prepared for it", "DNS: seira.example.com points at this server (203.0.113.7)",
-      "outbound: the image registries and Let's Encrypt are reachable", "clock: right", "version: v0.1.151, the newest release",
+      "outbound: the image registries and Let's Encrypt are reachable", "clock: right", "version: v0.1.251, the newest release",
     ]) expect(result.stdout).toContain(`  ok    ${line}`);
     expect(result.docker.filter((call) => !READS.test(call))).toEqual([]);
     expect(existsSync(result.install)).toBe(false);
@@ -372,8 +372,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     ["AppArmor without its tools", { without: ["apparmor_parser"] }, /^AppArmor's tools are missing, which the bots' sandbox needs\. Run this again with --install-apparmor to install them/],
     ["this repository's files blocked", { env: { FAKE_BLOCKED: "raw.githubusercontent.com" } }, /^This server can't reach raw\.githubusercontent\.com over HTTPS/],
     ["a clock an hour off", { env: { FAKE_THEIRS: "1794265200" } }, /^This server's clock is 60 minutes off, so HTTPS certificates will be refused\. Run: sudo timedatectl set-ntp true/],
-    ["a release without an image", { env: { FAKE_RELEASE_STATUS: "404" } }, /^Seira v0\.1\.151 has no server image yet/],
-    ["a registry that is throttling", { env: { FAKE_RELEASE_STATUS: "429" } }, /^The image registry ghcr\.io did not say whether it has Seira v0\.1\.151 \(it answered 429\)\. Run this again in a few minutes\.$/],
+    ["a release without an image", { env: { FAKE_RELEASE_STATUS: "404" } }, /^Seira v0\.1\.251 has no server image yet/],
+    ["a registry that is throttling", { env: { FAKE_RELEASE_STATUS: "429" } }, /^The image registry ghcr\.io did not say whether it has Seira v0\.1\.251 \(it answered 429\)\. Run this again in a few minutes\.$/],
     ["the latest tag asked for", { env: { SEIRA_INSTALL_IMAGE: "ghcr.io/seira-bot/seira:latest" } }, /^SEIRA_INSTALL_IMAGE names the latest tag/],
   ])("--check on %s prints the one thing to fix", (_name, server, sentence) => {
     const result = run(["--check", "--domain", "seira.example.com"], server);
@@ -447,19 +447,20 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const result = run(["--domain", "seira.example.com", "--email", "owner@example.com"]);
     expect(result.all).toContain("Seira is running at https://seira.example.com");
     expect(result.status).toBe(0);
-    expect(readFileSync(join(result.install, ".env"), "utf8")).toContain("DOMAIN=seira.example.com\nSEIRA_IMAGE=ghcr.io/seira-bot/seira:v0.1.151\nSEIRA_SIGNIN_EMAILS=owner@example.com\n");
+    expect(readFileSync(join(result.install, ".env"), "utf8")).toContain("DOMAIN=seira.example.com\nSEIRA_IMAGE=ghcr.io/seira-bot/seira:v0.1.251\nSEIRA_SIGNIN_EMAILS=owner@example.com\n");
     expect(statSync(join(result.install, ".env")).mode & 0o777).toBe(0o600);
     expect(statSync(join(result.install, "data")).mode & 0o777).toBe(0o700);
     for (const file of ["compose.yaml", "Caddyfile", "caddy/data", "caddy/config"]) expect(existsSync(join(result.install, file)), file).toBe(true);
     const changes = result.docker.filter((call) => !READS.test(call) && !call.includes(" ps -q seira") && !call.startsWith("docker inspect"));
     expect(changes).toEqual([
       "docker compose pull -q",
-      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.151',
-      "docker image inspect -f {{json .Config.Env}} ghcr.io/seira-bot/seira:v0.1.151",
-      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.151',
-      "docker run --rm --network none --entrypoint id ghcr.io/seira-bot/seira:v0.1.151 -u",
-      "docker run --rm --network none --entrypoint id ghcr.io/seira-bot/seira:v0.1.151 -g",
-      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.151',
+      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.251',
+      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.251',
+      "docker image inspect -f {{json .Config.Env}} ghcr.io/seira-bot/seira:v0.1.251",
+      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.251',
+      "docker run --rm --network none --entrypoint id ghcr.io/seira-bot/seira:v0.1.251 -u",
+      "docker run --rm --network none --entrypoint id ghcr.io/seira-bot/seira:v0.1.251 -g",
+      'docker image inspect -f {{index .Config.Labels "org.opencontainers.image.version"}} ghcr.io/seira-bot/seira:v0.1.251',
       "docker compose up -d --remove-orphans",
       "docker compose exec -T seira node dist-server/bot-box/box-check.js --public=none",
     ]);
@@ -508,9 +509,9 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
       FAKE_CONFIG: JSON.stringify({ config: { Env: ["PATH=/usr/bin", "HOME=/data", ...(config ? [config] : [])] } }),
     } });
     const without = run(["--check", "--domain", "seira.example.com"], registry(""));
-    expect(without.stdout).toContain("  ok    version: v0.1.151, the newest release\n  note  This version has no bots' sandbox");
+    expect(without.stdout).toContain("  ok    version: v0.1.251, the newest release\n  note  This version has no bots' sandbox");
     expect(without.calls.filter((call) => call.includes("-fsSL")).map((call) => call.replace(/^.* (\S+)$/, "$1"))).toEqual([
-      "https://ghcr.io/v2/seira-bot/seira/manifests/v0.1.151",
+      "https://ghcr.io/v2/seira-bot/seira/manifests/v0.1.251",
       `https://ghcr.io/v2/seira-bot/seira/manifests/${digest("b")}`,
       `https://ghcr.io/v2/seira-bot/seira/blobs/${digest("d")}`,
     ]);
@@ -567,11 +568,11 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     writeFileSync(join(first.install, "compose.yaml"), "broken");
     const before = statSync(join(first.install, "data"));
     const listening = 'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))';
-    const second = run([], { env: { FAKE_SS_80: listening, FAKE_SS_443: listening, FAKE_OURS: "c1", FAKE_RELEASE: "v0.1.152" } }, { dir: first.dir });
+    const second = run([], { env: { FAKE_SS_80: listening, FAKE_SS_443: listening, FAKE_OURS: "c1", FAKE_RELEASE: "v0.1.252" } }, { dir: first.dir });
     expect(second.all).toContain("Seira is running at https://seira.example.com");
     expect(second.status).toBe(0);
     expect(readFileSync(env, "utf8").split("\n").filter((line) => /^[A-Z_]+=/.test(line))).toEqual([
-      "DOMAIN=seira.example.com", "COMPOSE_FILE=compose.yaml:compose.box.yaml", "SEIRA_SIGNIN_SMTP_URL=smtps://mail.example.com", "SEIRA_IMAGE=ghcr.io/seira-bot/seira:v0.1.152",
+      "DOMAIN=seira.example.com", "COMPOSE_FILE=compose.yaml:compose.box.yaml", "SEIRA_SIGNIN_SMTP_URL=smtps://mail.example.com", "SEIRA_IMAGE=ghcr.io/seira-bot/seira:v0.1.252",
     ]);
     expect(readFileSync(join(first.install, "compose.yaml"), "utf8")).toContain("name: seira");
     expect(readFileSync(join(first.install, "data", "messages.db"), "utf8")).toBe("chats");
@@ -774,8 +775,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
 
   it("takes the sandbox's files from the installed version's tag only, update.sh from main when the tag has none, and says which", () => {
     const tagged = run(["--domain", "seira.example.com"]);
-    expect(tagged.stdout).toContain("  note  The sandbox's files are Seira v0.1.151's own.");
-    expect(tagged.stdout).toContain("  note  update.sh is Seira v0.1.151's own.");
+    expect(tagged.stdout).toContain("  note  The sandbox's files are Seira v0.1.251's own.");
+    expect(tagged.stdout).toContain("  note  update.sh is Seira v0.1.251's own.");
     expect(tagged.calls.some((call) => call.includes(`${FILES}/main/`))).toBe(false);
     // The files run as root on the host and set the boundary: never a mix of versions, so no fall back to main.
     const fallback = run(["--domain", "seira.example.com"], { env: { FAKE_SOURCE: "main-only" } });
@@ -784,8 +785,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(fallback.calls.filter((call) => call.includes(`${FILES}/main/`) && /deploy\/box|connector\/profiles/.test(call))).toEqual([]);
     expect(fallback.calls.some((call) => call.startsWith("prepare-host"))).toBe(false);
     expect(fallback.docker).not.toContain("docker compose up -d --remove-orphans");
-    const stable = run(["--domain", "seira.example.com"], { env: { FAKE_STABLE: "200", FAKE_IMAGE_VERSION: "0.1.160" } });
-    expect(stable.stdout).toContain("  note  The sandbox's files are Seira v0.1.160's own.");
+    const stable = run(["--domain", "seira.example.com"], { env: { FAKE_STABLE: "200", FAKE_IMAGE_VERSION: "0.1.260" } });
+    expect(stable.stdout).toContain("  note  The sandbox's files are Seira v0.1.260's own.");
     const unlabelled = run(["--domain", "seira.example.com"], { env: { FAKE_IMAGE_VERSION: "" } });
     expect(unlabelled.status).toBe(1);
     expect(unlabelled.stderr).toContain("files of another version are not used");
@@ -875,7 +876,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(settings(written)).toEqual(settings(manual));
     // The sign-in lists and mail server are passed only when .env sets them: an empty one would still be set.
     for (const name of ["SEIRA_SIGNIN_EMAILS", "SEIRA_SIGNIN_MEMBER_EMAILS", "SEIRA_SIGNIN_SMTP_URL", "SEIRA_SIGNIN_SMTP_FROM", "SEIRA_CONTROL_PLANE_URL", "SEIRA_PHONE_RELAY", "SEIRA_LOOPBACK_TRUST"]) expect(settings(written)).toContain(`${name}:`);
-    for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
+    for (const line of ['test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]', "init: true", "shm_size: 512m", '- "80:80"', '- "443:443"',
       "- edge:/run/seira", "type: tmpfs"]) {
       expect(written).toContain(line);
       expect(manual).toContain(line);
@@ -1149,6 +1150,36 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(run(["--check", "--domain", "seira.example.com"], registry("v0.1.185")).status).toBe(0);
   });
 
+  it("starts no image older than the oldest supported version, asked for or pinned, and changes nothing", () => {
+    const older = "Seira v0.1.198 is older than v0.1.199, the oldest version that this installer can start.";
+    const args = ["--domain", "seira.example.com"];
+    const digest = `ghcr.io/seira-bot/seira@sha256:${"7".repeat(64)}`;
+    for (const env of [{ SEIRA_INSTALL_IMAGE: "ghcr.io/seira-bot/seira:v0.1.198", FAKE_IMAGE_VERSION: "" }, { SEIRA_INSTALL_IMAGE: digest, FAKE_IMAGE_VERSION: "v0.1.198" }]) {
+      const asked = run(args, { env });
+      expect(asked.status).toBe(1);
+      expect(asked.fixes).toEqual([`${older} Name a newer release in SEIRA_INSTALL_IMAGE, or leave it out.`]);
+      expect(asked.docker.some((call) => /compose (pull|up)/.test(call))).toBe(false);
+    }
+    expect(run(["--check", ...args], { env: { SEIRA_INSTALL_IMAGE: "ghcr.io/seira-bot/seira:v0.1.199", FAKE_IMAGE_VERSION: "" } }).fixes).toEqual([]);
+    const pinned = run(args, { env: { FAKE_IMAGE_VERSION: "v0.1.198" }, prepare: ({ install }) => {
+      mkdirSync(install, { recursive: true });
+      writeFileSync(join(install, ".env"), `DOMAIN=seira.example.com\nSEIRA_IMAGE=${digest}\n`);
+    } });
+    expect(pinned.status).toBe(1);
+    expect(pinned.fixes).toEqual([`${older} Update this server first with  sudo ${pinned.install}/update.sh  then run this again.`]);
+    // A tag of a newer release on an older image: its own label decides, before anything starts.
+    const relabelled = run(args, { env: { FAKE_STABLE: "200", FAKE_IMAGE_VERSION: "v0.1.198" } });
+    expect(relabelled.status).toBe(1);
+    expect(relabelled.stderr).toContain("is Seira v0.1.198, which is older than v0.1.199");
+    expect(relabelled.docker.some((call) => call.includes("compose up"))).toBe(false);
+  });
+
+  it("names the same oldest supported version as update.sh and the Podman installer", () => {
+    const oldest = ["deploy/install.sh", "deploy/podman/install.sh", "deploy/update.sh"].map((file) => /^ *OLDEST_VERSION=(\S+)$/m.exec(readFileSync(join(process.cwd(), file), "utf8"))?.[1]);
+    expect(oldest).toEqual(["0.1.199", "0.1.199", "0.1.199"]);
+    for (const file of ["docs/deploy-vps.md", "apps/docs/content/docs/self-hosting/deploy-vps.mdx"]) expect(readFileSync(join(process.cwd(), file), "utf8")).toContain(`oldest supported server image is v${oldest[0]}`);
+  });
+
   it("asks for no code when the request for it fails", () => {
     const result = tunnel(ARGS, { input: `code ${SIGNIN_CODE}\n`, env: { FAKE_LOGIN_REQUEST_FAILS: "1" } });
     expect(result.status).toBe(1);
@@ -1325,7 +1356,7 @@ describe.skipIf(!posix)("deploy/install.sh on a server installed before v0.1.182
     });
     expect(result.status, result.all).toBe(0);
     expect(result.stdout).toContain("  ok    ports 80 and 443: held by this install");
-    expect(result.stdout).toContain(`  ok    version: v0.1.190, which the earlier Seira in ${old} runs; the move keeps it`);
+    expect(result.stdout).toContain(`  ok    version: v0.1.200, which the earlier Seira in ${old} runs; the move keeps it`);
     expect(result.stdout).toContain(`The earlier Seira now runs from ${result.install}, with its data, settings and HTTPS certificates.`);
     expect(result.all).toContain("Seira is running at https://old.example.com");
     expect(existsSync(old)).toBe(false);
@@ -1366,9 +1397,9 @@ describe.skipIf(!posix)("deploy/install.sh on a server installed before v0.1.182
   it("first runs the earlier update.sh when the server runs a version that reads only the earlier names, and moves only after it succeeds", () => {
     const updater = `#!/bin/sh\necho "earlier update.sh $*" >> "$FAKE_LOG"\necho "${NEW_IMAGE_ID}" > "$FAKE_LOG.old-image"\n`;
     let old = "";
-    const result = run([], { env: { ...OLD, FAKE_OLD_VERSION: "v0.1.181" }, prepare: (paths) => { old = earlier(paths.sysroot, updater); } });
+    const result = run([], { env: { ...OLD, FAKE_OLD_VERSION: "v0.1.198" }, prepare: (paths) => { old = earlier(paths.sysroot, updater); } });
     expect(result.status, result.all).toBe(0);
-    expect(result.stdout).toContain(`version: the earlier Seira in ${old} runs v0.1.181; its own update.sh updates it first`);
+    expect(result.stdout).toContain(`version: the earlier Seira in ${old} runs v0.1.198; its own update.sh updates it first`);
     expect(result.stdout).toContain("The earlier Seira runs v0.1.203 now.");
     expect(at(result.calls, `earlier update.sh --dir ${old}`)).toBeLessThan(at(result.calls, `docker compose -p ${LEGACY} down`));
     expect(readFileSync(join(result.install, ".env"), "utf8")).toContain(`SEIRA_IMAGE=${NEW_DIGEST}\n`);

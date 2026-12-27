@@ -1,7 +1,7 @@
 name: Deploy e2e
 
-# Runs deploy/e2e/migrate.sh on a GitHub-hosted Ubuntu 24.04 host (Docker, systemd, sudo).
-# The script changes /opt, systemd and Docker of the host: run it only on a throwaway runner.
+# Runs deploy/e2e/migrate.sh, update.sh and podman.sh, each on its own GitHub-hosted Ubuntu 24.04 host (Docker, Podman,
+# systemd, sudo). The scripts change /opt, systemd and Docker of the host: run them only on a throwaway runner.
 on:
   pull_request:
     paths:
@@ -42,6 +42,55 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: deploy-e2e-migrate
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: warn
+          retention-days: 14
+
+  update:
+    name: update and rollback (${{ matrix.layout }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [installer, checkout]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run update.sh
+        env:
+          LAYOUT: ${{ matrix.layout }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e"
+          sudo env OUT="$RUNNER_TEMP/e2e" LAYOUT="$LAYOUT" bash deploy/e2e/update.sh
+      - name: Let the upload read the evidence
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/e2e"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deploy-e2e-update-${{ matrix.layout }}
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: warn
+          retention-days: 14
+
+  podman:
+    name: rootless Podman (install, update, rollback)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run podman.sh
+        run: OUT="$RUNNER_TEMP/e2e" bash deploy/e2e/podman.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deploy-e2e-podman
           path: ${{ runner.temp }}/e2e
           if-no-files-found: warn
           retention-days: 14

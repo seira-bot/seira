@@ -87,8 +87,8 @@ settings() {
   # The earlier install's files that this installer writes again. The move keeps a copy of each in BACKUP_NAME.
   LEGACY_FILES="compose.yaml Caddyfile .env update.sh update-runner.sh compose.box.yaml box/prepare-host.sh docker-compose.override.yml compose.override.yaml"
   BACKUP_NAME=.before-seira
-  # The first release whose image reads the SEIRA_ settings. An older image reads only the earlier names.
-  RENAMED_IN=0.1.182
+  # The oldest server image that is supported, the same as in deploy/update.sh. This installer starts no older one.
+  OLDEST_VERSION=0.1.199
   POLICY=/etc/seira/policy.json
   SYSTEMD_DIR=/etc/systemd/system
   SBIN_DIR=/usr/local/sbin
@@ -859,6 +859,26 @@ version_older() {
   return 1
 }
 
+# The version an image says it is: from Docker when it is here already, else from the registry when it is Seira's own.
+version_of_image() { # image
+  found=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null |
+    sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1 || true)
+  if [ -z "$found" ]; then
+    case "$1" in
+      "ghcr.io/$IMAGE_REPO@"*) found=$(registry_version "${1#*@}" || true) ;;
+      "ghcr.io/$IMAGE_REPO:v"*) found=${1##*:v} ;;
+    esac
+  fi
+  if printf '%s' "$found" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then printf '%s' "$found"; fi
+}
+
+# Fails the check when this installer cannot start the image, because it is older than OLDEST_VERSION.
+oldest_version_fix() { # image, what to do instead
+  asked_version=$(version_of_image "$1")
+  [ -n "$asked_version" ] && version_older "$asked_version" "$OLDEST_VERSION" || return 1
+  fix "Seira v$asked_version is older than v$OLDEST_VERSION, the oldest version that this installer can start. $2"
+}
+
 # Without a domain needs the launcher's tunnel mode; an older release lacks it. Fails the check when $1 is older.
 tunnel_version_fix() { # version, like 0.1.185 or empty when unknown
   [ "$TUNNEL" = yes ] || return 1
@@ -907,20 +927,22 @@ check_version() {
         ;;
     esac
     case "${chosen##*/}" in
-      *:latest) fix "SEIRA_INSTALL_IMAGE names the latest tag, which follows every commit. Name a release, like ghcr.io/$IMAGE_REPO:v0.1.151." ;;
+      *:latest) fix "SEIRA_INSTALL_IMAGE names the latest tag, which follows every commit. Name a release, like ghcr.io/$IMAGE_REPO:v0.1.243." ;;
       *:?*)
+        if oldest_version_fix "$chosen" "Name a newer release in SEIRA_INSTALL_IMAGE, or leave it out."; then return; fi
         tag=${chosen##*:}
         if tunnel_version_fix "${tag#v}"; then return; fi
         IMAGE=$chosen
         ok "version: $IMAGE, as asked"
         ;;
-      *) fix "SEIRA_INSTALL_IMAGE needs a release tag, like ghcr.io/$IMAGE_REPO:v0.1.151." ;;
+      *) fix "SEIRA_INSTALL_IMAGE needs a release tag, like ghcr.io/$IMAGE_REPO:v0.1.243." ;;
     esac
     return
   fi
   pinned=$(env_value SEIRA_IMAGE)
   case "$pinned" in
     *@sha256:*)
+      if oldest_version_fix "$pinned" "Update this server first with  sudo $INSTALL_DIR/update.sh  then run this again."; then return; fi
       IMAGE=$pinned
       ok "version: the one update.sh pinned here; it stays until update.sh changes it"
       return
@@ -1020,7 +1042,7 @@ read_legacy_image() {
     sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1 || true)
 }
 
-needs_update() { version_older "$LEGACY_VERSION" "$RENAMED_IN"; }
+needs_update() { version_older "$LEGACY_VERSION" "$OLDEST_VERSION"; }
 
 # The earlier install: whether it can move now, and with which version. The move keeps the version it runs.
 check_legacy() {
@@ -1249,7 +1271,7 @@ services:
       # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
       SEIRA_LOOPBACK_TRUST:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -1321,7 +1343,7 @@ services:
       # Who a request from inside the container acts as: "service" or "owner". Unset or empty: the server's own default.
       SEIRA_LOOPBACK_TRUST:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q -e seira -e openmausbot"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q seira"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -1648,7 +1670,7 @@ tunnel_host_allowed() { # address
 }
 
 tunnel_answers() { # address
-  curl -fsS --max-time 10 "$1/api/health" 2>/dev/null | grep -q -e seira -e openmausbot
+  curl -fsS --max-time 10 "$1/api/health" 2>/dev/null | grep -q seira
 }
 
 wait_tunnel() { # sets ADDRESS once the tunnel's address answers as Seira
@@ -1766,7 +1788,7 @@ sign_in_account() {
 }
 
 https_answers() {
-  curl -fsS --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -q -e seira -e openmausbot
+  curl -fsS --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -q seira
 }
 
 wait_https() {
@@ -1821,6 +1843,10 @@ install_server() {
   step image
   say "Downloading Seira..."
   compose_quietly pull -q || fail "Seira could not be downloaded (Docker's message is above). Check this server's outbound HTTPS, then run this again."
+  downloaded=$(image_version)
+  if [ -n "$downloaded" ] && version_older "${downloaded#v}" "$OLDEST_VERSION"; then
+    fail "The image $IMAGE is Seira $downloaded, which is older than v$OLDEST_VERSION, the oldest version that this installer can start. It was not started."
+  fi
   step_done
   place_update
   step sandbox

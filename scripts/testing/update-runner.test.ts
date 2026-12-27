@@ -19,10 +19,10 @@ const posix = process.platform !== "win32";
 
 const id = (letter: string) => `sha256:${letter.repeat(64)}`;
 type Image = { id: string; refs: string[]; version: string; local: boolean; engine: boolean; serves?: string; behaviour?: string; lastWords?: string; label?: string };
-const OLD: Image = { id: id("a"), refs: [`${REPO}:latest`, `${REPO}@${id("1")}`], version: "0.1.150", local: true, engine: true };
-const NEW: Image = { id: id("b"), refs: [`${REPO}@${id("2")}`, `${REPO}:v0.1.151`], version: "0.1.151", local: false, engine: true };
-const NEXT: Image = { id: id("d"), refs: [`${REPO}@${id("4")}`, `${REPO}:v0.1.152`], version: "0.1.152", local: false, engine: true };
-const OLDER: Image = { id: id("c"), refs: [`${REPO}@${id("3")}`, `${REPO}:v0.1.100`], version: "0.1.100", local: false, engine: true };
+const OLD: Image = { id: id("a"), refs: [`${REPO}:latest`, `${REPO}@${id("1")}`], version: "0.1.250", local: true, engine: true };
+const NEW: Image = { id: id("b"), refs: [`${REPO}@${id("2")}`, `${REPO}:v0.1.251`], version: "0.1.251", local: false, engine: true };
+const NEXT: Image = { id: id("d"), refs: [`${REPO}@${id("4")}`, `${REPO}:v0.1.252`], version: "0.1.252", local: false, engine: true };
+const OLDER: Image = { id: id("c"), refs: [`${REPO}@${id("3")}`, `${REPO}:v0.1.210`], version: "0.1.210", local: false, engine: true };
 const EVIL = `${REPO}@${id("3")}`;
 const EARLIER_COPY = "deploy_data-before-update-20261101T000000Z";
 const RUNNER_COPY = "deploy_data-before-update-20261102T000000Z";
@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 /** A checkout's deploy/ folder running `running`, with root's folder as `--install` leaves it. */
-function install(options: { stable?: Image; running?: Image; updater?: "real" | "recorder"; earlierCopy?: boolean; runnerCopy?: boolean; earlierLabels?: boolean; freeKb?: number } = {}) {
+function install(options: { stable?: Image; running?: Image; updater?: "real" | "recorder"; earlierCopy?: boolean; runnerCopy?: boolean; freeKb?: number } = {}) {
   const running = options.running ?? OLD;
   const stable = options.stable ?? NEW;
   const root = mkdtempSync(join(tmpdir(), "seira-update-runner-"));
@@ -51,7 +51,7 @@ function install(options: { stable?: Image; running?: Image; updater?: "real" | 
   writeFileSync(join(deploy, ".env"), "DOMAIN=seira.example.test\n");
   const argv = join(root, "update-sh-argv");
   // A stand-in that says what a plain run would take, and notes every real run's arguments.
-  const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$#:$*:\${SEIRA_UPDATE_BY_RUNNER:-}" >> "${argv}"\n`;
+  const recorder = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.251"; exit 0; }\nprintf '%s\\n' "$#:$*:\${SEIRA_UPDATE_BY_RUNNER:-}" >> "${argv}"\n`;
   // Root's copy and the install's own are the same file, as --install leaves them.
   for (const where of [deploy, state]) {
     if (options.updater === "recorder") writeFileSync(join(where, "update.sh"), recorder);
@@ -83,7 +83,6 @@ exec /usr/bin/stat "$@"
     writeFileSync(join(fake, "volumes", RUNNER_COPY, "the-last-good-data.txt"), "good");
     labels[RUNNER_COPY] = ["com.seira.role=update-backup", "com.seira.project=deploy", "com.seira.data=deploy_data", `com.seira.image=${running.id}`, "com.seira.by=runner"];
   }
-  if (options.earlierLabels) for (const [name, list] of Object.entries(labels)) labels[name] = list.map((label) => label.replace("com.seira.", "com.mausbot."));
   writeFileSync(join(fake, "state.json"), JSON.stringify({
     serial: 1, composeReadsPin: true, defaultImage: `${REPO}:latest`, dataVolume: "deploy_data", images, volumeLabels: labels,
     ...(options.freeKb === undefined ? {} : { freeKb: options.freeKb }),
@@ -184,7 +183,7 @@ function lowSpaceInstall() {
 }
 
 /** What a server that wants more than "update now" might leave: flags, another image, an older version, a path. */
-const GREEDY = `--rollback\n--allow-older\n--version 0.1.100\n--image ${EVIL}\nimage=${EVIL}\nversion=0.1.100\n--dir /etc\n$(touch /tmp/seira-pwned)\n`;
+const GREEDY = `--rollback\n--allow-older\n--version 0.1.210\n--image ${EVIL}\nimage=${EVIL}\nversion=0.1.210\n--dir /etc\n$(touch /tmp/seira-pwned)\n`;
 
 /** Root's tools without root: `id` says 0, `install` notes its owners and leaves them alone, `systemctl` notes what it is asked. */
 function rootTools(root: string) {
@@ -231,11 +230,11 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(existsSync(box.request)).toBe(false);
-    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.151", op: "8d0c6a4e-0000-4000-8000-000000000000" });
+    expect(box.last()).toEqual({ run: 1, state: "done", result: "updated", at: expect.any(Number), version: "0.1.251", op: "8d0c6a4e-0000-4000-8000-000000000000" });
     expect(box.fakeState().containers.seira).toMatchObject({ image: NEW.id, status: "running" });
     expect(box.env()).toContain(`SEIRA_IMAGE=${NEW.refs[0]}`);
     expect(box.calls().some((call) => call.includes("tar --no-recursion"))).toBe(true);
-    expect(done.stdout).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(done.stdout).toContain("Updated from 0.1.250 to 0.1.251.");
   });
 
   it("runs the same update whatever the request says: no flag, image, version or path in it reaches update.sh", () => {
@@ -244,7 +243,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(real.run().status).toBe(0);
     expect(real.last()?.result).toBe("updated");
     expect(real.fakeState().containers.seira.image).toBe(NEW.id);
-    expect(real.calls().filter((call) => call.includes(EVIL) || call.includes("0.1.100"))).toEqual([]);
+    expect(real.calls().filter((call) => call.includes(EVIL) || call.includes("0.1.210"))).toEqual([]);
     expect(existsSync("/tmp/seira-pwned")).toBe(false);
 
     const recorded = install({ updater: "recorder" });
@@ -380,7 +379,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
       return {
         dir: box.state, request: box.request, install: "docker", run: () => void box.run(),
         crash: () => {
-          const dies = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\n${killRunnerSnippet("update-runner.sh", box.state)}`;
+          const dies = `[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.251"; exit 0; }\n${killRunnerSnippet("update-runner.sh", box.state)}`;
           for (const where of [box.deploy, box.state]) writeFileSync(join(where, "update.sh"), dies);
         },
       };
@@ -438,7 +437,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
 
   it("goes by the image's own label, never by the version the server says it runs", () => {
     // Newer than stable, claiming to be very old: asked for from the app, it is not "updated" down onto its newer data.
-    const liar = install({ running: { ...NEXT, local: true, serves: "0.1.100" } });
+    const liar = install({ running: { ...NEXT, local: true, serves: "0.1.210" } });
     liar.ask();
     expect(liar.last()?.result).toBe("refused");
     expect(liar.fakeState().containers.seira.image).toBe(NEXT.id);
@@ -449,7 +448,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(newer.last()?.result).toBe("older");
     expect(newer.fakeState().containers.seira.image).toBe(NEXT.id);
     // A server that says it is newer than its image is not trusted for that either.
-    const boaster = install({ running: { ...OLD, serves: "0.1.160" } });
+    const boaster = install({ running: { ...OLD, serves: "0.1.260" } });
     boaster.ask();
     expect(boaster.last()?.result).toBe("refused");
   });
@@ -475,18 +474,6 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     expect(box.copies().filter((name) => name !== EARLIER_COPY)).toHaveLength(2);
   });
 
-  it("keeps and drops the copies that an earlier version labelled like the current ones", () => {
-    const box = install({ earlierCopy: true, runnerCopy: true, earlierLabels: true });
-    box.ask();
-    expect(box.last()?.result).toBe("updated");
-    for (const kept of [RUNNER_COPY, EARLIER_COPY]) expect(box.copies(), kept).toContain(kept);
-    box.setStable(NEXT);
-    box.ask({ SEIRA_RUNNER_GAP_S: "0" });
-    expect(box.last()?.result).toBe("updated");
-    expect(box.copies()).not.toContain(RUNNER_COPY);
-    expect(box.copies()).toContain(EARLIER_COPY);
-  });
-
   it("never tries a stable image again after it rolled back from it, until a person runs update.sh or another is out", () => {
     const failing = { ...NEW, behaviour: "crashes", lastWords: "Error: cannot read the data" };
     const box = install({ stable: failing });
@@ -496,7 +483,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     const pulls = box.calls().filter((call) => call.startsWith("pull")).length;
     for (let again = 0; again < 3; again += 1) {
       box.ask({ SEIRA_RUNNER_GAP_S: "0" });
-      expect(box.last()).toMatchObject({ result: "not-retried", version: "0.1.151" });
+      expect(box.last()).toMatchObject({ result: "not-retried", version: "0.1.251" });
     }
     // No more stops, copies or downloads: the server is left as the rollback left it.
     expect(box.copies()).toHaveLength(1);
@@ -810,7 +797,7 @@ describe.skipIf(!posix)("deploy/update-runner.sh", { timeout: hostTimeout(60_000
     // Still the same stable image: the remembered answer stands, nothing is pulled.
     writeFileSync(join(box.state, "request", "fresh"), "");
     box.ask({ SEIRA_RUNNER_IDLE_S: "300" });
-    expect(box.last()).toMatchObject({ result: "updated", version: "0.1.150" });
+    expect(box.last()).toMatchObject({ result: "updated", version: "0.1.250" });
     expect(pulls()).toBe(before);
     expect(existsSync(join(box.state, "request", "fresh"))).toBe(false);
     // A newer one is out: it is taken at once.
@@ -1149,7 +1136,7 @@ exec /bin/rm "$@"
 
     const done = await updated;
     expect(done.status, done.out).toBe(0);
-    expect(done.out).toContain("Updated from 0.1.150 to 0.1.151.");
+    expect(done.out).toContain("Updated from 0.1.250 to 0.1.251.");
     expect(box.copies()).toHaveLength(1);
     expect(existsSync(lock)).toBe(false);
   });
@@ -1160,7 +1147,7 @@ exec /bin/rm "$@"
     // The installer's folder, with the scripts of an earlier release in it and in root's folder.
     writeFileSync(join(box.deploy, "compose.yaml"), "# Written by Seira's installer (deploy/install.sh)\nname: deploy\nservices: {}\n");
     rmSync(join(box.deploy, "docker-compose.yml"));
-    const earlier = "#!/bin/sh\n# 0.1.140\n";
+    const earlier = "#!/bin/sh\n# 0.1.240\n";
     for (const name of ["update.sh", "update-runner.sh"]) writeFileSync(join(box.deploy, name), earlier, { mode: 0o755 });
     writeFileSync(join(box.state, "update.sh"), earlier);
     const systemd = join(box.root, "systemd");
@@ -1168,9 +1155,9 @@ exec /bin/rm "$@"
     const feed = "https://feed.example.test/stable.json";
     const service = join(systemd, "seira-update.service");
     writeFileSync(service, `[Service]\nType=oneshot\nEnvironment=HOME=/root SEIRA_INSTALL_DIR=${box.deploy} SEIRA_STABLE_URL=${feed}\n`);
-    // Two release tags: 0.1.151's runner keeps the settings, 0.1.149's does not know --keep-settings.
+    // Two release tags: 0.1.251's runner keeps the settings, 0.1.249's does not know --keep-settings.
     const fed = join(box.root, "fed");
-    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.251"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
     const releases = join(box.root, "releases");
     const runnerText = readFileSync(RUNNER, "utf8");
     const tag = (version: string, runner: string) => {
@@ -1178,8 +1165,8 @@ exec /bin/rm "$@"
       writeFileSync(join(releases, `v${version}`, "deploy", "update.sh"), recorder);
       writeFileSync(join(releases, `v${version}`, "deploy", "update-runner.sh"), runner);
     };
-    tag("0.1.151", runnerText);
-    tag("0.1.149", runnerText.replace(/^.*--keep-settings\).*\n/m, ""));
+    tag("0.1.251", runnerText);
+    tag("0.1.249", runnerText.replace(/^.*--keep-settings\).*\n/m, ""));
     // The host: sudo runs the command as it is, and curl reads the tags from the folder above.
     const host = join(box.root, "host");
     mkdirSync(host);
@@ -1203,13 +1190,13 @@ exec /usr/bin/curl "$@"
     };
     const setup = (version: string) => spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "installer", version)], { encoding: "utf8", env: shell, timeout: 30_000 });
 
-    const refused = setup("0.1.149");
+    const refused = setup("0.1.249");
     expect(refused.status).not.toBe(0);
     for (const name of ["update.sh", "update-runner.sh"]) expect(readFileSync(join(box.deploy, name), "utf8"), name).toBe(earlier);
     expect(readFileSync(join(box.state, "update.sh"), "utf8")).toBe(earlier);
     expect(readFileSync(service, "utf8")).toContain(` SEIRA_STABLE_URL=${feed}\n`);
 
-    const done = setup("0.1.151");
+    const done = setup("0.1.251");
     expect(done.status, done.stdout + done.stderr).toBe(0);
     for (const copy of [join(box.deploy, "update.sh"), join(box.state, "update.sh")]) expect(readFileSync(copy, "utf8"), copy).toBe(recorder);
     for (const copy of [join(box.deploy, "update-runner.sh"), join(box.root, "sbin", "seira-update-runner")]) expect(readFileSync(copy, "utf8"), copy).toBe(runnerText);
@@ -1237,7 +1224,7 @@ exec /usr/bin/curl "$@"
     // The checkout and root's folder have the scripts of a release whose runner does not know --keep-settings; the
     // checkout's upstream has the current ones.
     const runnerText = readFileSync(RUNNER, "utf8");
-    const earlier = "#!/bin/sh\n# 0.1.140\n";
+    const earlier = "#!/bin/sh\n# 0.1.240\n";
     writeFileSync(join(box.deploy, "update.sh"), earlier);
     writeFileSync(join(box.deploy, "update-runner.sh"), runnerText.replace(/^.*--keep-settings\).*\n/m, ""));
     for (const name of ["update.sh", "update-runner.sh"]) chmodSync(join(box.deploy, name), 0o755);
@@ -1251,14 +1238,14 @@ exec /usr/bin/curl "$@"
     };
     git(box.deploy, "init", "-q");
     git(box.deploy, "add", "update.sh", "update-runner.sh", "docker-compose.yml");
-    git(box.deploy, "commit", "-qm", "0.1.140");
+    git(box.deploy, "commit", "-qm", "0.1.240");
     const upstream = join(box.root, "upstream");
     git(box.root, "clone", "-q", box.deploy, upstream);
     const fed = join(box.root, "fed");
-    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.151"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
+    const recorder = `[ "\${1:-}" = --take-scripts ] && exit 0\n[ "\${3:-}" = --print-target ] && { echo "${NEW.refs[0]} 0.1.251"; exit 0; }\nprintf '%s\\n' "$*:\${SEIRA_STABLE_URL:-}" >> "${fed}"\n`;
     writeFileSync(join(upstream, "update.sh"), recorder);
     writeFileSync(join(upstream, "update-runner.sh"), runnerText);
-    git(upstream, "commit", "-qam", "0.1.151");
+    git(upstream, "commit", "-qam", "0.1.251");
     git(box.deploy, "remote", "add", "origin", upstream);
     git(box.deploy, "fetch", "-q", "origin");
     git(box.deploy, "branch", "-q", `--set-upstream-to=origin/${git(box.deploy, "rev-parse", "--abbrev-ref", "HEAD")}`);
@@ -1269,7 +1256,7 @@ exec /usr/bin/curl "$@"
       PATH: `${host}:${tools.fakes}:${join(box.root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: box.root, FAKE_DOCKER_DIR: box.fake,
       SEIRA_SBIN_DIR: join(box.root, "sbin"), SEIRA_SYSTEMD_DIR: systemd, SEIRA_UPDATE_STATE_DIR: box.state, SEIRA_UPDATE_POLICY: box.policy,
     };
-    const setup = () => spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "compose", "0.1.151")], { encoding: "utf8", env: shell, timeout: 30_000 });
+    const setup = () => spawnSync("sh", ["-c", dockerRunnerSetup(box.deploy, "compose", "0.1.251")], { encoding: "utf8", env: shell, timeout: 30_000 });
 
     // A pull that fails stops the command before the runner changes anything.
     git(box.deploy, "remote", "set-url", "origin", join(box.root, "gone"));

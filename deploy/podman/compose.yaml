@@ -39,7 +39,7 @@ services:
       SEIRA_SIGNIN_SMTP_URL: ${SEIRA_SIGNIN_SMTP_URL:-}
       SEIRA_SIGNIN_SMTP_FROM: ${SEIRA_SIGNIN_SMTP_FROM:-}
     healthcheck:
-      test: [CMD-SHELL, 'curl -fsS http://127.0.0.1:$$SEIRA_PORT/api/health | grep -q -e seira -e openmausbot']
+      test: [CMD-SHELL, 'curl -fsS http://127.0.0.1:$$SEIRA_PORT/api/health | grep -q seira']
       interval: 15s
       timeout: 5s
       start_period: 30s

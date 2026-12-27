@@ -31,6 +31,8 @@ settings() {
   UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
   NAME=seira
   HEALTH_WAIT_S="${SEIRA_INSTALL_HEALTH_WAIT_S:-240}"
+  # The oldest server image that is supported, the same as in deploy/update.sh. This installer starts no older one.
+  OLDEST_VERSION=0.1.199
   MODE=install
   DIR_GIVEN=no
   LAN=""
@@ -46,8 +48,6 @@ settings() {
   # The earlier service's files that this installer writes again. The move keeps a copy of each in BACKUP_NAME.
   LEGACY_FILES="server.env .env update.sh podman.unit"
   BACKUP_NAME=.before-seira
-  # The first release whose image reads the SEIRA_ settings. An older image reads only the earlier names.
-  RENAMED_IN=0.1.182
   LEGACY_DIR=""
   LEGACY_UNIT=""
   LEGACY_IMAGE=""
@@ -252,9 +252,9 @@ choose_image() {
     case "$asked" in *[!A-Za-z0-9/:._@-]*) fail "SEIRA_INSTALL_IMAGE is not an image name." ;; esac
     case "${asked##*/}" in
       *@sha256:*) ;;
-      *:latest) fail "SEIRA_INSTALL_IMAGE names the latest tag, which follows every commit. Name a release, like $IMAGE_REPO:v0.1.151." ;;
+      *:latest) fail "SEIRA_INSTALL_IMAGE names the latest tag, which follows every commit. Name a release, like $IMAGE_REPO:v0.1.243." ;;
       *:?*) ;;
-      *) fail "SEIRA_INSTALL_IMAGE needs a release tag, like $IMAGE_REPO:v0.1.151." ;;
+      *) fail "SEIRA_INSTALL_IMAGE needs a release tag, like $IMAGE_REPO:v0.1.243." ;;
     esac
     IMAGE=$asked
     ok "version: $IMAGE, as asked"
@@ -267,6 +267,7 @@ choose_image() {
         # update.sh's rollback can name the image that ran before by a name of this machine's own
         # (seira-before-update:local), which no registry has: never pulled, pinned by the digest it came with.
         if podman image exists "$IMAGE" 2>/dev/null; then
+          refuse_unsupported
           digest=$(podman image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" 2>/dev/null | grep -E "^${IMAGE_REPO}@sha256:[0-9a-f]{64}$" | head -n 1 || true)
           if [ -z "$digest" ]; then
             ok "version: the one already installed ($IMAGE, an image of this machine's own, not pinned by a digest); update.sh changes it"
@@ -282,6 +283,7 @@ choose_image() {
   fi
   say "Downloading Seira (the first time is about a gigabyte)..."
   podman pull -q "$IMAGE" >/dev/null || fail "Seira could not be downloaded ($IMAGE; Podman's message is above). Check this machine's outbound HTTPS, then run this again."
+  refuse_unsupported
   # A tag moves; the digest does not, so a restart never brings a different version than update.sh chose.
   case "$IMAGE" in
     *@sha256:*) ;;
@@ -301,6 +303,15 @@ choose_image() {
   esac
 }
 
+# Stops, with nothing changed, when IMAGE, which is on this machine, is older than OLDEST_VERSION.
+refuse_unsupported() {
+  version=$(podman image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE" 2>/dev/null |
+    sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1 || true)
+  [ -n "$version" ] && version_older "$version" "$OLDEST_VERSION" || return 0
+  if [ -n "$asked" ]; then instead="Name a newer release in SEIRA_INSTALL_IMAGE, or leave it out."; else instead="Update this service first with: $INSTALL_DIR/update.sh"; fi
+  fail "Seira v$version is older than v$OLDEST_VERSION, the oldest version that this installer can start. Nothing was changed. $instead"
+}
+
 # The stable channel's image; the newest release only while the channel does not exist yet (404). Any other answer, or
 # one that names no image pinned by digest, stops here, as deploy/update.sh does.
 stable_image() {
@@ -310,7 +321,7 @@ stable_image() {
   rm -f "$body"
   case "$code" in
     200)
-      printf '%s' "$IMAGE" | grep -Eq "$PINNED" || fail "The stable channel ($STABLE_URL) names no image this installer accepts. Nothing was changed. Run this again later, or name a version: SEIRA_INSTALL_IMAGE=$IMAGE_REPO:v0.1.151"
+      printf '%s' "$IMAGE" | grep -Eq "$PINNED" || fail "The stable channel ($STABLE_URL) names no image this installer accepts. Nothing was changed. Run this again later, or name a version: SEIRA_INSTALL_IMAGE=$IMAGE_REPO:v0.1.243"
       ok "version: the stable channel"
       ;;
     404)
@@ -411,7 +422,7 @@ Environment=SEIRA_PODMAN_SERVICE=$(shown_dir)
 ShmSize=512m
 # curl's own limit: Podman 4.9 does not end a check that hangs on a server that accepts and never answers. The port is
 # read in the container when the check runs (server.env's SEIRA_PORT); systemd turns the doubled dollar into one.
-HealthCmd=curl -sf --max-time 4 http://127.0.0.1:\$\${SEIRA_PORT:-8799}/api/health | grep -q -e seira -e openmausbot
+HealthCmd=curl -sf --max-time 4 http://127.0.0.1:\$\${SEIRA_PORT:-8799}/api/health | grep -q seira
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3
@@ -468,7 +479,7 @@ place_update() {
   note "update.sh could not be downloaded; run this again later to place it."
 }
 
-answers() { curl -sf --max-time 5 "http://127.0.0.1:$SERVER_PORT/api/health" 2>/dev/null | grep -q -e seira -e openmausbot; }
+answers() { curl -sf --max-time 5 "http://127.0.0.1:$SERVER_PORT/api/health" 2>/dev/null | grep -q seira; }
 
 wait_healthy() {
   waited=0
@@ -551,7 +562,7 @@ existing_parent() {
   printf '%s' "$path"
 }
 
-needs_update() { version_older "$LEGACY_VERSION" "$RENAMED_IN"; }
+needs_update() { version_older "$LEGACY_VERSION" "$OLDEST_VERSION"; }
 
 # Whether version $1 is older than $2: numeric per dot part, a missing part counts as 0.
 version_older() {
@@ -605,7 +616,7 @@ legacy_env_names() { # file copy|rename
   ' "$1" "$1" | write_file "$1" 600
 }
 
-# Phase 1, only for an image that reads the earlier names alone: the earlier service's own update.sh brings it to the
+# Phase 1, only for an image older than OLDEST_VERSION: the earlier service's own update.sh brings it to the
 # newest release, with its copy of the data and its way back. server.env gets the current names first, so the newer
 # image keeps the port it is given. The move after it never changes the version.
 update_legacy() {
@@ -631,7 +642,7 @@ update_legacy() {
   say "The earlier Seira service runs v$LEGACY_VERSION now."
 }
 
-# The image of the earlier service, which the move keeps: after phase 1 when it reads the earlier names alone.
+# The image of the earlier service, which the move keeps: after phase 1 when it is older than OLDEST_VERSION.
 legacy_image() {
   read_legacy_image
   [ -n "$LEGACY_VERSION" ] || fail "The earlier Seira service ($LEGACY_DIR) runs an image that names no released version, so the installer cannot tell what it reads. Nothing was changed. Update it first with: $LEGACY_DIR/update.sh"
