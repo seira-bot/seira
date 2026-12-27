@@ -57,6 +57,7 @@ export const USER_ERROR = {
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
   "serverError.routine.access": "Choose read-and-draft access or none",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
+  "serverError.todo.repeats": "Someone else made this repeating todo, so you can't change what it does. Add one of your own, or ask an admin.",
   "serverError.team.noSuchPhone": "no such phone",
   "serverError.team.sessionEnded": "Your session ended. Sign in again before creating a pairing code.",
   "serverError.page.roomOrClosed": "Pages from a room or a closed conversation can't be published here.",

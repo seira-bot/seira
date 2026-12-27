@@ -223,3 +223,9 @@ Language key: `serverError.inbox.summaryOwnerOnly`
 You see: Only the owner of this Cloud can answer this card. Chats started by other people always ask the owner first, whatever the bot's access level.
 
 Language key: `serverError.card.cloudOwnerOnly`
+
+### SEI-CHAT-137
+
+You see: Someone else made this repeating todo, so you can't change what it does. Add one of your own, or ask an admin.
+
+Language key: `serverError.todo.repeats`

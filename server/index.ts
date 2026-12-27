@@ -601,7 +601,7 @@ import { appSettingDecisionText, createAppSettings } from "./app-settings/host.t
 import { routeBackedRegistry } from "./app-settings/registry.ts";
 import { createTrustAnswers } from "./host/trust-answers.ts";
 import { createInternalThreadRoutes } from "./routes/internal-threads.ts";
-import { createTodosRuntime } from "./todo-runner.ts"; import { createTodoReads } from "./host/todo-reads.ts"; import { todoVisible, type TodoPerson, type TodoRecord } from "./todos.ts"; import type { BotAccessLevel } from "../shared/bot-access.ts"; import { ownerMayHand } from "./host/personal-reach.ts"; import { defaultBotPerson } from "../shared/default-bot.ts"; import { TodoError, type TodoRoutines } from "./host/todos-host.ts"; import { createTodoActions, createTodoRoutes, type TodoRouteDeps } from "./routes/todos.ts"; import { createInternalTodoRoutes } from "./routes/internal-todos.ts";
+import { createTodosRuntime } from "./todo-runner.ts"; import { createTodoReads } from "./host/todo-reads.ts"; import { todoVisible, type TodoPerson, type TodoRecord } from "./todos.ts"; import { createTodoPeople } from "./host/todo-writer.ts"; import type { BotAccessLevel } from "../shared/bot-access.ts"; import { ownerMayHand } from "./host/personal-reach.ts"; import { defaultBotPerson } from "../shared/default-bot.ts"; import { TodoError, type TodoRoutines } from "./host/todos-host.ts"; import { createTodoActions, createTodoRoutes, type TodoRouteDeps } from "./routes/todos.ts"; import { createInternalTodoRoutes } from "./routes/internal-todos.ts";
 import { PendingSuggestedReplies, personStartedTurn } from "./suggested-replies-pending.ts"; import { createBotTaskMarksHost } from "./host/bot-task-marks-host.ts";
 import { offerTaskSuggestions, TaskSuggestionTurns } from "./task-suggestions.ts"; import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
 import { createBrowserEvidenceRoutes } from "./routes/browser-evidence.ts";
@@ -12094,10 +12094,10 @@ const todoLevelFor = (person: TodoPerson | undefined, botId: string): BotAccessL
   const role = (teamOwners.people?.list() ?? []).find((one) => one.email === viewer.email)?.role;
   return visibleTo(role === "owner" || role === "admin" ? { kind: "all", email: viewer.email } : { kind: "member", email: viewer.email }).level(botId);
 };
-/** Whom a todo written through the Board works for. On a Cloud a bot's shell is nobody: it gets the least. */
-const todoPerson = (auth: RequestAuth): TodoPerson => auth.kind === "session"
-  ? { key: actorKey(auth), viewer: viewerFor(auth) }
-  : CLOUD_HOME ? { key: CLOUD_NOBODY_KEY, viewer: { kind: "member" } } : { viewer: viewerFor(auth) };
+/** Whom a todo written or changed through the Board works for. On a Cloud a bot's shell is nobody: it gets the least. */
+const { todoPerson, ...todoPeople } = createTodoPeople({ ...(CLOUD_HOME ? { nobodyKey: CLOUD_NOBODY_KEY } : {}), actorKey, viewerFor, limited: selfHostedMembers.sends, raises: (from, to) => { const old = from && store.bot(from), bot = store.bot(to); return Boolean(bot) && !levelWithin(approvalModeFor(bot!), old ? approvalModeFor(old) : "ask"); },
+  nameOf: (person) => { const session = sessions.list().find((one) => personKey(one) === person); return personNames.byKey(person) ?? (session ? selfHostedPersonName(session, signInAllowList().admins, cfg.profile) : ""); },
+  user: (person) => selfHostedMembers.active() && (selfHostedMembers.member(person) || signInAllowList().trusted.some((email) => personKey({ id: "", email }) === person)) });
 /** The same rule as writing in a conversation: on a Cloud only the owner's devices, or the person whose todo it is. On a
  * Team Cloud a todo of a shared chat stays the team's. */
 const todoChangeRefusal = (auth: RequestAuth, todo: TodoRecord): string | null => {
@@ -12118,9 +12118,9 @@ const todoReads = createTodoReads({
   personal: CLOUD_PERSONAL, nobodyKey: CLOUD_NOBODY_KEY, outsideKey: CLOUD_OUTSIDE_KEY, actorKey, ownerSession: cloudOwnerSession,
   guestDriven: cloudGuestDriven, outsideDriven: outsideDrivenThread, openerFrom,
 });
-const todosRuntime = createTodosRuntime({ dataDir: DATA_DIR, teamCloud: CLOUD_TEAM !== null, store, routines: todoRoutines, levelFor: todoLevelFor, foreign: (todo) => DESKTOP_MANAGED && cfg.shareComputer !== undefined && memberWrote(todo, memberTurns), audience: { of: (threadId) => (CLOUD_TEAM ? teamHost.audienceOf(threadId) : "team"), adoptable: (audience) => { const person = audienceMember(audience); return person !== null && !conversationShares.isShareKey(person); }, adopt: (threadId, audience) => { const person = audienceMember(audience); if (person) threadStarters.set(threadId, person); } }, mayRead: (botId, threadId) => botMayRead(botId, threadId, threadId), pickerMayRead: (_botId, threadId, todo) => todoPickerMayRead(threadId, todo),
-  // Opens as the person the todo works for: on a Cloud nobody's when none was recorded, so it is confined.
-  openTask: (todo, title) => { const key = todo.person?.key ?? (CLOUD_HOME ? CLOUD_NOBODY_KEY : undefined); return store.createTask(todo.botId!, title, false, undefined, undefined, undefined, undefined, undefined, (created) => threadStarters.set(created.threadId, key)); },
+const todosRuntime = createTodosRuntime({ dataDir: DATA_DIR, teamCloud: CLOUD_TEAM !== null, store, routines: todoRoutines, levelFor: todoLevelFor, people: todoPeople, foreign: (todo) => DESKTOP_MANAGED && cfg.shareComputer !== undefined && memberWrote(todo, memberTurns), audience: { of: (threadId) => (CLOUD_TEAM ? teamHost.audienceOf(threadId) : "team"), adoptable: (audience) => { const person = audienceMember(audience); return person !== null && !conversationShares.isShareKey(person); }, adopt: (threadId, audience) => { const person = audienceMember(audience); if (person) threadStarters.set(threadId, person); } }, mayRead: (botId, threadId) => botMayRead(botId, threadId, threadId), pickerMayRead: (_botId, threadId, todo) => todoPickerMayRead(threadId, todo),
+  // On a Cloud a todo with nobody recorded opens as nobody's, so it is confined.
+  openTask: (todo, title, key = CLOUD_HOME ? CLOUD_NOBODY_KEY : undefined) => store.createTask(todo.botId!, title, false, undefined, undefined, undefined, undefined, undefined, (created) => threadStarters.set(created.threadId, key)),
   startTurn: (botId, text, opts) => startTurn(botId, text, opts as never), admits: canAdmitDirectTurn, queue: (botId, threadId, text, options) => { queueSteeredMessage(botId, threadId, text, { ...options, reason: "capacity" }); }, held: cloneMove.held, botReady: (botId) => cloneMove.refusal() === null && !botHasActiveTurn(botId) && !routines?.activeRunForBot(botId) && !(botHolds.text(botId, appLanguage()) ?? starterCaps.pausedText(botId, appLanguage())) && canAdmitDirectTurn(botId, ""), threadBusy, reachable: (from, to) => { const a = store.bot(from), b = store.bot(to); return Boolean(a && b) && reachablePeers([b!], a!).length > 0 && (!CLOUD_TEAM || ownerMayHand(a!, b!, (bot, email) => todoLevelFor({ viewer: { kind: "member", email } }, bot.id))); }, changed: () => broadcast({ kind: "todos" }) });
 bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event) && event.type === "turn.completed") todosRuntime.runner.turnEnded(event.threadId, event.ok); });
 setTimeout(() => todosRuntime.runner.start(), 10_000).unref();

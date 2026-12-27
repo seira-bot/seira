@@ -11,6 +11,8 @@ import type { RoutineRun } from "../routines.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import type { TodoLaunch } from "../todo-runner.ts";
 import { effectivePicker, sameTitle, todoAudienceFrom, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
+import { USER_ERROR } from "../user-errors.ts";
+import type { TodoPeople } from "./todo-writer.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const REASON_CHARS = 200;
@@ -50,6 +52,8 @@ export interface TodosHostDeps {
   audienceOf?: (threadId: string) => Audience;
   /** What the person a todo works for may do with a bot now. A todo with no person counts as nobody's. */
   levelFor(person: TodoPerson | undefined, botId: string): BotAccessLevel;
+  /** Who may change whose todo to what effect. Absent: a todo stays its maker's. */
+  people?: Pick<TodoPeople, "settle">;
 }
 
 export interface TodoAddResult {
@@ -288,7 +292,8 @@ export function createTodosHost(deps: TodosHostDeps) {
     if (todo.repeat && !todo.routineId) todo.routineId = makeRoutine(todo, botId);
   }
 
-  function patch(id: string, change: TodoPatch, by: TodoMaker): TodoRecord {
+  /** `person`: who asks for it, when a person does. */
+  function patch(id: string, change: TodoPatch, by: TodoMaker, person?: TodoPerson): TodoRecord {
     const current = store.get(id);
     if (!current) throw new TodoError(404, "That todo is gone.");
     if (change.botId !== undefined && change.botId !== null) requireBot(change.botId);
@@ -309,6 +314,8 @@ export function createTodosHost(deps: TodosHostDeps) {
         else delete todo.note;
       }
       if (start) todo.start = start;
+      const limited = deps.people?.settle(todo, current, change.botId === undefined ? current.botId : change.botId ?? undefined, person, now());
+      if (limited && (todo.repeat || todo.routineId)) throw new TodoError(403, USER_ERROR["serverError.todo.repeats"]);
       if (change.botId !== undefined && (changesBot || (change.botId !== null && todo.status === "needs-you"))) giveTo(todo, change.botId);
       if (change.status === "queued" && todo.status !== "queued") {
         if (!todo.botId) throw new TodoError(409, "Give the todo to a bot first.");
@@ -446,7 +453,10 @@ export function createTodosHost(deps: TodosHostDeps) {
     if (todo.status === "working" || todo.status === "done") throw new TodoError(409, "That todo is already being worked on or finished.");
     if (target.id !== bot.id && deps.reachable && !deps.reachable(bot.id, target.id)) throw new TodoError(403, `${target.name} is in a place you cannot hand work to.`);
     if (!personMayGive(todo, target.id)) throw new TodoError(403, `The person who wrote this todo cannot give work to ${target.name}. Leave it for them.`);
-    const updated = store.update(todo.id, (one) => giveTo(one, target.id, { botId: bot.id, reason }));
+    const updated = store.update(todo.id, (one) => {
+      deps.people?.settle(one, todo, target.id, undefined, now());
+      giveTo(one, target.id, { botId: bot.id, reason });
+    });
     return updated!;
   }
 
@@ -501,8 +511,10 @@ export interface TodoLauncherDeps {
   store: {
     appendMessage(threadId: string, message: Record<string, unknown>): { id: string };
   };
-  /** Makes the todo's conversation, opened as the person the todo works for (todo.person); null when its bot is gone. */
-  openTask(todo: TodoRecord, title: string): { threadId: string } | null;
+  /** Makes the todo's conversation, opened as `key`; null when its bot is gone. */
+  openTask(todo: TodoRecord, title: string, key: string | undefined): { threadId: string } | null;
+  /** Absent: a todo opens as the person it works for (todo.person). */
+  opener?: TodoPeople["opener"];
   startTurn(botId: string, text: string, options: TurnOptions): Promise<unknown>;
   /** The server would start a turn for this bot in this conversation now. */
   admits(botId: string, threadId: string): boolean;
@@ -519,8 +531,9 @@ export interface TodoLauncherDeps {
 
 /** Makes the conversation for a todo and starts its first turn.
  * Security invariant: the first line is never the person's own request. A todo a bot made runs with that bot's
- * authority as a peer ask; a todo a person made runs as unattended work, like a routine the person set up. Either way
- * its conversation opens as the person it works for, so a guest's todo stays confined as the guest's own chat is. */
+ * authority as a peer ask; a todo a person made, or a user changed, runs as unattended work, like a routine the person set
+ * up. Either way its conversation opens as the person it works for, so a guest's todo stays confined as the guest's own
+ * chat is. */
 export function createTodoLauncher(deps: TodoLauncherDeps) {
   return async function launch(todo: TodoRecord, launch: TodoLaunch): Promise<void> {
     const botId = todo.botId;
@@ -528,13 +541,14 @@ export function createTodoLauncher(deps: TodoLauncherDeps) {
     const audience = deps.audienceOf(todo);
     // Security invariant: the work conversation keeps the audience of its todo, or the work does not start.
     if (!deps.adoptable(audience)) throw new Error("This todo comes from a place its work cannot be kept private to.");
-    const task = deps.openTask(todo, launch.line.split("\n")[0]!.slice(0, TITLE_FOR_THREAD));
+    const { key, name: user } = deps.opener?.(todo) ?? { key: todo.person?.key };
+    const task = deps.openTask(todo, launch.line.split("\n")[0]!.slice(0, TITLE_FOR_THREAD), key);
     if (!task) throw new Error("The bot for this todo is gone.");
     deps.adopt(task.threadId, audience);
     launch.onThread(task.threadId);
-    const maker = todo.madeBy.kind === "bot" ? todo.madeBy.botId : undefined;
+    const maker = todo.madeBy.kind === "bot" && user === undefined ? todo.madeBy.botId : undefined;
     const peerAsk = maker ? { botId: maker, name: deps.botName(maker) ?? "A teammate", unattended: true as const } : undefined;
-    const writer = todo.madeBy.kind === "person" ? todo.madeBy.name.trim() : "";
+    const writer = user ?? (todo.madeBy.kind === "person" ? todo.madeBy.name.trim() : "");
     const email = todo.person?.viewer?.email;
     const base = {
       unattended: true as const,

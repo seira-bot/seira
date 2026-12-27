@@ -1,5 +1,5 @@
 import type { BoardCard } from "../../../shared/board";
-import type { Todo, TodoMaker } from "../../../shared/todo";
+import type { Todo, TodoChange, TodoMaker } from "../../../shared/todo";
 import { t } from "@/lib/i18n";
 import { todoIsScheduled } from "@/lib/todo-labels";
 import type { Bot } from "@/state/store";
@@ -8,6 +8,8 @@ import { ordinal } from "./board-model";
 export interface ActivityItem { key: string; text: string; at?: number; botId?: string }
 
 interface Context { bots: readonly Bot[]; todos: ReadonlyMap<string, Todo>; picker: string | null }
+
+const CHANGED = { title: "board.activity.changedTitle", note: "board.activity.changedNote", bot: "board.activity.changedBot" } as const satisfies Record<TodoChange["what"], string>;
 
 export function makerName(maker: TodoMaker, bots: readonly Bot[]): string {
   if (maker.kind === "bot") return bots.find((bot) => bot.id === maker.botId)?.name ?? "";
@@ -55,7 +57,9 @@ export function todoActivity(todo: Todo, ctx: Context): ActivityItem[] {
     text: todo.source?.messageId ? t("board.activity.madeFromChat", { name: maker }) : t("board.activity.made", { name: maker }),
   }];
   if (todo.pickedBy) items.push({ key: "picked", botId: todo.pickedBy.botId, text: t("board.activity.picked", { picker: nameOf(todo.pickedBy.botId), bot: bot?.name ?? "", reason: todo.pickedBy.reason }) });
-  if (todo.startedAt) items.push({ key: "started", at: todo.startedAt, botId: todo.botId, text: t("board.activity.started", { bot: bot?.name ?? "" }) });
+  const started = todo.startedAt ? [{ key: "started", at: todo.startedAt, botId: todo.botId, text: t("board.activity.started", { bot: bot?.name ?? "" }) }] : [];
+  const changed = (todo.changes ?? []).map((one, index) => ({ key: `changed-${index}`, at: one.at, text: t(CHANGED[one.what], { name: one.name }) }));
+  items.push(...[...changed, ...started].sort((one, other) => one.at - other.at));
   if (todo.stuck === "stopped") items.push({ key: "stopped", botId: todo.botId, text: t("board.todo.stopped", { count: todo.attempts }) });
   if (todo.stuck === "unassigned") items.push({ key: "unassigned", text: t("board.todo.unassigned") });
   if (todo.closedBy) items.push({ key: "closed", at: todo.finishedAt ?? todo.updatedAt, text: t("board.activity.closedBy", { name: makerName(todo.closedBy, bots) }) });

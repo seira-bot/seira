@@ -18,7 +18,7 @@ import { TodoWhenFields, startFromWhen, type TodoWhen } from "../todo/TodoFields
 import { TodoBotMenu } from "./TodoBotMenu";
 import { ActivityList, Block, PANEL_ACTION, RoutineBlock, SourceBlock } from "./TodoPanelBlocks";
 import { isStoppable } from "./board-model";
-import { deleteTodoWithUndo, moveTodoCard } from "./todo-actions";
+import { deleteTodoWithUndo, moveTodoCard, refusalOf } from "./todo-actions";
 import { madeByLine, makerName, todoActivity, todoStatusLine } from "./todo-activity";
 
 const PRIMARY_MENU = "bg-ink text-app hover:bg-ink/90 font-medium";
@@ -48,11 +48,11 @@ export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onO
   const { state, dispatch } = useStore();
   const showThreads = useShowThreads();
   const close = useRef<HTMLButtonElement>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [when, setWhen] = useState<TodoWhen | null>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, [card.id]);
-  useEffect(() => { setTitle(null); setWhen(null); setFailed(false); }, [todo.id]);
+  useEffect(() => { setTitle(null); setWhen(null); setFailed(null); }, [todo.id]);
 
   const bot = bots.find((one) => one.id === todo.botId);
   const pickerBot = picker ? bots.find((one) => one.id === picker) : undefined;
@@ -68,13 +68,13 @@ export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onO
   const waitsForPick = !todo.botId && (todo.status === "needs-you" || (todo.status === "open" && !picker));
 
   const run = async (work: () => Promise<unknown>) => {
-    setFailed(false);
+    setFailed(null);
     try {
       await work();
       void loadBoard({ background: true });
       return true;
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(refusalOf(error, t("board.todo.saveFailed")));
       return false;
     }
   };
@@ -173,7 +173,7 @@ export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onO
         {!settled && <button type="button" className={PANEL_ACTION} onClick={() => void run(() => patchTodo(todo.id, { status: "done" }))}>{t("board.action.moveToDone")}</button>}
         <button type="button" className={cn(PANEL_ACTION, "text-danger")} onClick={() => void remove()}><Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />{t("board.todo.delete")}</button>
       </div>
-      {failed && <p role="alert" className="text-[13px] text-ink-secondary">{t("board.todo.saveFailed")}</p>}
+      {failed && <p role="alert" className="text-[13px] text-ink-secondary">{failed}</p>}
     </aside>
   );
 }

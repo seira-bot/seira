@@ -12,6 +12,10 @@ export interface TodoPerson {
   key?: string;
   /** A person's own todo: who wrote it. Any bot that gets the todo must be one this person may chat with. */
   viewer?: Viewer;
+  /** The todo as its maker left it, once a user of a self-hosted server changed it or gave it to another bot. */
+  before?: Pick<Todo, "title" | "note" | "botId"> & { person?: TodoPerson };
+  /** The users, besides `key` and its maker, whose words the todo holds. */
+  others?: string[];
 }
 
 /** A stored todo: the public fields plus what only the server needs. */
