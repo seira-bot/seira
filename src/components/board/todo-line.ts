@@ -22,7 +22,8 @@ export function todoLine(card: BoardCard, ctx: TodoLineContext): TodoLine | null
   const bot = ctx.bots.find((one) => one.id === card.botId);
   const pickerBot = ctx.picker ? ctx.bots.find((one) => one.id === ctx.picker) : undefined;
   if (card.state === "needs-input") return { text: card.question ?? todo?.question ?? t("board.state.needsInput"), tone: "alert" };
-  if (card.state === "unassigned" || todo?.stuck === "unassigned") return { text: t("board.todo.unassigned"), tone: "alert" };
+  if (todo?.stuck === "unassigned") return { text: t("board.todo.unassigned"), tone: "alert" };
+  if (card.state === "unassigned") return { text: t("board.todo.pickBot"), tone: "alert" };
   if (todo?.stuck === "stopped") return { text: t("board.todo.stopped", { count: todo.attempts }), tone: "danger" };
   if (card.state === "open") return pickerBot ? { text: t("board.todo.picking", { bot: pickerBot.name }), tone: "plain" } : { text: t("board.todo.pickBot"), tone: "alert" };
   if (card.column !== "todo" || !todo) return null;

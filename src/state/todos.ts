@@ -3,13 +3,14 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Todo, TodoDraft, TodoList, TodoPatch } from "../../shared/todo";
 import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
-import { api } from "@/state/api";
+import { api, ApiError } from "@/state/api";
 
 export interface TodosState {
   loaded: boolean;
   failed: boolean;
   todos: Todo[];
   picker: string | null;
+  choosesBot?: TodoList["choosesBot"];
 }
 
 const REREAD_MS = 400;
@@ -40,7 +41,7 @@ export function loadTodos(options: { background?: boolean } = {}): Promise<void>
         readAgain = false;
         try {
           const list = await api<TodoList>("/api/todos", options.background ? { background: true } : undefined);
-          set({ loaded: true, failed: false, todos: Array.isArray(list?.todos) ? list.todos : [], picker: typeof list?.picker === "string" ? list.picker : null });
+          set({ loaded: true, failed: false, todos: Array.isArray(list?.todos) ? list.todos : [], picker: typeof list?.picker === "string" ? list.picker : null, choosesBot: list?.choosesBot });
         } catch {
           set({ ...state, failed: true });
         }
@@ -79,8 +80,9 @@ export function watchTodos(): () => void {
   };
 }
 
-export function useTodos(): TodosState {
-  useEffect(() => watchTodos(), []);
+/** `on`: false reads nothing yet, for something that needs the todos only at times. */
+export function useTodos(on = true): TodosState {
+  useEffect(() => (on ? watchTodos() : undefined), [on]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
@@ -97,7 +99,11 @@ function replace(changed: readonly Todo[], removed: readonly string[] = []): voi
 }
 
 export async function addTodos(drafts: TodoDraft[]): Promise<Todo[]> {
-  const made = await api<{ todos?: Todo[] }>("/api/todos", { method: "POST", body: JSON.stringify({ todos: drafts }) });
+  const made = await api<{ todos?: Todo[] }>("/api/todos", { method: "POST", body: JSON.stringify({ todos: drafts }) }).catch((error: unknown) => {
+    // A refusal can mean that this page is behind on who chooses the bot.
+    if (error instanceof ApiError) void loadTodos({ background: true });
+    throw error;
+  });
   const todos = Array.isArray(made?.todos) ? made.todos : [];
   replace(todos);
   return todos;

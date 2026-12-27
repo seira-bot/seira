@@ -48,9 +48,11 @@ describe("the todo chips under a message", () => {
   });
 
   it("says Open without a bot", async () => {
-    fixture.todos = [todoOf("a", { status: "open", source: { threadId: "t", messageId: "m1" } })];
-    await show();
-    expect(chips().map((chip) => chip.textContent)).toEqual(["Todo · Open"]);
+    for (const waits of [{ status: "open" }, { status: "needs-you", stuck: "unassigned" }, { status: "needs-you", stuck: "unread" }] as const) {
+      fixture.todos = [todoOf("a", { ...waits, source: { threadId: "t", messageId: "m1" } })];
+      await show();
+      expect(chips().map((chip) => chip.textContent)).toEqual(["Todo · Open"]);
+    }
   });
 
   it("shows two chips and then \"and N more\"", async () => {

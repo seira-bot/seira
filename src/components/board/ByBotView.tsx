@@ -18,12 +18,14 @@ const OPEN = "open";
 const LANE_LABEL = "text-[12px] font-medium text-ink-tertiary";
 const startsLabel = (bot: Bot) => (bot.startsTodos === "manual" ? t("board.byBot.startsManual") : t("board.byBot.startsAuto"));
 
-export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId, narrow, form, onOpen }: {
+export function ByBotView({ cards, allCards, bots, filter, picker, mustChoose, todos, openId, narrow, form, onOpen }: {
   cards: readonly BoardCard[];
   allCards: readonly BoardCard[];
   bots: readonly Bot[];
   filter: string | null;
   picker: string | null;
+  /** The reader chooses the bot for their own todos. */
+  mustChoose: boolean;
   todos: ReadonlyMap<string, Todo>;
   openId: string | null;
   narrow: boolean;
@@ -35,9 +37,11 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
   const [hover, setHover] = useState<Hover>(null);
   const [doneOpen, setDoneOpen] = useState(false);
   const ctx = { bots, picker, todos };
-  const pickerBot = picker ? bots.find((bot) => bot.id === picker) : undefined;
+  const pickerBot = picker && !mustChoose ? bots.find((bot) => bot.id === picker) : undefined;
 
   const openCards = useMemo(() => cards.filter(isOpenTodo), [cards]);
+  /** The others wait for a person. */
+  const handedOut = openCards.filter((card) => card.state === "open").length;
   const rows = filter ? bots.filter((bot) => bot.id === filter) : bots;
   const doneToday = useMemo(() => doneTodayIn(cards), [cards]);
   const dragged = dragId ? allCards.find((card) => card.id === dragId) : undefined;
@@ -101,7 +105,7 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
   const openPanelOf = (bot: Bot) => { dispatch({ type: "showChat" }); dispatch({ type: "toggleSettings", open: true, botId: bot.id }); };
 
   const card = (one: BoardCard, owner: Bot | undefined, extra: Partial<Parameters<typeof ByBotCard>[0]> = {}) => (
-    <ByBotCard key={one.id} card={one} bots={bots} owner={owner} line={isTodoCard(one) ? todoLine(one, ctx) : waitLine(one, allCards)} selected={openId === one.id} dragging={dragId === one.id}
+    <ByBotCard key={one.id} card={one} bots={bots} mustChoose={mustChoose} owner={owner} line={isTodoCard(one) ? todoLine(one, ctx) : waitLine(one, allCards)} selected={openId === one.id} dragging={dragId === one.id}
       onOpen={() => onOpen(one)} onDragStart={start(one)} onDragEnd={end} onMove={(botId) => void moveTodoCard(one, { botId }, allCards, bots)} {...extra} />
   );
 
@@ -134,7 +138,7 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
         {rows.map((bot) => {
           const lane = lanes(bot);
           const hot = hover?.target === bot.id;
-          const picking = picker === bot.id && openCards.length > 0;
+          const picking = picker === bot.id && handedOut > 0;
           const cell = (label: string, children: ReactNode, key: string) => (
             <div role="cell" data-board-lane={key} className="flex min-w-0 flex-col gap-2">
               {narrow && <span className={LANE_LABEL}>{label}</span>}
@@ -157,7 +161,7 @@ export function ByBotView({ cards, allCards, bots, filter, picker, todos, openId
                 </div>
               </div>
               {cell(t("board.byBot.now"), <>
-                {picking && <p className="text-[12px] text-ink-tertiary">{t(openCards.length === 1 ? "board.byBot.picking.one" : "board.byBot.picking.other", { count: openCards.length })}</p>}
+                {picking && <p className="text-[12px] text-ink-tertiary">{t(handedOut === 1 ? "board.byBot.picking.one" : "board.byBot.picking.other", { count: handedOut })}</p>}
                 {lane.now.map((one) => card(one, bot))}
                 {lane.now.length === 0 && !picking && <span className="text-[12px] text-ink-tertiary">{t("board.byBot.free")}</span>}
               </>, "now")}

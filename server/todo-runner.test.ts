@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTodosHost, type TodoBot } from "./host/todos-host.ts";
+import { createTodoPeople } from "./host/todo-writer.ts";
 import type { BotAccessLevel } from "../shared/bot-access.ts";
 import { createTodoRunner, createTodosRuntime, pickerMessage, type TodoRunnerDeps } from "./todo-runner.ts";
 import { TodoStore, type TodoPerson, type TodoRecord } from "./todos.ts";
@@ -199,7 +200,7 @@ describe("picker", () => {
     expect(store.get(second.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
   });
 
-  it("keeps todo text from source conversations the picker cannot read out of the message, and marks them unassigned (security)", async () => {
+  it("keeps todo text from source conversations the picker cannot read out of the message, and leaves them for a person (security)", async () => {
     const { host, runner, asked, store } = setup({ pickerMayRead: (_bot, _thread, todo) => todo.source?.threadId !== "private-th" });
     const [open, secret] = host.add([{ title: "Public job" }, { title: "Secret salary talk", source: { threadId: "private-th", quote: "hidden words" } }], person).todos;
     await runner.tick();
@@ -207,7 +208,7 @@ describe("picker", () => {
     expect(asked[0]!.text).toContain("Public job");
     expect(asked[0]!.text).not.toContain("Secret salary talk");
     expect(asked[0]!.text).not.toContain("hidden words");
-    expect(store.get(secret!.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    expect(store.get(secret!.id)).toMatchObject({ status: "needs-you", stuck: "unread" });
     expect(store.get(open!.id)!.status).toBe("open");
   });
 
@@ -216,7 +217,7 @@ describe("picker", () => {
     const todo = host.add([{ title: "Secret" }], person).todos[0]!;
     await runner.tick();
     expect(asked).toEqual([]);
-    expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unread" });
   });
 
   it("frames todo text as data", () => {
@@ -259,7 +260,93 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     await settle();
     await runner.tick();
     expect(turns.some((turn) => turn.text.includes("Read the payroll"))).toBe(false);
-    expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unassigned" });
+    expect(store.get(todo.id)).toMatchObject({ status: "needs-you", stuck: "unread" });
+    await settle();
+  });
+
+  /** A server where Rama is the admin and everyone else a user, of whom the admin trusts these. `asked`: each hand-out, by
+   * its conversation and its text. */
+  function withUsers(trusted: ReadonlySet<string>, meta: object = {}) {
+    const dataDir = mkdtempSync(join(tmpdir(), "todo-runtime-")), asked: Array<[string, string]> = [];
+    dirs.push(dataDir);
+    writeFileSync(join(dataDir, "todos.json"), JSON.stringify({ version: 1, todos: [], meta }));
+    let made = 0;
+    const built = runtime({}, undefined, {
+      dataDir,
+      people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => key, user: (key) => key !== "p_rama", limited: (key) => key !== "p_rama" && !trusted.has(key), raises: () => false }),
+      store: { bots: BOTS, createTask: () => ({ threadId: `picker-${++made}` }), appendMessage: () => ({ id: "line" }), taskByThread: () => ({}), messagesTail: () => ({ messages: [] }), onChange: () => () => {} },
+      startTurn: async (_botId, text, opts) => { if (text.startsWith("Some todos have no bot yet")) asked.push([opts!.threadId!, text]); },
+    });
+    const { host, runner, settle } = built;
+    return {
+      ...built, asked,
+      add: (title: string, key: string, botId?: string) => host.add([{ title, ...(botId ? { botId } : {}) }], person, { person: { key } }).todos[0]!,
+      offer: async () => { await settle(); await runner.tick(); if (asked.length) runner.turnEnded(asked.at(-1)![0], true); await settle(); },
+    };
+  }
+
+  it("shows the picker no todo that a user wrote or changed, in its message, its tools or its earlier conversation", async () => {
+    // An older version went on in one conversation, whoever wrote the todos.
+    const trusted = new Set(["p_ben"]), { host, store, turnReads, asked, add, offer } = withUsers(trusted, { pickerThreads: { chief: "older" } });
+    const ramas = add("Rama's job", "p_rama"), changed = add("Rama's other job", "p_rama"), bens = add("Ben's job", "p_ben");
+    host.patch(changed.id, { title: "Ana's words" }, person, { key: "p_ana" });
+    await offer();
+    expect(asked.map(([threadId]) => threadId)).toEqual(["picker-1"]);
+    expect(["Rama's job", "Ben's job", "Ana's words"].map((title) => asked[0]![1].includes(title))).toEqual([true, true, false]);
+    expect(store.get(changed.id)).toMatchObject({ status: "needs-you", stuck: "unread" });
+    const read = (threadId: string) => [ramas, bens, changed].map(({ id }) => turnReads(threadId, store.get(id)!));
+    expect([read("picker-1"), read("another-chat")]).toEqual([[true, true, false], [true, true, true]]);
+    // Also while its turn goes on after an admin chose another bot to hand out todos.
+    store.setPicker("atlas");
+    expect(read("picker-1")).toEqual([true, true, false]);
+    store.setPicker("chief");
+    // It goes on there for as long as an admin trusts Ben, whose words are in it.
+    add("Rama's third job", "p_rama");
+    await offer();
+    trusted.clear();
+    add("Rama's fourth job", "p_rama");
+    await offer();
+    expect(asked.map(([threadId]) => threadId)).toEqual(["picker-1", "picker-1", "picker-2"]);
+  });
+
+  it("opens a new picker conversation also once an admin no longer trusts someone whose todo only the picker's tools showed", async () => {
+    const trusted = new Set(["p_ben"]), { store, turnReads, asked, add, offer } = withUsers(trusted);
+    const bens = add("Ben's job", "p_ben", "atlas");
+    add("Rama's job", "p_rama");
+    await offer();
+    expect(turnReads("picker-1", store.get(bens.id)!)).toBe(true);
+    trusted.clear();
+    add("Rama's other job", "p_rama");
+    await offer();
+    expect(asked.map(([threadId]) => threadId)).toEqual(["picker-1", "picker-2"]);
+  });
+
+  it("hands out a todo again once the picker may read it: a user put back their change, or an admin trusts them", async () => {
+    const trusted = new Set<string>(), { host, store, asked, add, offer } = withUsers(trusted);
+    const ramas = add("Rama's job", "p_rama"), anas = add("Ana's job", "p_ana", "atlas");
+    host.patch(ramas.id, { title: "Ana's words" }, person, { key: "p_ana" });
+    host.patch(anas.id, { botId: null }, person, { key: "p_ana" });
+    await offer();
+    const waiting = () => [ramas, anas].map(({ id }) => store.get(id)!.stuck);
+    expect([asked, waiting()]).toEqual([[], ["unread", "unread"]]);
+    host.patch(ramas.id, { title: "Rama's job" }, person, { key: "p_ana" });
+    await offer();
+    expect([asked.map(([, text]) => [text.includes("Rama's job"), text.includes("Ana's job")]), waiting()]).toEqual([[[true, false]], ["unassigned", "unread"]]);
+    trusted.add("p_ana");
+    await offer();
+    expect([asked.at(-1)![1].includes("Ana's job"), waiting()]).toEqual([true, ["unassigned", "unassigned"]]);
+  });
+
+  it("lets the picker's conversation read nothing else where users sign in, and only there", async () => {
+    const { readsAlone, add, offer } = withUsers(new Set());
+    add("Rama's job", "p_rama");
+    await offer();
+    expect(["picker-1", "another-chat"].map(readsAlone)).toEqual([true, false]);
+    const { host, runner, store, settle, readsAlone: withoutUsers } = runtime({});
+    host.add([{ title: "One" }], person);
+    await settle();
+    await runner.tick();
+    expect([store.pickerIn(store.pickerThread("chief")!), withoutUsers(store.pickerThread("chief")!)]).toEqual(["chief", false]);
     await settle();
   });
 

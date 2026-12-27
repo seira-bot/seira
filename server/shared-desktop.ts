@@ -86,6 +86,8 @@ export interface MemberTurnDeps {
   admins(): ReadonlySet<string>;
   /** Each conversation a member opened or used while shared, kept across a restart. */
   sharedThreads: { has(threadId: string): boolean; add(threadId: string): unknown };
+  /** On any server: a turn in this conversation reads no other one (todo-runner.ts `readsAlone`). */
+  alone?(threadId: string): boolean;
 }
 
 /** Whether a turn in this conversation is a member's: one a person without the admin scope opened. A person whose admin
@@ -123,8 +125,9 @@ export function createMemberTurns(deps: MemberTurnDeps) {
   };
   /** The member whose conversation this is while shared, so their news and asks stay theirs; none for the owner's. */
   const memberOf = (threadId: string): string | undefined => (deps.shared() ? memberStarted(threadId) : undefined);
-  /** What a member's turn may read from other conversations: only the ones the same person started. */
+  /** What a turn may read from other conversations: a member's only the ones the same person started. */
   const readable = (threadId: string) => (other: string): boolean => {
+    if (deps.alone?.(threadId)) return other === threadId;
     if (!driven(threadId)) return true;
     const person = memberStarted(threadId);
     return person !== undefined && deps.starter(other) === person;
@@ -163,7 +166,7 @@ export function startMemberTurns(deps: Omit<MemberTurnDeps, "sharedThreads"> & {
   starters: Pick<ThreadStarters, "entries" | "onRecord">;
 }): ReturnType<typeof createMemberTurns> {
   const threads = new SharedMemberThreads(deps.file);
-  const turns = createMemberTurns({ shared: deps.shared, starter: deps.starter, admins: deps.admins, sharedThreads: threads });
+  const turns = createMemberTurns({ ...deps, sharedThreads: threads });
   seedSharedMemberThreads({ desktop: deps.desktop, sharedBefore: deps.sharedBefore, threads, starters: deps.starters.entries(), memberKey: turns.memberKey });
   deps.starters.onRecord(turns.opened);
   return turns;

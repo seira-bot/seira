@@ -52,8 +52,8 @@ export interface TodosHostDeps {
   audienceOf?: (threadId: string) => Audience;
   /** What the person a todo works for may do with a bot now. A todo with no person counts as nobody's. */
   levelFor(person: TodoPerson | undefined, botId: string): BotAccessLevel;
-  /** Who may change whose todo to what effect. Absent: a todo stays its maker's. */
-  people?: Pick<TodoPeople, "settle">;
+  /** Who may change whose todo to what effect, and who chooses the bot. Absent: a todo stays its maker's, and the picker may choose. */
+  people?: Pick<TodoPeople, "settle" | "choosesBot">;
 }
 
 export interface TodoAddResult {
@@ -186,6 +186,7 @@ export function createTodosHost(deps: TodosHostDeps) {
       if (!title) throw new TodoError(400, "Give the todo a title.");
       const note = draft.note === undefined || draft.note === "" ? undefined : clean(draft.note, TODO_NOTE_CHARS, "the note");
       const botId = draft.botId === undefined ? undefined : requireBot(draft.botId).id;
+      if (!botId && maker.kind === "person" && deps.people?.choosesBot(options.person)) throw new TodoError(400, USER_ERROR["serverError.todo.needsBot"]);
       if (botId && !personMayGive({ madeBy: maker, ...(options.person ? { person: options.person } : {}) }, botId)) throw new TodoError(403, "You cannot give work to this bot.");
       if (draft.afterIndex !== undefined && (!Number.isInteger(draft.afterIndex) || draft.afterIndex < 0 || draft.afterIndex >= index)) throw new TodoError(400, "A todo can wait only for one that comes before it.");
       const start = draft.start === undefined ? undefined : cleanStart(draft.start);

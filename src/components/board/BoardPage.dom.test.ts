@@ -16,6 +16,7 @@ const server = vi.hoisted(() => ({
   boardWait: null as Promise<void> | null,
   todos: [] as unknown[],
   picker: "cleo" as string | null,
+  choosesBot: undefined as "you" | "users" | undefined,
   todoFails: false,
   todoRefusal: null as Record<string, unknown> | null,
   todoWait: null as Promise<void> | null,
@@ -34,10 +35,10 @@ vi.mock("@/state/api", () => ({
     if (path === "/api/board?goals=1") { if (server.loadFails) throw new Error("down"); await server.boardWait; return { cards: server.cards, ...server.strip }; }
     if (path === "/api/board/close") { if (server.closeFails) throw new Error("down"); return { ok: true }; }
     if (path === "/api/auth/session") return {};
-    if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker };
+    if (path === "/api/todos" && !init?.method) return { todos: server.todos, picker: server.picker, choosesBot: server.choosesBot };
+    if (path.startsWith("/api/todos") && server.todoRefusal) throw Object.assign(new ApiError(), { body: server.todoRefusal });
     if (path === "/api/todos" && init?.method === "POST") { await server.todoWait; if (server.todoFails) throw new Error("down"); return { todos: [{ id: "t-new", title: "x", status: "open", start: { kind: "free" }, rank: 9, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 }] }; }
     if (path === "/api/todos/picker") return { ok: true };
-    if (server.todoRefusal && init?.method === "PATCH") throw Object.assign(new ApiError(), { body: server.todoRefusal });
     if (path.startsWith("/api/todos/") && init?.method === "PATCH") return { todo: server.todos.find((one) => (one as { id: string }).id === path.split("/").pop()) ?? {} };
     if (path.startsWith("/api/todos/")) return { ok: true };
     if (path === "/api/inbox") return inboxFixture.view();
@@ -102,7 +103,7 @@ const key = (el: HTMLElement, name: string) => act(async () => { el.dispatchEven
 
 beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.todoFails = false; server.todoRefusal = null; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
+  server.calls.length = 0; server.cards = CARDS; server.strip = {}; server.todos = []; server.picker = "cleo"; server.choosesBot = undefined; server.todoFails = false; server.todoRefusal = null; server.todoWait = null; toasts.list.length = 0; server.loadFails = false; server.taskFails = false; server.closeFails = false;
   inboxFixture.view = () => inboxView([questionRow]);
   dispatch.mockClear();
   resetBoardForTest();
@@ -1171,6 +1172,68 @@ describe("the Board with todos", () => {
     await click(buttonNamed("Add todo")); await settle();
     expect(($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value).toBe("Write the brief");
     expect($("[data-board-new-todo] [role=alert]")!.textContent).toContain("Couldn't add the todo. Try again.");
+  });
+
+  describe("where users choose the bot for their own todos", () => {
+    const own = "Here, you choose the bot for your own todos.";
+    const unread = () => {
+      server.todos = [todo("a"), todo("o", { botId: undefined, status: "needs-you", stuck: "unread" })];
+      server.cards = [todoCard("a"), todoCard("o", { state: "unassigned", group: "open", botId: "", place: undefined })];
+    };
+
+    it("keeps what a user typed when the server asks for a bot, and then asks for it in the form", async () => {
+      const select = () => $("[data-board-new-todo] select[data-todo-bot]") as HTMLSelectElement, add = () => buttonNamed("Add todo") as HTMLButtonElement;
+      const choose = (value: string) => act(async () => { select().value = value; select().dispatchEvent(new Event("change", { bubbles: true })); });
+      await mount(); await settle();
+      await click(buttonNamed("New todo"));
+      await type($("[data-board-new-todo] input[type=text]") as HTMLInputElement, "Write the brief");
+      await choose("");
+      expect(add().disabled).toBe(false);
+      // An admin ended the trust in this user while the page was open.
+      server.choosesBot = "you";
+      server.todoRefusal = { errorKey: "serverError.todo.needsBot", errorCode: "SEI-CHAT-139" };
+      await click(add()); await settle();
+      const alert = () => $("[data-board-new-todo] [role=alert]")!.textContent;
+      expect(alert()).toBe("Choose a bot for this todo. Here, users choose the bot for their own todos. (SEI-CHAT-139)");
+      expect([($("[data-board-new-todo] input[type=text]") as HTMLInputElement).value, select().options[0]!.textContent, $("[data-todo-picker-hint]")!.textContent, add().disabled]).toEqual(["Write the brief", "Choose a bot…", own, true]);
+      server.todoRefusal = null;
+      await choose("cleo");
+      expect([alert(), $("[data-todo-picker-hint]"), add().disabled]).toEqual(["", null, false]);
+      await click(add()); await settle();
+      expect(server.calls.filter((call) => call.path === "/api/todos" && call.body).at(-1)?.body).toMatchObject({ todos: [{ title: "Write the brief", botId: "cleo" }] });
+      expect($("[data-board-new-todo]")).toBeNull();
+    });
+
+    it("tells a user to pick a bot for a todo without one, and offers no Any bot", async () => {
+      server.choosesBot = "you";
+      unread();
+      await mount(); await settle();
+      const waiting = $("[data-board-card='todo:o']")!.parentElement!;
+      expect(waiting.textContent).toContain("Pick a bot for this todo.");
+      expect(waiting.textContent).toContain("Choose a bot…");
+      expect([Boolean(buttonNamed("You pick bots")), Boolean(buttonNamed("Cleo picks bots"))]).toEqual([true, false]);
+      const rows = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].map((one) => one.textContent);
+      await click($("[data-board-card='todo:a']")); await settle();
+      await click(buttonNamed("Move to…"));
+      expect(rows()).toEqual(["Scout", "Cleo"]);
+      await click($("[data-board-card='todo:o']")); await settle();
+      expect($("[data-todo-panel='o']")!.textContent).toContain("Open · pick a bot");
+      expect($("[data-todo-panel='o']")!.textContent).toContain("Any bot · you pick");
+      await click($("[data-board-view=bybot]"));
+      expect($("[data-board-open-band]")!.textContent).toContain("Drag a todo to a bot.");
+      expect($("[data-board-bot-row=cleo]")!.textContent).not.toContain("Picking a bot");
+    });
+
+    it("tells an admin that the bot leaves users' todos alone, who may still leave their own to it", async () => {
+      server.choosesBot = "users";
+      unread();
+      await mount(); await settle();
+      expect($("[data-board-card='todo:o']")!.textContent).toContain("Pick a bot for this todo.");
+      await click(buttonNamed("Cleo picks bots"));
+      expect(document.body.textContent).toContain("Here, users choose the bot for their own todos.");
+      await click(buttonNamed("New todo"));
+      expect(($("[data-board-new-todo] select[data-todo-bot]") as HTMLSelectElement).options[0]!.textContent).toBe("Any bot");
+    });
   });
 
   it("opens a todo in its own panel with Start, Delete and a delete Undo", async () => {

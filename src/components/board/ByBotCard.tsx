@@ -13,9 +13,11 @@ import type { TodoLine } from "./todo-line";
 export const TODO_DRAG_TYPE = "application/x-seira-todo";
 
 /** A card in the By bot view: a button that opens the panel, with a "Move to…" menu for a todo that may move. */
-export function ByBotCard({ card, bots, line, selected, dragging, number, drop, onOpen, onDragStart, onDragEnd, onDragOver, onDrop, onMove, onStep, canStepUp, canStepDown, owner }: {
+export function ByBotCard({ card, bots, mustChoose, line, selected, dragging, number, drop, onOpen, onDragStart, onDragEnd, onDragOver, onDrop, onMove, onStep, canStepUp, canStepDown, owner }: {
   card: BoardCard;
   bots: readonly Bot[];
+  /** The reader chooses the bot for their own todos, so the menu has no Any bot. */
+  mustChoose: boolean;
   line: TodoLine | null;
   selected: boolean;
   dragging: boolean;
@@ -62,7 +64,7 @@ export function ByBotCard({ card, bots, line, selected, dragging, number, drop, 
           </span>
         </button>
         {movable && (
-          <TodoBotMenu label={t("board.todo.moveTo")} summary={<MoreHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />} bots={bots} current={card.botId || null} allowAny={Boolean(card.botId)}
+          <TodoBotMenu label={t("board.todo.moveTo")} summary={<MoreHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />} bots={bots} current={card.botId || null} allowAny={Boolean(card.botId) && !mustChoose}
             onChoose={onMove} onStep={onStep} canStepUp={canStepUp} canStepDown={canStepDown} caret={false}
             className="absolute end-1 top-1" triggerClass="size-7 justify-center rounded-md bg-transparent px-0 hover:bg-ink/[0.06]" />
         )}

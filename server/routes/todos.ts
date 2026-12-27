@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 
-import { TODO_DONE_WINDOW_MS, type TodoDraft, type TodoMaker, type TodoPatch } from "../../shared/todo.ts";
+import { TODO_DONE_WINDOW_MS, type TodoDraft, type TodoList, type TodoMaker, type TodoPatch } from "../../shared/todo.ts";
 import { atLeast } from "../../shared/bot-access.ts";
 import type { Audience } from "../audience.ts";
 import type { ThreadOwner, VisibleSet } from "../bot-visibility.ts";
@@ -34,6 +34,8 @@ export interface TodoRouteDeps {
   /** Whether the person it works for lets this person read it (on a personal Cloud a guest reads only their own).
    * Absent: yes. A todo this person may not read looks like a missing one. */
   readable?(auth: RequestAuth, todo: TodoRecord): boolean;
+  /** Who chooses the bot for their own todos here, for the one who asks (TodoList). */
+  choosesBot?(auth: RequestAuth): TodoList["choosesBot"];
   /** Security invariant: a member of a shared desktop has no todos. This is why they may not write one, else null. They
    * read an empty list and every other request is refused. */
   memberRefusal?(auth: RequestAuth): string | null;
@@ -163,8 +165,8 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
         if (method === "GET") {
           const cutoff = store.now() - TODO_DONE_WINDOW_MS;
           const todos = store.live().filter((todo) => sees(visible, auth, todo) && (todo.status !== "done" || (todo.finishedAt ?? todo.updatedAt) >= cutoff));
-          const picker = host.picker();
-          return json(res, 200, { todos: todos.map(publicTodo), picker: picker !== null && visible.bot(picker) ? picker : null });
+          const picker = host.picker(), choosesBot = deps.choosesBot?.(auth);
+          return json(res, 200, { todos: todos.map(publicTodo), picker: picker !== null && visible.bot(picker) ? picker : null, ...(choosesBot ? { choosesBot } : {}) } satisfies TodoList);
         }
         if (method !== "POST") return json(res, 405, { error: "method not allowed" });
         const drafts = draftsOf(await readBody(req), fromPhoneApp(req, auth)).map((draft) => {
