@@ -93,8 +93,13 @@ const looksLikeKey = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(valu
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
 /** `scheme://user:secret@host` — the password in a URL's userinfo. The user may be empty (`redis://:secret@host`) and
  * the password may hold `@`: it runs to the last `@` before the path. The scheme is read backwards from `://`, so a long
- * `a.a.a.…` run is never re-read from each of its boundaries. */
-const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
+ * `a.a.a.…` run is never re-read from each of its boundaries.
+ * A name=value rule in front of this one may have masked the scheme (`token=postgres://…`), so a mark, or the hole
+ * `secretSpans` puts in its place, counts as a scheme too. */
+const URL_USERINFO = /(?<=(?:\b[a-z][a-z0-9+.-]*|[»\uE000]):\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
+/** `secret=<token>=value`: the token is masked by its shape, which leaves the value after it with no name of its own. What
+ *  is itself a name (`=pwd=value`, `=pwd: value`) stays, so that a later masker still finds what follows it. */
+const VALUE_AFTER_MASKED = /(?<=(?:api[_-]?key|apikey|secret|token|password|passwd)s?=(?:«redacted \d+ chars»|\uE000+)=)(?![A-Za-z0-9._~+/-]*["']?(?:[ \t]*:|[ \t]+=|=+(?:[^\s="']|["'][^\s,;)\]}])|=[ \t]+[^\s=]))[A-Za-z0-9._~+/-]+={0,2}/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
@@ -250,7 +255,7 @@ function maskOversize(text: string): string {
 }
 
 /** A secret's name at the end of a longer match. It belongs to the value that follows it, not to the match. */
-const GLUED_NAME = /(?:(?:--[A-Za-z-]{0,20}?)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?|bearer)$/i;
+const GLUED_NAME = /(?:(?:--(?:auth-)?)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?|bearer)$/i;
 const ASSIGNS = /^["']?[ \t]*[:=]/;
 const VALUE_START = /^["']?[ \t]*(?:[:=][ \t]*)?["']?(?=[^\s"',;&|:=])/;
 const ANOTHER_NAME =
@@ -297,6 +302,7 @@ function hideShapes(text: string, hide: Hide): string {
   out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${hide(value)}${quote}` : m));
   out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${hide(value)}${quote}`);
   out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${hide(secret)}${at}`);
+  out = out.replace(VALUE_AFTER_MASKED, (value) => hide(value));
   return out;
 }
 

@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { redactSecretsInLine } from "../electron/diagnostics.mjs";
+import { redactSecretsInText, secretSpans } from "../shared/redact.ts";
+import { redactReportText } from "./devs-report.ts";
+import { maskDiagnosticLine } from "./drivers/acp/exit-report.ts";
+
+const SECRET = "FAKEvalue9";
+const GITHUB = `ghp_${"A".repeat(36)}`;
+const GOOGLE = `ya29.${"B".repeat(24)}`;
+const ANTHROPIC = `sk-ant-${"C".repeat(24)}`;
+const maskers = { diagnostics: redactSecretsInLine, devsReport: redactReportText, exitReport: maskDiagnosticLine, shared: redactSecretsInText };
+const address = (scheme: string) => `${scheme}://user:${SECRET}@db/x`;
+
+function expectHidden(line: string) {
+  for (const [name, maskLine] of Object.entries(maskers)) {
+    const once = maskLine(line);
+    expect(once, name).not.toContain(SECRET);
+    expect(maskLine(once), `${name}, twice`).not.toContain(SECRET);
+  }
+}
+
+describe("the password in a database address", () => {
+  it.each(["postgres", "postgresql", "mongodb+srv", "mysql", "redis", "amqp"])("is hidden in a bare %s address and after a plain name", (scheme) => {
+    expectHidden(`connect failed: ${address(scheme)}`);
+    expectHidden(`DATABASE_URL=${address(scheme)}`);
+  });
+
+  it.each(["postgres", "postgresql", "mongodb+srv"])("is hidden when a secret name stands in front of a %s address", (scheme) => {
+    for (const lead of ["token=", "password: ", "DB_KEY=", "--token ", `${GITHUB}token=`, `${GOOGLE}password=`, `${ANTHROPIC}token=`, "https://a.test/cb?x=1&token= "]) {
+      expectHidden(`${lead}${address(scheme)}`);
+    }
+  });
+
+  it("is found by its place too", () => {
+    const line = `token=${address("postgres")}`;
+    const from = line.indexOf(SECRET);
+    expect(secretSpans(line).some(([start, end]) => start <= from && end >= from + SECRET.length)).toBe(true);
+  });
+
+  it("leaves an address without a password as it is", () => {
+    for (const line of ["DATABASE_URL=postgres://db.test:5432/x", "postgres://user@db.test/x"]) {
+      for (const [name, maskLine] of Object.entries(maskers)) expect(maskLine(line), name).toBe(line);
+    }
+  });
+});
+
+describe("a token that ends in something like a flag", () => {
+  it.each(["--qtoken", "--zzsecret", "--abcdefpassword"])("keeps its tail %s hidden", (tail) => {
+    const line = `${ANTHROPIC}${tail}=fictional-value`;
+    for (const [name, maskLine] of Object.entries({ devsReport: redactReportText, exitReport: maskDiagnosticLine, shared: redactSecretsInText })) {
+      const out = maskLine(line);
+      expect(out, name).not.toContain(tail.slice(0, -5));
+      expect(out, name).not.toContain("fictional-value");
+    }
+  });
+});
+
+describe("a value that a masked token separates from its name", () => {
+  it.each(["secret=", "token=", "password="])("is hidden in %s<token>=value", (name) => {
+    expectHidden(`${name}${GOOGLE}=${SECRET}`);
+    const line = `${name}${GOOGLE}=${SECRET}`;
+    const from = line.indexOf(SECRET);
+    expect(secretSpans(line).some(([start, end]) => start <= from && end >= from + SECRET.length)).toBe(true);
+  });
+
+  it.each(["--token", "--password", "--api-key"])("is hidden after %s joined to a token", (flag) => {
+    expectHidden(`${GOOGLE}${flag} ${SECRET}`);
+  });
+});
+
+describe("a second name after a masked token", () => {
+  it.each(["pwd", "SMTP_PASS"])("keeps the value after %s hidden", (name) => {
+    for (const line of [`secret=${GOOGLE}=${name}=${SECRET}`, `token="A"=${name}=${SECRET}`, `token="A"=${name}==${SECRET}`, `token="A"=${name}=&${SECRET}`]) {
+      expect(redactReportText(line), line).not.toContain(SECRET);
+      expect(redactReportText(redactSecretsInLine(line)), line).not.toContain(SECRET);
+    }
+    for (const line of [`secret=${GOOGLE}=${name}: ${SECRET}`, `secret=${GOOGLE}=${name} = ${SECRET}`]) {
+      expect(redactReportText(line), line).not.toContain(SECRET);
+    }
+  });
+
+  it.each(["", "=", "=="])("still hides a value that ends in %j", (padding) => {
+    expectHidden(`secret=${GOOGLE}=${SECRET}${padding}`);
+    expectHidden(`secret=${GOOGLE}=${SECRET}${padding} next`.replace(/(?<!=)= next$/, "="));
+  });
+});
+
+describe("a long run of blanks", () => {
+  const blanks = 256 * 1024;
+  it.each([
+    ["spaces", " ".repeat(blanks)],
+    ["tabs", "\t".repeat(blanks)],
+    ["spaces after a flag against a mark", `${GOOGLE}--token${" ".repeat(blanks)}`],
+    ["spaces between a flag and its value", `«redacted 29 chars»--token${" ".repeat(blanks)}${SECRET}`],
+  ])("is read in linear time: %s", (_case, line) => {
+    const started = performance.now();
+    redactSecretsInLine(line);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
