@@ -83,6 +83,7 @@ export function BoardPage() {
   const filterBot = filter ? bots.find((bot) => bot.id === filter) : undefined;
   const botOf = (card: BoardCard) => state.bots.find((bot) => bot.id === card.botId);
   const picker = todoState.picker && bots.some((bot) => bot.id === todoState.picker) ? todoState.picker : null;
+  const mustChoose = todoState.choosesBot === "you";
   const lineCtx = { bots, picker, todos };
 
   useEffect(() => { if (openId && !open && board.loaded) setOpenId(null); }, [openId, open, board.loaded]);
@@ -184,7 +185,7 @@ export function BoardPage() {
   );
   const shownForm = todoForm.current;
   const whileShown = <T extends unknown[]>(run: (...args: T) => void) => (...args: T) => { if (todoForm.current === shownForm) run(...args); };
-  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} status={todoStatus} onStatus={whileShown(setTodoStatus)} onClose={whileShown(stopAdding)} />;
+  const form = adding && <NewTodoForm key={`${adding.title}|${adding.botId}`} bots={menuBots} picker={picker} mustChoose={mustChoose} botId={adding.botId} title={adding.title} kept={typedTodo} wantsFocus={focusTodoForm} status={todoStatus} onStatus={whileShown(setTodoStatus)} onClose={whileShown(stopAdding)} />;
 
   const chooseBot = (card: BoardCard) => isOpenTodo(card) && (card.state === "unassigned" || !picker) ? (
     <TodoBotMenu label={t("board.todo.chooseBot")} summary={t("board.todo.chooseBot")} bots={menuBots} current={null} allowAny={false} caret={false}
@@ -210,7 +211,7 @@ export function BoardPage() {
       {COLUMNS.map((column) => <div key={column.id} className="h-24 animate-pulse rounded-xl bg-inset motion-reduce:animate-none" />)}
     </div>
   ) : mode === "bybot" ? (
-    <ByBotView cards={loose} allCards={board.cards} bots={bots} filter={filter} picker={picker} todos={todos} openId={openId} narrow={narrow} form={form} onOpen={openCard} />
+    <ByBotView cards={loose} allCards={board.cards} bots={bots} filter={filter} picker={picker} mustChoose={mustChoose} todos={todos} openId={openId} narrow={narrow} form={form} onOpen={openCard} />
   ) : empty ? (
     <section data-board-empty="" className="px-6 py-16 text-center">
       <SeiraCharacter state="sleep" size={96} className="mx-auto mb-2" />
@@ -240,7 +241,7 @@ export function BoardPage() {
         {!goal && (
           <ToolPageActions>
             <div className="flex flex-wrap items-center justify-end gap-2">
-            <PickerMenu bots={menuBots} picker={picker} />
+            <PickerMenu bots={menuBots} picker={picker} choosesBot={todoState.choosesBot} />
             <BotMenu ui={ui("board.filter")} label={t("board.filter.label")} bots={bots} value={filter} onChange={setBoardFilter} allLabel={t("board.filter.all")}
               summary={<span className="min-w-0 truncate">{filterBot?.name ?? t("board.filter.all")}</span>} />
             <div data-ui={ui("board.view")} className="w-44">
@@ -259,7 +260,7 @@ export function BoardPage() {
       <div className="flex min-h-0 flex-1 pb-2 pt-1">
         {!(narrow && open) && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>}
         {open && openTodo && (
-          <TodoPanel card={open} todo={openTodo} bots={bots} picker={picker} todos={todos} cards={board.cards} onClose={closePanel} onOpenConversation={() => actions.openConversation(open)}
+          <TodoPanel card={open} todo={openTodo} bots={bots} picker={picker} mustChoose={mustChoose} todos={todos} cards={board.cards} onClose={closePanel} onOpenConversation={() => actions.openConversation(open)}
             onStop={() => actions.stop(open)} onFollowUp={(draft) => { setOpenId(null); startAdding(draft); }} />
         )}
         {open && !openTodo && (

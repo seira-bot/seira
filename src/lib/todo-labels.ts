@@ -75,7 +75,7 @@ export function todoStatusLabel(todo: Pick<Todo, "status" | "stuck" | "start" | 
     case "open": return t("todo.status.open");
     case "queued": return todoIsScheduled(todo, statusOf, now) ? t("todo.status.scheduled") : t("todo.status.upNext");
     case "working": return t("todo.status.working");
-    case "needs-you": return t(todo.stuck === "unassigned" ? "todo.status.open" : "todo.status.needsYou");
+    case "needs-you": return t(todo.stuck === "unassigned" || todo.stuck === "unread" ? "todo.status.open" : "todo.status.needsYou");
     case "done": return t("todo.status.done");
   }
 }

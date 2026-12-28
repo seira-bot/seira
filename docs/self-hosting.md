@@ -1758,6 +1758,22 @@ can't change settings, people or keys, and a department limit still holds.
   it starts. So an address you take out of `SEIRA_SIGNIN_MEMBER_EMAILS` and put
   back later comes back untrusted too.
 
+#### Which bot gets a user's todo
+
+Users choose the bot for their own todos. The bot that hands out open todos
+works at its own level, so it doesn't read a todo that a user wrote or changed.
+In the conversation where it hands them out it also reads none of its other
+conversations and automations, which are named after their todos.
+
+- The form for a new todo asks for a bot, and so does `/todo` in a room. The API
+  answers a user's todo without a bot with `SEI-CHAT-139`.
+- A user's todo that has no bot waits on the Board with **Pick a bot for this
+  todo**. The user or an admin picks one.
+
+A phone you paired for chat only, or another device without admin rights, counts
+as a user here. Open todos of admins and of users you trust are handed out as
+usual.
+
 #### Todos that several people change
 
 A todo that runs once works as a conversation of whoever wrote it, so a user's

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import type { TodoDraft, TodoRepeat, TodoStart } from "../../../shared/todo";
 import { TODO_NOTE_CHARS, TODO_TITLE_CHARS } from "../../../shared/todo";
@@ -18,7 +18,7 @@ export type TodoWhen =
 export interface TodoFieldValues {
   title: string;
   note: string;
-  /** null: any bot; the bot picker, or the person, chooses. */
+  /** null: any bot; the bot picker, or the person, chooses. Where the person must choose, no bot yet. */
   botId: string | null;
   when: TodoWhen;
 }
@@ -83,12 +83,14 @@ function whenFor(kind: TodoWhen["kind"], current: TodoWhen): TodoWhen {
 }
 
 /** Title, bot, start rule and note of a new todo. The Board's inline form and the chat's todo dialog both use it. */
-export function TodoFields({ values, onChange, bots, picker, autoFocus = false, onSubmit }: {
+export function TodoFields({ values, onChange, bots, picker, mustChoose, autoFocus = false, onSubmit }: {
   values: TodoFieldValues;
   onChange: (values: TodoFieldValues) => void;
   bots: readonly Bot[];
   /** The bot that picks a bot for open todos; null when the person picks. */
   picker: string | null;
+  /** The person's todos need a bot from the start: nobody picks one later. */
+  mustChoose: boolean;
   autoFocus?: boolean;
   /** Enter in the title field. */
   onSubmit?: () => void;
@@ -98,6 +100,7 @@ export function TodoFields({ values, onChange, bots, picker, autoFocus = false, 
   const set = (patch: Partial<TodoFieldValues>) => onChange({ ...values, ...patch });
   const pickerBot = picker ? bots.find((bot) => bot.id === picker) : undefined;
   const when = values.when;
+  const hint = useId();
 
   return (
     <div data-todo-fields="" className="flex flex-col gap-2">
@@ -108,8 +111,8 @@ export function TodoFields({ values, onChange, bots, picker, autoFocus = false, 
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex min-w-0 items-center gap-2 text-[13px] text-ink-secondary">
           {t("todo.fields.for")}
-          <Select data-todo-bot="" value={values.botId ?? ""} onChange={(event) => set({ botId: event.target.value || null })} className="min-w-36">
-            <option value="">{t("todo.fields.anyBot")}</option>
+          <Select data-todo-bot="" value={values.botId ?? ""} onChange={(event) => set({ botId: event.target.value || null })} aria-describedby={values.botId ? undefined : hint} className="min-w-36">
+            <option value="" disabled={mustChoose}>{mustChoose ? t("board.todo.chooseBot") : t("todo.fields.anyBot")}</option>
             {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
           </Select>
         </label>
@@ -119,8 +122,8 @@ export function TodoFields({ values, onChange, bots, picker, autoFocus = false, 
         placeholder={t("todo.fields.notePlaceholder")} className={cn(FIELD, "h-auto min-h-9 w-full resize-y py-2")}
         onChange={(event) => set({ note: event.target.value })} />
       {!values.botId && (
-        <p data-todo-picker-hint="" className="text-[12px] text-ink-tertiary">
-          {pickerBot ? t("todo.fields.pickerPicks", { bot: pickerBot.name }) : t("todo.fields.youPick")}
+        <p id={hint} data-todo-picker-hint="" className={cn("text-[12px]", mustChoose ? "text-ink-secondary" : "text-ink-tertiary")}>
+          {mustChoose ? t("todo.fields.youChoose") : pickerBot ? t("todo.fields.pickerPicks", { bot: pickerBot.name }) : t("todo.fields.youPick")}
         </p>
       )}
       {when.kind === "repeat" && <p className="text-[12px] text-ink-tertiary">{t("todo.fields.repeatHint")}</p>}

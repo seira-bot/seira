@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import { todoOf } from "./todo-fixtures";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), addTodos: vi.fn(), toast: vi.fn(), deleteTodo: vi.fn(async () => {}) }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), addTodos: vi.fn(), toast: vi.fn(), deleteTodo: vi.fn(async () => {}), choosesBot: undefined as "you" | "users" | undefined }));
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => fixture.dispatch }));
-vi.mock("@/state/todos", () => ({ addTodos: fixture.addTodos, deleteTodo: fixture.deleteTodo }));
+vi.mock("@/state/todos", () => ({ addTodos: fixture.addTodos, deleteTodo: fixture.deleteTodo, useTodos: () => ({ choosesBot: fixture.choosesBot }) }));
 vi.mock("@/lib/power", () => ({ showToast: fixture.toast }));
 
+import { ApiError } from "@/state/api";
 import { todoSlashCommand, useTodoCommand } from "./TodoCommand";
 
 const bots = [{ id: "felix", name: "Felix" }, { id: "rhea", name: "Rhea" }, { id: "gone", name: "Gone", hidden: true }] as unknown as Bot[];
@@ -27,7 +28,7 @@ const run = async () => { await act(async () => container.querySelector<HTMLButt
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   for (const mock of [fixture.dispatch, fixture.addTodos, fixture.toast, fixture.deleteTodo]) mock.mockClear();
-  ran = null; done = vi.fn();
+  ran = null; done = vi.fn(); fixture.choosesBot = undefined;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -55,6 +56,25 @@ describe("/todo in the composer", () => {
     expect(preview()?.textContent).toContain("For Rhea · When free");
     await draw({ text: "/todo Write the notes", groupId: "g1" });
     expect(preview()?.textContent).toContain("For Any bot · When free");
+  });
+
+  it("asks a user for the bot in a room where users choose it, and adds nothing until one is named", async () => {
+    fixture.choosesBot = "you";
+    fixture.addTodos.mockResolvedValue([todoOf("new", { botId: "felix" })]);
+    await draw({ text: "/todo Plan the week", groupId: "g1" });
+    expect(preview()?.textContent).toBe("Plan the week · When freeChoose a bot: type @ and its name.Add todo");
+    expect(preview()!.querySelector("button")!.disabled).toBe(true);
+    await run();
+    expect([ran, fixture.addTodos.mock.calls.length, fixture.toast.mock.calls[0]![0]]).toEqual([true, 0, "Choose a bot: type @ and its name."]);
+    expect(done).not.toHaveBeenCalled();
+    await draw({ text: "/todo Plan the week @felix", groupId: "g1" });
+    expect(preview()?.textContent).toContain("For Felix");
+    await run();
+    expect(fixture.addTodos.mock.calls[0]![0][0]).toMatchObject({ title: "Plan the week", botId: "felix" });
+    // An admin of the same server may leave it to the bot that hands out todos.
+    fixture.choosesBot = "users";
+    await draw({ text: "/todo Plan the week", groupId: "g1" });
+    expect(preview()?.textContent).toContain("For Any bot");
   });
 
   it("shows no preview while the title is empty, and still keeps the text from the chat", async () => {
@@ -105,7 +125,9 @@ describe("/todo in the composer", () => {
     fixture.addTodos.mockRejectedValue(new Error("HTTP 500"));
     await draw({ text: "/todo Plan the week", botId: "rhea" });
     await run();
+    fixture.addTodos.mockRejectedValue(new ApiError("x", 400, { errorKey: "serverError.todo.needsBot", errorCode: "SEI-CHAT-139" }));
+    await run();
     expect(done).not.toHaveBeenCalled();
-    expect(fixture.toast.mock.calls[0]![0]).toBe("The todo was not added. Try again.");
+    expect(fixture.toast.mock.calls.map(([text]) => text)).toEqual(["The todo was not added. Try again.", expect.stringMatching(/^Choose a bot for this todo\. .*\(SEI-CHAT-139\)$/)]);
   });
 });

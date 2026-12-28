@@ -18,6 +18,11 @@ it("takes a request without a sign-in for the owner, and for nobody on a Cloud",
   expect(people().todoPerson(signedIn("ana"))).toEqual({ key: "p_ana", viewer: { kind: "member" } });
 });
 
+it("lets only someone with a user's limits choose the bot, not the owner, an admin or a trusted user", () => {
+  const { choosesBot } = people({ limited: (key) => key === "p_ana" });
+  expect([{ key: "p_ana" }, { key: "p_rama" }, {}, undefined].map(choosesBot)).toEqual([true, false, false, false]);
+});
+
 it("leaves a todo as it is where nobody is a user, also one with no person on record", () => {
   const was: TodoRecord = { id: "t", title: "Old", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "Rama" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 };
   for (const by of [undefined, {}, { key: "p_ana" }]) {

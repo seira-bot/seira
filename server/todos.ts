@@ -36,7 +36,11 @@ export interface TodoRecord extends Todo {
 
 interface TodoMeta {
   picker?: string | null;
+  /** The conversation where each bot handed out todos, as older versions keep it. */
   pickerThreads?: Record<string, string>;
+  /** The same since `people` is kept: everyone who wrote in a todo the bot read there, by personKey. Absent where an
+   * older version gave it some. Older versions leave this alone and hand out in a conversation of their own. */
+  picks?: Record<string, { threadId: string; people?: string[] }>;
 }
 
 interface TodoFile {
@@ -266,11 +270,31 @@ export class TodoStore {
   }
 
   pickerThread(botId: string): string | undefined {
-    return this.#data.meta.pickerThreads?.[botId];
+    return this.#data.meta.picks?.[botId]?.threadId ?? this.#data.meta.pickerThreads?.[botId];
   }
 
-  setPickerThread(botId: string, threadId: string): void {
-    this.#data.meta.pickerThreads = { ...this.#data.meta.pickerThreads, [botId]: threadId };
+  /** The bot that hands out todos in this conversation. */
+  pickerIn(threadId: string): string | undefined {
+    return Object.keys({ ...this.#data.meta.pickerThreads, ...this.#data.meta.picks }).find((botId) => this.pickerThread(botId) === threadId);
+  }
+
+  /** Everyone who wrote in a todo that the bot read in its `pickerThread`, by personKey. Undefined when that is not known. */
+  pickerPeople(botId: string): readonly string[] | undefined {
+    return this.#data.meta.picks?.[botId]?.people;
+  }
+
+  /** The bot read words of these people in its `pickerThread`. */
+  pickerRead(botId: string, people: readonly string[]): void {
+    const pick = this.#data.meta.picks?.[botId], added = pick?.people ? people.filter((one) => !pick.people!.includes(one)) : [];
+    if (!pick?.people || !added.length) return;
+    pick.people = [...pick.people, ...added];
+    this.#save();
+  }
+
+  /** `people`: who wrote in the todos the bot is given in this conversation now. */
+  setPickerThread(botId: string, threadId: string, people: readonly string[]): void {
+    const before = this.pickerThread(botId) === threadId ? this.pickerPeople(botId) : [];
+    this.#data.meta.picks = { ...this.#data.meta.picks, [botId]: { threadId, ...(before ? { people: [...new Set([...before, ...people])] } : {}) } };
     this.#save();
   }
 }

@@ -235,6 +235,7 @@ export const ERROR_CODE_BY_KEY = {
   "serverError.secret.cloudOwnerOnly": "SEI-SEC-111",
   "serverError.card.cloudOwnerOnly": "SEI-CHAT-136",
   "serverError.todo.repeats": "SEI-CHAT-137",
+  "serverError.todo.needsBot": "SEI-CHAT-139",
   "serverError.secret.conversationOwnerOnly": "SEI-SEC-112",
   "serverError.secret.credentialSavingFromPhone": "SEI-SEC-113",
   "serverError.secret.credentialDismissed": "SEI-SEC-114",

@@ -268,6 +268,10 @@ describe("a member's conversation after sharing stops", () => {
     expect(turns.begin("t-device", "g1", false)).toBe(false);
     expect(turns.driven("t-device")).toBe(false);
     expect(turns.readable("t-device")("t-owner")).toBe(true);
+    // A conversation that reads no other one, whoever opened it.
+    const alone = createMemberTurns({ shared: () => false, starter, admins: () => new Set([admin]), sharedThreads: new Set(), alone: (threadId) => threadId === "t-owner" });
+    expect(["t-owner", "t-admin"].map((threadId) => alone.readable(threadId)("t-owner"))).toEqual([true, true]);
+    expect(["t-owner", "t-admin"].map((threadId) => alone.readable(threadId)("t-bob"))).toEqual([false, true]);
     expect(turns.memberOf("t-device")).toBeUndefined();
   });
 

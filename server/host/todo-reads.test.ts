@@ -14,7 +14,7 @@ function session(id: string, admin = false): RequestAuth {
 }
 const LOOPBACK: RequestAuth = { kind: "loopback", scopes: ["client"] };
 
-function reads(personal: boolean, world: { guest?: string[]; outside?: string[]; opener?: Record<string, string> } = {}) {
+function reads(personal: boolean, world: { guest?: string[]; outside?: string[]; opener?: Record<string, string>; handOut?: string } = {}) {
   return createTodoReads({
     personal, nobodyKey: NOBODY, outsideKey: OUTSIDE,
     actorKey: (auth) => (auth.scopes.includes("admin") ? OWNER : `p_${auth.session.id}`),
@@ -22,6 +22,7 @@ function reads(personal: boolean, world: { guest?: string[]; outside?: string[];
     guestDriven: (threadId) => (world.guest ?? []).includes(threadId),
     outsideDriven: (threadId) => (world.outside ?? []).includes(threadId),
     openerFrom: (threadId) => world.opener?.[threadId],
+    handOut: (threadId, one) => threadId !== world.handOut || one.person?.key === OWNER,
   });
 }
 
@@ -74,5 +75,13 @@ describe("todo reads on a personal Cloud: confined turns (security)", () => {
   it("leaves an owner's turn, a Team Cloud and a desktop to their own rules", () => {
     expect(reads(true, world).turnMayRead("owner-chat", todo({ person: { key: PAT } }))).toBe(true);
     expect(reads(false, world).turnMayRead("mail", todo({ person: { key: OWNER } }))).toBe(true);
+  });
+
+  it("shows a bot only the todos it may hand out where it hands them out, on every kind of server", () => {
+    for (const personal of [true, false]) {
+      const rules = reads(personal, { handOut: "hand-out" });
+      expect([OWNER, PAT].map((key) => rules.turnMayRead("hand-out", todo({ person: { key } })))).toEqual([true, false]);
+      expect(rules.turnMayRead("owner-chat", todo({ person: { key: PAT } }))).toBe(true);
+    }
   });
 });

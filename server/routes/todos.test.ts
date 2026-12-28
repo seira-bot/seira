@@ -233,6 +233,14 @@ describe("todo routes", () => {
     expect(store.get("o")).toBeUndefined();
   });
 
+  it("asks a user for the bot of a new todo, and adds nothing without one", async () => {
+    const { call, store } = setup({ userNamed: "Ana" });
+    expect(await call("POST", "/api/todos", { todos: [{ title: "Buy tea", botId: "atlas" }, { title: "Buy milk" }] }))
+      .toMatchObject({ status: 400, body: { error: expect.stringMatching(/^Choose a bot for this todo\./), errorKey: "serverError.todo.needsBot", errorCode: "SEI-CHAT-139" } });
+    expect(store.live()).toEqual([]);
+    expect((await call("POST", "/api/todos", { todos: [{ title: "Buy milk", botId: "scout" }] })).status).toBe(200);
+  });
+
   it("lists what a user changed in someone else's todo, and says what to do instead for a repeating one", async () => {
     const { call, store, started } = setup({ userNamed: "Ana" });
     const owners: TodoRecord = { id: "once", title: "Owner's", status: "queued", botId: "atlas", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "Owner" }, person: { key: "p_owner" }, attempts: 0, depth: 0, createdAt: 1, updatedAt: 1 };

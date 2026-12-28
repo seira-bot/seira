@@ -9,7 +9,8 @@ import { ui } from "@/lib/ui-anchor";
 import type { ComposerSlashCommand } from "@/lib/composer-commands";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
-import { addTodos } from "@/state/todos";
+import { addTodos, useTodos } from "@/state/todos";
+import { todoRefusal } from "./todo-refusal";
 import { announceTodosAdded } from "./todo-toast";
 
 export function todoSlashCommand(): ComposerSlashCommand {
@@ -34,9 +35,11 @@ export function useTodoCommand({ text, bots, botId, groupId, threadId, onDone }:
   const pending = useRef(false);
   const target = draft ? draft.botId ?? botId : undefined;
   const targetName = named.find((bot) => bot.id === target)?.name;
+  const needsBot = useTodos(active).choosesBot === "you" && !target;
 
   const add = async () => {
     if (!draft || pending.current) return;
+    if (needsBot) { showToast(t("composer.todo.needsBot")); return; }
     pending.current = true;
     try {
       const made = await addTodos([{
@@ -48,8 +51,8 @@ export function useTodoCommand({ text, bots, botId, groupId, threadId, onDone }:
       }]);
       onDone();
       announceTodosAdded(made, targetName ?? null, dispatch);
-    } catch {
-      showToast(t("chat.todo.failed"));
+    } catch (error) {
+      showToast(todoRefusal(error, t("chat.todo.failed")));
     } finally {
       pending.current = false;
     }
@@ -60,11 +63,14 @@ export function useTodoCommand({ text, bots, botId, groupId, threadId, onDone }:
     <div data-todo-command-preview="" role="group" aria-label={t("composer.todo.preview")}
       className="mb-2 flex items-center gap-2 rounded-xl bg-inset px-3 py-2 text-[13px] shadow-[inset_0_0_0_0.5px_var(--color-edge)]">
       <ListTodo size={15} aria-hidden="true" className="shrink-0 text-ink-secondary" />
-      <span dir="auto" className="min-w-0 flex-1 truncate">
-        <span className="text-ink">{draft.title}</span>
-        <span className="text-ink-secondary"> · {t("composer.todo.for", { bot: targetName ?? t("todo.fields.anyBot") })} · {when}</span>
+      <span className="min-w-0 flex-1">
+        <span dir="auto" className="block truncate">
+          <span className="text-ink">{draft.title}</span>
+          <span className="text-ink-secondary">{needsBot ? "" : ` · ${t("composer.todo.for", { bot: targetName ?? t("todo.fields.anyBot") })}`} · {when}</span>
+        </span>
+        {needsBot && <span data-todo-needs-bot="" className="block text-[12px] text-ink-secondary">{t("composer.todo.needsBot")}</span>}
       </span>
-      <button type="button" data-ui={ui("composer.todo-add")} onClick={() => void add()}
+      <button type="button" data-ui={ui("composer.todo-add")} disabled={needsBot} onClick={() => void add()}
         className="ui-button ui-button-pill ui-button-sm shrink-0 border-transparent bg-ink text-app hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
         {t("composer.todo.add")}
       </button>
