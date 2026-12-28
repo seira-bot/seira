@@ -134,3 +134,42 @@ allowances, no tools.
 Each call is kept with the bot's API settings and shown on the card (count, last
 call, recent calls) to those who can manage the key. Refused calls roll up into
 one row per burst. Neither ever holds the key.
+
+## Running one of the bot's automations
+
+A key that acts as the owner may start one of that bot's saved automations and read
+back what it said:
+
+```sh
+curl -X POST "https://your.domain/hooks/api/bots/<botId>/automations/<automationId>/run" \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"wait": 30}'
+```
+
+Only a key marked **Acts as me** may: a run does the bot's real work, with its tools
+and at its own access level, so it is the owner's own work and nobody else's. A key
+without the mark is refused with `403`, the way it is for anything else only the owner
+may do.
+
+The body takes `wait` (optional, seconds, at most 300): how long to wait for the run to
+finish before answering `working`. The default is 30.
+
+Answers:
+
+- `200 {"run": {"id": "<id>", "status": "completed"}, "output": "…", "thread": "<id>",
+  "voice": {"id": "…", "speak": true}, "needsPerson": false, "status": "done"}`: the run
+  finished. `output` is what the bot said, in its own words, written by its standing
+  instructions, so it is the bot's voice. `thread` is the conversation the run posted to.
+- `202 {… "status": "working"}`: the run is still going. Read it again with
+  `GET /hooks/api/bots/<botId>/automations/<automationId>/runs/<runId>` and the same key.
+- `404` no such automation, or no such run; `409` the automation can't run right now
+  (open it in the app to see why); `429` more than ten calls in a minute for this key;
+  `401` wrong key; `403` the API is off for this bot, or the key doesn't act as the owner.
+
+`voice` carries the bot's own voice id and whether it speaks its replies, so a caller
+that speaks the output can speak it the way the bot does. The app speaks a bot's replies
+itself; this is for a caller that wants the same voice on its own side.
+
+A run that asked the person something it needs answers `needsPerson: true`: nobody
+outside can answer it, so the person opens the run's thread in the app and answers there.

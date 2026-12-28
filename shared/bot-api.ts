@@ -22,3 +22,19 @@ export function botApiCurl(endpoint: string, key: string = BOT_API_KEY_PLACEHOLD
 export type BotApiReply =
   | { reply: string; thread: string }
   | { thread: string; status: "working" | "needs_approval" };
+
+/** A Bot API answer for a run of one of the bot's saved automations. */
+export type BotApiAutomationReply = {
+  /** The run that was started, and where it stands. */
+  run: { id: string; status: string };
+  /** What the bot said: the run's own output, written by the bot's standing instructions. Null while it has said nothing. */
+  output: string | null;
+  /** The conversation the run posted to, so the caller can read it in the app. Null when it posted nowhere. */
+  thread: string | null;
+  /** The bot's voice: the id it speaks with, and whether it speaks its replies at all. Null when the bot has no voice. */
+  voice: { id: string | null; speak: boolean } | null;
+  /** The run stopped for the person: it asked something only they can answer. */
+  needsPerson: boolean;
+  /** "done" when the run has said all it will say; "working" while it is still going. */
+  status: "done" | "working";
+};
