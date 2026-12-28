@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RESULTS_JUST_ME } from "../../shared/routines.ts";
+import { RESULTS_JUST_ME, RESULTS_MAIN } from "../../shared/routines.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -14,7 +14,7 @@ const session = (email: string) => ({ kind: "session", scopes: ["client"], sessi
 function fixture(team = true) {
   const starters = new Map<string, string>([["bob-chat", bob], ["bob-old-results", bob]]);
   const tasks = [
-    { threadId: "main", title: "Scout" },
+    { threadId: "team-chat", title: "Scout" },
     { threadId: "bob-old-results", title: "Standup · Results" },
     { threadId: "bob-chat", title: "Bob's plans" },
   ];
@@ -41,7 +41,7 @@ describe("createTeamRoutines", () => {
     const { host, writers } = fixture();
     writers.set("r1", bob);
     expect(host.opener(routine({}))).toBe(CLOUD_NOBODY_KEY);
-    expect(host.opener(routine({ resultsThreadId: "main" }))).toBe(CLOUD_NOBODY_KEY);
+    expect(host.opener(routine({ resultsThreadId: "team-chat" }))).toBe(CLOUD_NOBODY_KEY);
     expect(host.opener(routine({ sourceThreadId: "bob-chat" }))).toBe(bob);
     expect(host.opener(routine({ botId: "bobs-seira" }))).toBe(bob);
     writers.set("r1", CLOUD_OUTSIDE_KEY);
@@ -52,18 +52,20 @@ describe("createTeamRoutines", () => {
   it("moves results that sit outside where the routine lives, a shared one's old private results chat included", () => {
     const { host } = fixture();
     expect(host.reportsElsewhere(routine({ resultsThreadId: "bob-old-results" })), "a shared routine, its writer's old chat").toBe(true);
-    expect(host.reportsElsewhere(routine({ resultsThreadId: "main" }))).toBe(false);
-    expect(host.reportsElsewhere(routine({ sourceThreadId: "bob-chat", resultsThreadId: "main" })), "a private one into the shared chat").toBe(true);
+    expect(host.reportsElsewhere(routine({ resultsThreadId: "team-chat" }))).toBe(false);
+    expect(host.reportsElsewhere(routine({ sourceThreadId: "bob-chat", resultsThreadId: "team-chat" })), "a private one into the shared chat").toBe(true);
     expect(host.reportsElsewhere(routine({ resultsThreadId: "bob-chat" }))).toBe(false);
     expect(fixture(false).host.reportsElsewhere(routine({ resultsThreadId: "bob-old-results" }))).toBe(false);
   });
 
   it("lets a member point results at any chat they read, refuses another person's Seira, and keeps the Cloud's rule off a team", () => {
     const { host } = fixture();
-    expect(host.bodyRefusal(session(BOB), { botId: "scout", resultsThreadId: "main" })).toBeNull();
+    expect(host.bodyRefusal(session(BOB), { botId: "scout", resultsThreadId: "team-chat" })).toBeNull();
     expect(host.bodyRefusal(session(OLIVE), { botId: "bobs-seira", name: "x" })).toEqual({ status: 404, error: "no such bot" });
     expect(host.bodyRefusal(session(BOB), { botId: "bobs-seira", name: "x" })).toBeNull();
-    expect(fixture(false).host.bodyRefusal(session(BOB), { resultsThreadId: "main" })?.status).toBe(403);
+    expect(fixture(false).host.bodyRefusal(session(BOB), { resultsThreadId: "bob-chat" })?.status).toBe(403);
+    expect(fixture(false).host.bodyRefusal(session(BOB), { resultsThreadId: RESULTS_MAIN }), "a choice, not a thread").toBeNull();
+    expect(host.justMe(session(BOB), { botId: "scout", resultsThreadId: RESULTS_MAIN }), "a team has no main thread to choose").toEqual({ botId: "scout", resultsThreadId: null });
   });
 
   it("makes Just me the person's own private chat with the bot, or a new one", () => {
@@ -73,7 +75,7 @@ describe("createTeamRoutines", () => {
     expect(opened).toEqual([["scout", "Kumquat", olive]]);
     tasks.splice(2, 1);
     expect(host.justMe(session(BOB), { botId: "scout", name: "Standup", resultsThreadId: RESULTS_JUST_ME }), "never the chat a routine opened for itself").toMatchObject({ resultsThreadId: "new-chat" });
-    const plain = { botId: "scout", resultsThreadId: "main" };
+    const plain = { botId: "scout", resultsThreadId: "team-chat" };
     expect(host.justMe(session(BOB), plain)).toBe(plain);
   });
 
@@ -83,7 +85,7 @@ describe("createTeamRoutines", () => {
     expect(host.justMe(session(OLIVE), { botId: "scout", name: "Kumquat", target: "bot" })).toMatchObject({ resultsThreadId: "new-chat" });
     expect(opened).toEqual([["scout", "Kumquat", olive]]);
     // The person's own choice still stands: the shared chat by id, and an older app's null.
-    const shared = { botId: "scout", name: "Standup", resultsThreadId: "main" }, older = { botId: "scout", name: "Standup", resultsThreadId: null };
+    const shared = { botId: "scout", name: "Standup", resultsThreadId: "team-chat" }, older = { botId: "scout", name: "Standup", resultsThreadId: null };
     expect(host.justMe(session(BOB), shared)).toBe(shared);
     expect(host.justMe(session(BOB), older)).toBe(older);
     // A change to an existing routine that names no audience moves nothing.

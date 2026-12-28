@@ -1,6 +1,6 @@
 import { Lock, Users } from "lucide-react";
 import { useId } from "react";
-import { RESULTS_JUST_ME } from "../../../shared/routines";
+import { RESULTS_JUST_ME, RESULTS_MAIN, type Routine } from "../../../shared/routines";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
@@ -24,6 +24,11 @@ export function resultsOfPlace(place: RoutinePlace, botId: string | undefined): 
   if (bot?.defaultBot?.person) return null;
   const shown = bot && place.activeView === "chat" && place.selectedId === bot.id ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
   return shown && shown.private !== true && !shown.routineRunId ? bot!.mainThreadId ?? null : RESULTS_JUST_ME;
+}
+
+/** What the person chose for a routine: null when they left it to Seira, also while it reports into a thread Seira opened. */
+export function chosenResults(routine: Pick<Routine, "resultsThreadId" | "resultsByDefault" | "resultsToMain">): string | null {
+  return routine.resultsToMain ? RESULTS_MAIN : routine.resultsByDefault ? null : routine.resultsThreadId ?? null;
 }
 
 /** Whether a routine reporting here is the person's alone: their own Seira's, "Just me", or one of their private chats. */
@@ -53,14 +58,15 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, onC
   const id = useId(), people = useTeamPeople();
   if (team ?? people !== null) return <TeamResultsDestination id={id} bot={bot} value={value} allowCurrent={allowCurrent} onChange={onChange} />;
   const tasks = (bot?.tasks ?? []).filter((task) => !task.routineRunId);
-  const selectedMissing = typeof value === "string" && !tasks.some((task) => task.threadId === value);
+  const selectedMissing = typeof value === "string" && value !== RESULTS_MAIN && !tasks.some((task) => task.threadId === value);
   const groups = [...(bot?.projects ?? []), { id: "", name: t("folder.none") }];
   return <div className="min-w-0 space-y-1.5">
     <label htmlFor={id} className="block text-[12px] font-medium text-ink">{t("routines.results.label")}</label>
     <Select className="w-full" id={id} aria-describedby={`${id}-help`} disabled={!bot} value={value ?? (value === null ? "new" : "current")}
       onChange={(event) => onChange(event.target.value === "new" ? null : event.target.value === "current" ? undefined : event.target.value)}>
       {allowCurrent && <option value="current">{t("routines.results.keep")}</option>}
-      <option value="new">{t("routines.results.main")}</option>
+      <option value="new">{t("routines.results.auto")}</option>
+      <option value={RESULTS_MAIN}>{t("routines.results.main")}</option>
       {selectedMissing && <option value={value!} disabled>{t("routines.results.unavailable")}</option>}
       {groups.map((group) => {
         const members = tasks.filter((task) => group.id ? task.projectId === group.id : !bot?.projects?.some((project) => project.id === task.projectId));
@@ -69,7 +75,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, onC
         </optgroup> : null;
       })}
     </Select>
-    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.mainHelp")}</p>
+    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.autoHelp")}</p>
   </div>;
 }
 

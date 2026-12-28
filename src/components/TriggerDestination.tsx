@@ -16,6 +16,6 @@ function Destination({ routineId }: { routineId: string | undefined }) {
   if (!routine) return null;
   const name = routine.resultsThreadId
     ? state.bots.find((bot) => bot.id === routine.botId)?.tasks?.find((task) => task.threadId === routine.resultsThreadId)?.title ?? t("routines.results.missing")
-    : t("routines.results.main");
+    : t(routine.resultsToMain || state.config?.team ? "routines.results.main" : "routines.results.auto");
   return <div data-trigger-destination className="mt-0.5 truncate pl-[22px] text-[12px] text-ink-secondary" title={name}>{t("routines.results.label")}: {name}</div>;
 }

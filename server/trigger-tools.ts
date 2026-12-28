@@ -75,7 +75,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, workflowN
     sameConversation: routine.sameConversation === true,
     overlap: routine.overlap ?? "skip",
     runOnStartup: routine.runOnStartup === true,
-    ...(routine.target === "bot" ? { resultsTo: !routine.resultsThreadId ? "main" : threadShown(routine.resultsThreadId) ? routine.resultsThreadId : "a thread this conversation cannot see" } : {}),
+    ...(routine.target === "bot" ? { resultsTo: !routine.resultsThreadId ? (routine.resultsToMain ? "main" : "default") : threadShown(routine.resultsThreadId) ? routine.resultsThreadId : "a thread this conversation cannot see" } : {}),
     skippedRuns: routine.skippedRuns ?? 0,
     lastSkippedAt: timestamp(routine.lastSkippedAt),
     failureStreak: routine.failureStreak ?? 0,

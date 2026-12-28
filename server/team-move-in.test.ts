@@ -163,6 +163,8 @@ describe("what a move-in may write", () => {
     starters.set(`${SCOUT}-results`, adaKey);
     expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", resultsThreadId: `${SCOUT}-results` })).body).toMatchObject({ record: { resultsThreadId: `${SCOUT}-results` } });
     expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", resultsThreadId: "other-main" })).body, "never another bot's conversation").toMatchObject({ record: { resultsThreadId: "my-main" } });
+    const placed = (await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", resultsThreadId: `${SCOUT}-results`, resultsByDefault: true, resultsToMain: true })).body as { record: object };
+    expect(placed.record, "a place Seira picked there is kept here as the mover's own").toEqual({ id: "r-new", botId: SCOUT, target: "bot", resultsThreadId: `${SCOUT}-results` });
     expect((await put("routine:r-other", { id: "r-other", botId: SCOUT, target: "bot" })).answer?.status, "another bot's routine id").toBe(403);
     expect((await put("routine:r-new", { id: "r-new", botId: OTHER, target: "bot" })).answer?.status).toBe(403);
     expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "room-goal" })).answer?.status).toBe(403);

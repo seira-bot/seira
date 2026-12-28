@@ -1,6 +1,7 @@
 // Where a routine a bot sets up or changes in chat sends its reports ("Post results to" in the editor): the bot's main
 // thread, a thread of its own that every run reuses, or one of that bot's threads. Only a thread the asking conversation
 // may see counts, and on a Team Cloud only the person's own chat or the bot's shared one, whichever the routine is for.
+import { RESULTS_MAIN } from "../shared/routines.ts";
 import { SHARED_CHAT_TITLE } from "../shared/wire.ts";
 import type { RoutineRequestCardData, RoutineRequestOperation, RoutineRequestResultsTo } from "../shared/routine-request.ts";
 import { legacyResultsThread } from "./automation-destinations.ts";
@@ -49,7 +50,7 @@ type Routines = Pick<RoutineManager, "listRoutines" | "ownReportsThread">;
 /** Where a change sends a routine's reports; `openedThreadId`: the thread that was opened for them. */
 export interface RoutinePlacement { resultsThreadId?: string | null; openedThreadId?: string }
 
-/** Never a title an old results thread has: those are sent back to the main thread. */
+/** Never a title an old results thread has: a routine leaves those at its next run. */
 export function ownThreadTitle(routineName: string): string {
   return threadTitleFrom(`Reports: ${routineName.replace(/(?:\s*·\s*Results)+$/, "")}`);
 }
@@ -85,7 +86,7 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
     const bot = store.bot(botId);
     const task = bot && !bot.hidden && threadId ? store.taskByThread(botId, threadId) : undefined;
     if (!task || task.routineRunId || task.archivedAt !== undefined || !deps.readableFrom(from)(task.threadId)) throw new RoutineDestinationError(NOT_ONE, 404);
-    if (legacyResultsThread(name, task)) refuse("That thread is an automation's old results thread, and its reports now go to the bot's main thread. Use own for a thread of its own.");
+    if (legacyResultsThread(name, task)) refuse("That thread is an automation's old results thread, which its runs leave. Use own for a thread of its own.");
     if (team) {
       const person = team.privateTo(task.threadId);
       const lives = team.home({ botId, name, sourceThreadId: routine ? routine.sourceThreadId : from.threadId, resultsThreadId: task.threadId });
@@ -112,7 +113,7 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
       if (!to) return work({});
       const at = context(payload.operation, payload, routines);
       const found = find({ wanted: typeof to === "string" ? to : to.threadId, ...at });
-      if (found === "main") return work(payload.operation.action === "create" ? {} : { resultsThreadId: null });
+      if (found === "main") return work({ resultsThreadId: RESULTS_MAIN });
       if (found !== "own") return work({ resultsThreadId: found.threadId });
       const current = at.routine?.resultsThreadId;
       const kept = current && routines.ownReportsThread(at.routine!.id) === current ? store.taskByThread(at.botId, current) : undefined;
@@ -126,12 +127,16 @@ export function createRoutineDestinations(deps: RoutineDestinationDeps) {
         throw error;
       }
     },
-    /** Where Undo puts the reports back: the main thread when the earlier one was deleted, as the routine's runs do. On a
+    /** Where Undo puts the reports back: no chosen place when the earlier one was deleted, as the routine's runs do. On a
      * team the reports thread can be all that makes a routine one person's, so there only a shared routine falls back. */
     earlier(routine: Routine, threadId: string | undefined): string | null {
       if (!threadId) return null;
       if (store.taskByThread(routine.botId, threadId)) return threadId;
       return team && team.home(routine) !== null ? threadId : null;
+    },
+    /** What Undo asks for: the main thread or a chosen one as before, or null where nobody had chosen. */
+    before(routine: Routine, before: { resultsTo?: RoutineRequestResultsTo; resultsThreadId?: string; byDefault?: true }): string | null {
+      return before.resultsTo === "main" ? RESULTS_MAIN : before.byDefault ? null : this.earlier(routine, before.resultsThreadId);
     },
     /** An undone change leaves no empty thread behind. `own`: the thread that was opened for the routine's reports. */
     undone(operation: RoutineRequestOperation, routine: Routine, own: string | undefined, routines: Routines): void {

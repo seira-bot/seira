@@ -1,4 +1,4 @@
-interface MainThreadCandidate {
+export interface MainThreadCandidate {
   threadId: string;
   createdAt: number;
   askedAt?: number;

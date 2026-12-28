@@ -199,7 +199,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "automations",
     name: "Automations",
     place: "Automations in the sidebar: the List and Calendar views of routines",
-    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows runs by day, week or month; drag to move one. Pick where reports go in the editor or ask the bot.",
+    does: "Routines decide when a bot works: on a schedule, an app event, or a webhook call. They can run a workflow. The Calendar shows runs; drag to move one. When a bot has several threads, reports get their own; pick another in the editor or ask.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
     releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],

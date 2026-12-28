@@ -52,7 +52,7 @@ import type { WebhookAttempt, WebhookIngressStatus, WebhookTrigger } from "@/lib
 import { duplicateBotProfile, restrictedCopyRequest } from "@/lib/bot-duplicate";
 import { postNewBot } from "@/lib/post-new-bot";
 import { markVisibleBotThreadsRead, markVisibleGroupThreadsRead } from "./read-visible";
-import { applyWindowPref } from "@/lib/window-prefs"; import { applyThemeFrame } from "@/lib/theme/runtime";
+import { applyWindowPref } from "@/lib/window-prefs"; import { windowPrefChanged } from "@/lib/window-pref-changes"; import { applyThemeFrame } from "@/lib/theme/runtime";
 import { placeUnreadDivider, threadOpensUnread, threadReadCursor, unreadDividerFor, type UnreadDivider } from "@/lib/unread-divider";
 import type { ComputerStart } from "@/lib/computer-start";
 import { parseComputerHelp } from "@/lib/computer-control";
@@ -3195,6 +3195,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
         store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
         clearTimeout(hydrationFallback);
         publishMissedFrames();
+        windowPrefChanged(); // a restarted server no longer knows what this window shows
         // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
         pendingFrames.splice(0);
         forgetLiveTurns();

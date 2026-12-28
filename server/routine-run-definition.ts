@@ -13,11 +13,15 @@ export function resolveRoutineResultsThread(
   if (routine.target !== "bot" || !resolve) return routine.resultsThreadId;
   const destination = resolve({ ...routine, sourceThreadId }, false);
   const own = destination?.main ? undefined : destination?.threadId;
-  if (own !== routine.resultsThreadId) {
-    if (own) allocations.push({ botId: routine.botId, threadId: own });
+  if (own !== routine.resultsThreadId || destination?.byDefault !== routine.resultsByDefault) {
+    // Moving between the places Seira picks is no edit: it must not make a person's Undo or open editor out of date.
+    const picked = (!routine.resultsThreadId || routine.resultsByDefault) && (!own || destination!.byDefault);
+    if (own && (destination!.opened || !destination!.byDefault)) allocations.push({ botId: routine.botId, threadId: own });
     if (own) routine.resultsThreadId = own;
     else delete routine.resultsThreadId;
-    routine.updatedAt = Math.max(now, routine.updatedAt + 1);
+    if (own && destination!.byDefault) Object.assign(routine, { resultsByDefault: true, ownReportsThreadId: own });
+    else delete routine.resultsByDefault;
+    if (!picked) routine.updatedAt = Math.max(now, routine.updatedAt + 1);
   }
   return destination?.threadId;
 }
