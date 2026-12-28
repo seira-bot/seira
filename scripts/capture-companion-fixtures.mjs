@@ -7,6 +7,7 @@
 //   node scripts/capture-companion-fixtures.mjs --workflows-only
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -669,15 +670,24 @@ async function captureTaskSuggestions() {
   write("task-suggestions", fixture);
 }
 
-const cleanup = () => {
-  for (const { child } of children) child.kill("SIGKILL");
-  if (home) rmSync(home, { recursive: true, force: true });
+const cleanup = async () => {
+  await Promise.all(children.map(async ({ child }) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+  }));
+  // The engine processes of the harness can still write for a moment after it.
+  if (home) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 };
 
 main().then(
-  () => (cleanup(), console.log("done")),
-  (error) => {
-    cleanup();
+  async () => {
+    await cleanup();
+    console.log("done");
+  },
+  async (error) => {
+    await cleanup();
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   },
