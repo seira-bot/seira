@@ -89,6 +89,14 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 // The credentials of a link glued to an earlier one. Masked after every other rule: a mark made first would cut a
 // secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
 const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
+// `scheme://user:password@host` for any scheme: a database address holds its password here. An earlier rule may have
+// masked the scheme, so a mark counts as one. Same shape as the shared masker's rule.
+const ADDRESS_PASSWORD = /(?<=(?:\b[a-z][a-z0-9+.-]*|»):\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)@/gi;
+const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)$/i;
+
+// `<token>--token value`: once the token is masked, the flag stands against the mark. A value that is itself a
+// name (`password:`) stays, so that a later masker still finds what follows it.
+const FLAG_AFTER_MARK = /(?<=»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?!-)(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
 
 // Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
 const TRAILING_SECRET_NAME = new RegExp(
@@ -141,8 +149,18 @@ export function redactSecretsInLine(line) {
     if (head.includes("@")) return _match;
     return head ? `${key}=${mask(head)}${value.slice(marked)}` : _match;
   });
-  for (const format of CREDENTIAL_TOKEN_FORMATS) out = out.replace(format, (found) => mask(found));
-  return out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
+  for (const format of CREDENTIAL_TOKEN_FORMATS) {
+    out = out.replace(format, (found, ...rest) => {
+      // A token shape can run on into a flag; the flag stays when its value follows, so the value keeps a name.
+      const [at, whole] = rest.slice(-2);
+      const follows = /^[ \t]+["']?[A-Za-z0-9._~+/=]/.test(whole.slice(at + found.length, at + found.length + 8));
+      const flag = follows ? (GLUED_FLAG.exec(found.slice(-16))?.[0] ?? "") : "";
+      return `${mask(found.slice(0, found.length - flag.length))}${flag}`;
+    });
+  }
+  out = out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
+  out = out.replace(ADDRESS_PASSWORD, (_match, user, password) => `${user}${mask(password)}@`);
+  return out.replace(FLAG_AFTER_MARK, (value) => mask(value));
 }
 
 export function decodeLogTail(buffer, truncated = false) {
