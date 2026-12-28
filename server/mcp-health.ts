@@ -70,12 +70,17 @@ export function createMcpHealth(deps: McpHealthDeps) {
   /** The early tries used up since a check last passed, by check. */
   const retried = new Map<string, number>();
   const retrying = new Set<string>();
-  const waiting: Array<() => void> = [];
+  const waiting: Array<{ id: string; go: () => void }> = [];
   let active = 0;
-  const slot = async <T,>(work: () => Promise<T>): Promise<T> => {
-    if (active >= CHECKS_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+  const slot = async <T,>(id: string, work: () => Promise<T>): Promise<T> => {
+    if (active >= CHECKS_AT_ONCE) await new Promise<void>((resolve) => waiting.push({ id, go: resolve }));
     active += 1;
-    try { return await work(); } finally { active -= 1; waiting.shift()?.(); }
+    try { return await work(); } finally { active -= 1; waiting.shift()?.go(); }
+  };
+  /** A turn waits for this check: it goes before the ones that only fill in the rest. */
+  const hurry = (id: string) => {
+    const at = waiting.findIndex((entry) => entry.id === id);
+    if (at > 0) waiting.unshift(...waiting.splice(at, 1));
   };
 
   const standsFor = (server: CommandServer, botId: string) => (server.bot || deps.apart?.(botId) ? botId : EVERY_BOT);
@@ -115,22 +120,28 @@ export function createMcpHealth(deps: McpHealthDeps) {
     if (tell) health.told = forAll || server.bot ? key : `${key} ${stand}`;
     save();
     if (!tell) return;
-    const about = deps.users(name).find((bot) => bot.id === botId) ?? deps.users(name)[0];
+    const users = deps.users(name);
+    const about = users.find((bot) => bot.id === botId) ?? (forAll ? users[0] : undefined);
     if (about) deps.tell(offNotice(name, forAll ? null : about), about);
   };
 
-  const check = (name: string, server: CommandServer, botId: string): Promise<void> => {
+  const check = (name: string, server: CommandServer, botId: string, turnWaits = false): Promise<void> => {
     const key = startKey(server);
     const generation = generations.get(name) ?? 0;
     const stand = standsFor(server, botId);
     const id = `${name}\u0000${stand}\u0000${key}\u0000${generation}`;
     const pending = running.get(id);
-    if (pending) return pending;
-    const work = slot(() => deps.start(name, server, botId))
+    if (pending) {
+      if (turnWaits) hurry(id);
+      return pending;
+    }
+    // A bot that was limited, or no longer is, while its check waited: the result would stand for the wrong bots.
+    const work = slot(id, async () => (standsFor(server, botId) === stand ? deps.start(name, server, botId) : null))
       .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }))
-      .then((result) => record(id, name, server, botId, stand, key, generation, result))
+      .then((result) => { if (result) record(id, name, server, botId, stand, key, generation, result); })
       .finally(() => running.delete(id));
     running.set(id, work);
+    if (turnWaits) hurry(id);
     return work;
   };
 
@@ -155,7 +166,7 @@ export function createMcpHealth(deps: McpHealthDeps) {
         const server = servers[name];
         if (!server) continue;
         const last = checkOf(name, server, botId);
-        if (!last) first.push(check(name, server, botId));
+        if (!last) first.push(check(name, server, botId, true));
         else if (due(last)) void check(name, server, botId);
       }
       await Promise.all(first);

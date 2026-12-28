@@ -179,6 +179,63 @@ describe("checking that command servers start", () => {
     expect(second.told.map(({ about }) => about)).toEqual(["paul"]);
   });
 
+  it("tries the check of the other bots again as one of them, not as the limited bot before them", async () => {
+    let up = false;
+    const { health, starts, waits } = fixture({ servers: { notes }, apart: (botId) => botId === "iris", startsFor: (_name, botId) => botId !== "iris" && up });
+    health.checkAll();
+    await health.settled();
+    up = true;
+    for (const wait of waits.splice(0)) wait.work();
+    await health.settled();
+    expect(starts).toEqual(["notes:iris", "notes:paul", "notes:iris", "notes:paul"]);
+    expect(health.offFor("notes")).toEqual(["iris"]);
+  });
+
+  it("says a server is off once for all the limited bots, and names no other bot when the limited one is gone", async () => {
+    const both = fixture({ servers: { notes }, apart: () => true, startsFor: () => false });
+    both.health.checkAll();
+    await both.health.settled();
+    expect(both.told.map(({ about }) => about)).toEqual(["iris"]);
+    let users = [IRIS, PAUL];
+    const { deps, told } = fixture({ servers: { notes }, apart: (botId) => botId === "iris", startsFor: () => false });
+    const health = createMcpHealth({ ...deps, users: () => users });
+    const pending = health.prepare("iris", ["notes"]);
+    users = [PAUL];
+    await pending;
+    expect(told).toEqual([]);
+  });
+
+  it("keeps one early try waiting at a time, however often a server fails", async () => {
+    const { health, waits } = fixture({ servers: { notes }, startsFor: () => false });
+    await health.prepare("iris", ["notes"]);
+    health.engineFailed("iris", ["notes"]);
+    await health.settled();
+    expect(waits).toHaveLength(1);
+  });
+
+  it("starts the check that a turn waits for before the other queued ones, and drops one whose bot was limited meanwhile", async () => {
+    const servers = { a: notes, b: notes, c: notes, d: notes };
+    const limited = new Set<string>();
+    const order: string[] = [], open: Array<() => void> = [];
+    const { deps } = fixture({ servers, apart: (botId) => limited.has(botId) });
+    const health = createMcpHealth({ ...deps, start: async (name) => {
+      order.push(name);
+      await new Promise<void>((resolve) => open.push(resolve));
+      return { ok: false, error: "no" };
+    } });
+    health.checkAll();
+    const turn = health.prepare("iris", ["d"]);
+    expect(order).toEqual(["a", "b"]);
+    open.shift()!();
+    await expect.poll(() => order).toEqual(["a", "b", "d"]);
+    limited.add("iris");
+    for (const go of open.splice(0)) go();
+    await turn;
+    await health.settled();
+    expect(order, "c was queued as every bot's check, and iris no longer stands for them").toEqual(["a", "b", "d"]);
+    expect(health.off("paul", ["c"])).toEqual([]);
+  });
+
   it("checks a server afresh once its command line changes", async () => {
     const servers: Record<string, StdioMcpSpec> = { notes };
     const { health, starts } = fixture({ servers });
