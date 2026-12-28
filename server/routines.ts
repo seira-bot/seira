@@ -44,6 +44,8 @@ import { targetMissing, targetState, type RoutineTargetOptions } from "./routine
 import { startRoutineWork, type WorkflowRoutineOptions } from "./routine-dispatch.ts"; import { cloneRoutine, cloneRun } from "./routine-clone.ts"; import { activeRunOf, runById } from "./routine-run-lookup.ts";
 import { applyCheckResult, clipRunOutput, codedLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
+import type { ResultsPlace } from "./automation-destinations.ts";
+import { applyResultsInput } from "./routine-results-input.ts";
 import { resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 import { PublicError } from "./public-error.ts";
 
@@ -92,7 +94,7 @@ export interface Routine extends RoutineTroubleCode {
   heldFor?: RoutineHoldCause;
   sourceThreadId?: string;
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
-  /** The thread last opened for its reports, whatever its name is now. */ ownReportsThreadId?: string;
+  /** The thread last opened for its reports, whatever its name is now. */ ownReportsThreadId?: string; resultsByDefault?: true; resultsToMain?: true;
   installedPackage?: RoutinePackageStamp;
   nextRunAt: number | null;
   createdAt: number;
@@ -260,7 +262,7 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTa
   joinConversation?: (run: RoutineRun) => string | null;
   createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
   isResultsThread?: (botId: string, threadId: string) => boolean;
-  resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined;
+  resolveResultsThread?: (routine: Routine, forceNew: boolean) => ResultsPlace | undefined;
   eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string }) => string | undefined;
   frozenResultsThread?: (botId: string, threadId: string) => boolean;
   discardResultsThread?: (botId: string, threadId: string) => void;
@@ -572,7 +574,7 @@ export class RoutineManager {
       createdAt: at,
       updatedAt: at,
     };
-    const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
+    const discardResults = applyResultsInput(routine, input.resultsThreadId, this.options);
     this.commitMutation(() => {
       if (request?.openedThreadId) routine.ownReportsThreadId = request.openedThreadId;
       this.routines.unshift(routine);
@@ -635,11 +637,11 @@ export class RoutineManager {
     }
     const destination = { ...routine, ...clean };
     if (destination.botId !== routine.botId) delete destination.resultsThreadId;
-    const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
+    const discardResults = applyResultsInput(destination, patch.resultsThreadId, this.options);
     let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
     this.commitMutation(() => {
       Object.assign(routine, clean, {
-        resultsThreadId: destination.resultsThreadId,
+        resultsThreadId: destination.resultsThreadId, resultsByDefault: destination.resultsByDefault, resultsToMain: destination.resultsToMain,
         nextRunAt,
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
@@ -1455,26 +1457,6 @@ export class RoutineManager {
         console.error("routine: could not discard uncommitted results thread", error);
       }
     }
-  }
-
-  private applyResultsInput(routine: Routine, value: RoutineInput["resultsThreadId"]) {
-    if (routine.target !== "bot") {
-      if (value != null) throw new PublicError("Results threads are only available for bot routines", 400);
-      delete routine.resultsThreadId;
-      return;
-    }
-    if (value === undefined) return;
-    if (value === null) {
-      const destination = this.options.resolveResultsThread?.(routine, true);
-      if (!destination || destination.main) {
-        delete routine.resultsThreadId;
-        return;
-      }
-      routine.resultsThreadId = destination.threadId;
-      return () => this.options.discardResultsThread?.(routine.botId, destination.threadId);
-    }
-    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) throw new PublicError("Choose a visible results thread belonging to this bot", 400);
-    routine.resultsThreadId = value.trim();
   }
 
   private emitRoutine(routine: Routine) {

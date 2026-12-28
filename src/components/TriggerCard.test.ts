@@ -94,8 +94,10 @@ describe("the chat card a bot-made automation leaves", () => {
     for (const shown of [made, moved]) expect(render(shown)).toMatch(/data-trigger-destination[^>]*title="Money">Post results to: Money</);
     expect(render({ ...moved, card: { ...moved.card!, undone: true } })).not.toContain("data-trigger-destination");
     // Moved back in the editor since.
-    fixture.state.routines = [routine];
+    fixture.state.routines = [{ ...routine, resultsToMain: true }];
     expect(render(moved)).toMatch(/data-trigger-destination[^>]*>Post results to: [^<]*main/i);
+    fixture.state.routines = [routine];
+    expect(render(moved)).toMatch(/data-trigger-destination[^>]*>Post results to: Automatic</);
     // Its thread is gone.
     fixture.state.routines = [{ ...routine, resultsThreadId: "gone" }];
     expect(render(moved)).toContain("data-trigger-destination");

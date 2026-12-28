@@ -115,6 +115,8 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     sourceThreadId: persistedSourceThreadId.parse(routine.sourceThreadId),
     resultsThreadId: persistedSourceThreadId.parse(routine.resultsThreadId),
     ownReportsThreadId: persistedSourceThreadId.parse(routine.ownReportsThreadId),
+    resultsByDefault: routine.resultsByDefault === true ? true : undefined,
+    resultsToMain: routine.resultsToMain === true ? true : undefined,
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
     modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
@@ -132,7 +134,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  const checked = withCheckFields(withoutUndefined(loaded, ["ownReportsThreadId", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "notBefore", "autoContinue", "heldFor", "workflowId", "workflowBotIds"]));
+  const checked = withCheckFields(withoutUndefined(loaded, ["ownReportsThreadId", "resultsByDefault", "resultsToMain", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "notBefore", "autoContinue", "heldFor", "workflowId", "workflowBotIds"]));
   return checked;
 }
 

@@ -89,8 +89,9 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
 1. In Pepper's source chat, inspect the pending routine card. Confirm it once;
    the card must become settled and exactly one matching routine must appear.
    Reloading must preserve both the routine and the card's settled state.
-   Open that routine and run it. Its report lands in Pepper's main thread (the
-   open conversation the person last wrote in, here the source chat), not a new
+   Open that routine and run it while Pepper has one thread. Its report lands in
+   Pepper's main thread (the open conversation the person last wrote in, here the
+   source chat), not a new
    "· Results" thread, as one Pepper message captioned with the routine's name,
    and the caption's **See run** leads to the isolated execution thread. See
    [automation reports](automation-reports.md) for quiet runs, questions and
@@ -132,35 +133,45 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
    A user follow-up sent in a completed execution makes it an ordinary visible
    thread; marking the older run seen must not hide that conversation again.
 10. In the routine editor, **Post results to** offers visible threads grouped by
-    folder or **The bot's main thread** (the default). Save to Fleet health
+    folder, **The bot's main thread**, or **Automatic** (the default). Save to Fleet health
     reports, reload, and confirm the selection persists. In quick create,
     **More options** must preserve the chosen destination. Changing the owning
     bot, including via Call/Team goal selectors, must reset a foreign destination.
     Run a new routine twice: both reports use the chosen thread, while Run logs
-    links to two different executions. The default reports every run into the
-    bot's main thread and never creates a "· Results" thread.
+    links to two different executions. **The bot's main thread** reports
+    every run there. **Automatic**, for a bot with one thread or with threads
+    hidden, does too. Give the bot a second thread, show threads, and set no main
+    thread: the next run opens "Reports: <name>", whose first line says why, and
+    the run after it reports there too, also after a server restart.
 11. Ask the bot in chat to send that routine's reports to another of its threads.
     Its line names the thread, the next run reports there, a failed one too, and
-    Undo puts the previous destination back, or the main thread when that thread
-    was deleted since. Give the routine a thread of its own, rename that thread,
+    Undo puts the previous destination back, or Automatic when that thread was
+    deleted since. Give the routine a thread of its own, rename that thread,
     and ask for one again: the routine keeps the renamed thread.
 
-Every routine reports into its bot's main thread unless the user chooses another
-destination, whether it was made in a chat, the editor or the API, and whether a
-teammate (such as a Chief) asked for it. The main thread is the open
-conversation a person last wrote in (until anyone has, the selected one, then
+A routine whose destination nobody chose reports into its bot's main thread,
+whether it was made in a chat, the editor or the API, and whether a teammate
+(such as a Chief) asked for it. The exception: the window shows threads, the bot
+has more than one open thread (results threads nobody wrote in do not count), and
+no thread is set as its main one. Then the routine's next run opens one results
+thread, saved on the routine, which every later run uses; hiding threads or
+setting a main thread sends the reports back to the main thread. The server
+knows what the window shows only from a window that has been open since it
+started; until then a routine keeps the results thread it has, or uses the main
+thread. Room goals, the daily brief, limit resets and Team Clouds are left out.
+The main thread is the thread the person set, else the open conversation a person last wrote in (until anyone has, the selected one, then
 the oldest); a bot with hidden threads opens there too. Conversations from
 before the server kept that take it, once on upgrade, from the newest line a
 person sent there from the app. Each run looks it up
-again, so the routine saves nothing and its results follow the person. A routine
+again, so its results follow the person. A routine
 still pointing at an automatic "<name> · Results" thread from an older version
-moves to the main thread on its next run; that thread and its reports stay. The
+leaves it on its next run, for the place above; that thread and its reports stay. The
 oldest thread that v0.1.98 to v0.1.107 saved on routines as if it were chosen is
 cleared once on upgrade, also when it was archived since. On a Cloud home, a routine written by someone other
 than the owner keeps its own results conversation, opened as theirs. Historical
 runs keep the destination they started with. If that destination is deleted,
 their execution threads become visible so results and approvals remain
-reachable; future runs report into the main thread. No existing user
+reachable; future runs report as if nobody had chosen a place. No existing user
 conversation is silently deleted or filed.
 
 An unconfirmed proposal is not an active routine. A run marked **Waiting** is

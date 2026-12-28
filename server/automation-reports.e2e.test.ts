@@ -446,6 +446,33 @@ it("reports where the person asked for in chat: another thread, a failed run too
   expect((await s.savedBot()).tasks.some((task: any) => task.threadId === opened.threadId)).toBe(false);
 }, 120_000);
 
+it("collects an automation's reports in one results thread, a failed run's too, once the window shows a bot's several threads", async () => {
+  const s = await server();
+  s.script([
+    { key: "alone", match: [s.header("Inbox watch")], reply: "Two new emails." },
+    { key: "shown", match: [s.header("Inbox watch")], reply: "Acme replied." },
+    { key: "failed", match: [s.header("Inbox watch")], reply: "", fail: true },
+    { key: "hidden", match: [s.header("Inbox watch")], reply: "Rui replied." },
+  ]);
+  const id = await s.routine("Inbox watch");
+  const place = async (status = "completed") => { const run = await s.runNow(id); await s.settled(run, status); return (await s.run(run)).resultsThreadId as string; };
+  const window = (showThreads: boolean) => s.api("PUT", "/api/window-prefs", { values: { "appearance.advanced": true, "appearance.showThreads": showThreads } });
+  await window(true);
+  expect(await place(), "one thread").toBe(s.main);
+  const project = (await s.api("POST", `/api/bots/${s.bot.id}/tasks`, { title: "Project" })).task.threadId as string;
+  const own = await place();
+  expect(own).not.toBe(s.main);
+  expect((await s.savedBot()).tasks.find((task: any) => task.threadId === own)).toMatchObject({ title: "Reports: Inbox watch" });
+  expect(await place("failed")).toBe(own);
+  const told = await s.messages(own);
+  expect(told[0]).toMatchObject({ kind: "activity", tool: { name: expect.stringContaining("reports here because this bot has several threads") } });
+  expect(told.filter((message) => message.tool?.name?.includes("reports here because"))).toHaveLength(1);
+  expect((await s.lines(own)).map((line) => line.text)).toContain("Acme replied.");
+  expect((await s.lines()).map((line) => line.text), "the main thread keeps the report from before and gets no new one").toEqual(["Two new emails."]);
+  await window(false);
+  expect(await place(), "the thread the bot opens to").toBe(project);
+}, 120_000);
+
 it("tells the main chat about a run missed while the computer was off, which has no conversation of its own", async () => {
   const restartable = await launchRestartableServer({ scripted: true });
   const api = async (method: string, path: string, body?: unknown) => (await fetch(`${restartable.url}${path}`, {

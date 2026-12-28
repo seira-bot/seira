@@ -3088,6 +3088,7 @@
   "server.routines.card.reports.main": "Berichte gehen in den Haupt-Thread des Bots",
   "server.routines.card.reports.own": "Berichte gehen in einen eigenen Thread, bei jeder Ausführung denselben",
   "server.routines.card.reports.thread": "Berichte gehen in #{title}",
+  "server.routines.ownResults": "„{name}“ berichtet hier, weil dieser Bot mehrere Threads hat und keiner als Haupt-Thread festgelegt ist. Um die Berichte zu verschieben, ändere in der Automatisierung, wohin die Ergebnisse gehen, oder bitte den Bot darum.",
   "voice.everyReply": "Sprachnachricht zu jeder Antwort",
   "voice.everyReply.allHelp": "Jeder Bot schickt jede Antwort auch als Sprachnachricht. In den Einstellungen eines Bots kannst du das nur für ihn ein- oder ausschalten.",
   "voice.everyReply.followsOn": "Folgt deiner Spracheinstellung (an)",

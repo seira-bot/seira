@@ -19,7 +19,7 @@ function setup(options: { team?: Record<string, string>; hidden?: string[]; refu
   dirs.push(dir);
   const tasks: Record<string, Task[]> = {
     scout: [
-      { threadId: "main", title: "Main chat" }, { threadId: "reports", title: "Daily reports" }, { threadId: "ask", title: "Planning" },
+      { threadId: "main-chat", title: "Main chat" }, { threadId: "reports", title: "Daily reports" }, { threadId: "ask", title: "Planning" },
       { threadId: "run", title: "A run", routineRunId: "run-1" }, { threadId: "archived", title: "Old", archivedAt: 1 },
       { threadId: "legacy", title: "Morning brief · Results" }, { threadId: "secret", title: "Someone else's chat" },
     ],
@@ -30,7 +30,7 @@ function setup(options: { team?: Record<string, string>; hidden?: string[]; refu
   const bot = (id: string) => (tasks[id] ? { id, hidden: false } : null);
   const discard = (botId: string, threadId: string) => { discarded.push(threadId); tasks[botId] = tasks[botId]!.filter((task) => task.threadId !== threadId); };
   const privateTo = (threadId: string) => options.team?.[threadId] ?? null;
-  const reporting = createAutomationDestinations({ store: { bot, taskByThread } as never, mainThread: (id) => (id === "scout" ? "main" : "other-main"), runs: () => [], cloud: null });
+  const reporting = createAutomationDestinations({ store: { bot, taskByThread } as never, mainThread: (id) => (id === "scout" ? "main-chat" : "other-main"), runs: () => [], cloud: null });
   const routines = new RoutineManager({
     file: join(dir, "routines.json"), botState: () => "busy", goalState: () => "busy", createTask: () => null, startTurn: async () => {},
     isResultsThread: (botId, threadId) => { const task = taskByThread(botId, threadId); return Boolean(task && !task.routineRunId); },
@@ -38,7 +38,7 @@ function setup(options: { team?: Record<string, string>; hidden?: string[]; refu
   });
   let opened = 0;
   const deps: RoutineDestinationDeps = {
-    store: { bot, taskByThread } as never, mainThread: (id) => (id === "scout" ? "main" : "other-main"),
+    store: { bot, taskByThread } as never, mainThread: (id) => (id === "scout" ? "main-chat" : "other-main"),
     refusal: () => options.refusal ?? null, outsideWrote: () => options.outside === true, mainRefused: () => options.notOwners === true,
     readableFrom: () => (threadId) => !["secret", ...(options.hidden ?? [])].includes(threadId),
     team: options.team ? { privateTo, home: (routine) => routineHome(routine, { privateTo, task: taskByThread }) } : null,
@@ -78,7 +78,7 @@ describe("where a routine set up in chat reports", () => {
     expect(f.routines.runNow(own.id)).toMatchObject({ resultsThreadId: "own-1" });
     expect(f.routines.runNow(own.id)).toMatchObject({ resultsThreadId: "own-1" });
     expect(f.routines.runNow(chosen.id)).toMatchObject({ resultsThreadId: "reports" });
-    expect(f.routines.runNow(main.id)).toMatchObject({ resultsThreadId: "main" });
+    expect(f.routines.runNow(main.id)).toMatchObject({ resultsThreadId: "main-chat" });
   });
 
   it("moves an existing routine to each place, and Undo puts the old one back", async () => {
@@ -166,7 +166,7 @@ describe("where a routine set up in chat reports", () => {
     expect(f.routines.listRoutines()[0]).toMatchObject({ name: "Morning brief" });
     expect(f.at(id)).toBeUndefined();
     expect(f.discarded).toEqual(["own-1"]);
-    expect(f.routines.runNow(id)).toMatchObject({ resultsThreadId: "main" });
+    expect(f.routines.runNow(id)).toMatchObject({ resultsThreadId: "main-chat" });
   });
 
   it("uses its own thread again after the person renamed it, and Undo removes it while it is empty", async () => {
@@ -313,21 +313,21 @@ describe("where a routine set up in chat reports", () => {
     it("lets the shared chat send to itself only", async () => {
       const f = setup({ team });
       f.tasks.scout!.push({ threadId: "ben", title: "Ben's notes" }, { threadId: "side", title: "Another shared thread" });
-      const { id } = await f.create("main", "main");
-      expect(f.at(id)).toBe("main");
-      for (const wanted of ["own", "side", "ask", "ben"]) await expect(f.update(id, { resultsTo: wanted }, "main"), wanted).rejects.toMatchObject({ status: 409 });
-      expect(f.at(id)).toBe("main");
+      const { id } = await f.create("main", "main-chat");
+      expect(f.at(id)).toBe("main-chat");
+      for (const wanted of ["own", "side", "ask", "ben"]) await expect(f.update(id, { resultsTo: wanted }, "main-chat"), wanted).rejects.toMatchObject({ status: 409 });
+      expect(f.at(id)).toBe("main-chat");
     });
 
     it("never changes who reads a routine made in the editor, which no chat asked for", async () => {
       const f = setup({ team });
       const make = (resultsThreadId: string) => f.routines.create({ name: "Pay rise", prompt: `Case ${resultsThreadId}`, botId: "scout", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 }, resultsThreadId } as never).id;
-      const mine = make("ask"), everyones = make("main");
+      const mine = make("ask"), everyones = make("main-chat");
       for (const wanted of ["main", "own"]) await expect(f.update(mine, { resultsTo: wanted }), wanted).rejects.toMatchObject({ status: 409 });
-      await expect(f.update(mine, { resultsTo: "here" }, "main")).rejects.toMatchObject({ status: 409 });
+      await expect(f.update(mine, { resultsTo: "here" }, "main-chat")).rejects.toMatchObject({ status: 409 });
       for (const wanted of ["here", "reports", "main"]) await expect(f.update(everyones, { resultsTo: wanted }), wanted).rejects.toMatchObject({ status: 409 });
-      expect([f.at(mine), f.at(everyones)]).toEqual(["ask", "main"]);
-      expect((await f.update(everyones, { resultsTo: "main" }, "main")).detail).toContain("Reports go to #Shared chat");
+      expect([f.at(mine), f.at(everyones)]).toEqual(["ask", "main-chat"]);
+      expect((await f.update(everyones, { resultsTo: "main" }, "main-chat")).detail).toContain("Reports go to #Shared chat");
       await f.update(mine, { resultsTo: "reports" });
       expect(f.at(mine)).toBe("reports");
     });
@@ -351,9 +351,9 @@ describe("where a routine set up in chat reports", () => {
       const f = setup({ team });
       f.tasks.scout!.push({ threadId: "side", title: "Another shared thread" });
       const id = f.routines.create({ name: "Standup", prompt: "Say it", botId: "scout", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 }, resultsThreadId: "side" } as never).id;
-      const moved = await f.update(id, { resultsTo: "main" }, "main");
+      const moved = await f.update(id, { resultsTo: "main" }, "main-chat");
       f.gone("side");
-      expect(f.undo(moved.requestId, "main")).toMatchObject({ state: "undone" });
+      expect(f.undo(moved.requestId, "main-chat")).toMatchObject({ state: "undone" });
       expect(f.at(id)).toBeUndefined();
     });
 

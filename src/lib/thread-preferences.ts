@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { useAdvancedMode } from "./interface-mode";
+import { windowPrefChanged } from "./window-pref-changes";
 
 export const SHOW_THREADS_KEY = "seira-show-threads";
 
@@ -55,6 +56,7 @@ export function setShowThreads(enabled: boolean): void {
   } catch {
   }
   notify();
+  windowPrefChanged();
 }
 
 export function useShowThreadsChoice(): boolean {

@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
-import { ResultsDestination, resultsOfPlace, RoutineAudience, type RoutinePlace } from "./ResultsDestination";
+import { RESULTS_MAIN } from "../../../shared/routines";
+import { ResultsDestination, chosenResults, resultsOfPlace, RoutineAudience, type RoutinePlace } from "./ResultsDestination";
 
 const bot = {
   id: "pepper", projects: [{ id: "management", name: "Seira management" }],
@@ -23,6 +24,14 @@ describe("routine result destination", () => {
     expect(html).toContain("Everyday chat");
     expect(html).not.toContain("Internal run");
     expect(html).not.toContain("Keep current destination");
+  });
+
+  it("offers the main thread as a choice of its own, next to the place Seira picks", () => {
+    const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: RESULTS_MAIN, onChange: vi.fn() }));
+    expect(html).toContain('<option value="new">Automatic</option>');
+    expect(html).toContain('<option value="main" selected="">The bot&#x27;s main thread</option>');
+    expect(html).not.toContain("Thread unavailable");
+    expect([{}, { resultsThreadId: "health" }, { resultsThreadId: "health", resultsByDefault: true as const }, { resultsToMain: true as const }].map(chosenResults)).toEqual([null, "health", null, RESULTS_MAIN]);
   });
 
   it("preserves a legacy destination on unrelated edits", () => {

@@ -424,11 +424,13 @@ describe("routine editor", () => {
     expect(await save({ ...routine, enabled: false })).not.toHaveProperty("enabled");
   });
 
-  it("shows a routine with no thread of its own reporting into the bot's main thread", () => {
+  it("tells the main thread the person chose from the place Seira picks", () => {
     fixture.advanced = true;
     const { resultsThreadId: _chosen, ...unchosen } = routine;
     const destination = (html: string) => html.slice(html.indexOf("Post results to")).match(/^[\s\S]*?<\/select>/)![0];
-    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">The bot&#x27;s main thread</option>');
+    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">Automatic</option>');
+    expect(destination(editor({ ...routine, resultsByDefault: true }))).toContain('<option value="new" selected="">Automatic</option>');
+    expect(destination(editor({ ...unchosen, resultsToMain: true }))).toContain('<option value="main" selected="">The bot&#x27;s main thread</option>');
     expect(destination(editor(routine))).toContain('<option value="brief-thread" selected="">Morning briefs</option>');
   });
 
