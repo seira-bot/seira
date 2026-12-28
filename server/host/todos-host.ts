@@ -391,6 +391,7 @@ export function createTodosHost(deps: TodosHostDeps) {
     if (current.routineId) goneRoutines.set(id, { gone, at: now() });
   }
 
+  /** A repeating todo comes back with its routine. When that can't be made, the todo stays deleted. */
   function restore(id: string): TodoRecord {
     const back = store.restore(id, (todo) => {
       if (!todo.routineId || !todo.botId || !botById(todo.botId)) return;

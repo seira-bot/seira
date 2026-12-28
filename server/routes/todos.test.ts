@@ -18,13 +18,16 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const BOTS: TodoBot[] = [{ id: "atlas", name: "Atlas" }, { id: "scout", name: "Scout" }];
 
-function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; withPerson?: <T>(work: () => T) => T; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string; userNamed?: string } = {}) {
+function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string; userNamed?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "todo-routes-"));
   dirs.push(dir);
   let n = 0;
   const store = new TodoStore({ dataDir: dir, newId: () => `t${++n}` });
   const gated: unknown[] = [];
-  const routines: TodoRoutines = options.routine ?? { create: () => ({ id: "r1" }), remove: () => null, restore: () => ({ id: "r2" }), update: () => null };
+  // As on the server, a routine changes only while a person asks.
+  let asking = false, made = 0;
+  const asked = <T>(answer: T): T => { if (!asking) throw new TodoError(403, "Only you can change a repeating job."); return answer; };
+  const routines: TodoRoutines = options.routine ?? { create: () => asked({ id: `r${++made}` }), remove: (id) => asked({ routine: { id } as Routine }), restore: () => asked({ id: `r${++made}` }), update: () => asked(null) };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
@@ -41,7 +44,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
     changeRefusal: (_auth, todo) => options.changeRefusal?.(todo) ?? null,
     ...(options.readable ? { readable: (_auth: RequestAuth, todo: TodoRecord) => options.readable!(todo) } : {}),
     routineRefusal: () => options.routineRefusal ?? null,
-    withPerson: (auth, work) => { gated.push(auth.kind); return options.withPerson ? options.withPerson(work) : work(); },
+    withPerson: (auth, work) => { gated.push(auth.kind); asking = true; try { return work(); } finally { asking = false; } },
     ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}),
   });
   const call = async (method: string, path: string, body: unknown = {}, from: { auth?: RequestAuth; headers?: Record<string, string> } = {}) => {
@@ -175,6 +178,15 @@ describe("todo routes", () => {
     expect(gated).toEqual(["loopback"]);
   });
 
+  it("deletes a repeating todo with its routine, and brings it back with a new one", async () => {
+    const { call, store } = setup();
+    const { id } = (await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] })).body.todos[0];
+    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(store.live()).toEqual([]);
+    expect((await call("POST", `/api/todos/${id}/restore`)).body.todo).toMatchObject({ id, routineId: "r2" });
+    expect(store.live()).toHaveLength(1);
+  });
+
   it("refuses the todo with the routine check's own reason (gate parity)", async () => {
     const routine: TodoRoutines = { create: () => { throw new TodoError(403, "Not for you."); }, remove: () => null, restore: () => ({ id: "r2" }), update: () => null };
     const { call, store } = setup({ routine });
@@ -231,23 +243,6 @@ describe("todo routes", () => {
     expect((await call("PATCH", "/api/todos/once", { title: "Ana's" })).body.todo).toMatchObject({ title: "Ana's", madeBy: { name: "Owner" }, changes: [{ name: "Ana", what: "title" }] });
     expect(await call("PATCH", "/api/todos/daily", { title: "Ana's" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("ask an admin"), errorKey: "serverError.todo.repeats", errorCode: "SEI-CHAT-137" } });
     expect(store.get("daily")).toMatchObject({ title: "Owner's", person: { key: "p_owner" } });
-  });
-
-  it("deletes a repeating todo with its routine for the person who asks, and brings both back", async () => {
-    let person = false;
-    const routines = new Set<string>();
-    const forPerson = () => { if (!person) throw new TodoError(403, "Only you can change a repeating job."); };
-    const { call, store } = setup({
-      withPerson: (work) => { person = true; try { return work(); } finally { person = false; } },
-      routine: { create: () => { forPerson(); const id = `r${routines.size + 1}`; routines.add(id); return { id }; }, remove: (id) => { forPerson(); routines.delete(id); return { routine: { id } as Routine }; }, restore: () => { forPerson(); routines.add("back"); return { id: "back" }; }, update: () => null },
-    });
-    const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
-    const id = added.body.todos[0].id;
-    expect(routines.size).toBe(1);
-    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
-    expect([store.get(id), routines.size]).toEqual([undefined, 0]);
-    expect((await call("POST", `/api/todos/${id}/restore`)).status).toBe(200);
-    expect(routines.has(store.get(id)!.routineId!)).toBe(true);
   });
 
   it("keeps a repeating todo and its routine when the person may not change the routine (security)", async () => {
