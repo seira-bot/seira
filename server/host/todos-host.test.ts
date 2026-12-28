@@ -9,6 +9,7 @@ import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import { publicTodo, TodoStore, type TodoPerson } from "../todos.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createTodoPeople, type TodoPeople } from "./todo-writer.ts";
+import type { Routine } from "../routines.ts";
 import { createTodoLauncher, createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "./todos-host.ts";
 
 const dirs: string[] = [];
@@ -27,8 +28,9 @@ function setup(over: { routines?: TodoRoutines | null; audiences?: Record<string
   const removed: string[] = [];
   const updated: Array<[string, unknown]> = [];
   const routines: TodoRoutines = {
+    restore: (gone) => { made.push(gone); return { id: `r${made.length}` }; },
     create: (input) => { made.push(input); return { id: `r${made.length}` }; },
-    remove: (id) => { removed.push(id); return true; },
+    remove: (id) => { removed.push(id); return { routine: { id } as Routine }; },
     update: (id, patch) => { updated.push([id, patch]); return null; },
   };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => (over.routines === undefined ? routines : over.routines), teamCloud: false, levelFor: over.levelFor ?? (() => "chat"), ...(over.people ? { people: over.people } : {}), audienceOf: (threadId) => over.audiences?.[threadId] ?? "team" });
@@ -417,15 +419,40 @@ describe("security: repeating todos and reach", () => {
   });
 
   it("keeps the todo when the routine check refuses its removal", () => {
-    const routines: TodoRoutines = { create: () => ({ id: "r1" }), remove: () => { throw new TodoError(403, "No."); }, update: () => null };
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), restore: () => ({ id: "r2" }), remove: () => { throw new TodoError(403, "No."); }, update: () => null };
     const { host, store } = setup({ routines });
     const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
     expect(() => host.remove(todo.id)).toThrow("No.");
     expect(store.get(todo.id)).toBeDefined();
   });
 
+  it("keeps a repeating todo when its routine can't be removed, and says so", () => {
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), restore: () => ({ id: "r2" }), remove: () => { throw new Error("disk full"); }, update: () => null };
+    const { host, store } = setup({ routines });
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    expect(() => host.remove(todo.id)).toThrow("disk full");
+    expect(store.get(todo.id)).toMatchObject({ routineId: "r1" });
+  });
+
+  it("leaves a repeating todo deleted when its routine may not come back, so Undo works later", () => {
+    let refused = true;
+    const gone = { routine: { id: "r1" } as Routine, writer: "p_ana" };
+    const restored: unknown[] = [];
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), remove: () => gone, update: () => null,
+      restore: (one) => { if (refused) throw new TodoError(403, "No."); restored.push(one); return { id: "r2" }; } };
+    const { host, store } = setup({ routines });
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    host.remove(todo.id);
+    expect(() => host.restore(todo.id)).toThrow("No.");
+    expect(store.live()).toEqual([]);
+    refused = false;
+    expect(host.restore(todo.id)).toMatchObject({ routineId: "r2" });
+    expect(restored).toEqual([gone]);
+    expect(store.get(todo.id)).not.toHaveProperty("goneRoutine");
+  });
+
   it("passes a refusal from the routine check on as the plain reason", () => {
-    const refusing: TodoRoutines = { create: () => { throw new TodoError(403, "Not allowed here."); }, remove: () => true, update: () => null };
+    const refusing: TodoRoutines = { create: () => { throw new TodoError(403, "Not allowed here."); }, restore: () => ({ id: "r2" }), remove: () => null, update: () => null };
     expect(() => setup({ routines: refusing }).host.add([{ title: "x", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }], person)).toThrow("Not allowed here.");
   });
 

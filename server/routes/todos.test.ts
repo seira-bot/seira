@@ -8,6 +8,7 @@ import type { Audience } from "../audience.ts";
 import type { ThreadOwner, VisibleSet } from "../bot-visibility.ts";
 import { createTodoPeople } from "../host/todo-writer.ts";
 import { createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "../host/todos-host.ts";
+import type { Routine } from "../routines.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { TodoStore, type TodoRecord } from "../todos.ts";
 import { createTodoRoutes } from "./todos.ts";
@@ -23,7 +24,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
   let n = 0;
   const store = new TodoStore({ dataDir: dir, newId: () => `t${++n}` });
   const gated: unknown[] = [];
-  const routines: TodoRoutines = options.routine ?? { create: () => ({ id: "r1" }), remove: () => true, update: () => null };
+  const routines: TodoRoutines = options.routine ?? { create: () => ({ id: "r1" }), remove: () => null, restore: () => ({ id: "r2" }), update: () => null };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
@@ -175,7 +176,7 @@ describe("todo routes", () => {
   });
 
   it("refuses the todo with the routine check's own reason (gate parity)", async () => {
-    const routine: TodoRoutines = { create: () => { throw new TodoError(403, "Not for you."); }, remove: () => true, update: () => null };
+    const routine: TodoRoutines = { create: () => { throw new TodoError(403, "Not for you."); }, remove: () => null, restore: () => ({ id: "r2" }), update: () => null };
     const { call, store } = setup({ routine });
     const refused = await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
     expect(refused.status).toBe(403);
@@ -238,7 +239,7 @@ describe("todo routes", () => {
     const forPerson = () => { if (!person) throw new TodoError(403, "Only you can change a repeating job."); };
     const { call, store } = setup({
       withPerson: (work) => { person = true; try { return work(); } finally { person = false; } },
-      routine: { create: () => { forPerson(); const id = `r${routines.size + 1}`; routines.add(id); return { id }; }, remove: (id) => { forPerson(); return routines.delete(id); }, update: () => null },
+      routine: { create: () => { forPerson(); const id = `r${routines.size + 1}`; routines.add(id); return { id }; }, remove: (id) => { forPerson(); routines.delete(id); return { routine: { id } as Routine }; }, restore: () => { forPerson(); routines.add("back"); return { id: "back" }; }, update: () => null },
     });
     const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
     const id = added.body.todos[0].id;
@@ -251,7 +252,7 @@ describe("todo routes", () => {
 
   it("keeps a repeating todo and its routine when the person may not change the routine (security)", async () => {
     const removed: string[] = [];
-    const { call, store } = setup({ routineRefusal: "You can only view this bot.", routine: { create: () => ({ id: "r1" }), remove: (id) => { removed.push(id); return true; }, update: () => null } });
+    const { call, store } = setup({ routineRefusal: "You can only view this bot.", routine: { create: () => ({ id: "r1" }), remove: (id) => { removed.push(id); return null; }, restore: () => ({ id: "r2" }), update: () => null } });
     const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
     const id = added.body.todos[0].id;
     expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 403, body: { error: "You can only view this bot." } });

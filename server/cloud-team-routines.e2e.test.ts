@@ -259,6 +259,39 @@ it("a bot asked in chat moves reports only between places the same people read",
   expect((await shared.change("delete", fig)).status).toBe(201);
 }, hostTimeout(60_000));
 
+it("a repeating todo is deleted only by someone who sees its routine, and Undo keeps whose it is", async () => {
+  const add = async (title: string) => {
+    const added = await team.as(bob, "POST", "/api/todos", { todos: [{ title, botId: scout.id, repeat: { time: "09:00", weekdays: [] } }] });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    return added.body.todos[0] as { id: string; routineId: string };
+  };
+  const has = async (token: string, title: string) => (await routinesOf(token)).routines.some((routine) => routine.name === title);
+  const own = await add("Feed the ferns");
+  expect([await has(bob, "Feed the ferns"), await has(admin, "Feed the ferns")]).toEqual([true, false]);
+  for (const token of [admin, owner]) {
+    expect((await team.as(token, "DELETE", `/api/todos/${own.id}`)).status).toBe(403);
+    expect((await team.as(token, "PATCH", `/api/todos/${own.id}`, { botId: null })).status).toBe(403);
+  }
+  expect(await has(bob, "Feed the ferns")).toBe(true);
+  expect((await team.as(bob, "DELETE", `/api/todos/${own.id}`)).status).toBe(200);
+  expect(await has(bob, "Feed the ferns")).toBe(false);
+  expect((await team.as(admin, "POST", `/api/todos/${own.id}/restore`)).status).toBe(403);
+  expect((await team.as(bob, "POST", `/api/todos/${own.id}/restore`)).status).toBe(200);
+  expect([await has(bob, "Feed the ferns"), await has(admin, "Feed the ferns")]).toEqual([true, false]);
+  expect((await team.as(bob, "DELETE", `/api/todos/${own.id}`)).status).toBe(200);
+
+  const shared = await add("Sort the seeds");
+  expect((await team.as(bob, "PATCH", `/api/routines/${shared.routineId}`, { resultsThreadId: null, enabled: false })).status).toBe(200);
+  expect((await team.as(admin, "DELETE", `/api/todos/${shared.id}`)).status).toBe(200);
+  const back = await team.as(admin, "POST", `/api/todos/${shared.id}/restore`);
+  expect(back.status, JSON.stringify(back.body)).toBe(200);
+  expect(back.body.todo).not.toHaveProperty("goneRoutine");
+  expect((await routinesOf(bob)).routines.find((routine) => routine.name === "Sort the seeds")).toMatchObject({ id: back.body.todo.routineId, enabled: false });
+  const writers = JSON.parse(readFileSync(dataDir("lending-routines.json"), "utf8")).writers as Record<string, string>;
+  expect(writers[back.body.todo.routineId]).toBe(personKey({ id: "", email: BOB.email }));
+  expect((await team.as(bob, "DELETE", `/api/todos/${shared.id}`)).status).toBe(200);
+});
+
 it("when Bob leaves, his private routines go and the shared ones he wrote are handed over and keep running", async () => {
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: BOB.email });
   expect(left.status, JSON.stringify(left.body)).toBe(200);

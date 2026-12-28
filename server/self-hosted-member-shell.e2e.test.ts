@@ -147,11 +147,23 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     expect((await api("PATCH", `/api/todos/${daily}`, { note: "Twice" }, 403)).errorKey).toBe("serverError.todo.repeats");
     // Delete takes the routine along, and Undo sets it up again.
     const dailyRoutines = async () => ((await owner("GET", "/api/routines")).body.routines as Array<{ name: string }>).filter((routine) => routine.name === "Daily count").length;
+    /** Whether runs of this todo's routine have the owner's rights. */
+    const ownersRun = async (id: string) => {
+      const todo = ((await owner("GET", "/api/todos")).body.todos as Array<{ id: string; routineId: string }>).find((one) => one.id === id)!;
+      return Object.hasOwn(JSON.parse(readFileSync(join(dataDir, "owner-routines.json"), "utf8")).routines, todo.routineId);
+    };
     expect(await dailyRoutines()).toBe(1);
     expect((await owner("DELETE", `/api/todos/${daily}`)).status).toBe(200);
     expect(await dailyRoutines()).toBe(0);
     expect((await owner("POST", `/api/todos/${daily}/restore`)).status).toBe(200);
     expect(await dailyRoutines()).toBe(1);
+    expect(await ownersRun(daily)).toBe(true);
+    // A user's routine stays a user's when the owner deletes it and brings it back.
+    const users = (await api("POST", "/api/todos", { todos: [{ title: "Users count", botId: bot.id, repeat: { time: "09:00", weekdays: [] } }] })).todos[0].id as string;
+    expect(await ownersRun(users)).toBe(false);
+    expect((await owner("DELETE", `/api/todos/${users}`)).status).toBe(200);
+    expect((await owner("POST", `/api/todos/${users}/restore`)).status).toBe(200);
+    expect(await ownersRun(users)).toBe(false);
     // Their conversation's bot can't change one for them.
     const refused = await owner("POST", "/api/internal/todos/update", { todoId: await ownersTodo("Count the keys"), title: "Take the keys" }, { authorization: `Bearer ${await capability(bot.id, mainThread)}` });
     expect(refused.status, JSON.stringify(refused.body)).toBe(403);

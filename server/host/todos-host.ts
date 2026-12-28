@@ -10,7 +10,7 @@ import { OUTSIDE, type WorkOrigin } from "../peer-provenance.ts";
 import type { RoutineRun } from "../routines.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import type { TodoLaunch } from "../todo-runner.ts";
-import { effectivePicker, sameTitle, todoAudienceFrom, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
+import { effectivePicker, sameTitle, todoAudienceFrom, type GoneRoutine, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import type { TodoPeople } from "./todo-writer.ts";
 
@@ -37,7 +37,9 @@ export interface TodoBot {
 
 export interface TodoRoutines {
   create(input: { name: string; prompt: string; botId: string; schedule: { type: "daily"; time: string; weekdays: number[] } }): { id: string };
-  remove(id: string): boolean;
+  /** What `restore` needs to bring it back, or null when it was gone already. */
+  remove(id: string): GoneRoutine | null;
+  restore(gone: GoneRoutine): { id: string };
   update(id: string, patch: { botId?: string; name?: string; prompt?: string }): unknown;
 }
 
@@ -370,17 +372,30 @@ export function createTodosHost(deps: TodosHostDeps) {
   function remove(id: string): void {
     const current = store.get(id);
     if (!current) throw new TodoError(404, "That todo is gone.");
-    dropRoutine(current.routineId);
-    store.remove(id);
+    // Any failure keeps the todo: without it nobody would see that its routine still runs.
+    const gone = current.routineId ? deps.routines()?.remove(current.routineId) : null;
+    store.remove(id, gone ?? undefined);
   }
 
   function restore(id: string): TodoRecord {
-    const back = store.restore(id);
+    const back = store.restore(id, (todo) => {
+      const gone = todo.goneRoutine;
+      delete todo.goneRoutine;
+      if (gone && todo.botId && botById(todo.botId)) todo.routineId = restoreRoutine(gone);
+    });
     if (!back) throw new TodoError(404, "That todo can no longer be brought back.");
-    if (!back.routineId) return back;
-    const botId = back.botId;
-    const remade = botId && botById(botId) ? store.update(id, (todo) => { todo.routineId = makeRoutine(todo, botId); }) : undefined;
-    return remade ?? back;
+    return back;
+  }
+
+  function restoreRoutine(gone: GoneRoutine): string {
+    const routines = deps.routines();
+    if (!routines) throw new TodoError(409, "Repeating todos are not available on this server.");
+    try {
+      return routines.restore(gone).id;
+    } catch (error) {
+      if (error instanceof TodoError) throw error;
+      throw new TodoError(409, "This repeating todo can't be brought back as it was. Add it again.");
+    }
   }
 
   function setPicker(botId: string | null): string | null {
