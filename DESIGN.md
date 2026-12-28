@@ -201,8 +201,9 @@ Rules:
 - **Buttons size their own labels.** `.ui-button` and its variants set the
   size and weight; don't add text classes to them.
 - **Stick to the table.** No 16px or 18px body text, and no new text under 11px.
-  In the sidebar, no text is under 12px or faded with an opacity, except the
-  marks on icons and avatars (`Sidebar.text-size.test.ts`).
+  In the sidebar, no text is under 12px except keycaps and the marks on icons
+  and avatars, and only a disabled or dragged row is faded
+  (`Sidebar.text-size.test.ts`).
 - **Three weights:** 400 for text, 500 for names and labels, 600 for titles
   and for speaker names in transcripts. No 700.
 - **Sentence case everywhere.** Titles, buttons, menu items and labels.

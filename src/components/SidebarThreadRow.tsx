@@ -40,6 +40,12 @@ export function formatUpdatedAt(at: number): string {
   return new Date(at).toLocaleString(intlLocale(), { dateStyle: "short", timeStyle: "short" });
 }
 
+/** A stamp for a narrow row: the relative label, or the day alone once it is a week old. The tooltip has the time. */
+export function threadRowStamp(at: number, now: number | undefined): string {
+  if (now !== undefined && stampClock(at, now) !== undefined) return threadUpdatedLabel(at, now);
+  return formatUpdatedAt(at) && new Date(at).toLocaleDateString(intlLocale(), { dateStyle: "short" });
+}
+
 export function threadUpdatedLabel(at: number, now: number): string {
   if (stampClock(at, now) === undefined) return formatUpdatedAt(at);
   const seconds = Math.max(0, Math.round((now - at) / 1000));
@@ -294,7 +300,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const byline = threadByline(task);
   const updatedAt = threadRecency(task);
   const updatedStamp = formatUpdatedAt(updatedAt);
-  const updatedLabel = now === undefined ? updatedStamp : threadUpdatedLabel(updatedAt, now);
+  const updatedLabel = !panel ? threadRowStamp(updatedAt, now) : now === undefined ? updatedStamp : threadUpdatedLabel(updatedAt, now);
   const closed = Boolean(task.closedBy) && !status;
   const archived = isArchived(task);
   const snoozed = isSnoozed(task);

@@ -91,7 +91,7 @@ export function OwnerPicker({ target, onClose }: { target: OwnerPickerTarget | n
             <PersonFace person={person} size={20} />
             <span className="min-w-0 flex-1">
               <span className="block truncate">{person.you ? t("owner.you", { name: person.name }) : person.name}</span>
-              <span className="block truncate text-[11px] text-ink-secondary">{person.email}</span>
+              <span className="block truncate text-[12px] text-ink-secondary">{person.email}</span>
             </span>
             {person.email === shown.current && <Check size={14} className="shrink-0 text-accent" />}
           </button>
@@ -169,7 +169,7 @@ export function NeedsYouButton({ compact = false }: { compact?: boolean }) {
         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium text-warning hover:bg-raised/60">
         <Bell size={15} aria-hidden="true" className="shrink-0" />
         {!compact && <span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>}
-        <span className="rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-panel">{items.length}</span>
+        <span className="rounded-full bg-warning px-1.5 text-[12px] font-semibold tabular-nums text-panel">{items.length}</span>
       </button>
       {open && (
         <div role="menu" aria-label={t("needsYou.title")} className={cn("absolute left-2 right-2 top-full z-40 mt-1 max-h-[340px] overflow-y-auto", MENU_SHEET)}>

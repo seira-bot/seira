@@ -16,12 +16,14 @@ const BADGES = [
   { file: "SidebarTiles.tsx", on: 'data-testid="waiting-dot"' },
 ];
 
-const lines = readdirSync(here)
-  .filter((file) => /^Sidebar\w*\.tsx$/.test(file))
+/** Files with another name whose text also shows in the sidebar. */
+const SHARED = ["BulkSelectBar.tsx", "DesktopWorkspaceSwitcher.tsx", "PinnedCircleThreads.tsx", "SearchResults.tsx", "TeamOwner.tsx"];
+
+const lines = [...readdirSync(here).filter((file) => /^Sidebar\w*\.tsx$/.test(file)), ...SHARED]
   .flatMap((file) => readFileSync(join(here, file), "utf8").split("\n").map((text, index) => ({ file, text, at: `${file}:${index + 1}` })));
 
-/** The class lists on a line, so one element's opacity is not read as its neighbour's. */
-const classLists = (text: string): string[] => [...text.matchAll(/"([^"]*)"/g)].map(([, list]) => list!);
+/** Not text to read: a row in mid-drag, a control that is off, or a decoration. */
+const MAY_FADE = /\bdragging && "opacity-|disabled \? "|!tickable && "|aria-hidden="true"/;
 
 describe("sidebar text", () => {
   it("is at least 12px, except the marks on icons and avatars", () => {
@@ -32,11 +34,8 @@ describe("sidebar text", () => {
   });
 
   // check:contrast measures the ink colors at full strength, so a faded text would pass it unseen.
-  it("is never faded with an opacity", () => {
-    const faded = lines.filter(({ text }) => classLists(text).some((list) => {
-      const classes = list.split(/\s+/);
-      return classes.some((name) => /^text-\[[\d.]+px\]$/.test(name)) && classes.some((name) => /^opacity-[1-9]\d?$/.test(name));
-    }));
+  it("is not faded with an opacity while it can be read or used", () => {
+    const faded = lines.filter(({ text }) => /(?<=["`\s])opacity-[1-9]\d?(?=["`\s])/.test(text) && !MAY_FADE.test(text));
     expect(faded.map(({ at }) => at)).toEqual([]);
   });
 });
