@@ -445,7 +445,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → MCP servers",
     does: "Tool servers the person adds to give bots more abilities. They are separate from Connected apps such as Gmail, which the person signs in to. Tag one with @ in a direct chat.",
     tools: ["mcp_server"],
-    releaseNotes: ["antigravityMcp", "windowsMcpSpace", "mcpBoxFolder"],
+    releaseNotes: ["mcpOneBotOff", "antigravityMcp", "windowsMcpSpace", "mcpBoxFolder"],
   },
   {
     id: "connected-apps",
@@ -811,7 +811,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["phoneInbox", "answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["failedWorkContinued", "phoneInbox", "answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "app-tour",

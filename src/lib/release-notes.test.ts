@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.245 and the check of a server with users", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.245");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["usersServerCheck", "databasePasswords", "adminBotWords", "todoRepeatDelete", "usersPickBot", "installEmailSignIn", "sidebarText"]);
+  it("starts with 0.1.246 and the MCP server that one bot turned off", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.246");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["mcpOneBotOff", "failedWorkContinued"]);
+  });
+  it("keeps the check of a server with users for 0.1.245", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.245")!.items.map(item => item.id)).toEqual(["usersServerCheck", "databasePasswords", "adminBotWords", "todoRepeatDelete", "usersPickBot", "installEmailSignIn", "sidebarText"]);
   });
   it("keeps the update for a server with users for 0.1.244", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.244")!.items.map(item => item.id)).toEqual(["sharedServerUpdate", "todoChanges", "serverTooOld", "oldestImage"]);
