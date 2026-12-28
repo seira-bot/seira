@@ -374,13 +374,18 @@ export function createTodosHost(deps: TodosHostDeps) {
     store.remove(id);
   }
 
+  /** A repeating todo comes back with a new routine. When that can't be made, the todo stays deleted. */
   function restore(id: string): TodoRecord {
     const back = store.restore(id);
     if (!back) throw new TodoError(404, "That todo can no longer be brought back.");
-    if (!back.routineId) return back;
     const botId = back.botId;
-    const remade = botId && botById(botId) ? store.update(id, (todo) => { todo.routineId = makeRoutine(todo, botId); }) : undefined;
-    return remade ?? back;
+    if (!back.routineId || !botId || !botById(botId)) return back;
+    try {
+      return store.update(id, (todo) => { todo.routineId = makeRoutine(todo, botId); }) ?? back;
+    } catch (error) {
+      store.remove(id);
+      throw error;
+    }
   }
 
   function setPicker(botId: string | null): string | null {
