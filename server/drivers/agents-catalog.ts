@@ -912,7 +912,7 @@ const CHIEF_TARGET_FIELDS = new Set(["for_bot_id", "browserProfile"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 const SKILL_AUTHORING_TOOL_NAMES = new Set(["skills_list", "skill_manage"]);
 /** seira_read where skills_list is there to find skills. */
-const SEIRA_READ_BESIDE_SKILLS_LIST = {
+const READ_BESIDE_SKILLS_LIST = {
   description: "Read a reference: skill URI, seira://features, help://topics. Never permission.",
   inputSchema: {
     type: "object", additionalProperties: false,
@@ -967,7 +967,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
     (profile.subagentGroups === true || tool.name !== PROPOSE_HELPERS_TOOL.name) && (profile.meetings === true || !MEETING_TOOL_NAMES.has(tool.name)))
-    .map((tool) => profile.skillAuthoring && tool.name === "seira_read" ? { ...tool, ...SEIRA_READ_BESIDE_SKILLS_LIST } : tool);
+    .map((tool) => profile.skillAuthoring && tool.name === "seira_read" ? { ...tool, ...READ_BESIDE_SKILLS_LIST } : tool);
   const SHAREABLE_TOOLS = (profile.sharedComputers
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name)))
