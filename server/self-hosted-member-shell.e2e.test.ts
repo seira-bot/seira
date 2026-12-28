@@ -145,6 +145,13 @@ it("runs a member's conversation on a shared self-hosted server without a shell"
     expect(await change(api, rugs, { botId: bot.id })).toEqual(["Member bot"]);
     const daily = (await owner("POST", "/api/todos", { todos: [{ title: "Daily count", botId: bot.id, repeat: { time: "09:00", weekdays: [] } }] })).body.todos[0].id as string;
     expect((await api("PATCH", `/api/todos/${daily}`, { note: "Twice" }, 403)).errorKey).toBe("serverError.todo.repeats");
+    // Delete takes the routine along, and Undo sets it up again.
+    const dailyRoutines = async () => ((await owner("GET", "/api/routines")).body.routines as Array<{ name: string }>).filter((routine) => routine.name === "Daily count").length;
+    expect(await dailyRoutines()).toBe(1);
+    expect((await owner("DELETE", `/api/todos/${daily}`)).status).toBe(200);
+    expect(await dailyRoutines()).toBe(0);
+    expect((await owner("POST", `/api/todos/${daily}/restore`)).status).toBe(200);
+    expect(await dailyRoutines()).toBe(1);
     // Their conversation's bot can't change one for them.
     const refused = await owner("POST", "/api/internal/todos/update", { todoId: await ownersTodo("Count the keys"), title: "Take the keys" }, { authorization: `Bearer ${await capability(bot.id, mainThread)}` });
     expect(refused.status, JSON.stringify(refused.body)).toBe(403);

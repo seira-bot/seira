@@ -17,7 +17,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const BOTS: TodoBot[] = [{ id: "atlas", name: "Atlas" }, { id: "scout", name: "Scout" }];
 
-function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string; userNamed?: string } = {}) {
+function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hiddenGroups?: string[]; levels?: Record<string, string>; level?: string; routine?: TodoRoutines; routineRefusal?: string; audiences?: Record<string, Audience>; shown?: string[]; owners?: Record<string, ThreadOwner>; changeRefusal?: (todo: TodoRecord) => string | null; withPerson?: <T>(work: () => T) => T; readable?: (todo: TodoRecord) => boolean; memberRefusal?: string; userNamed?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "todo-routes-"));
   dirs.push(dir);
   let n = 0;
@@ -40,7 +40,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
     changeRefusal: (_auth, todo) => options.changeRefusal?.(todo) ?? null,
     ...(options.readable ? { readable: (_auth: RequestAuth, todo: TodoRecord) => options.readable!(todo) } : {}),
     routineRefusal: () => options.routineRefusal ?? null,
-    withPerson: (auth, work) => { gated.push(auth.kind); return work(); },
+    withPerson: (auth, work) => { gated.push(auth.kind); return options.withPerson ? options.withPerson(work) : work(); },
     ...(options.memberRefusal ? { memberRefusal: () => options.memberRefusal! } : {}),
   });
   const call = async (method: string, path: string, body: unknown = {}, from: { auth?: RequestAuth; headers?: Record<string, string> } = {}) => {
@@ -230,6 +230,33 @@ describe("todo routes", () => {
     expect((await call("PATCH", "/api/todos/once", { title: "Ana's" })).body.todo).toMatchObject({ title: "Ana's", madeBy: { name: "Owner" }, changes: [{ name: "Ana", what: "title" }] });
     expect(await call("PATCH", "/api/todos/daily", { title: "Ana's" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("ask an admin"), errorKey: "serverError.todo.repeats", errorCode: "SEI-CHAT-137" } });
     expect(store.get("daily")).toMatchObject({ title: "Owner's", person: { key: "p_owner" } });
+  });
+
+  it("deletes a repeating todo with its routine for the person who asks, and brings both back", async () => {
+    let person = false;
+    const routines = new Set<string>();
+    const forPerson = () => { if (!person) throw new TodoError(403, "Only you can change a repeating job."); };
+    const { call, store } = setup({
+      withPerson: (work) => { person = true; try { return work(); } finally { person = false; } },
+      routine: { create: () => { forPerson(); const id = `r${routines.size + 1}`; routines.add(id); return { id }; }, remove: (id) => { forPerson(); return routines.delete(id); }, update: () => null },
+    });
+    const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
+    const id = added.body.todos[0].id;
+    expect(routines.size).toBe(1);
+    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
+    expect([store.get(id), routines.size]).toEqual([undefined, 0]);
+    expect((await call("POST", `/api/todos/${id}/restore`)).status).toBe(200);
+    expect(routines.has(store.get(id)!.routineId!)).toBe(true);
+  });
+
+  it("keeps a repeating todo and its routine when the person may not change the routine (security)", async () => {
+    const removed: string[] = [];
+    const { call, store } = setup({ routineRefusal: "You can only view this bot.", routine: { create: () => ({ id: "r1" }), remove: (id) => { removed.push(id); return true; }, update: () => null } });
+    const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
+    const id = added.body.todos[0].id;
+    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 403, body: { error: "You can only view this bot." } });
+    expect(removed).toEqual([]);
+    expect(store.get(id)).toMatchObject({ routineId: "r1" });
   });
 
   it("treats a todo the person may not read as a missing one (security)", async () => {

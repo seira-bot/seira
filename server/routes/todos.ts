@@ -201,7 +201,7 @@ export function createTodoRoutes(deps: TodoRouteDeps): RouteHandler {
         if (!mayChat(visible, ownerBot(current))) throw new TodoError(403, "You cannot change this bot's todos.");
         guardChange(auth, current);
         guardRoutine(auth, current.routineId);
-        host.remove(current.id);
+        deps.withPerson(auth, () => host.remove(current.id));
         return json(res, 200, { ok: true });
       }
       if (method === "PATCH") {
