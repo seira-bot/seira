@@ -97,7 +97,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app there and adds it to the places list, or hands it to another server as its clone. The sign-in is never saved. A server that already runs the app is only connected to.",
-    releaseNotes: ["updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+    releaseNotes: ["installEmailSignIn", "updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
   },
   {
     id: "thread-trash",
@@ -342,7 +342,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
+    releaseNotes: ["usersServerCheck", "adminBotWords", "sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "trusted-users",
@@ -497,7 +497,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Text size",
     place: "Settings → Appearance → Text size (desktop app); the View menu; Ctrl or Cmd with plus, minus or 0",
     does: "Makes the whole app larger or smaller, from 90 % to 200 %, on this device. A bot can read and set it as appearance.textSize, with a number such as 1.25.",
-    releaseNotes: ["textSize"],
+    releaseNotes: ["sidebarText", "textSize"],
   },
   {
     id: "bot-dock",
@@ -803,7 +803,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["todoChanges", "boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["todoRepeatDelete", "usersPickBot", "todoChanges", "boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -826,7 +826,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["googleMasked", "bugReport", "bugReportReadable"],
+    releaseNotes: ["databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",

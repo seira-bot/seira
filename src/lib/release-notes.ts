@@ -11,6 +11,15 @@ export type ReleaseNotesView = { version: string; from: string | null; items: Re
 
 /** Newest version first, and the most important item of a version first: the popup shows six. A version with no entry shows no popup. */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { version: "0.1.245", items: [
+    { id: "usersServerCheck", icon: ShieldCheck, kind: "security" },
+    { id: "databasePasswords", icon: KeyRound, kind: "security" },
+    { id: "adminBotWords", icon: Bot, kind: "improved" },
+    { id: "todoRepeatDelete", icon: SquareKanban, kind: "fixed" },
+    { id: "usersPickBot", icon: SquareKanban, kind: "improved" },
+    { id: "installEmailSignIn", icon: Server, kind: "fixed" },
+    { id: "sidebarText", icon: Type, kind: "improved" },
+  ] },
   { version: "0.1.244", items: [
     { id: "sharedServerUpdate", icon: ShieldCheck, kind: "security" },
     { id: "todoChanges", icon: SquareKanban, kind: "improved" },
