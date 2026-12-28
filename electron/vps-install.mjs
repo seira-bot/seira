@@ -721,7 +721,7 @@ export function createInstallSession(deps) {
     }
     detached = false;
     const origin = announcedOrigin(announced);
-    if (!clone && done && !pairSeen && !fatal && failedStep === "pair" && origin) return finishWithoutLink(origin, failedSentence);
+    if (!clone && done && !pairSeen && failedStep === "pair" && origin) return finishWithoutLink(origin, failedSentence);
     throw new InstallFailure(pairSeen && !clone ? "pairFailed" : "installer", { step: failedStep ?? lastStep, sentence: failedSentence ?? fatal });
   }
 

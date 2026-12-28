@@ -66,10 +66,12 @@ tunnel=c-0123456789abcdef0123456789abcdef.example.test
 [ -f "$BOX/other-suffix" ] && tunnel=c-0123456789abcdef0123456789abcdef.other.test
 echo "::seira address https://$tunnel"
 if [ -f "$BOX/no-link" ]; then
-  echo "::seira step pair start"
-  echo "::seira step pair fail To sign in as the first admin, open https://$tunnel/pair and sign in with an emailed code as: me@example.com"
+  step=pair
+  [ -f "$BOX/other-step" ] && step=start
+  echo "::seira step $step start"
+  echo "::seira step $step fail To sign in as the first admin, open https://$tunnel/pair and sign in with an emailed code as: me@example.com"
   if [ -f "$BOX/no-link-fails" ]; then echo "::seira fail The disk is full"; exit 1; fi
-  echo "::seira done"
+  [ -f "$BOX/no-done" ] || echo "::seira done"
   exit 0
 fi
 echo "::seira step pair done"

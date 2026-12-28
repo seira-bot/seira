@@ -301,7 +301,7 @@ const expectInstalled = async () => {
   expect(document.body.textContent).toContain(t("serverInstall.installed.title"));
   expect(document.body.textContent).not.toContain("seira pair");
   expect(document.querySelector("[role=alert], [data-install-failed-step], [data-install-retry]")).toBeNull();
-  expect(document.querySelector("[data-install-details]")!.textContent).toContain(SAID);
+  expect(document.querySelector("[data-install-details][open]")!.textContent).toContain(SAID);
   await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-email-sign-in]")!.click(); });
   expect(openExternal).toHaveBeenCalledWith(`${PAGE}/pair`);
   expect(connected).not.toHaveBeenCalled();

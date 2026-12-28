@@ -188,6 +188,20 @@ test("an installer whose link doesn't fit its address is taken back, and isn't c
   } finally { await s.w.close(); }
 });
 
+test("an installer that makes no link is taken back, because the old server needs one", async () => {
+  const s = await setUp();
+  try {
+    writeFileSync(path.join(s.w.box, "no-link"), "");
+    const { done } = await s.install();
+    s.h.session.sendCode(CODE);
+    await done;
+    assert.equal((await s.h.wait("failed")).reason, "installer");
+    assert.equal(s.h.events.some((event) => event.type === "installed"), false);
+    assert.equal(existsSync(s.dir), false);
+    await s.signInGone();
+  } finally { await s.w.close(); }
+});
+
 test("a connection that stays lost during the install says that some of it may be left", async () => {
   const s = await setUp();
   try {

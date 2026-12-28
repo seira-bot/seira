@@ -648,7 +648,7 @@
   "releaseNotes.items.newSessionSaid.title": "The chat says when a bot had to start a new session",
   "releaseNotes.items.newSessionSaid.body": "When a bot on OpenCode, Cursor, Grok, Muse Code or a similar AI can't reopen its session, it goes on in a new one made from the chat. A line in the chat now says so, as it already did for Claude Code and Codex, because results of earlier tool calls are not carried over.",
   "releaseNotes.items.envEveryCompose.title": "Email sign-in settings in .env work in every Compose setup",
-  "releaseNotes.items.envEveryCompose.body": "compose.yaml and the Podman one ignored the email sign-in settings in .env. Now .env wins: what it leaves out is empty, even if another env_file sets it. Check before you update: an email list there decides who can sign in or be admin, others lose access, and a mail server there sends the codes.",
+  "releaseNotes.items.envEveryCompose.body": "compose.yaml and the Podman one ignored email sign-in and SEIRA_LOOPBACK_TRUST in .env. Now .env wins: what it lacks is empty, even if another env_file sets it, so move it there first. A list there replaces the same list in Settings: others on it lose that access. A mail server there sends codes.",
   "releaseNotes.items.pausedAskSooner.title": "A card about your paused computer comes without a delay",
   "releaseNotes.items.pausedAskSooner.body": "Right after you paused sharing in the desktop app, a card from a bot in My Cloud that needs this computer could come up to 20 seconds late. The app now tells My Cloud again at once.",
   "releaseNotes.items.openCodeUpdate.title": "Security update for bots on OpenCode",

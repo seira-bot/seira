@@ -624,7 +624,7 @@
   "releaseNotes.items.newSessionSaid.title": "O chat avisa quando um bot abriu uma sessão nova",
   "releaseNotes.items.newSessionSaid.body": "Quando um bot no OpenCode, Cursor, Grok, Muse Code ou IA parecida não consegue reabrir a sessão, ele continua em uma nova feita a partir do chat. Agora uma linha no chat avisa, como já ocorria com Claude Code e Codex, porque resultados de ferramentas anteriores não são levados.",
   "releaseNotes.items.envEveryCompose.title": "Login por e-mail no .env vale em todo Compose",
-  "releaseNotes.items.envEveryCompose.body": "O compose.yaml e o do Podman ignoravam o login por e-mail do .env. Agora o .env vale: o que falta nele fica vazio, mesmo se outro env_file o definir. Confira antes de atualizar: uma lista ali decide quem entra ou é admin, os outros perdem o acesso, e um servidor de e-mail ali envia os códigos.",
+  "releaseNotes.items.envEveryCompose.body": "O compose.yaml e o do Podman ignoravam login por e-mail e SEIRA_LOOPBACK_TRUST do .env. Agora o .env vale: o que falta nele fica vazio, mesmo se outro env_file o define; mova-o antes. Uma lista ali substitui a das Configurações: os demais perdem esse acesso. Um servidor de e-mail ali envia códigos.",
   "releaseNotes.items.pausedAskSooner.title": "O cartão sobre seu computador pausado chega sem atraso",
   "releaseNotes.items.pausedAskSooner.body": "Logo depois de você pausar o compartilhamento no app para computador, o cartão de um bot do My Cloud que precisa deste computador podia chegar até 20 segundos atrasado. Agora o app avisa o My Cloud de novo na hora.",
   "releaseNotes.items.openCodeUpdate.title": "Atualização de segurança para bots no OpenCode",

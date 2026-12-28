@@ -81,9 +81,9 @@ const checkRows = (items: Check[]) => {
     .sort((a, b) => Number(b.state === "fix") - Number(a.state === "fix"));
 };
 
-function Details({ sentences }: { sentences: string[] }) {
+function Details({ sentences, open }: { sentences: string[]; open?: boolean }) {
   if (!sentences.length) return null;
-  return <details data-install-details className="text-[13px] text-ink-secondary">
+  return <details data-install-details open={open} className="text-[13px] text-ink-secondary">
     <summary className="cursor-pointer">{t("serverInstall.details")}</summary>
     <ul className="mt-1 flex flex-col gap-1">{sentences.map((sentence, index) => <li key={`${index}-${sentence}`} className="break-words">{sentence}</li>)}</ul>
   </details>;
@@ -392,7 +392,7 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
 
   if (screen.name === "installed") return <div data-server-install="installed" className={frame}>
     <Heading title={t("serverInstall.installed.title")} sub={t("serverInstall.installed.sub")} />
-    <Details sentences={screen.sentence ? [screen.sentence] : []} />
+    <Details open sentences={screen.sentence ? [screen.sentence] : []} />
     <div className="flex flex-col gap-2">
       <button type="button" data-install-email-sign-in onClick={() => void openExternalLink(`${screen.address}/pair`)} className={PRIMARY_WIDE}>{t("connect.emailSignIn")}</button>
       <button type="button" data-install-close onClick={() => done.current()} className={QUIET_WIDE}>{t("common.close")}</button>

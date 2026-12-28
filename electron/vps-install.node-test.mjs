@@ -731,8 +731,8 @@ test("an install that finishes without a link is installed, not failed, and name
   } finally { await w.close(); }
 });
 
-test("an install that stops after the refused link, or names another host, is still a failure", async () => {
-  for (const marker of ["no-link-fails", "plain-host"]) {
+test("without a link, an install that stops, never says done, failed at another step or names another host is a failure", async () => {
+  for (const marker of ["no-link-fails", "no-done", "other-step", "plain-host"]) {
     const { w, last } = await noLink(["no-link", marker]);
     try { assert.equal(last.type, "failed", marker); } finally { await w.close(); }
   }
