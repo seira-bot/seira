@@ -43,6 +43,11 @@ describe("where an automation reports on a Cloud", () => {
     saved.resultsThreadId = "made-1";
     applyResultsInput(saved, RESULTS_MAIN, hooks);
     expect(saved.resultsThreadId, "saved again: the same chat").toBe("made-1");
+    w.tasks.get("made-1")!.title = "Renamed";
+    expect(w.destinations.routine(saved, false)).toEqual({ threadId: "made-1" });
+    const taken = world("owner");
+    taken.tasks.set("made-1", { threadId: "made-1", title: "Renamed" });
+    expect(taken.destinations.routine(saved, false), "the owner took the routine over: never the chat others read").toEqual({ threadId: "main", main: true });
   });
 
   it("gives a routine outside work wrote a chat of its own, whatever chat it names", () => {

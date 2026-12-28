@@ -56,7 +56,7 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       const main = bot && !bot.hidden ? deps.mainThread(bot.id) : undefined;
       const mainAllowed = main && (!cloud || opener === cloud.owner);
       // Without the default rule a thread it once picked is kept: on a Team Cloud it can be all that makes a moved routine private.
-      if (chosen && !(deps.byDefault && routine.resultsByDefault) && !chosen.routineRunId && !(mainAllowed && legacyResultsThread(routine.name, chosen))) return { threadId: chosen.threadId };
+      if (chosen && !(deps.byDefault && routine.resultsByDefault) && !chosen.routineRunId && !(mainAllowed && (routine.resultsToMain || legacyResultsThread(routine.name, chosen)))) return { threadId: chosen.threadId };
       if (mainAllowed) return (forceNew ? undefined : deps.byDefault?.thread(routine)) ?? { threadId: main, main: true };
       const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
       return threadId ? { threadId } : undefined;
