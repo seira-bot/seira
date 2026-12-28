@@ -50,7 +50,7 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
   if (compact || status === "ready") return null;
   return (
     <section aria-label={t("sidebar.people.title")} data-sidebar-people={status} className="px-2 pb-1">
-      <div className="px-2 pb-0.5 pt-1 text-[11px] font-medium text-ink-tertiary">{t("sidebar.people.title")}</div>
+      <div className="px-2 pb-0.5 pt-1 text-[12px] font-medium text-ink-tertiary">{t("sidebar.people.title")}</div>
       {status === "loading" ? <div role="status" className="px-2 py-1 text-[13px] text-ink-tertiary">{t("sidebar.people.loading")}</div> : (
         <div role="alert" className="flex items-center gap-2 px-2 py-1 text-[13px] text-ink-secondary">
           <span className="min-w-0 flex-1 truncate">{t("sidebar.people.failed")}</span>
