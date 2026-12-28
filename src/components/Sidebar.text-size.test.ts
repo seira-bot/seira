@@ -17,13 +17,13 @@ const BADGES = [
 ];
 
 /** Files with another name whose text also shows in the sidebar. */
-const SHARED = ["BulkSelectBar.tsx", "DesktopWorkspaceSwitcher.tsx", "PinnedCircleThreads.tsx", "SearchResults.tsx", "TeamOwner.tsx"];
+const SHARED = ["BulkSelectBar.tsx", "CloudRoomCard.tsx", "DesktopWorkspaceSwitcher.tsx", "PinnedCircleThreads.tsx", "SearchResults.tsx", "TeamOwner.tsx"];
 
 const lines = [...readdirSync(here).filter((file) => /^Sidebar\w*\.tsx$/.test(file)), ...SHARED]
   .flatMap((file) => readFileSync(join(here, file), "utf8").split("\n").map((text, index) => ({ file, text, at: `${file}:${index + 1}` })));
 
 /** Not text to read: a row in mid-drag, a control that is off, or a decoration. */
-const MAY_FADE = /\bdragging && "opacity-|disabled \? "|!tickable && "|aria-hidden="true"/;
+const MAY_FADE = /\bdragging && "opacity-|disabled \? "|!tickable && "|data-app-faces=""/;
 
 describe("sidebar text", () => {
   it("is at least 12px, except the marks on icons and avatars", () => {
