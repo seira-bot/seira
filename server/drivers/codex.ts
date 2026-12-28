@@ -3,7 +3,7 @@ export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts"
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexOwnLoginArgs } from "./codex-own-login-args.ts";
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
-import { codexGuestConfigClosed, codexHomeHasInstructions, codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
+import { assertCodexSkillsOff, codexGuestConfigClosed, codexHomeHasInstructions, codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { botBox } from "../bot-box/box.ts";
@@ -360,6 +360,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupModelRefresh;
+      turn.assertRoute?.();
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const generation = planGeneration;
       const assertPlanCurrent = () => {
@@ -1296,6 +1297,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (keepsOwnSetupOut(turn) && codexHomeHasInstructions(env)) {
           throw new Error(`This Codex has instructions of its own on this computer, so it can't run this turn. Ask the owner of this computer, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
+        await assertCodexSkillsOff(turn, () => request("skills/list", { cwds: [turn.cwd ?? homedir()] }));
+        turn.assertRoute?.();
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
           ? turn.systemStable
           : null;
@@ -1408,6 +1411,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...await codexImageInputs(turn.images),
         ];
         const startTurn = () => {
+          turn.assertRoute?.();
           promptSubmitted = true;
           startingNativeTurn = true;
           return request("turn/start", {
@@ -1625,7 +1629,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       provider: DRIVER_KIND,
       capabilities: {
         sessionModelSwitch: "unsupported",
-        guestTurns: "confined", exactToolNames: true,
+        guestTurns: "confined", hidesOwnSkills: true, exactToolNames: true,
         queueing: true,
         computerMcp: true,
         localComputerMcp: true,

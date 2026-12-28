@@ -23,6 +23,8 @@ export const AGENTS_ACTION_TOOLS: Readonly<Record<string, AgentsActionTool>> = {
   delete_trigger: { members: ["manage_trigger"], member: () => "manage_trigger" },
   manage_room: { members: ["manage_room", "create_room"], member: (args) => args.action === "create" ? "create_room" : "manage_room" },
   session_search: { members: ["session_search", "session_read"], member: (args) => given(args, "thread_id") || given(args, "message_id") ? "session_read" : "session_search" },
+  // Strict tool calling sends a left-out uri as a blank one.
+  seira_read: { members: ["seira_read", "skills_list"], member: (args) => (typeof args.uri === "string" ? args.uri.trim() : given(args, "uri")) ? "seira_read" : "skills_list" },
   show_widget: { members: ["show_widget", "update_widget"], member: (args) => given(args, "widget_id") ? "update_widget" : "show_widget" },
   show_html: { members: ["show_html", "update_html"], member: (args) => given(args, "app_id") ? "update_html" : "show_html" },
   x_search: {
@@ -85,8 +87,8 @@ function named(tool: string, member: string): string[] {
 }
 
 /** The names that identify an agents call in a tool selection. With no arguments (a tool being listed), one set per
- * call the name can make. */
-export function agentsCallIdentities(name: string, args?: unknown): string[][] {
+ * call the name can make; a call that a tool listed `beside` it makes under its own name is that tool's alone. */
+export function agentsCallIdentities(name: string, args?: unknown, beside?: readonly unknown[]): string[][] {
   const alias = aliasOf(name);
   if (alias) {
     if (args === undefined) return alias.tools.map((tool) => named(tool, name));
@@ -95,5 +97,7 @@ export function agentsCallIdentities(name: string, args?: unknown): string[][] {
   }
   const tool = actionToolOf(name);
   if (!tool) return [[name]];
-  return args === undefined ? tool.members.map((member) => named(name, member)) : [named(name, tool.member(record(args) ? args : {}))];
+  if (args !== undefined) return [named(name, tool.member(record(args) ? args : {}))];
+  return tool.members.filter((member) => member === name || !beside?.some((other) => record(other) && other.name === member))
+    .map((member) => named(name, member));
 }

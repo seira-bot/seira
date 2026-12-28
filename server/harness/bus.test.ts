@@ -62,6 +62,23 @@ describe("EventBus", () => {
     expect(seen).toHaveLength(0);
   });
 
+  it.each(["mcp__agents__seira_read", "agents__skills_list", "mcp__agents__use_tool"])("keeps %s grants and output out of live and persisted events", async (title) => {
+    const lines: string[] = [];
+    const bus = new EventBus((_file, data) => { lines.push(data); });
+    const live: RuntimeEvent[] = [];
+    bus.subscribe((event) => live.push(event));
+    const input = JSON.stringify({ name: "seira_read", arguments: { uri: "skill://private-marker/grant" } });
+    bus.publish(testEvent({ type: "item.started", itemId: "read", itemType: "tool", title, input, summary: input }));
+    bus.publish(testEvent({ type: "item.completed", itemId: "other", itemType: "tool", output: "public result", ok: true }));
+    bus.publish(testEvent({ type: "item.completed", itemId: "read", itemType: "tool", output: "private-marker instructions", ok: true }));
+    await bus.flush();
+    for (const text of [JSON.stringify(live), lines.join("")]) {
+      expect(text).toContain("public result");
+      expect(text).toContain("read");
+      expect(text).not.toContain("private-marker");
+    }
+  });
+
   it("tees every published event to the per-thread NDJSON log", async () => {
     const bus = new EventBus();
     bus.publish(testEvent({ threadId: "log-me" }));

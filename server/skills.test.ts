@@ -109,8 +109,12 @@ describe("skills prompt index budget", () => {
       const prompt = skillsSystemPrompt(bot);
       expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
       expect(prompt).toContain("2 enabled skills omitted");
-      expect(prompt).toContain("skills_list");
+      expect(prompt).toContain("Use skills_list if available");
       expect(prompt).toContain("Bot Settings > Skills");
+      const oneTool = skillsSystemPrompt(bot, undefined, undefined, "seira_read (query)");
+      expect(oneTool).toContain("Use seira_read (query) if available");
+      expect(oneTool).not.toContain("skills_list");
+      expect(Buffer.byteLength(oneTool, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
       expect(prompt).not.toContain("- bravo:");
       expect(listSkills(bot).filter((skill) => skill.enabled).map((skill) => skill.name)).toEqual(["alpha", "bravo", "charlie"]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("bravo, charlie"));
@@ -408,11 +412,17 @@ describe("install → review → enable lifecycle", () => {
     expect(readSkillFile(bot, "quoted-deploy")).toBe(source);
   });
 
-  it("preserves extra frontmatter fields such as disable-model-invocation through install", () => {
+  it("keeps an enabled manual import out of the automatic prompt and ignores unreviewed invocation changes", () => {
     const source = "---\nname: gated\ndescription: Only the person can run it.\ndisable-model-invocation: true\nallowed-tools: Read, Grep\n---\n\n# Gated\n\nBody.\n";
     const installed = installSkill(bot, "src", [{ path: "SKILL.md", content: source }]);
-    expect(installed).toMatchObject({ name: "gated" });
+    expect(installed).toMatchObject({ name: "gated", enabled: false, manualOnly: true });
     expect(readSkillFile(bot, "gated")).toBe(source);
+    expect(setSkillEnabled(bot, "gated", true)).toMatchObject({ enabled: true, manualOnly: true });
+    expect(skillsSystemPrompt(bot)).toBe("");
+    writeFileSync(join(workspaceDir(bot), "skills", "gated", "SKILL.md"), source.replace("disable-model-invocation: true", "user-invocable: false"));
+    const [changed] = listSkills(bot);
+    expect(changed).toMatchObject({ enabled: false });
+    expect(changed).not.toHaveProperty("modelOnly");
   });
 
   it("writes only what may live in the folder and lists the rest in skippedFiles", () => {
@@ -437,7 +447,7 @@ describe("install → review → enable lifecycle", () => {
   });
 
   it("migrates workspace manifests disabled and adopts only old app-owned native links", () => {
-    const content = SKILL("legacy-skill");
+    const content = SKILL("legacy-skill").replace("description:", "user-invocable: 'OFF'\ndescription:");
     installSkill(bot, "legacy:test", [{ path: "SKILL.md", content }]);
     setSkillEnabled(bot, "legacy-skill", true);
 
@@ -452,7 +462,7 @@ describe("install → review → enable lifecycle", () => {
     const userLink = join(workspaceDir(bot), ".claude", "skills", "user-owned");
     symlinkSync(external, userLink, process.platform === "win32" ? "junction" : "dir");
 
-    expect(listSkills(bot)).toMatchObject([{ name: "legacy-skill", enabled: false }]);
+    expect(listSkills(bot)).toMatchObject([{ name: "legacy-skill", enabled: false, modelOnly: true }]);
     expect(existsSync(join(stateDir, "skills.json"))).toBe(true);
     expect(existsSync(legacyManifest)).toBe(false);
     expect(JSON.parse(readFileSync(join(stateDir, "skills.json"), "utf8"))["legacy-skill"].enabled).toBe(false);
@@ -641,6 +651,22 @@ describe("staged skill writes", () => {
     });
     expect(listStagedSkillWrites(bot)).toEqual([]);
     expect(skillsSystemPrompt(bot)).toContain("- file-expense:");
+  });
+
+  it("changes invocation policy only when a learned revision is approved", () => {
+    const name = "learned-invocation";
+    const stage = (action: "create" | "update", fields: string) => {
+      const content = SKILL(name).replace("description:", `${fields}\ndescription:`);
+      const staged = stageSkillWrite(bot, { action, ...(action === "update" && { targetName: name }), files: [{ path: "SKILL.md", content }] });
+      if ("error" in staged) throw new Error(staged.error);
+      return () => applyStagedSkillWrite(bot, staged.id, { expectedSha256: staged.sha256 });
+    };
+    expect(stage("create", "user-invocable: 0")()).toMatchObject({ enabled: true, modelOnly: true });
+    const approve = stage("update", "disable-model-invocation: YES");
+    expect(skillsSystemPrompt(bot)).toContain(name);
+    expect(approve()).toMatchObject({ enabled: true, manualOnly: true });
+    expect(listSkills(bot)[0]).not.toHaveProperty("modelOnly");
+    expect(skillsSystemPrompt(bot)).toBe("");
   });
 
   it("updates only the reviewed skill version and preserves the latest enablement", () => {

@@ -133,6 +133,7 @@ export function createClearHistory(deps: ClearHistoryDeps) {
       join(data, "box-uploads", one.botId, one.task.threadId),
       join(data, "events", `${one.task.threadId}.ndjson`),
       join(data, "native", `${one.task.threadId}.ndjson`),
+      join(data, "knowledge-activity", `${one.task.threadId}.ndjson`),
     ]);
     const kept = deps.keptAttachments();
     if (kept) {

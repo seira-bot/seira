@@ -302,6 +302,14 @@ describe("GitHub through the connection", () => {
     expect(answer).toMatchObject({ status: 200, body: { status: "failed", error: "This template's folder can't be read. (SEI-TEAM-126)" } });
   });
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a library template with a file that can't be opened is refused with its code, not as a deleted one", async () => {
+    const { request, made, dataDir } = setup();
+    expect((await request(ADMIN, "POST", `/api/share/${made().card.id}/library`)).status).toBe(201);
+    chmodSync(join(teamTemplatesFolder(dataDir), "reporter", "bot.md"), 0o000);
+    expect(await request(ADMIN, "POST", "/api/share/import?preview=1", { library: "reporter" }))
+      .toEqual({ status: 400, body: { error: "A file in this folder can't be read, or it changed while Seira read it.", errorCode: "SEI-TEAM-126" } });
+  });
+
   it("an old team file is refused with its reason and code, in the preview and in the import", async () => {
     const { request } = setup({ importDeps: async () => ({}) as never });
     const old = (manifest: unknown) => ({ files: { "team.seirateam.json": JSON.stringify(manifest) } });

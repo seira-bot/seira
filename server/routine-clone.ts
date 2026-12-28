@@ -10,7 +10,7 @@ export function cloneRoutine(routine: Routine): Routine {
   };
 }
 
-export function cloneRun(run: RoutineRun): RoutineRun {
+export function snapshotRun(run: RoutineRun): RoutineRun {
   return {
     ...run,
     ...(run.workflowRetry ? { workflowRetry: { ...run.workflowRetry } } : {}),
@@ -18,4 +18,11 @@ export function cloneRun(run: RoutineRun): RoutineRun {
     denials: run.denials ? [...run.denials] : undefined,
     ...(run.stepThreads ? { stepThreads: structuredClone(run.stepThreads) } : {}),
   };
+}
+
+export function cloneRun(run: RoutineRun): RoutineRun {
+  const copy = snapshotRun(run);
+  // Only the host owns dispatch evidence and pending Workshop projections.
+  if (copy.command) delete copy.command;
+  return copy;
 }

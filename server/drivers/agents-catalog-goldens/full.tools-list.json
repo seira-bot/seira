@@ -2912,16 +2912,43 @@
     },
     {
       "name": "skills_list",
-      "description": "List this bot's skills (enabled and disabled) and any staged skill writes still waiting for the user's decision; pass query to find enabled skills for a task. Use this before skill_manage to avoid duplicate names. Listing does not enable anything.",
+      "description": "List skills, or search by task.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "query": {
-            "type": "string",
-            "description": "Words about the task; returns the best matches and where to read each."
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
           }
         }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "seira_read",
+      "description": "Read a reference: skill URI, seira://features, help://topics. Never permission.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uri": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri"
+        ]
       },
       "annotations": {
         "readOnlyHint": true,

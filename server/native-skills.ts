@@ -1,62 +1,57 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
-import { nativeSkillFolders, readFileNoFollow, skillIndexBlock, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
+import { nativeSkillFolders, skillIndexBlock, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
 import { isInside, resolveThroughLinks } from "./sentinel/paths.ts";
-import { entryExistsWithoutFollowing } from "./skill-storage.ts";
+import { skillInvocation } from "./skill-library.ts";
+import { entryExistsWithoutFollowing, readRegularFile } from "./skill-storage.ts";
 import type { SkillListing } from "./skills.ts";
+import { TASK_WORKSPACES_DIR } from "./workspace.ts";
 
 export interface NativeSkill extends ImportedSkillView {
   /** The skills folder it was found in. */
   source: string;
   sha256: string;
-  /** `user-invocable: false`: the model may use it, but `/` never runs it. */
-  modelOnly?: true;
+  resolvedFolder: string;
 }
 
-/** A turn's folder and each folder above it, up to the nearest git root, never the home folder, which holds the person's
- * own skills: where Claude Code (2.1.304) looks for `.claude/skills`. */
-function projectLevels(cwd: string, home: string): string[] {
+/** Engine confinement must cover every ancestor the CLI can load. Grants stop at a repository or the
+ * managed task root; without either, no parent of the working folder grants access. */
+function projectLevels(cwd: string, home: string, scope: "engine" | "native" | "project"): string[] {
   const levels: string[] = [];
-  for (let at = resolve(cwd); at !== resolve(home); at = dirname(at)) {
+  const stop = resolve(home);
+  for (let at = resolve(cwd); at !== stop; at = dirname(at)) {
     levels.push(at);
-    if (entryExistsWithoutFollowing(join(at, ".git")) || dirname(at) === at) break;
+    if ((scope === "native" && at === TASK_WORKSPACES_DIR) || entryExistsWithoutFollowing(join(at, ".git"))) return levels;
+    if (dirname(at) === at) break;
   }
+  if (scope !== "engine" && levels.length > 1) levels.length = 1;
   return levels;
 }
 
-/** A skill folder may be a link, as the engine follows it; SKILL.md itself must be a plain file of a skill's size. As in
- * Claude Code (2.1.304), the folder names the command, frontmatter is optional, and `user-invocable: false` keeps a
- * skill out of `/` (here, out of the list too unless `modelOnly` asks for it). */
-function readNativeSkill(root: string, name: string, modelOnly = false): NativeSkill | null {
+/** Claude Code (2.1.304) uses the folder name as the command even without frontmatter. */
+function readNativeSkill(root: string, name: string): NativeSkill | null {
   const folder = join(root, name);
   const file = join(folder, "SKILL.md");
-  try {
-    const info = lstatSync(file);
-    if (!info.isFile() || info.size > SKILL_FILE_MAX_BYTES) return null;
-  } catch {
-    return null;
-  }
-  const text = readFileNoFollow(file)?.toString("utf8");
+  const text = readRegularFile(file, SKILL_FILE_MAX_BYTES);
   if (!text) return null;
   const frontmatter = readSkillFrontmatter(text);
-  const notInvocable = /^(?:false|no|off|0)$/i.test(frontmatter?.fields["user-invocable"] ?? "");
-  if (notInvocable && !modelOnly) return null;
   const firstParagraph = (frontmatter?.body ?? text).trim().split(/\r?\n\s*\r?\n/)[0]!.replace(/\s+/g, " ");
   const description = (frontmatter?.fields.description || firstParagraph).slice(0, DESCRIPTION_MAX);
   return {
-    name, description, folder, file, source: root, sha256: createHash("sha256").update(text).digest("hex"),
-    ...(notInvocable ? { modelOnly: true as const } : {}),
+    name, description, folder, file, source: root, resolvedFolder: resolveThroughLinks(folder),
+    sha256: createHash("sha256").update(text).digest("hex"),
+    ...skillInvocation(frontmatter?.fields),
   };
 }
 
 /** Each skill in `roots`, the first of a name winning. */
 /** `outside`: no skill whose folder, links followed, is in there. `within`: only skills whose folder, links followed, is in
  * there. */
-function skillsIn(roots: readonly string[], options: { modelOnly?: boolean; outside?: string; within?: string } = {}, seen = new Set<string>()): NativeSkill[] {
+function skillsIn(roots: readonly string[], options: { outside?: string; within?: string; taskRoot?: string } = {}, seen = new Set<string>()): NativeSkill[] {
   return roots.flatMap((root) => {
     let names: string[];
     try {
@@ -66,11 +61,13 @@ function skillsIn(roots: readonly string[], options: { modelOnly?: boolean; outs
     }
     return names.flatMap((name) => {
       if (seen.has(name)) return [];
-      const real = options.outside || options.within ? resolveThroughLinks(join(root, name)) : "";
-      if (options.outside && isInside(real, options.outside)) return [];
-      if (options.within && !isInside(real, options.within)) return [];
-      const skill = readNativeSkill(root, name, options.modelOnly);
-      if (!skill) return [];
+      const folder = resolveThroughLinks(join(root, name));
+      if (options.outside && isInside(folder, options.outside)) return [];
+      if (options.within && !isInside(folder, options.within)) return [];
+      // A task's native links must not turn another bot's or thread's files into shared skills.
+      if (options.taskRoot && folder !== join(options.taskRoot, relative(TASK_WORKSPACES_DIR, root), name)) return [];
+      const skill = readNativeSkill(root, name);
+      if (!skill || skill.resolvedFolder !== folder) return [];
       seen.add(name);
       return [skill];
     });
@@ -81,15 +78,28 @@ function skillsIn(roots: readonly string[], options: { modelOnly?: boolean; outs
  * `.claude/skills` (2.1.304) and Codex's `.agents/skills` (0.167). */
 const ENGINE_PROJECT_DIRS: Record<string, string> = { claudeAgent: ".claude/skills", codex: ".agents/skills" };
 
+export function nativeProjectSkillFolders(driverKind: string, cwd: string | null, home: string): string[] {
+  const dir = ENGINE_PROJECT_DIRS[driverKind];
+  return dir && cwd ? projectLevels(cwd, home, "engine").map((level) => join(level, dir)) : [];
+}
+
 /** The skills an engine loads by itself for turns in `cwd` (null: no folder of its own), read only. The person's own
  * folder wins a name, as in Claude Code, then the nearer project folder. */
 export function nativeSkills(
   engine: SkillTurnEngine,
   options: { claudeUserSkills: boolean; cwd: string | null; home?: string },
 ): NativeSkill[] {
+  const home = engine.environment?.HOME ?? options.home ?? homedir();
+  const seen = new Set<string>();
+  const personal = skillsIn(nativeSkillFolders(engine, options), {}, seen);
   const dir = ENGINE_PROJECT_DIRS[engine.driverKind];
-  const project = dir && options.cwd ? projectLevels(options.cwd, options.home ?? homedir()).map((level) => join(level, dir)) : [];
-  return skillsIn([...nativeSkillFolders(engine, options), ...project]);
+  if (!dir || !options.cwd) return personal;
+  const levels = projectLevels(options.cwd, home, "native");
+  const top = levels.at(-1);
+  if (!top) return personal;
+  const root = resolveThroughLinks(top);
+  const boundary = top === TASK_WORKSPACES_DIR ? { taskRoot: root } : { within: root };
+  return personal.concat(skillsIn(levels.map((level) => join(level, dir)), boundary, seen));
 }
 
 const PROJECT_SKILL_DIRS = [".agents/skills", "agents/skills", ".claude/skills"];
@@ -102,12 +112,10 @@ export function projectSkills(engine: SkillTurnEngine, options: { cwd: string; d
   const dataDir = resolveThroughLinks(options.dataDir);
   if (isInside(resolveThroughLinks(options.cwd), dataDir)) return [];
   const dirs = PROJECT_SKILL_DIRS.filter((dir) => dir !== ENGINE_PROJECT_DIRS[engine.driverKind]);
-  const levels = projectLevels(options.cwd, options.home ?? homedir());
-  const inRepo = levels.some((level) => entryExistsWithoutFollowing(join(level, ".git")));
-  const used = inRepo ? levels : levels.slice(0, 1);
-  const top = used.at(-1);
+  const levels = projectLevels(options.cwd, options.home ?? homedir(), "project");
+  const top = levels.at(-1);
   if (!top) return [];
-  return skillsIn(used.flatMap((level) => dirs.map((dir) => join(level, dir))), { modelOnly: true, outside: dataDir, within: resolveThroughLinks(top) });
+  return skillsIn(levels.flatMap((level) => dirs.map((dir) => join(level, dir))), { outside: dataDir, within: resolveThroughLinks(top) });
 }
 
 /** After the skills from this computer, in a turn's skills index. */
@@ -136,6 +144,8 @@ export function nativeSkillListing(skill: NativeSkill, enabled = true): SkillLis
     warnings: [],
     skippedFiles: [],
     origin: "native",
+    ...(skill.manualOnly ? { manualOnly: true } : {}),
+    ...(skill.modelOnly ? { modelOnly: true } : {}),
   };
 }
 
@@ -145,5 +155,7 @@ export function projectSkillListing(skill: NativeSkill): SkillListing & { origin
 }
 
 export function readNativeSkillFile(skill: NativeSkill): string | null {
-  return readFileNoFollow(skill.file)?.toString("utf8") ?? null;
+  if (resolveThroughLinks(skill.folder) !== skill.resolvedFolder) return null;
+  const text = readRegularFile(skill.file, SKILL_FILE_MAX_BYTES);
+  return text !== null && createHash("sha256").update(text).digest("hex") === skill.sha256 ? text : null;
 }

@@ -396,8 +396,8 @@ createInterface({ input: child.stdout }).on("line", (line) => {
       || (result.nextCursor !== undefined && typeof result.nextCursor !== "string")) {
       return rejectRequest(message.id, -32603, "Invalid tool catalog on a restricted connection");
     }
-    result.tools = result.tools.filter((tool: Json) => (DIRECTORY && isDirectoryTool(tool.name))
-      || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }));
+    result.tools = result.tools.filter((tool: Json, _index: number, beside: Json[]) => (DIRECTORY && isDirectoryTool(tool.name))
+      || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }, undefined, beside));
   }
   if (SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     result.tools = fitToolList(result.tools, SCHEMA_PROFILE, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));

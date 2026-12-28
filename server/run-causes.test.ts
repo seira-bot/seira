@@ -36,7 +36,7 @@ function rig(over: Partial<RunCausesDeps> = {}) {
   const flaggedSince = vi.fn(async (since: number) => state.runs.filter((run) => run.startedAt >= since));
   const causes = createRunCauses({
     file: join(dir, "run-causes.json"), now: () => now, on: () => state.on, workflows: () => workflows, flaggedSince,
-    failedSteps: async () => ["Bash"], botReady: (botId) => botId !== "ghost", enqueue, ...over,
+    failedSteps: async () => ["Bash"], botReady: (botId) => botId !== "ghost", hidesOwnSkills: (botId, own) => (own?.instanceId ?? botId) !== "grok", enqueue, ...over,
   });
   return { causes, workflows, saved, state, enqueue, flaggedSince, file: join(dir, "run-causes.json"), later: (ms: number) => { now += ms; } };
 }
@@ -98,6 +98,19 @@ describe("run causes", () => {
     r.state.runs.push(flagged("next-day", { startedAt: NOW + 24 * 60 * MINUTE }));
     await r.causes.check();
     expect(r.enqueue.mock.calls.at(-1)![0].deliveryId, "the next day starts again").toBe("next-day");
+  });
+
+  it("starts no review its bot's AI would refuse, and leaves the day's number to the others, until the step has an AI of its own", async () => {
+    const r = rig(), ids = () => r.enqueue.mock.calls.map(([input]) => input.deliveryId);
+    const workflow = r.saved.get(r.causes.enable())!;
+    r.later(MINUTE);
+    r.state.runs = [...Array.from({ length: RUN_REVIEW_DAY_MAX }, (_, n) => flagged(`grok-${n}`, { botId: "grok", startedAt: NOW + n })), flagged("scout-1", { startedAt: NOW + 100 })];
+    await r.causes.check();
+    expect(ids()).toEqual(["scout-1"]);
+    r.saved.set(workflow.id, { ...workflow, steps: workflow.steps.map((step) => step.kind === "bot" ? { ...step, modelSelection: { instanceId: "claude", model: "opus" } } : step) });
+    await r.causes.check();
+    expect(ids()).toHaveLength(RUN_REVIEW_DAY_MAX);
+    expect(ids()).toContain("grok-0");
   });
 
   it("skips a hidden bot and keeps going when one start fails", async () => {

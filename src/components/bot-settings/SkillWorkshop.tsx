@@ -6,7 +6,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStore } from "@/state/store";
 import { lineDiff } from "../../../shared/line-diff";
-import type { SkillDraft, WorkshopAction, WorkshopEntry, WorkshopEvaluation, WorkshopView } from "../../../shared/skill-workshop";
+import type { SkillDraft, SkillUsage, WorkshopAction, WorkshopEntry, WorkshopEvaluation, WorkshopView } from "../../../shared/skill-workshop";
 import { useBotEditor } from "./BotEditorContext";
 import { SampleComparison } from "./SampleComparison";
 
@@ -84,6 +84,14 @@ function ArchiveAction({ name, sha256, revision, unknown, run }: {
   );
 }
 
+function UsageStats({ usage }: { usage: SkillUsage }) {
+  const { calls, passed, failed, lastUsed } = usage;
+  return <>
+    <p className="tabular-nums">{t("skills.learning.stats", { calls, passed, failed })}</p>
+    {lastUsed !== undefined && <p>{t("skills.learning.last", { date: date(lastUsed) })}</p>}
+  </>;
+}
+
 function SkillControls({ skill, run, sharing, authoring }: {
   skill: WorkshopEntry; run: Run; sharing: ReturnType<typeof shareLearnedSkillsMode>; authoring: boolean;
 }) {
@@ -94,8 +102,7 @@ function SkillControls({ skill, run, sharing, authoring }: {
   const title = archived ? t("skills.learning.archived", { name }) : shared ? t("skills.learning.shared", { name }) : name;
   return (
     <Disclosure title={title}>
-      <p className="tabular-nums">{t("skills.learning.stats", { calls: skill.calls, passed: skill.passed, failed: skill.failed })}</p>
-      {skill.lastUsed && <p>{t("skills.learning.last", { date: date(skill.lastUsed) })}</p>}
+      <UsageStats usage={skill} />
       {!archived && <>
         {skill.canRate && skill.lastUsed && <div className="flex flex-wrap items-center gap-2">
           {sharing === "auto" && !shared && !locked && !skill.failed && <p>{t("skills.learning.autoShare")}</p>}
@@ -121,7 +128,8 @@ function SkillControls({ skill, run, sharing, authoring }: {
           {maintenance && <ArchiveAction key={skill.revision ?? sha256} revision={skill.revision} {...target} run={run} unknown={findings.includes("unknown")} />}
         </div>
       </>}
-      {history.length > 0 && <Disclosure title={t("botPanel.page.history")}>
+      {(skill.legacyUsage || history.length > 0) && <Disclosure title={t("botPanel.page.history")}>
+        {skill.legacyUsage && <div className="space-y-2 pt-1"><p>{t("skills.learning.legacy")}</p><UsageStats usage={skill.legacyUsage} /></div>}
         {history.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2">
           <span className="tabular-nums">{date(version.at)} · <code>{version.sha256.slice(0, 8)}</code></span>
           {authoring && !locked && <button type="button" className={button}

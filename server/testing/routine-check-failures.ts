@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
 
-import { RoutineManager, type RoutineCheckResult } from "../routines.ts";
+import type { RoutineCheckResult } from "../routine-check-pacing.ts";
+import { RoutineManager } from "../routines.ts";
 
 const [dir, mode] = process.argv.slice(2);
 let resolve!: (result: RoutineCheckResult) => void;

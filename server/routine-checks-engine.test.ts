@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CHECK_BOOT_HOLD_MS, CHECK_RUNS_PER_DAY } from "./routine-check-pacing.ts";
+import { CHECK_BOOT_HOLD_MS, CHECK_RUNS_PER_DAY, type RoutineCheckResult, type RoutineChecks } from "./routine-check-pacing.ts";
 import { CHECK_WAKE_MS } from "./routine-due.ts";
-import { RoutineManager, type Routine, type RoutineCheckResult, type RoutineChecks, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
+import { RoutineManager, type Routine, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];

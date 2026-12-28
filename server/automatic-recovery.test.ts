@@ -1,6 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { checksChainCatalog, chosenRecoveryBackups, nextRecoveryIndex, offersModel, recoveryCapabilityError, startupBackups, untriedRecoveryBackups,
+import { approveTurnRoutes, checksChainCatalog, chosenRecoveryBackups, nextRecoveryIndex, offersModel, recoveryCapabilityError, startupBackups, untriedRecoveryBackups,
   walksRecoveryChain, dropRecoveryBackups, withoutRecoveryBackups, withTried } from "./automatic-recovery.ts";
+import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
+
+describe("the AI a turn was approved for", () => {
+  const selection = { instanceId: "work", model: "claude-sonnet-5" };
+  const ada = { email: "ada@example.test" }, bob = { email: "bob@example.test" }, changed = "The AI destination changed.";
+  function approve(account?: ProviderSnapshot["account"]) {
+    const now = { account, url: "https://one.example.test/v1?key=first", instance: { enabled: true, driverKind: "claudeAgent" } as ProviderInstance };
+    const routes = approveTurnRoutes([selection], { get: () => now.instance, knownSnapshot: () => ({ state: "available", account: now.account }) },
+      () => ({ work: { driver: "claudeAgent", config: { url: now.url } } }));
+    return { now, stamp: () => routes.stamp(selection), other: () => routes.stamp({ ...selection, model: "claude-opus-5-5" }) };
+  }
+
+  it("stays approved while its account is only now read, or can't be read again, and never for another account", () => {
+    const { now, stamp } = approve();
+    now.account = ada;
+    const first = stamp();
+    now.account = undefined;
+    expect(stamp()).toBe(first);
+    now.account = bob;
+    expect(stamp).toThrow(changed);
+  });
+
+  it("is refused at another address, on a replaced or switched-off engine and for another model, but not with a new key", () => {
+    const { now, stamp, other } = approve(ada);
+    const first = stamp();
+    expect(other).toThrow(changed);
+    now.url = "https://one.example.test/v1?key=second";
+    expect(stamp()).toBe(first);
+    now.url = "https://two.example.test/v1?key=second";
+    expect(stamp).toThrow(changed);
+    for (const instance of [{ enabled: true, driverKind: "claudeAgent" }, { enabled: false, driverKind: "claudeAgent" }]) {
+      const again = approve(ada);
+      again.now.instance = instance as ProviderInstance;
+      expect(again.stamp).toThrow(changed);
+    }
+  });
+});
 
 describe("automatic recovery capabilities", () => {
   const engine = { driverKind: "qwenAgent", capabilities: {

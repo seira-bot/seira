@@ -9,11 +9,12 @@ import { advertisedSchema, ENFORCED_KEYWORDS, outOfBounds } from "./agents-schem
 
 const record = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Every switch on: each tool the catalog can list, in the form tools/list sends it. */
-const LISTED = availableTools(catalogProfileFromEnv({
-  SEIRA_BOT_ID: WATCHER_OPTIONS_CARD_BOT_ID, SEIRA_CHIEF_OF_STAFF: "1", SEIRA_SKILL_AUTHORING_ENABLED: "1", SEIRA_SHARED_COMPUTERS_ENABLED: "1",
+const listed = (authoring: boolean) => availableTools(catalogProfileFromEnv({
+  SEIRA_BOT_ID: WATCHER_OPTIONS_CARD_BOT_ID, SEIRA_CHIEF_OF_STAFF: "1", SEIRA_SKILL_AUTHORING_ENABLED: authoring ? "1" : "0", SEIRA_SHARED_COMPUTERS_ENABLED: "1",
   SEIRA_VOICE_NOTES: "1", SEIRA_X_RESEARCH: "1", SEIRA_RESEARCH: "1", SEIRA_TEAM_PEOPLE: "1", SEIRA_SEIRA: "1",
 }));
+/** Every switch on: each tool the catalog can list, in the fullest form tools/list sends it. */
+const LISTED = listed(true).map((tool) => tool.name === "seira_read" ? listed(false).find((entry) => entry.name === "seira_read")! : tool);
 
 /** Each keyword the advertised node lacks, with where it sat in the full one. */
 function omitted(full: unknown, listed: unknown, path: string, out: Array<{ path: string; keyword: string; value: unknown }>) {

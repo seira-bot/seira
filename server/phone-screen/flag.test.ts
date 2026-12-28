@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { BundledSkill } from "../skill-library.ts";
 import { endHoldUnlessOn, usbPhoneOffered, usbPhoneTakeoverEnabled } from "./flag.ts";
 import { createPhoneHold, type PhoneHold } from "./hold.ts";
 
-const skill = (defaultEnabled: boolean, ...requiredCapabilities: string[]) => ({ manifest: { defaultEnabled, requiredCapabilities } }) as unknown as BundledSkill;
+const skill = (defaultEnabled: boolean, ...requiredCapabilities: string[]) => ({ manifest: { defaultEnabled, requiredCapabilities } });
 const engine = (phoneMcp?: boolean) => ({ adapter: { capabilities: { phoneMcp } } });
 const ON = { features: { usbPhoneTakeover: true } };
 

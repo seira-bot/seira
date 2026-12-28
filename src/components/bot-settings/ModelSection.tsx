@@ -36,6 +36,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
           }
         />
         {noShell && <p role="status" className="mt-3 text-[13px] text-warning">{t("model.section.noShell")}</p>}
+        {instance?.refusesUsers && <p role="status" data-refuses-users className="mt-3 text-[13px] text-warning">{t("model.section.refusesUsers")}</p>}
         {!draft && <ThreadModelsLine bot={bot} className="mt-3" />}
         {!draft && <div className="mt-3 text-[13px] text-ink-secondary">{t("model.section.installationDefault")}</div>}
       </div>

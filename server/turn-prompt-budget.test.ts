@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import { chiefOfStaffSystemPrompt } from "./chief-of-staff.ts";
 import { codexDeveloperInstructions, syncCodexInstructions } from "./drivers/codex-instructions.ts";
 import { withVolatileNote } from "./drivers/prompt-split.ts";
+import { bundledRows, eligibleBundles, knowledgeIndex, skillFinder } from "./knowledge.ts";
 import { meetingsUnavailablePrompt } from "./meetings/prompt.ts";
 import { REPLY_HABITS_PROMPT } from "./reply-habits.ts";
 import { setupSystemPrompt } from "./setup-mode.ts";
+import { loadBundledSkills } from "./skill-library.ts";
 import { computerSelectionPrompt } from "./surface.ts";
 import { memoryRulesPrompt, workspaceDir } from "./workspace.ts";
 import {
@@ -50,6 +52,8 @@ async function measured(): Promise<Record<string, number>> {
     "chief-of-staff": bytes(chief),
     // The bot's own memory paths vary with the data folder, so they count as empty strings here.
     "memory-rules": bytes(memoryRulesPrompt(BOT.id, { managedWrites: true }).replaceAll(JSON.stringify(workspaceDir(BOT.id)).slice(0, -1), "\"")),
+    // The app's own skills by address, in a direct chat whose bot may write skills. A phone over USB adds one, a bot's own come on top.
+    "skill-index": bytes(knowledgeIndex(bundledRows(eligibleBundles(loadBundledSkills(), false, true, true), BOT.id, "thread-budget"), skillFinder(true))),
     ...Object.fromEntries(directChatParts(true).map((part) => [part.id, bytes(part.text)])),
     ...Object.fromEntries(KINDS.map((kind) => [`computer:${kind}`, bytes(computerPrompt(kind) + longCommandsPrompt(kind))])),
     "claude:direct-chat": bytes(chat.stable),
@@ -71,6 +75,7 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "sign-in": 2546,
   "chief-of-staff": 4850,
   "memory-rules": 2048,
+  "skill-index": 1974,
   "setup": 2396,
   "meetings": 224,
   "computer-selection": 1263,

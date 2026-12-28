@@ -7987,6 +7987,7 @@
   "runReview.causes": "机器人自己写出原因",
   "runReview.causesHint": "花费中出现需要留意的运行时，它的机器人会在旁边写下可能的原因。何时写由工作流「Review bot work」决定。",
   "runReview.footnoteCauses": "「复盘并改进」仍然只有在你按下发送时才会发出。原因来自工作流「Review bot work」：它的机器人不会更改任何内容，不会访问任何已连接的应用，每天最多运行 20 次。",
+  "runReview.footnoteEngines": "为此，机器人需要使用 Claude Code、Codex、pi 或通过 API 密钥使用的模型。",
   "runReview.saveFailed": "无法保存，请重试。",
   "rhythm.page.privacy": "Seira 根据你使用它的时间来学习这些。数据只保存在你的 Seira 中，机器人只能看到一行摘要。",
   "rhythm.page.privacyModel": "机器人每条消息都会收到这些时间的一行摘要，因此机器人所用的 AI 服务也会收到。你拒绝过的建议，在“忘记”之后依然保持拒绝。",

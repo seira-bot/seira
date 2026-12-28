@@ -107,6 +107,11 @@ function writeRemoved(dataDir: string, people: Iterable<string>): void {
   writeFileAtomic(join(dataDir, REMOVED_FILE), `${JSON.stringify({ version: 1, people: [...new Set(people)].sort() }, null, 2)}\n`, { mode: 0o600 });
 }
 
+/** Every address the two files name: who holds a place, and who an admin removed. */
+export function peopleOnFile(dataDir: string): string[] {
+  return [readKept(dataDir), readRemoved(dataDir)].flatMap((read) => (read.state === "ok" ? read.people : []));
+}
+
 /** Live sessions as sessions.json holds them, for the CLI, which runs beside the server or without it. */
 export function sessionsFromFile(dataDir: string, now: number = Date.now()): PeopleSession[] {
   try {

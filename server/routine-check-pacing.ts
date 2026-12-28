@@ -1,7 +1,7 @@
 // When a routine's checks may hand work to the AI. The checks themselves always run (reminders and the brief need no
 // AI); these rules only hold back the one run their items would start, and held items wait for a later check.
 import { outcomesNewestFirst } from "./routine-outcomes.ts";
-import type { RoutineRun } from "./routines.ts";
+import type { Routine, RoutineRun } from "./routines.ts";
 
 /** The first checks after Seira starts wait this long, so they never compete with the person's first prompt. */
 export const CHECK_BOOT_HOLD_MS = 2 * 60_000;
@@ -45,4 +45,17 @@ export function checkHold(runs: readonly RoutineRun[], routineId: string, now: n
   if (checkRunsLeft(runs, routineId, now) === 0) return "capped";
   const until = checkBackoffUntil(runs, routineId);
   return until !== null && until > now ? "backoff" : undefined;
+}
+
+/** What a routine's checks found: items for one AI run, a sentence while an app cannot be read, and the next time they
+ * have something to do on time. */
+export interface RoutineCheckResult { run?: { prompt: string; key: string }; trouble?: string; troubleCode?: string; wakeAt?: number }
+
+export interface RoutineChecks {
+  /** Runs a routine's checks. With `hold` they may do only what needs no AI, and their items wait. */
+  check(routine: Routine, context: { manual: boolean; hold?: CheckHold }): Promise<RoutineCheckResult>;
+  /** Items handed to a run that was never queued. */
+  release(key: string): void;
+  /** A run holding checked items ended. Called again on later changes to that run. */
+  settled(run: RoutineRun): void;
 }

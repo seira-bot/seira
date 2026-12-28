@@ -9,13 +9,13 @@ import { fullFacts, makeBot, makeRoom } from "@/testing/palette-fixtures";
 const fixture = vi.hoisted(() => ({
   dispatch: vi.fn(),
   view: "chat",
-  skills: [{ name: "weekly-report", description: "Write the weekly report", enabled: true }, { name: "off-skill", description: "", enabled: false }],
+  commands: [{ name: "weekly-report", description: "Write the weekly report" }],
   api: vi.fn(),
 }));
 
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  fixture.api.mockImplementation(async (path: string) => (path.includes("/skills") ? { skills: fixture.skills } : path.startsWith("/api/whiteboards") ? { whiteboards: [] } : { hits: [] }));
+  fixture.api.mockImplementation(async (path: string) => (path.includes("/skills?view=commands") ? { commands: fixture.commands } : path.startsWith("/api/whiteboards") ? { whiteboards: [] } : { hits: [] }));
   return {
     ...original,
     api: fixture.api,
@@ -103,7 +103,7 @@ describe("prefixes in the palette", () => {
     expect(searches()).toEqual([`/api/search?q=${encodeURIComponent("@meti")}&limit=12`]);
   });
 
-  it("lists the open bot's enabled skills with /, and picking one opens a new thread with the skill in the message box, unsent", async () => {
+  it("lists the open bot's manual skills with /, and picking one opens a new thread with the skill in the message box, unsent", async () => {
     type("/");
     await settle();
     expect(rowIds()).toEqual(["skill:weekly-report"]);

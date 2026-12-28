@@ -11,6 +11,7 @@ describe("seira-docs skill guide", () => {
   it("mounts when the person asks about the app's own settings, and stays out of ordinary work", () => {
     for (const text of [
       "Where does Seira keep its bots?",
+      "Can I rotate a token for linked agents?",
       "how do I change the approval level for one bot",
       "Open Seira 的配置文件在哪",
       "where are my bot's routines stored",
@@ -43,10 +44,18 @@ describe("seira-docs skill guide", () => {
     }
   });
 
-  it("names Workflows and sends questions about the app to app_settings action=features", () => {
+  it("distinguishes product help from live navigation and status checks", () => {
     expect(guide).toContain("Workflows");
     expect(guide).toContain("workflows.db");
     expect(guide).toContain("app_settings action=features");
+    expect(guide).toContain("action=places");
+    expect(guide).toContain("action=show_place");
+    expect(guide).toContain("seira://features");
+    expect(guide).toContain("help://topics");
+    expect(guide).toContain("A2A");
+    expect(guide).toContain("routines, webhooks or app events");
+    expect(guide).toContain("read-only phone status check if offered");
+    expect(guide).toContain("saved and effective values");
   });
 
   it("sends the reader to the app before the docs, and never asks for a key to be quoted", () => {

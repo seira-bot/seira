@@ -3,6 +3,7 @@ import { ArrowLeft, FlaskConical, Trash2, Workflow as WorkflowIcon } from "lucid
 
 import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowProposal, type WorkflowStepKind } from "../../../shared/workflows";
 import { listOf } from "@/lib/cloud-send";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ui } from "@/lib/ui-anchor";
 import type { Routine } from "@/lib/routines";
@@ -241,7 +242,7 @@ function SaveLine({ status, graph, botName, onRetry, onReload }: {
     : status.state === "changed" ? t("workflow.problem.changed")
     : t("workflow.save.failed");
   return (
-    <div role="status" aria-live="polite" data-workflow-save={status.state} className="flex min-w-0 items-center gap-2 text-[12px] leading-4 text-ink-secondary">
+    <div role="status" aria-live="polite" data-workflow-save={status.state} className={cn("flex min-w-0 items-center gap-2 text-[12px] leading-4 text-ink-secondary", status.state !== "saved" && status.state !== "saving" && "lg:order-last lg:basis-full lg:ps-2")}>
       <span className="min-w-0">{text}</span>
       {status.state === "changed" && <button type="button" onClick={onReload} className="shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-raised">{t("workflow.reload")}</button>}
       {status.state === "failed" && <button type="button" onClick={onRetry} className="shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-raised">{t("common.tryAgain")}</button>}

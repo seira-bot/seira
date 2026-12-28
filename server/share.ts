@@ -4,8 +4,8 @@
 // it is read through parsePackageDocument (trust "file") and added by the package importer, additively, with routines
 // paused and connections left for the person to set up.
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
 import type { ErrorCode } from "../shared/error-codes.ts";
@@ -37,6 +37,9 @@ import { admitSkillFiles, skillFileRefusalWords } from "../shared/skill-files.ts
 import { writeFileAtomic } from "./atomic.ts";
 import { createTeamPackageExport, TeamExportError, type ExportablePackageSkill, type TeamExportSkip } from "./package-export.ts";
 import type { Routine } from "./routines.ts";
+import { namesPrivatePlace } from "./skill-export.ts";
+import { readNoFollow } from "./skill-folder.ts";
+import { directoryEntryState } from "./skill-storage.ts";
 import { COMMUNITY_MAX_BYTES, COMMUNITY_MAX_FILES, type CommunityPublisher } from "./share-publish.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { parseTeamManifest } from "./team-manifest.ts";
@@ -98,6 +101,7 @@ type TemplateRecord = z.output<typeof recordSchema>;
 const SKIP_WORDS: Record<string, string> = {
   picture_too_large: "a picture over 64 KB", picture_invalid: "a picture that couldn't be read", files_not_shared: "files attached to a routine",
   lead_not_in_group_chat: "a group chat goal whose lead isn't in the chat", skill_changed: "a skill that changed while it was being shared",
+  skill_private_place: "a skill that names a folder of yours or a skill:// address",
   skill_conflict: "a skill two bots have in different versions", bot_skill_limit: "skills past a bot's limit", team_skill_limit: "skills past the department's limit",
 };
 const skipWords = (skip: TeamExportSkip) => `${SKIP_WORDS[skip.reason] ?? "an item that can't be shared"} (${skip.part})`;
@@ -132,6 +136,11 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
   let total = 0, count = 0;
   const take = (rel: string) => {
     const full = join(root, rel);
+    let folder = root;
+    for (const part of rel.split(sep).slice(0, -1)) {
+      folder = join(folder, part);
+      if (directoryEntryState(folder) !== "directory") return;
+    }
     let stat;
     try {
       stat = lstatSync(full);
@@ -143,8 +152,9 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
     if (++count > SHARE_FOLDER_MAX_FILES) throw tooManyFolderFiles();
     total += stat.size;
     if (total > SHARE_FOLDER_MAX_BYTES) throw folderTooLarge();
-    const bytes = readFileSync(full);
-    files[rel.split(sep).join("/")] = /\.(md|json)$/.test(rel) ? bytes.toString("utf8") : new Uint8Array(bytes);
+    const bytes = readNoFollow(full, stat.size);
+    if (!bytes || bytes.length !== stat.size) throw new ShareError("A file in this folder can't be read, or it changed while Seira read it.", 400, "folder_unreadable");
+    files[rel.split(sep).join("/")] = /\.(md|json)$/.test(rel) ? bytes.toString("utf8") : bytes;
   };
   const directories = (rel: string) => {
     try {
@@ -191,25 +201,40 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
 
 export function writeFolder(dir: string, files: Record<string, string | Uint8Array>): void {
   mkdirSync(dir, { recursive: true });
-  for (const [path, value] of Object.entries(files)) {
-    const target = join(dir, ...path.split("/"));
-    if (!inside(dir, target)) continue;
-    mkdirSync(join(target, ".."), { recursive: true });
-    writeFileSync(target, value);
+  if (directoryEntryState(dir) !== "directory") throw new ShareError("Choose a real folder, not a link.", 400, "folder_unreadable");
+  for (const path of Object.keys(files)) {
+    const parts = path.split("/");
+    if (parts.some((part) => !part || part === "." || part === ".." || part.includes("\\")) || !inside(dir, join(dir, ...parts))) {
+      throw new ShareError("A template file has an invalid path.");
+    }
+    let folder = dir;
+    for (const part of parts.slice(0, -1)) {
+      folder = join(folder, part);
+      const state = directoryEntryState(folder);
+      if (state === "unsafe") throw new ShareError("A template folder is a link or file.");
+      if (state === "missing") mkdirSync(folder);
+    }
   }
+  for (const [path, value] of Object.entries(files)) writeFileAtomic(join(dir, path), value, { mode: 0o600, durable: false });
 }
 
 /** The package a folder holds, re-checked: refused when an edit put a key- or password-shaped value back in. */
 function folderPackage(dir: string, scope: TemplateScope): PackageDocument {
   let folder: ShareFolder;
+  if (directoryEntryState(dirname(dir)) !== "directory" || directoryEntryState(dir) !== "directory") {
+    throw new ShareError("This template's folder is gone. Make the template again.", 410, "folder_gone");
+  }
   try {
     folder = readShareFolder(readFolderFromDisk(dir));
   } catch (error) {
-    if (error instanceof ShareError) throw new ShareError("This template's folder is gone. Make the template again.", 410, "folder_gone");
     if (error instanceof PackageFormatError) throw error;
     throw withheld(new ShareError(error instanceof Error ? error.message : "This template's folder can't be read.", 400, "folder_unreadable"));
   }
   if (folder.kind !== "package" || folder.scope !== scope) throw new ShareError(`This template's folder no longer holds its ${scope === "bot" ? "bot.md" : "team.md"}.`, 400, "folder_gone");
+  if (folder.document.package.skills?.entries.some((skill) => namesPrivatePlace(skill.instructions)
+      || (skill.source && namesPrivatePlace(skill.source)) || skill.files?.some((file) => namesPrivatePlace(file.content)))) {
+    throw new ShareError("Remove private skill links and paths to your own folders from the template before sharing.");
+  }
   const secrets = packageSecretFindings(folder.document);
   if (secrets.length) throw new ShareError(`Something in ${secrets[0]} looks like a key or password. Remove it from the template, then try again.`, 400, "secret");
   return folder.document;
@@ -329,13 +354,19 @@ export function createShareHost(deps: ShareHostDeps) {
     const fileSkips = new Set<string>();
     for (const bot of bots) {
       for (const skill of skills.skillsByBot.get(bot.id) ?? []) {
+        delete skill.files;
         const stored = deps.skillFiles ? deps.skillFiles(bot, skill.name) : [];
         if (stored === null) {
           fileSkips.add(`the files beside skill ${skill.name}, which changed since they came in`);
           continue;
         }
         const admitted = admitSkillFiles(stored);
-        if (admitted.files.length) skill.files = admitted.files;
+        const portable = admitted.files.filter((file) => {
+          if (!namesPrivatePlace(file.content)) return true;
+          fileSkips.add(`${skill.name}/${file.path}, which names a folder of yours or a skill:// address`);
+          return false;
+        });
+        if (portable.length) skill.files = portable;
         for (const refused of admitted.refused) fileSkips.add(`${skill.name}/${refused.path}, which ${skillFileRefusalWords(refused.reason)}`);
       }
     }

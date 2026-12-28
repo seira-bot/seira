@@ -66,7 +66,7 @@ export function spawnHoldingSlot<T extends ChildProcess>(release: () => void, sp
   }
 }
 
-const STARTUP_METHODS = new Set(["initialize", "config/read", "thread/start", "thread/resume", "thread/unarchive", "turn/start"]);
+const STARTUP_METHODS = new Set(["initialize", "config/read", "skills/list", "thread/start", "thread/resume", "thread/unarchive", "turn/start"]);
 
 /** A loaded host can take minutes to start an app-server and its MCP servers; later calls answer quickly. */
 export function codexRpcTimeoutMs(method: string): number {

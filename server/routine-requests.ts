@@ -24,10 +24,10 @@ import {
   type Routine,
   type RoutineInput,
   type RoutineManager,
-  type RoutineRequestCommit,
   type RoutineSchedule,
   type RoutineScheduleInput,
 } from "./routines.ts";
+import type { RoutineRequestCommit } from "./routine-request-records.ts";
 import type {
   RoutineRequestCardData,
   RoutineRequestChanges,

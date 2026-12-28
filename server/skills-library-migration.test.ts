@@ -243,6 +243,27 @@ describe("skills library migration", () => {
 });
 
 describe("skills library boot sweep", () => {
+  it("leaves private learned revisions and conflicting script bundles in place on restart", () => {
+    const root = mkdtempSync(join(tmpdir(), "seira-skills-migration-lib-"));
+    const name = "pending-review";
+    const staged = skills.stageSkillWrite(botA, {
+      action: "create", source: "learn:conversation", files: [{ path: "SKILL.md", content: SKILL(name) }],
+    });
+    if ("error" in staged) throw new Error(staged.error);
+    expect(skills.applyStagedSkillWrite(botA, staged.id, { expectedSha256: staged.sha256 })).toMatchObject({ enabled: true });
+    const second = "team-check";
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(second) }]);
+    library.installLibrarySkill({
+      name: second, source: "package:test", instructions: SKILL(second), files: [{ path: "check.py", content: "print(1)" }], root,
+    });
+    const report = migration.runSkillsLibraryBootSweep({ bots: [{ id: botA }], root });
+    expect(report.assignments).toEqual({});
+    expect(skills.readSkillFile(botA, name)).toBe(SKILL(name));
+    expect(skills.readSkillFile(botA, second)).toBe(SKILL(second));
+    expect(library.readLibrarySkillFile(name, root)).toBeNull();
+    expect(existsSync(join(root, "archive"))).toBe(false);
+  });
+
   it("does not assign a disabled private copy when shared approval changes later", () => {
     const name = "disabled-not-assigned";
     skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);

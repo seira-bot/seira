@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -376,6 +377,23 @@ describe("Pi MCP extension registration", () => {
       expect(await f.handlers.get("tool_call")?.({ toolName: "mail_read_notes_2" })).toMatchObject({ block: true });
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
+
+  it.each([
+    { authoring: "1", scope: { allow: ["mcp:agents:skills_list"] }, tools: ["agents_skills_list"], excluded: undefined },
+    { authoring: "0", scope: { allow: ["mcp:agents:skills_list"] }, tools: ["agents_seira_read"], excluded: { uri: "help://topics" } },
+    { authoring: "0", scope: { allow: ["mcp:agents:seira_read"] }, tools: ["agents_seira_read"], excluded: { query: "invoices" } },
+  ])("keeps finding and reading skills to the selection, authoring $authoring: $scope", async ({ authoring, scope, tools, excluded }) => {
+    const agents = { command: process.execPath, args: [fileURLToPath(new URL("./agents-proxy.ts", import.meta.url))],
+      env: { SEIRA_HARNESS_URL: "http://127.0.0.1:9", SEIRA_BOT_ID: "bot-pi", SEIRA_THREAD_ID: "thread-pi", SEIRA_COMMS_TOKEN: "unused", SEIRA_SKILL_AUTHORING_ENABLED: authoring } };
+    scopeConfig(scope, { mcpServers: { agents } });
+    const f = scopedApi([...tools]);
+    await extension(f.api);
+    try {
+      expect(f.tools.map((tool) => tool.name)).toEqual(tools);
+      if (excluded) await expect(f.tools[0]!.execute("excluded", excluded, undefined, undefined, { ui: { confirm: async () => true } })).rejects.toThrow("Tool selection excludes this tool");
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
   it("registers a big URL server as three tools, asking only about the tool call_tool runs", async () => {
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300) });
     try {

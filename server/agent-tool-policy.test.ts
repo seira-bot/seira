@@ -16,6 +16,7 @@ describe("built-in agent tool read policy", () => {
       "trigger_info",
       "list_waits",
       "skills_list",
+      "seira_read",
       "list_unread_notifications",
       "usage_limits",
       "machine_budget",

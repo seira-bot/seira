@@ -10,7 +10,7 @@ import { transcriptText } from "../replies.ts";
 import type { BotRecord, Message } from "../store.ts";
 import { PROFILE_PROMPT } from "../system-prompt.ts";
 import { createAppSettings, WRITE_BUDGET } from "./host.ts";
-import { findUiPlaces, settingsPlaceById, settingsPlaceText, uiPlaceText } from "./places.ts";
+import { findUiPlaces, settingsPlaceById, settingsPlaceText, uiPlaceText, type PlaceFacts } from "./places.ts";
 import { SETTINGS_PLACES } from "../../shared/settings-places.ts";
 
 const dirs: string[] = [];
@@ -18,7 +18,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false } = {}) {
+function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false; facts?: PlaceFacts; phone?: boolean; tools?: Set<string> } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "settings-cards-"));
   dirs.push(dataDir);
   const messages: Array<Message & { threadId: string }> = [];
@@ -32,8 +32,11 @@ function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; h
     messagesFor: () => messages as never,
     patchMessage: () => null,
   };
+  const tools = options.tools ?? new Set(["app_settings"]);
   const host = createAppSettings({
     store: store as never, dataDir, entries: [],
+    product: () => ({ tools, reader: false, phone: options.phone === true, workspace: false }),
+    places: () => options.facts ?? {},
     asker: () => (options.owner === false ? { kind: "refused", code: "not-owner" } : { kind: "clean" }),
     guestDriven: () => options.guest === true,
     requestCredential: async () => ({ status: 500, body: {} }),
@@ -42,7 +45,9 @@ function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; h
     ...(options.cards === false ? {} : { cards: { here: () => options.here !== false, on: () => options.on ?? null } }),
   });
   const show = (place: unknown, extra: Record<string, unknown> = {}, generation = "g1") => host.handle({ action: "show_place", place, ...extra }, { botId: "kiwi", threadId: "t-kiwi", generation });
-  return { show, messages, host };
+  const query = async (action: "features" | "places" | "find", query?: string) =>
+    String((await host.handle({ action, query }, { botId: "kiwi", threadId: "t-kiwi", generation: "g1" })).body.text);
+  return { show, messages, host, query };
 }
 
 const SEARCH = UI_PLACES.find((place) => place.id === "sidebar.search")!;
@@ -92,6 +97,72 @@ describe("app_settings show_place", () => {
       if (known) expect(messages[0], place.id).toMatchObject({ uiPlace: { id: place.id }, text: settingsPlaceText(known) });
       else expect(messages, place.id).toEqual([]);
     }
+  });
+
+  it("rechecks Linked agents for each viewer and does not leak unavailable places through search or suggestions", async () => {
+    const facts = { desktop: true, shared: true, cloud: false };
+    const { query, show, messages } = fixture({ facts });
+    expect(await query("features", "A2A")).toContain("Settings → People → Linked agents");
+    expect(await query("places", "A2A")).toContain("Id for show_place: linked-agents");
+    facts.shared = false;
+    for (const action of ["features", "places", "find"] as const) {
+      expect(await query(action, "A2A")).not.toContain("Settings → People → Linked agents");
+    }
+    expect(await query("places")).not.toContain("linked-agents");
+    expect((await show("linked-agents", { admin: true, shared: true })).status).toBe(404);
+    expect((await show("linked-agent")).body.error).not.toContain("linked-agents");
+    expect(messages).toEqual([]);
+    const member = fixture({ owner: false, facts: { desktop: false, cloud: false } });
+    expect(await member.query("features", "A2A")).not.toContain("Settings → People → Linked agents");
+    expect(await member.query("places", "settings")).not.toContain("Id for show_place");
+  });
+
+  it("shows the models for helper tasks only where helper tasks are on, and a self-hosted server's pages only to its admin", async () => {
+    expect((await fixture({ facts: { desktop: true, helperTasks: true } }).show("helper-models")).status).toBe(200);
+    expect((await fixture({ facts: { desktop: true, helperTasks: false } }).show("helper-models")).status).toBe(404);
+    for (const place of ["dashboard", "estates", "clone", "linked-servers"]) {
+      expect((await fixture({ facts: { desktop: false, cloud: false } }).show(place)).status, place).toBe(200);
+      expect((await fixture({ facts: { desktop: false, cloud: false, admin: false } }).show(place)).status, place).toBe(404);
+      expect((await fixture({ facts: { desktop: false, cloud: true } }).show(place)).status, place).toBe(404);
+    }
+  });
+
+  it("keeps workflows separate from the workflow tool and hides child destinations with the view", async () => {
+    const facts = { workflows: true };
+    const tools = new Set(["app_settings"]);
+    const { query, show, messages } = fixture({ facts, tools });
+    const supported = await query("features", "workflows");
+    expect(supported).toContain("Workflows — Automations → Workflows");
+    expect(supported).toContain("tools: none available");
+    tools.add("workflow");
+    expect(await query("features", "workflows")).toContain("tools: workflow");
+    expect(await query("places", "workflow")).toContain("automations.workflows");
+    facts.workflows = false;
+    expect(await query("features", "workflows")).not.toContain("Automations → Workflows");
+    expect(await query("places", "workflow")).not.toContain("Id for show_place");
+    for (const id of ["automations.workflows", "workflow.delete", "message.draw-workflow"]) {
+      expect((await show(id)).status).toBe(404);
+    }
+    expect(messages).toEqual([]);
+  });
+
+  it.each([false, true])("does not infer device presence or authorization from USB phone tools being %s", async (phone) => {
+    const { query, messages } = fixture({ phone });
+    const feature = await query("features", "Android");
+    expect(feature).toContain("Android phone over USB");
+    expect(feature).toContain(`USB phone tools: ${phone ? "available" : "unavailable"} this turn`);
+    expect(feature).toContain("Device presence and USB authorization: unknown");
+    expect(messages).toEqual([]);
+  });
+
+  it("does not trust an app_settings grant named by the model after scope was narrowed", async () => {
+    const tools = new Set(["app_settings"]);
+    const { show, host, messages } = fixture({ tools });
+    tools.clear();
+    expect((await show("keys", { tools: ["app_settings"] })).status).toBe(403);
+    const set = await host.handle({ action: "set", id: "general.language", value: "de" }, { botId: "kiwi", threadId: "t-kiwi", generation: "g1" });
+    expect(set.status).toBe(403);
+    expect(messages).toEqual([]);
   });
 
   it("a card for a Settings place changes no setting and writes no decision", async () => {

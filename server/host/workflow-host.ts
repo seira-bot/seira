@@ -6,6 +6,7 @@ import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowBuiltIn, type WorkflowFra
 import type { AutomationReports } from "../automation-reports.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkflowRoutineOptions } from "../routine-dispatch.ts";
+import type { AutomationCommand, AutomationTurn } from "../routine-command.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { PublicError } from "../public-error.ts";
 import type { ReportReader, ReportSource } from "../routine-execution.ts";
@@ -29,17 +30,17 @@ export interface WorkflowTurnOptions {
   runOn: RoutineRunOn;
   automationSource: RoutineRunTrigger;
   automationRunId: string;
+  automationCommand?: AutomationCommand;
   continuesRun?: boolean;
   onSettled: (outcome: HostTurnResult) => void;
   onDispatchError: (message: string) => void;
 }
 
 /** One bot step of a room goal: a turn of that step's bot in the goal's room conversation. */
-export interface WorkflowRoomTurn {
+export interface WorkflowRoomTurn extends AutomationTurn {
   groupId: string;
   threadId: string;
   botId: string;
-  prompt: string;
   runId: string;
   continuesRun: boolean;
   settle(result: StepResult): void;
@@ -48,7 +49,7 @@ export interface WorkflowRoomTurn {
 export interface WorkflowHostDeps {
   dataDir: string;
   store: Pick<Store, "bot" | "patchTask" | "taskByThread" | "projectBotForTask">;
-  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "runNow" | "enqueueWebhook" | "cancelRun" | "update" | "workflowRunState" | "bindStepThread" | "runForThread"> | null;
+  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "runNow" | "enqueueWebhook" | "cancelRun" | "update" | "workflowRunState" | "bindStepThread" | "runForThread" | "commandProblem"> | null;
   routineHooks(): Pick<RoutineManagerOptions, "createTask" | "interruptTurn"> | null;
   /** The model a new chat of this bot opens on for the run: `modelSelection` or the routine's, while the bot may still use it. */
   chatModel(botId: string, run: RoutineRun, modelSelection: ModelSelection | undefined): ModelSelection | undefined;
@@ -169,7 +170,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
       const groupId = turn.run.groupId;
       if (!deps.rooms || !groupId) return turn.settle({ ok: false, error: "Room goals are unavailable." });
       try {
-        deps.rooms.startTurn({ groupId, threadId: turn.threadId, botId: turn.botId, prompt: turn.prompt, runId: turn.run.id, continuesRun: turn.continuesRun, settle: turn.settle });
+        deps.rooms.startTurn({ groupId, threadId: turn.threadId, botId: turn.botId, prompt: turn.prompt, automationCommand: turn.automationCommand, runId: turn.run.id, continuesRun: turn.continuesRun, settle: turn.settle });
       } catch (error) {
         failed(error);
       }
@@ -181,6 +182,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
         runOn: turn.run.runOn,
         automationSource: turn.run.triggerSource ?? (turn.run.manual ? "manual" : "schedule"),
         automationRunId: turn.run.id,
+        automationCommand: turn.automationCommand,
         continuesRun: turn.continuesRun,
         onSettled: (outcome) => turn.settle(stepResult(outcome)),
         onDispatchError: (message) => turn.settle({ ok: false, error: message }),
@@ -198,6 +200,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
     botState: deps.botState,
     threadFor,
     bindThread: (run, threadId, access) => deps.routines()?.bindStepThread(run.id, threadId, access),
+    commandProblem: (runId, stepId) => deps.routines()?.commandProblem(runId, stepId),
     startTurn,
     stopTurn: async (botId, threadId, runId) => {
       const run = deps.routines()?.listRuns().find((candidate) => candidate.id === runId);

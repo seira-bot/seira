@@ -1036,6 +1036,22 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.find((e) => e.type === "turn.completed")).toMatchObject({ ok: true });
   });
 
+  it("leaves its own skills out of a turn that reads none, and keeps them in one that only works without a shell", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284" });
+    const argvOf = async (turn: { threadId: string; skillsConfined?: true }) => {
+      const dump = join(scratch, `dump-${turn.threadId}.json`);
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      await instance.adapter.sendTurn({ text: "hello", approvalMode: "ask", guestConfined: true, ...turn });
+      await recorder.until((event) => event.type === "turn.completed" && event.threadId === turn.threadId);
+      return (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    };
+    const user = await argvOf({ threadId: "t-user", skillsConfined: true }), phone = await argvOf({ threadId: "t-owners-phone" });
+    const denied = (argv: string[]) => argv[argv.indexOf("--disallowedTools") + 1]!.split(",");
+    expect([user.includes("--disable-slash-commands"), denied(user).includes("Skill")]).toEqual([true, true]);
+    expect([phone.includes("--disable-slash-commands"), denied(phone).includes("Skill")]).toEqual([false, false]);
+    expect([user, phone].every((argv) => argv.includes("--restricted"))).toBe(true);
+  });
+
   it("stops a guest's turn when the CLI kept a shell, and refuses one too old to confine it", async () => {
     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_KEEP_BASH: "1" });
     await instance.adapter.sendTurn({ threadId: "t-kept", text: "hello", approvalMode: "ask", guestConfined: true, confinedWhy: "This routine was made before this update." });

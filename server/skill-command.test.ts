@@ -125,6 +125,20 @@ describe("words a person typed", () => {
     expect(typedBy(bot, "first line\n/standup.")).toContain(`Read ${JSON.stringify(file)}`);
   });
 
+  it("runs a skill named inside /document or /sheet, with that command still in front", () => {
+    const bot = botWith("standup");
+    expect(typedBy(bot, "/document /standup for Q3")).toMatch(/^\/document The user ran your standup skill with \/standup\.[\s\S]*\n\nRequest: for Q3$/);
+    expect(typedBy(bot, "/sheet the budget, then /standup it")).toMatch(/^\/sheet The user ran your standup skill[\s\S]*\n\nRequest: the budget, then \/standup it$/);
+  });
+
+  it("gives /whiteboard to a skill of that name only where the turn has no Seira tools", () => {
+    const bot = { id: botWith("whiteboard") } as BotRecord;
+    const typed = "/whiteboard our flow";
+    const run = (agents: boolean) => host.prepareSkillCommand(bot, "thread", typed, undefined, [typedLine(typed)], true, false, undefined, [], agents);
+    expect(run(true)).toMatchObject({ text: typed, selected: [], clarification: false });
+    expect(run(false).text).toContain("ran your whiteboard skill");
+  });
+
   it("runs every skill named in one message", () => {
     const bot = botWith("review", true, botWith("standup"));
     const standup = join(workspaceDir(bot), "skills", "standup", "SKILL.md");

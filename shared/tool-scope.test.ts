@@ -119,4 +119,18 @@ describe("per-bot tool selection", () => {
     expect(toolScopeWidens({ allow: null }, { allow: [] })).toBe(false);
     expect(toolScopeWidens({ allow: null }, { allow: ["native:read"] })).toBe(true);
   });
+
+  it("counts each thing an agents tool newly does as added authority, though the tool was allowed for another", () => {
+    const allow = (...names: string[]) => ({ allow: names.map((name) => `mcp:agents:${name}`) });
+    const deny = (...names: string[]) => ({ deny: names.map((name) => `mcp:agents:${name}`) });
+    for (const [before, after] of [
+      [allow("skills_list"), allow("seira_read")], [allow("seira_read"), allow("skills_list", "seira_read")],
+      [deny("seira_read"), {}], [deny("skills_list"), undefined],
+      [allow("session_read"), allow("session_search")], [allow("create_trigger"), allow("trigger")], [deny("manage_room"), {}],
+    ]) expect(toolScopeWidens(before, after), JSON.stringify([before, after])).toBe(true);
+    for (const [before, after] of [
+      [allow("skills_list", "seira_read"), allow("skills_list")], [allow("*"), allow("seira_read", "skills_list")],
+      [{}, deny("seira_read")], [allow("trigger"), allow("create_trigger")],
+    ]) expect(toolScopeWidens(before, after), JSON.stringify([before, after])).toBe(false);
+  });
 });

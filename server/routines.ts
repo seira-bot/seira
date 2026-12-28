@@ -3,14 +3,17 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { DATA_DIR } from "./config.ts";
-import { TURN_NOT_ENDED, type RuntimeEvent } from "./contracts.ts";
+import { TURN_NOT_ENDED, type RuntimeEvent, type TurnStartResult } from "./contracts.ts";
+import {
+  commandProblem, commandRange, deliverCommand, explainEndedElsewhere, pendingCommand, projectCommands, runsOnDisk,
+  type AutomationCommand, type CommandAccepted, type CommandAttempt, type CommandState, type InstructionRange, type OpenCommandRuns,
+} from "./routine-command.ts";
 import { OwnedFile } from "./atomic.ts"; import { saveSoon } from "./save-batch.ts"; import { RunProgressSave } from "./routine-progress-save.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { activeRunsOf, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import { clockWentBack, pullBackNextRuns } from "./routine-clock-back.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
-import type { RoutineRequestOperation } from "../shared/routine-request.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
 import { limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
@@ -41,9 +44,12 @@ import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts";
 import { sanitizeInput, workflowLookupFor } from "./routine-input.ts";
 import { bindThread, isLiveThread, runOfThread, type StepThreads } from "./routine-step-threads.ts";
 import { targetMissing, targetState, type RoutineTargetOptions } from "./routine-target.ts";
-import { startRoutineWork, type WorkflowRoutineOptions } from "./routine-dispatch.ts"; import { cloneRoutine, cloneRun } from "./routine-clone.ts"; import { activeRunOf, runById } from "./routine-run-lookup.ts";
+import { startRoutineWork, type WorkflowRoutineOptions } from "./routine-dispatch.ts"; import { cloneRoutine, cloneRun, snapshotRun } from "./routine-clone.ts"; import { activeRunOf, runById } from "./routine-run-lookup.ts";
 import { applyCheckResult, clipRunOutput, codedLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
-import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
+import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold, type RoutineCheckResult, type RoutineChecks } from "./routine-check-pacing.ts";
+import {
+  routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt,
+} from "./routine-request-records.ts";
 import { resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 import { PublicError } from "./public-error.ts";
 
@@ -107,6 +113,7 @@ export interface RoutinePackageStamp {
 
 export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   id: string;
+  command?: CommandState;
   routineId: string;
   routineName: string;
   prompt?: string;
@@ -166,33 +173,6 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   seenAt?: number;
 }
 
-export interface RoutineRequestReceipt {
-  requestId: string;
-  messageId: string;
-  botId: string;
-  threadId: string;
-  action: RoutineRequestOperation["action"];
-  fingerprintVersion: 1;
-  fingerprint: string;
-  resultId: string;
-  appliedAt: number;
-}
-
-export interface RoutineRequestCommit {
-  requestId: string;
-  messageId: string;
-  botId: string;
-  threadId: string;
-  action: RoutineRequestOperation["action"];
-  fingerprintVersion: 1;
-  fingerprint: string;
-  /** The thread this change opened for the routine's reports. */
-  openedThreadId?: string;
-}
-
-type RoutineRequestCommitFor<Action extends RoutineRequestOperation["action"]> =
-  Omit<RoutineRequestCommit, "action"> & { action: Action };
-
 export interface RoutineInput {
   name: string;
   prompt: string;
@@ -222,32 +202,13 @@ interface RoutineFile {
   frozenResultsCleared?: true;
   routines: Routine[];
   runs: RoutineRun[];
+  openCommandRuns?: OpenCommandRuns;
   routineRequestReceipts?: RoutineRequestReceipt[];
   webhookRunReceipts?: EventRunReceipt[];
   startupLaunchId?: string;
   noStartOffsChecked?: true;
   ownerNotices?: RoutineOwnerNotice[];
   holds?: RoutineHoldCause[];
-}
-
-
-export type RoutineRequestOwner = Pick<RoutineRequestReceipt, "requestId" | "messageId" | "botId" | "threadId">;
-
-function routineRequestOwnerKey(owner: RoutineRequestOwner): string {
-  return JSON.stringify([owner.requestId, owner.messageId, owner.botId, owner.threadId]);
-}
-
-/** What a routine's checks found: items for one AI run, a sentence while an app cannot be read, and the next time they
- * have something to do on time. */
-export interface RoutineCheckResult { run?: { prompt: string; key: string }; trouble?: string; troubleCode?: string; wakeAt?: number }
-
-export interface RoutineChecks {
-  /** Runs a routine's checks. With `hold` they may do only what needs no AI, and their items wait. */
-  check(routine: Routine, context: { manual: boolean; hold?: CheckHold }): Promise<RoutineCheckResult>;
-  /** Items handed to a run that was never queued. */
-  release(key: string): void;
-  /** A run holding checked items ended. Called again on later changes to that run. */
-  settled(run: RoutineRun): void;
 }
 
 export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTargetOptions {
@@ -270,8 +231,9 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTa
     prompt: string,
     runOn: RoutineRunOn,
     triggerSource: RoutineRunTrigger,
-    onDispatchError: (message: string) => void, runId: string,
+    onDispatchError: (message: string) => void, runId: string, automationCommand?: AutomationCommand,
   ) => Promise<void>;
+  onCommandAccepted?: CommandAccepted;
   startGoal?: (
     groupId: string | undefined,
     threadId: string,
@@ -370,7 +332,21 @@ export class RoutineManager {
       webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
       startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked } = read);
     this.disk.loaded(read.text);
+    // An older version that saved no run still noted in the ledger that it saw this one over.
+    for (const run of this.runs) if (run.command && !run.finishedAt && this.ledger.ended(run.id)) run.status = "failed";
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null;
+    let projected = false;
+    for (const run of this.runs) {
+      if (!run.command) continue;
+      if (projectCommands(run, this.options.onCommandAccepted)) projected = true;
+      if (explainEndedElsewhere(run)) projected = true;
+      if (run.status !== "queued") continue;
+      const blocked = commandProblem(run);
+      if (blocked) {
+        Object.assign(run, { status: "failed", error: blocked, finishedAt: this.now() } satisfies Partial<RoutineRun>);
+        cut.push(cloneRun(run));
+      }
+    }
     let restarts = 0;
     for (const run of this.runs.filter((candidate) => candidate.status === "running" || candidate.status === "waiting")) {
       settleAsk(run, undefined, this.now());
@@ -379,7 +355,7 @@ export class RoutineManager {
         continue;
       }
       if (!requeueOnce(run, "restarted", ROUTINE_RESTARTED, this.now(), restartRetryAt(this.now(), restarts++, this.ledger.retryAfterBoot(run)))) {
-        Object.assign(run, { status: "failed", error: ROUTINE_RESTARTED, attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
+        Object.assign(run, { status: "failed", error: commandProblem(run) ?? ROUTINE_RESTARTED, attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
         if (run.target === "room-goal") run.goalStatus = "failed";
       }
       cut.push(cloneRun(run));
@@ -388,7 +364,7 @@ export class RoutineManager {
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => this.initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
     if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); } this.ledger.observe(this.routines, this.runs, false)();
-    if (cut.length > 0 || back.length > 0) this.saveLater();
+    if (projected || cut.length > 0 || back.length > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
       this.notifyRunChanged(run);
@@ -529,6 +505,19 @@ export class RoutineManager {
   isActiveThread(threadId: string): boolean { return isLiveThread(this.runs, threadId); }
 
   runForThread(threadId: string): RoutineRun | null { return runOfThread(this.runs, threadId); }
+
+  commandProblem(runId: string, stepId: string): string | undefined {
+    const run = this.runs.find((candidate) => candidate.id === runId);
+    return run ? commandProblem(run, stepId) : "This run is no longer available.";
+  }
+
+  async sendCommand<T extends TurnStartResult>(runId: string, attempt: CommandAttempt, send: () => Promise<T>): Promise<T> {
+    this.assertWritable();
+    const run = this.runs.find((candidate) => candidate.id === runId);
+    if (!run || this.closing) throw new PublicError("This run is no longer available.", 409);
+    const current = () => !this.closing && this.runs.some((candidate) => candidate.id === runId && candidate.command === run.command);
+    return deliverCommand(run, attempt, send, () => this.save(), this.options.onCommandAccepted, current);
+  }
 
   bindStepThread(runId: string, threadId: string, access?: RoutineAccess): void {
     const run = this.runs.find((candidate) => candidate.id === runId);
@@ -770,6 +759,7 @@ export class RoutineManager {
 
   enqueueWebhook(input: {
     webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
+    commandInput?: InstructionRange;
     eventSource?: "app" | "wait" | "run"; sameConversation?: boolean; byPerson?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
@@ -791,6 +781,7 @@ export class RoutineManager {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
+      ...(input.commandInput && !input.eventSource && !input.workflowId ? { command: pendingCommand(input.commandInput) } : {}),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.eventSource === "run" ? { access: "read-and-draft" as const } : {}),
       ...(input.workflowRetry ? { workflowRetry: { ...input.workflowRetry } } : {}),
@@ -1234,6 +1225,8 @@ export class RoutineManager {
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
           });
           if (run.timeoutMinutes === undefined) delete run.timeoutMinutes;
+          const instruction = current.prompt.trim();
+          run.command = !current.workflowId && result.run.prompt.startsWith(instruction) ? pendingCommand(commandRange(instruction)) : undefined;
           Object.assign(run, { prompt: result.run.prompt, checkKey: result.run.key });
         } else if (queued && !result.trouble) {
           Object.assign(queued, { status: "completed", output: routineLine("routines.server.nothingNew"), outputCode: "routines.server.nothingNew", report: { state: "quiet" }, finishedAt: this.now() } satisfies Partial<RoutineRun>);
@@ -1435,6 +1428,7 @@ export class RoutineManager {
       id: randomUUID(),
       routineId: routine.id,
       ...routineRunDefinition(routine),
+      command: routine.target === "bot" && !routine.workflowId ? pendingCommand(commandRange(routine.prompt)) : undefined,
       scheduledFor,
       status: "queued",
       manual,
@@ -1516,7 +1510,7 @@ export class RoutineManager {
   private commitMutation(mutate: () => void, rollback?: () => void): void {
     const before = {
       routines: this.routines.map(cloneRoutine),
-      runs: this.runs.map(cloneRun),
+      runs: this.runs.map(snapshotRun),
       receipts: this.routineRequestReceipts.map((receipt) => ({ ...receipt })),
     };
     try {
@@ -1541,7 +1535,7 @@ export class RoutineManager {
       version: 1,
       ...(this.frozenPending ? {} : { frozenResultsCleared: true }),
       routines: [...this.routines, ...this.unloadedRoutines],
-      runs: this.runs,
+      ...runsOnDisk(this.runs),
       routineRequestReceipts: this.routineRequestReceipts,
       webhookRunReceipts: this.webhookRunReceipts,
       ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}),

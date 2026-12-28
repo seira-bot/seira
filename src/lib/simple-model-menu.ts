@@ -225,7 +225,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const groups = [...first, ...ordered.filter((instance) => !first.includes(instance))].flatMap((instance): MenuGroup[] => {
     const named = heading(instance, listed);
     const body = groupBody(instance, named.provider);
-    return body ? [{ instance, ...named, health: health(instance), body }] : [];
+    return body ? [{ instance, ...named, ...(instance.refusesUsers ? { note: t("model.refusesUsers") } : {}), health: health(instance), body }] : [];
   });
 
   return {

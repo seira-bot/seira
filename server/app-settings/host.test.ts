@@ -9,6 +9,8 @@ import type { AppConfig } from "../config.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import { UNDO_STALE } from "../direct-apply.ts";
 import { closedByStop } from "../host/resumable-cards.ts";
+import { knowledgeTurn, productContext } from "../knowledge.ts";
+import type { ProductKnowledgeContext } from "../product-knowledge.ts";
 import type { BotRecord } from "../store.ts";
 import { appSettingDecisionText, CONFIRM_MS, createAppSettings, OPEN_CARD_LIMIT, WRITE_BUDGET } from "./host.ts";
 import { createSettingsRegistry } from "./registry.ts";
@@ -21,7 +23,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; typed?: boolean; joined?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
+function fixture(options: { product?: (bot: BotRecord) => ProductKnowledgeContext; owner?: boolean; verdict?: SettingsVerdict; guest?: boolean; typed?: boolean; joined?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; automated?: boolean; themePerson?: null; resumes?: boolean; threadRefusal?: (threadId: string, mode: string) => string | null; people?: { place?: "desktop" | "team" | "cloud-home" | "server"; email?: boolean; accessRefusal?: string } } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -121,6 +123,8 @@ function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: 
   const verdict = { current: options.verdict ?? (options.owner === false ? { kind: "refused", code: "not-owner" } as SettingsVerdict : { kind: "clean" } as SettingsVerdict) };
   const build = () => createAppSettings({
     store: store as never, dataDir, entries,
+    places: () => ({ desktop: options.people?.place === "desktop", cloud: options.people?.place === "team", team: options.people?.place === "team", workflows: true }),
+    product: (turn) => options.product?.(store.bot(turn.botId)!) ?? { tools: new Set(["app_settings", "trigger_info", "trigger", "delete_trigger"]), reader: false, phone: false, workspace: true },
     asker: () => verdict.current,
     now: () => clock.at,
     resume: (threadId, messageId, text) => { resumed.push({ threadId, messageId, text }); return options.resumes === true; },
@@ -158,7 +162,63 @@ function fixture(options: { owner?: boolean; verdict?: SettingsVerdict; guest?: 
   return { host, build, threads, cfg, saved, messages, cards, waiting, resolve, setAndApply, decisions, clock, resumed, verdict, credentialCards, windowValues, bots, turn, set, undo, dataDir, engineCalls, botPatches, routeCalls, engines, pictureFiles, grants, order };
 }
 
+describe("the turn's feature catalog", () => {
+  it("loses Chief and inbox tools when the viewer no longer has the role, even with the original grant", async () => {
+    const grant = knowledgeTurn({ driverKind: "claudeAgent", instanceId: "claude" },
+      { SEIRA_BOT_ID: "kiwi", SEIRA_CHIEF_OF_STAFF: "1", SEIRA_SEIRA: "1" }, undefined, false, false);
+    const { bots, host, turn } = fixture({ product: (bot) => productContext(grant, bot, false) });
+    const bot = bots[0]!;
+    const features = async (query: string) => (await host.handle({ action: "features", query }, turn)).body.text;
+    bot.defaultBot = {};
+    expect(await features("Bots and teams")).toContain("create_bot");
+    expect(await features("Inbox")).toContain("list_unread_notifications");
+    bot.defaultBot = { person: "member@example.test" };
+    expect(await features("Bots and teams")).not.toContain("create_bot");
+    expect(await features("Inbox")).not.toContain("list_unread_notifications");
+    delete bot.defaultBot;
+    bot.chiefOfStaff = true;
+    expect(await features("Bots and teams")).toContain("create_bot");
+    expect(await features("Inbox")).not.toContain("list_unread_notifications");
+  });
+
+  it("respects both the turn's tool selection and subsequent restrictions on reads, cards and changes", async () => {
+    const grant = knowledgeTurn({ driverKind: "claudeAgent", instanceId: "claude" },
+      { SEIRA_BOT_ID: "kiwi" }, { deny: ["mcp:agents:whiteboard"] }, false, false);
+    const { bots, host, turn, messages, saved } = fixture({ product: (bot) => productContext(grant, bot, false) });
+    const board = await host.handle({ action: "features", query: "Whiteboard" }, turn);
+    expect(board.body.text).toContain("tools: none available");
+    bots[0]!.toolScope = { deny: ["mcp:agents:app_settings"] };
+    for (const args of [{ action: "features", query: "Whiteboard" }, { action: "get", id: "general.language" },
+      { action: "show_place", id: "language" }, { action: "set", id: "general.language", value: "de" }]) {
+      expect((await host.handle(args, turn)).status).toBe(403);
+    }
+    expect(messages).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it("names a page to read only for a turn that may read it, not for one that may only find skills", async () => {
+    const features = async (deny: string[]) => {
+      const grant = knowledgeTurn({ driverKind: "claudeAgent", instanceId: "claude" }, { SEIRA_BOT_ID: "kiwi" }, { deny }, true, false);
+      const { host, turn } = fixture({ product: (bot) => productContext(grant, bot, false) });
+      return String((await host.handle({ action: "features", query: "Workflows" }, turn)).body.text);
+    };
+    expect(await features(["mcp:agents:skills_list"])).toContain("seira://workflows");
+    const finds = await features(["mcp:agents:seira_read"]);
+    expect(finds).toContain("Workflows");
+    expect(finds).not.toContain("seira://");
+  });
+});
+
 describe("a set to the value the setting already has", () => {
+  it("offers Undo for a new masked preference only once, not for a repeated request", async () => {
+    const { cfg, cards, set } = fixture();
+    cfg.features = { skillsLibrary: false };
+    const change = () => set("bots.shareLearnedSkills", "ask");
+    expect((await change()).body.text).toContain("sharing stays off");
+    expect((await change()).body.text).toContain("Nothing changed");
+    expect(cards()).toHaveLength(1);
+  });
+
   it("says so, and posts no change card, no Undo and no decision-log line", async () => {
     const { set, cards, messages, windowValues, dataDir } = fixture();
     const answer = await set("appearance.skin", "daylight");
@@ -189,7 +249,7 @@ describe("reads", () => {
   });
 
   it("names real places only: find falls back to where a thing is, places lists them all", async () => {
-    const { host, turn } = fixture();
+    const { host, turn } = fixture({ people: { place: "desktop" } });
     const owner = await host.handle({ action: "get", id: "phone.pairing" }, turn);
     expect(JSON.parse(String(owner.body.text))).toMatchObject({ where: "Settings → Phone & devices → Pair a phone", change: "only the person, in Settings → Phone & devices → Pair a phone" });
     const none = await host.handle({ action: "find", query: "invoice" }, turn);
@@ -235,6 +295,68 @@ describe("reads", () => {
     const every = String((await host.handle({ action: "features" }, turn)).body.text).split("\n");
     expect(every).toContain("Workflows — Automations → Workflows");
     expect(every.length).toBe(APP_FEATURES.length);
+  });
+
+  it("separates the saved skill options from what runs while authoring is off", async () => {
+    const { host, turn, cfg } = fixture();
+    cfg.features = { skillAuthoring: false, skillReview: true, skillReviewSteps: 8, skillReviewCorrections: false };
+    const review = await host.handle({ action: "get", id: "bots.skillReview" }, turn);
+    expect(JSON.parse(String(review.body.text))).toMatchObject({
+      configured: { enabled: true, steps: 8, corrections: false, suggest: null },
+      effective: { enabled: false, steps: 8, corrections: false, suggest: false },
+      reason: "Skill authoring is off.",
+    });
+    const found = await host.handle({ action: "find", query: "skill review" }, turn);
+    expect(JSON.parse(String(found.body.text))).toContainEqual(expect.objectContaining({
+      id: "bots.skillReview", effective: expect.objectContaining({ enabled: false }),
+    }));
+    delete cfg.features.skillAuthoring;
+    const authoring = await host.handle({ action: "get", id: "bots.skillAuthoring" }, turn);
+    expect(JSON.parse(String(authoring.body.text))).toMatchObject({ configured: null, effective: true, value: "true" });
+    expect(JSON.parse(String((await host.handle({ action: "get", id: "bots.skillReview" }, turn)).body.text)).effective.enabled).toBe(true);
+  });
+
+  it("reports the sharing service mode for each library and override combination", async () => {
+    const { host, turn, cfg } = fixture();
+    const id = "bots.shareLearnedSkills";
+    for (const skillsLibrary of [false, true]) {
+      for (const mode of [undefined, "off", "ask", "auto"] as const) {
+        cfg.features = { skillsLibrary, ...(mode ? { shareLearnedSkills: mode } : {}) };
+        const effective = skillsLibrary ? mode ?? "ask" : "off";
+        const read = await host.handle({ action: "get", id }, turn);
+        expect(JSON.parse(String(read.body.text))).toMatchObject({ configured: mode ?? null, effective, value: effective });
+        const found = await host.handle({ action: "find", query: "share learned skills" }, turn);
+        expect(JSON.parse(String(found.body.text))).toContainEqual(expect.objectContaining({ id, configured: mode ?? null, effective, value: effective }));
+      }
+    }
+  });
+
+  it("rechecks the raw sharing override on Apply and Undo even when the effective mode is unchanged", async () => {
+    const id = "bots.shareLearnedSkills";
+    const fx = fixture({ verdict: { kind: "confirm", why: "history" } });
+    fx.cfg.features = { skillsLibrary: false };
+    await fx.set(id, "auto");
+    fx.cfg.features.shareLearnedSkills = "off";
+    expect((await fx.resolve(fx.waiting()[0]!.card.requestId, "allow")).status).toBe(409);
+    expect(fx.saved).toEqual([]);
+    await fx.setAndApply(id, "auto");
+    expect(fx.cfg.features.shareLearnedSkills).toBe("auto");
+    fx.cfg.features.shareLearnedSkills = "ask";
+    expect(await fx.undo()).toMatchObject({ status: 409, stale: true });
+    expect(fx.cfg.features.shareLearnedSkills).toBe("ask");
+  });
+
+  it("offers no owner-only route or mutation to a member through settings discovery", async () => {
+    const { host, turn, saved, messages } = fixture({ verdict: { kind: "refused", code: "shared" }, people: { place: "team" } });
+    for (const action of ["find", "get", "set"]) {
+      const answer = await host.handle({ action, id: "keys.openaiApiKey", query: "api key" }, turn);
+      expect(answer.body.text ?? answer.body.error).not.toMatch(/Settings → AI|keys\.openaiApiKey.*set"/);
+      if (action === "set") expect(answer.status).toBe(403);
+    }
+    const get = await host.handle({ action: "get", id: "bots.skillAuthoring" }, turn);
+    expect(JSON.parse(String(get.body.text))).toMatchObject({ change: "not available in this turn" });
+    expect((await host.handle({ action: "set", id: "bots.skillAuthoring", value: "false" }, turn)).status).toBe(403);
+    expect([saved, messages]).toEqual([[], []]);
   });
 
   it("works in a turn that is not the owner's, where writes are refused", async () => {
@@ -495,8 +617,9 @@ describe("owner-only tier", () => {
     const { host, set, turn, cards, saved, routeCalls } = fixture();
     const got = await host.handle({ action: "get", id: "vault.logins" }, turn);
     expect(JSON.parse(String(got.body.text))).toMatchObject({ tier: "owner-only", change: "only the person, in Settings → Vault" });
+    const desktop = fixture({ people: { place: "desktop" } });
     for (const id of ["cloud.account", "vault.logins", "phone.pairing", "data.backups", "remote.domain", "remote.httpsAddress"]) {
-      const refused = await set(id, "on");
+      const refused = await (id === "remote.httpsAddress" ? desktop.set : set)(id, "on");
       expect(refused.status, id).toBe(403);
       expect(refused.body.error, id).toMatch(/ is changed only by the person, in Settings → .+\. Tell them where in one line; do not try another way\.$/);
     }

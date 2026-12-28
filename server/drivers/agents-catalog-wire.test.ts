@@ -77,6 +77,7 @@ const CHIEF_TARGET_TOOLS = ["propose_profile", "propose_model"];
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
 const TEAMWORK_TOOLS = ["list_room_targets", "coordinate_bots", "assignment_status", "list_bots", "list_rooms", "list_threads", "close_thread", "start_thread", "post_to_room"];
 const SEIRA_TOOLS = ["list_unread_notifications", "mark_notifications_read"];
+const SKILL_AUTHORING_TOOLS = ["skills_list", "skill_manage"];
 /** Seira's tools may make its list at most this much longer than the same Chief's without them. */
 const SEIRA_ADDS = 0.02;
 const RESEARCH_TOOLS = ["x_search", "research_search", "research_endpoint", "research_call"];
@@ -221,8 +222,24 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.SEIRA_CLOUD_HOME === "1" && (tool.name === "select_computer" || OWN_CLOUD_TOOLS.includes(tool.name))) continue;
         if (profile.env.SEIRA_CHIEF_OF_STAFF === "0" && CHIEF_TARGET_TOOLS.includes(tool.name)) continue;
         if (profile.env.SEIRA_SEIRA === "1" && SEIRA_TOOLS.includes(tool.name)) continue;
+        if (profile.env.SEIRA_SKILL_AUTHORING_ENABLED === "0" && tool.name === "seira_read") continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
+    }
+  });
+
+  it("finds and reads skills through one tool, seira_read, except where skills may be written", () => {
+    type SchemaTool = Tool & { inputSchema: { properties: Record<string, unknown>; required?: string[] } };
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      const authoring = profile.env.SEIRA_SKILL_AUTHORING_ENABLED === "1";
+      const tools = new Map((toolsOf(wires[name]!) as SchemaTool[]).map((tool) => [tool.name, tool]));
+      for (const tool of SKILL_AUTHORING_TOOLS) expect(tools.has(tool), `${name}: ${tool}`).toBe(authoring);
+      const { properties, required } = tools.get("seira_read")!.inputSchema;
+      expect([Object.keys(properties), required], name).toEqual(authoring ? [["uri", "cursor"], ["uri"]] : [["uri", "query", "cursor"], undefined]);
+    }
+    for (const [authoring, bare] of [["skills", "default"], ["skills+shared+voice+non-chief", "shared+voice+non-chief"]] as const) {
+      const without = (name: string) => toolsOf(wires[name]!).filter((tool) => tool.name !== "seira_read" && !SKILL_AUTHORING_TOOLS.includes(tool.name));
+      expect(without(bare), bare).toEqual(without(authoring));
     }
   });
 

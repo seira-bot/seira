@@ -684,7 +684,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
       const toolName = tool.name;
       const identity: ToolIdentity = { kind: "mcp", server: serverName, name: toolName };
       const directoryTool = def.directory === true && isDirectoryTool(toolName);
-      if (scope !== undefined && !directoryTool && !allowsTool(scope, identity)) continue;
+      if (scope !== undefined && !directoryTool && !allowsTool(scope, identity, undefined, tools)) continue;
       const name = allocateToolName(serverName, toolName, used);
       try {
         const parameters = toTypebox(tool.inputSchema);

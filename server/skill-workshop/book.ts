@@ -27,10 +27,15 @@ const state = z.object({
   projects: z.array(z.object({ id: text, projectId: text, name: text, skillMd: text })),
   // A deleted source must still prevent sharing of the learned revision.
   origins: z.array(z.union([
-    z.object({ name: text, sha256: text, threadId: text, requestId: text, audience: text }),
+    z.object({
+      name: text, sha256: text, threadId: text, requestId: text, audience: text, revision: text.optional(),
+      manual: z.boolean().optional(), confirmed: z.boolean().optional(),
+    }),
     z.strictObject({ name: text, sha256: text }),
   ])),
-  calls: z.array(z.object({ name: text, sha256: text, threadId: text, id: text, rated: z.boolean() })),
+  calls: z.array(z.object({
+    name: text, sha256: text, threadId: text, id: text, rated: z.boolean(), revision: text.optional(), context: text.optional(),
+  })),
 });
 export type Pending = z.infer<typeof proposal>;
 export type Book = z.infer<typeof state>;

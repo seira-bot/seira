@@ -9,7 +9,7 @@ const signedIn = (id: string) => ({ kind: "session", session: { id }, via: "bear
 
 const people = (over: Partial<TodoPeopleDeps> = {}) => createTodoPeople({
   actorKey: (auth) => `p_${auth.session.id}`, viewerFor: (auth) => ({ kind: auth.kind === "session" ? "member" : "all" }), nameOf: (person) => person,
-  user: () => true, limited: () => true, raises: () => true, ...over,
+  user: () => true, known: () => true, limited: () => true, raises: () => true, ...over,
 });
 
 it("takes a request without a sign-in for the owner, and for nobody on a Cloud", () => {

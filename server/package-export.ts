@@ -273,6 +273,7 @@ export type TeamExportSkipReason =
   | "lead_not_in_group_chat"
   | "notes_too_large"
   | "skill_changed"
+  | "skill_private_place"
   | "skill_conflict"
   | "bot_skill_limit"
   | "team_skill_limit"

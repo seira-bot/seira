@@ -3,6 +3,7 @@ import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
+import { noteTypedSend } from "../typed-sends.ts";
 import {
   cancelChannelMessage,
   channelQueueItem,
@@ -44,6 +45,7 @@ import { parseLearnCommand } from "../skill-learn.ts";
 import { extractSteerImages } from "../turn-images.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
+import { skillMentions } from "../../shared/skill-command.ts";
 import { sameNameRefusal, sameNameRefusalForBots } from "../same-name-mentions.ts";
 import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, type BulkDeleteRefusal } from "./bulk-delete.ts";
@@ -522,6 +524,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent", current.mentionGroups)
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId), current.mentionGroups);
           if (sameName) throw new PublicError(sameName, 409);
+          if (channelMode === "chat" && sendId && !via && (auth.kind === "session" || DESKTOP_MANAGED)) noteTypedSend(threadId, sendId, text);
           if (!saved && channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const threadWorking = groupThreadIsWorking(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
@@ -615,7 +618,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         restoreHeldChannelQueue(held);
         return json(res, 409, { error: "only the first queued message can steer" });
       }
-      if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed || parseLearnCommand(item.text))) {
+      // Only a new room turn can resolve the command's recipient and check that bot's skills.
+      if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed || parseLearnCommand(item.text) ||
+        (item.mode === "chat" && !item.via && item.text.includes("/") && skillMentions(item.text.trimStart()).length > 0))) {
         restoreHeldChannelQueue(held);
         return json(res, 200, {
           ok: true,

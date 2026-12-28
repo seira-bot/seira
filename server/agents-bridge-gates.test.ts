@@ -33,6 +33,18 @@ const BRIDGED: Server = {
 const DENY_VM: ToolScope = { deny: ["mcp:agents:vm_exec"] };
 const ONLY_LIST_BOTS: ToolScope = { allow: ["mcp:agents:list_bots"] };
 const NO_NEW_TRIGGERS: ToolScope = { deny: ["mcp:agents:create_trigger"] };
+/** What a selection leaves of the skill tools: seira_read, which also finds skills where skills may not be written, and
+ * the tools of a conversation where they may. */
+const SKILL_SELECTIONS: Array<{ scope: ToolScope; alone: string[]; authoring: string[]; reads: boolean; finds: boolean }> = [
+  { scope: { deny: ["mcp:agents:vm_exec"] }, alone: ["seira_read"], authoring: ["skills_list", "seira_read", "skill_manage"], reads: true, finds: true },
+  { scope: { deny: ["mcp:agents:skills_list"] }, alone: ["seira_read"], authoring: ["seira_read", "skill_manage"], reads: true, finds: false },
+  { scope: { deny: ["mcp:agents:seira_read"] }, alone: ["seira_read"], authoring: ["skills_list", "skill_manage"], reads: false, finds: true },
+  { scope: { allow: ["mcp:agents:seira_read", "mcp:agents:list_bots"] }, alone: ["seira_read"], authoring: ["seira_read"], reads: true, finds: false },
+  { scope: { allow: ["mcp:agents:skills_list", "mcp:agents:list_bots"] }, alone: ["seira_read"], authoring: ["skills_list"], reads: false, finds: true },
+  { scope: { deny: ["mcp:agents:seira_read", "mcp:agents:skills_list"] }, alone: [], authoring: ["skill_manage"], reads: false, finds: false },
+];
+const AUTHORING: Server = { ...BRIDGED, env: { ...BRIDGED.env, SEIRA_SKILL_AUTHORING_ENABLED: "1" } };
+const skillTools = (names: string[]) => names.filter((name) => /(?:skills_list|seira_read|skill_manage)$/.test(name));
 const EXCLUDED = { code: -32602, message: "Tool selection excludes this tool. Check the bot's Access settings." };
 
 type Answer = { id: number; result?: { tools?: Array<{ name: string }>; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -155,6 +167,19 @@ describe("every mount that puts a selection in front of the agents server", () =
       expect(() => session!.validate("agents_made_up", {})).toThrow("not advertised for this turn");
     });
 
+    it.each(SKILL_SELECTIONS)("holds finding and reading skills each to its own name: $scope", async ({ scope, alone, authoring, reads, finds }) => {
+      session = await mountChatTools({ agents: AUTHORING }, new AbortController().signal, false, scope);
+      expect(skillTools(session.definitions.map((definition) => definition.function.name))).toEqual(authoring.map((name) => `agents_${name}`));
+      await session.close();
+      expect(skillTools(await mounted(scope))).toEqual(alone.map((name) => `agents_${name}`));
+      const check = (args: unknown) => () => session!.validate("agents_seira_read", args);
+      const refusal = alone.length ? "Tool selection excludes this tool" : "not advertised for this turn";
+      for (const [args, allowed] of [[{ uri: "help://topics" }, reads], [{ query: "invoices" }, finds], [{}, finds]] as const) {
+        if (allowed) expect(check(args), JSON.stringify(args)).not.toThrow();
+        else expect(check(args), JSON.stringify(args)).toThrow(refusal);
+      }
+    });
+
     it("lists only what an allow-list names, so the bridge tools cannot be lost to it", async () => {
       expect(await mounted(ONLY_LIST_BOTS)).toEqual(["agents_list_bots"]);
     });
@@ -197,6 +222,28 @@ describe("the gate and the proxy as processes", () => {
         expect(passed.error, name).toBeUndefined();
         expect(passed.result!.isError, name).toBe(true);
       }
+    });
+  });
+
+  it.each(SKILL_SELECTIONS)("holds finding and reading skills each to its own name, called directly or through use_tool: $scope", async ({ scope, alone, authoring, reads, finds }) => {
+    const gate = (server: Server) => gateServer({ name: "agents", server, threadId: "thread-gated", budget: 0, toolScope: scope })!;
+    await withServer(gate(AUTHORING), async (ask) => expect(skillTools(namesOf(await ask("tools/list")))).toEqual(authoring));
+    await withServer(gate(BRIDGED), async (ask) => {
+      expect(skillTools(namesOf(await ask("tools/list")))).toEqual(alone);
+      for (const [args, allowed] of [[{ uri: "help://topics" }, reads], [{ uri: "skill://agenda/grant" }, reads], [{ query: "invoices" }, finds], [{}, finds], [{ uri: "", query: "invoices" }, finds]] as const) {
+        const direct = await call(ask, "seira_read", args);
+        const bridged = (await use(ask, "seira_read", args)).error;
+        if (allowed) {
+          // Past the gate: the proxy answers, with no harness behind it to reach.
+          expect(direct.error, JSON.stringify(args)).toBeUndefined();
+          expect(direct.result!.isError, JSON.stringify(args)).toBe(true);
+        } else {
+          expect(direct.error, JSON.stringify(args)).toEqual(EXCLUDED);
+          expect(bridged, JSON.stringify(args)).toEqual(EXCLUDED);
+        }
+      }
+      // Where skills may not be written, skills_list is no tool: a selection that names it opens nothing under that name.
+      expect((await call(ask, "skills_list", {})).error).toEqual(finds ? { code: -32602, message: "Unknown tool: skills_list" } : EXCLUDED);
     });
   });
 

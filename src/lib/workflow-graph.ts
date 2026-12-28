@@ -55,6 +55,7 @@ export const PROBLEM_TEXT: Record<WorkflowProblemCode, LocaleKey> = {
   workflow_start_not_bot: "workflow.problem.startNotBotOrRule",
   workflow_changed: "workflow.problem.changed",
   workflow_destination: "workflow.problem.destination",
+  workflow_reads_only: "workflow.problem.readsOnly",
 };
 
 /** The order a keyboard visits the steps: the flow first, then the rest from top to bottom and left to right. */

@@ -1,5 +1,6 @@
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import type { CallNoteResult, ProviderInstance } from "../contracts.ts";
+import { approveTurnRoutes } from "../automatic-recovery.ts";
+import type { CallNoteResult, InstanceConfigMap, ProviderInstance } from "../contracts.ts";
 import type { sinceFreshStart } from "../fresh-start.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "../live-call.ts";
@@ -9,12 +10,15 @@ import type { generateThreadTitle } from "../thread-title-generate.ts";
 
 export interface LiveCallHostDeps {
   store: Pick<Store, "bot" | "activePath" | "projectBotForTask" | "taskByThread" | "appendMessage">;
-  registry: Pick<ProviderRegistry, "get">;
-  taskFolders(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }): { privateWorkspace: string; pinnedCwd: string | null };
+  registry: Pick<ProviderRegistry, "get"> & Partial<Pick<ProviderRegistry, "knownSnapshot">>;
+  providerConfigs?(): InstanceConfigMap;
+  taskFolders(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }, skillsConfined: boolean): { privateWorkspace: string; pinnedCwd: string | null };
   toolScopeForTurn(botId: string): unknown;
   approvalModeForTurn(bot: BotRecord, peerInitiated: boolean, threadId: string): ApprovalMode;
   cloudGuestDriven(threadId: string): boolean;
   botApiThread(threadId: string): boolean;
+  /** No turn of this conversation reads a skill. */
+  skillFence(threadId: string): boolean;
   /** A Team Cloud whose machine refused the bot box: every call runs confined (server/bot-box/team-unboxed.ts). */
   boxConfined(): boolean;
   threadTitleGate(bot: Pick<BotRecord, "modelSelection">): { ok: true; instance: ProviderInstance } | { ok: false; refusal: string };
@@ -49,12 +53,24 @@ export function createLiveCallHost(deps: LiveCallHostDeps): {
     const bot = deps.store.projectBotForTask(botId, threadId);
     const instance = bot ? deps.registry.get(bot.modelSelection.instanceId) : undefined;
     if (!bot || !instance || instance.driverKind !== "codex" || !instance.startLiveVoice) return null;
-    const { privateWorkspace, pinnedCwd } = deps.taskFolders(bot, threadId, instance);
+    const routes = approveTurnRoutes([bot.modelSelection], deps.registry, deps.providerConfigs);
+    const confined = () => deps.cloudGuestDriven(threadId) || deps.botApiThread(threadId) || deps.boxConfined();
+    const guestConfined = confined(), skillsConfined = deps.skillFence(threadId);
+    const { privateWorkspace, pinnedCwd } = deps.taskFolders(bot, threadId, instance, skillsConfined);
     const cwd = pinnedCwd ?? privateWorkspace;
     const toolScoped = (() => { try { return deps.toolScopeForTurn(bot.id) !== undefined; } catch { return true; } })();
     return {
-      startLiveVoice: (input) => instance.startLiveVoice!(input), cwd, approvalMode: deps.approvalModeForTurn(bot, false, threadId), botId: bot.id, model: bot.modelSelection.model || null,
-      toolScoped, guestConfined: deps.cloudGuestDriven(threadId) || deps.botApiThread(threadId) || deps.boxConfined(),
+      startLiveVoice: async (input) => {
+        const current = deps.store.projectBotForTask(botId, threadId);
+        if (!current || guestConfined !== confined() || guestConfined !== Boolean(input.guestConfined) ||
+            skillsConfined !== deps.skillFence(threadId) || skillsConfined !== Boolean(input.skillsConfined) ||
+            input.cwd !== cwd || input.botId !== bot.id || input.model !== (current.modelSelection.model || null)) {
+          throw new LiveSessionError("The call settings changed. Start the call again.", 409);
+        }
+        routes.assert(current.modelSelection);
+        return instance.startLiveVoice!(input);
+      }, cwd, approvalMode: deps.approvalModeForTurn(bot, false, threadId), botId: bot.id, model: bot.modelSelection.model || null,
+      toolScoped, guestConfined, skillsConfined,
     };
   }
   function postLiveCallAnswer({ botId, threadId, text }: { botId: string; threadId: string; text: string }): void {

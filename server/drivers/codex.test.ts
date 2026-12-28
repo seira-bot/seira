@@ -18,6 +18,7 @@ import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { publishedMessages, replyProblems } from "../harness/text-items.testkit.ts";
 import { caseTokens, LIVE_REPLY_CASES, liveReplyScripts } from "../testing/live-reply-cases.ts";
+import { approveTurnRoutes } from "../automatic-recovery.ts";
 import { CodexDriver, codexNativeIncomingLogMessage, codexUpdateCommand } from "./codex.ts";
 import { codexCliOverrides } from "./codex-process.ts";
 import { codexReleaseUpdate } from "./codex-update.ts";
@@ -711,6 +712,25 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   it.each(["api-key", "none", "unsupported", "error"])("omits ChatGPT identity when Codex account/read reports %s", async (mode) => {
     await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex"), FAKE_CODEX_ACCOUNT_MODE: mode } });
     expect(await instance.snapshot()).not.toHaveProperty("account");
+  });
+
+  it("starts a turn that reads no skill only once Codex lists every skill it found as off", async () => {
+    const home = join(scratch, "home"), codexHome = join(home, ".codex"), own = join(codexHome, "skills", "deploy", "SKILL.md"), elsewhere = join(home, "elsewhere", "SKILL.md");
+    mkdirSync(dirname(own), { recursive: true });
+    writeFileSync(own, "---\nname: deploy\ndescription: Deploy.\n---\nSteps.\n");
+    await create({ environment: { HOME: home, CODEX_HOME: codexHome } });
+    const run = async (threadId: string, found: string[], skillsConfined: boolean) => {
+      vi.stubEnv("FAKE_CODEX_SKILLS", JSON.stringify(found));
+      const dump = process.env.FAKE_CODEX_DUMP = join(scratch, `${threadId}.json`);
+      await instance.adapter.sendTurn({ threadId, text: "hello", model: "gpt-5.6-sol", approvalMode: "ask", skillsConfined, cwd: scratch });
+      const { ok } = await recorder.until((event) => event.type === "turn.completed" && event.threadId === threadId) as { ok: boolean };
+      // The fake writes its record from thread/start on.
+      return { ok, sent: existsSync(dump) };
+    };
+    expect(await run("t-skills-off", [own], true)).toEqual({ ok: true, sent: true });
+    expect(await run("t-skills-elsewhere", [own, elsewhere], true)).toEqual({ ok: false, sent: false });
+    expect(recorder.events.flatMap((event) => event.type === "runtime.error" ? [event.message] : [])).toEqual([expect.stringContaining("could not switch this computer's skills off")]);
+    expect(await run("t-skills-owner", [own, elsewhere], false)).toEqual({ ok: true, sent: true });
   });
 
   it("runs a guest's turn with no environment and the shell off, proven before the turn starts", async () => {
@@ -1960,6 +1980,36 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       await recorder.until((event) => event.type === "turn.completed" && event.turnId === next.turnId);
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       expect(seen.calls.find((call: { method: string }) => call.method === "thread/start").params.model).toBe("gpt-fixture");
+    });
+
+    it("goes on with the account's next model when the server checks the turn's route, and sends nothing once that route is another one", async () => {
+      plan();
+      vi.spyOn(ChatGptPlanAuthController.prototype, "models").mockResolvedValue({ default: "gpt-6.1-sol", options: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }, { id: "gpt-fixture", label: "Fixture" }] });
+      vi.spyOn(ChatGptPlanAuthController.prototype, "refusedModels").mockReturnValue(["gpt-6.1-sol"]);
+      await create({ authMode: "chatgpt-plan" });
+      // As server/index.ts sends a turn: it approves the model the bot has, and the check stands for that one alone.
+      const selection = { instanceId: "codex-test", model: "gpt-6.1-sol" }, handed: unknown[] = [];
+      let configDir = "ada";
+      const send = async (threadId: string, afterStart = () => {}) => {
+        const routes = approveTurnRoutes([selection], { get: () => instance }, () => ({ "codex-test": { driver: "codex", config: { configDir } } }));
+        process.env.FAKE_CODEX_DUMP = join(scratch, `${threadId}.json`);
+        let checks = 0;
+        const assertRoute = (...given: unknown[]) => { handed.push(...given); if (checks++ === 1) afterStart(); routes.assert(selection); };
+        const { turnId } = await instance.adapter.sendTurn({ threadId, text: "go", model: selection.model, assertRoute });
+        await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+        // The fake writes its record from thread/start on.
+        const seen = existsSync(process.env.FAKE_CODEX_DUMP) ? JSON.parse(readFileSync(process.env.FAKE_CODEX_DUMP, "utf8")) as { calls: Array<{ method: string; params: { model?: string } }> } : undefined;
+        return { seen, errors: recorder.events.flatMap((event) => event.type === "runtime.error" && event.turnId === turnId ? [event.message] : []) };
+      };
+      for (const threadId of ["t-route-first", "t-route-later"]) {
+        const { seen, errors } = await send(threadId);
+        expect(errors).toEqual([]);
+        expect(seen?.calls.find((call) => call.method === "thread/start")?.params.model).toBe("gpt-fixture");
+      }
+      const moved = await send("t-route-moved", () => { configDir = "ben"; });
+      expect(moved.errors).toEqual([expect.stringContaining("The AI destination changed")]);
+      expect(moved.seen).toBeUndefined();
+      expect(handed, "a check that compared the driver's own model would refuse the next one").toEqual([]);
     });
 
     it("takes the refused model off the menu at once, even when it was the account's only model", async () => {

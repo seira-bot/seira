@@ -74,21 +74,26 @@ function permitsNamed(scope: ToolScope | undefined, tool: ToolIdentity, names: r
     && !scope?.deny?.some((selector) => matches(selector, tool, names));
 }
 
-function permits(scope: ToolScope | undefined, tool: ToolIdentity, args?: unknown): boolean {
+/** The names each call of a tool goes by. An agents call is named by what it does: a selector naming one action's own
+ * tool name allows or refuses that action. */
+function callNames(tool: ToolIdentity, args?: unknown, beside?: readonly unknown[]): string[][] {
+  return tool.kind === "mcp" && tool.server === "agents" ? agentsCallIdentities(tool.name, args, beside) : [[tool.name]];
+}
+
+function permits(scope: ToolScope | undefined, tool: ToolIdentity, calls: readonly string[][] = callNames(tool)): boolean {
   if (!validName(tool.name) || (tool.kind === "mcp" && !SERVER_NAME.test(tool.server))) return false;
   // A phone batch runs the step tools, so a selection that refuses any of them refuses the batch.
   if (tool.kind === "mcp" && tool.server === "phone" && tool.name === "batch") {
     return ["batch", ...PHONE_STEP_TOOLS].every((name) => permitsNamed(scope, tool, [name]));
   }
-  // An agents call is named by what it does: a selector naming one action's own tool name allows or refuses that action.
-  const named = tool.kind === "mcp" && tool.server === "agents" ? agentsCallIdentities(tool.name, args) : [[tool.name]];
-  return named.some((names) => permitsNamed(scope, tool, names));
+  return calls.some((names) => permitsNamed(scope, tool, names));
 }
 
-/** Whether the selection lets this tool run: with the call's arguments, this call; without them, any call it makes. */
-export function allowsTool(scope: unknown, tool: ToolIdentity, args?: unknown): boolean {
+/** Whether the selection lets this tool run: with the call's arguments, this call; without them, any call it makes.
+ * `beside` is the server's list the tool is on, where another tool may make one of those calls under its own name. */
+export function allowsTool(scope: unknown, tool: ToolIdentity, args?: unknown, beside?: readonly unknown[]): boolean {
   const parsed = parseToolScope(scope);
-  return parsed.ok && permits(parsed.scope, tool, args);
+  return parsed.ok && permits(parsed.scope, tool, callNames(tool, args, beside));
 }
 
 /** Whether an engine needs a native catalog contract, in addition to MCP gates. */
@@ -141,7 +146,8 @@ export function toolScopeWidens(previous: unknown, next: unknown): boolean {
     for (const name of names) {
       const tool: ToolIdentity = namespace === "native" ? { kind: "native", name }
         : { kind: "mcp", server: namespace.slice(4), name };
-      if (permits(after.scope, tool) && (!before.ok || !permits(before.scope, tool))) return true;
+      // Security: call by call, so a tool that stays allowed for one thing cannot hide that it gained another.
+      if (callNames(tool).some((call) => permits(after.scope, tool, [call]) && (!before.ok || !permits(before.scope, tool, [call])))) return true;
     }
   }
   return false;

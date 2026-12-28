@@ -101,7 +101,7 @@ describe("the agents action tools", () => {
   /** Each member as a tool of its own: its most far-reaching call. Moving members between rooms deletes nothing. */
   const MEMBER_REACH: Record<string, number> = {
     list_triggers: READ, list_trigger_events: READ, create_trigger: CHANGE, manage_trigger: DELETE,
-    manage_room: CHANGE, create_room: CHANGE, session_search: READ, session_read: READ,
+    manage_room: CHANGE, create_room: CHANGE, session_search: READ, session_read: READ, seira_read: READ, skills_list: READ,
     show_widget: CHANGE, update_widget: CHANGE, show_html: CHANGE, update_html: CHANGE,
     x_search: READ, x_user_posts: READ, x_post: READ, x_profile: READ,
   };
@@ -112,6 +112,7 @@ describe("the agents action tools", () => {
     delete_trigger: { delete: DELETE },
     manage_room: { create: CHANGE, add_members: CHANGE, remove_members: CHANGE, set_members: CHANGE, rename: CHANGE, set_bulletin: CHANGE, new_thread: CHANGE },
     session_search: { search: READ, read: READ },
+    seira_read: { read: READ, list: READ, search: READ },
     show_widget: { show: CHANGE, update: CHANGE },
     show_html: { show: CHANGE, update: CHANGE },
     x_search: { search: READ, user_posts: READ, post: READ, profile: READ },
@@ -164,6 +165,27 @@ describe("a tool selection over the agents action tools", () => {
     expect(allowsTool({ allow: ["mcp:agents:manage_room"] }, tool("manage_room"), { action: "create" })).toBe(false);
     expect(allowsTool({ allow: ["mcp:agents:update_widget"] }, tool("show_widget"), { widget: {} })).toBe(false);
     expect(allowsTool({ allow: ["mcp:agents:update_widget"] }, tool("show_widget"), { widget_id: "m1", widget: {} })).toBe(true);
+  });
+
+  it("lets seira_read read only where seira_read is allowed, and find skills only where skills_list is", () => {
+    const read = { uri: "skill://agenda/grant" };
+    const finds: Json[] = [{ query: "agenda" }, {}, { cursor: "page" }, { uri: null, query: "agenda" }, { uri: " ", query: "" }];
+    const seiraRead = tool("seira_read");
+    for (const [scope, reads, searches] of [
+      [undefined, true, true], [{ allow: ["mcp:agents:*"] }, true, true], [{ allow: ["mcp:agents:seira_read", "mcp:agents:skills_list"] }, true, true],
+      [{ deny: ["mcp:agents:skills_list"] }, true, false], [{ allow: ["mcp:agents:seira_read"] }, true, false],
+      [{ deny: ["mcp:agents:seira_read"] }, false, true], [{ allow: ["mcp:agents:skills_list"] }, false, true],
+      [{ deny: ["mcp:agents:seira_read", "mcp:agents:skills_list"] }, false, false], [{ allow: ["mcp:agents:skill_manage"] }, false, false],
+    ] as const) {
+      const name = JSON.stringify(scope);
+      expect(allowsTool(scope, seiraRead, read), name).toBe(reads);
+      for (const args of finds) expect(allowsTool(scope, seiraRead, args), `${name} ${JSON.stringify(args)}`).toBe(searches);
+      expect(allowsTool(scope, tool("skills_list"), {}), name).toBe(searches);
+      expect(allowsTool(scope, seiraRead), name).toBe(reads || searches);
+      // Beside skills_list it only reads, so an excluded seira_read stays out of the list.
+      expect(allowsTool(scope, seiraRead, undefined, [seiraRead, tool("skills_list")]), name).toBe(reads);
+    }
+    for (const uri of [42, {}, { toString: 1, valueOf: 1 }]) expect(allowsTool({ allow: ["mcp:agents:skills_list"] }, seiraRead, { uri })).toBe(false);
   });
 
   it("reads a delete by the name that deleted before, and by delete_trigger, never by trigger", () => {

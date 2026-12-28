@@ -89,6 +89,19 @@ describe("start rule", () => {
     expect(manual.launched).toEqual([]);
   });
 
+  it("says why at once when the bot's AI may not work for the person, and starts again when they put the todo back", async () => {
+    const refusal = Object.assign(new Error("This bot's AI can't answer here. Choose another AI."), { code: "guest_engine" }), started: string[] = [];
+    const { host, runner, store } = setup({ launch: async (todo, input) => { started.push(todo.id); input.onThread(`th-${todo.id}`); throw refusal; } });
+    const { id } = host.add([{ title: "One", botId: "atlas" }], person).todos[0]!, waits = { status: "needs-you", question: refusal.message, threadId: `th-${id}` };
+    for (let pass = 0; pass < 3; pass++) await runner.tick();
+    expect(started).toEqual([id]);
+    expect(store.get(id)).toMatchObject(waits);
+    host.patch(id, { status: "queued" }, person);
+    await expect(runner.startNow(id)).rejects.toThrow(refusal.message);
+    expect(started).toEqual([id, id]);
+    expect(store.get(id)).toMatchObject(waits);
+  });
+
   it("lets only one of two concurrent Start now calls win", async () => {
     const { host, runner, launched } = setup();
     const todo = host.add([{ title: "One", botId: "atlas" }], person).todos[0]!;
@@ -273,7 +286,7 @@ describe("runtime: whom a person's todo may reach (security)", () => {
     let made = 0;
     const built = runtime({}, undefined, {
       dataDir,
-      people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => key, user: (key) => key !== "p_rama", limited: (key) => key !== "p_rama" && !trusted.has(key), raises: () => false }),
+      people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => key, user: (key) => key !== "p_rama", known: () => true, limited: (key) => key !== "p_rama" && !trusted.has(key), raises: () => false }),
       store: { bots: BOTS, createTask: () => ({ threadId: `picker-${++made}` }), appendMessage: () => ({ id: "line" }), taskByThread: () => ({}), messagesTail: () => ({ messages: [] }), onChange: () => () => {} },
       startTurn: async (_botId, text, opts) => { if (text.startsWith("Some todos have no bot yet")) asked.push([opts!.threadId!, text]); },
     });

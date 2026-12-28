@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { AGENTS_ACTION_TOOLS, agentsCallMember } from "../shared/agents-tool-names.ts";
 import { bridgedCallName } from "./agents-bridge-names.ts";
+import { SERVER_PREFIXES } from "./drivers/agents-bridge.ts";
 import { readDecisions, type DecisionKind, type DecisionRow } from "./decision-log.ts";
 import { isRuntimeEvent, readRecentLines } from "./thread-events.ts";
 
@@ -225,7 +226,11 @@ export function describeTool(name: string, input?: unknown): { app: string | nul
   return { app, label };
 }
 
+const KNOWLEDGE_READ = new Set(SERVER_PREFIXES.map((prefix) => `${prefix}seira_read`));
+const SKILL_LIST = new Set(SERVER_PREFIXES.map((prefix) => `${prefix}skills_list`));
+
 export function describedTool(name: string, input?: unknown): Described {
+  if (KNOWLEDGE_READ.has(name)) return { ...ownApp("Team"), label: "Read guidance", labelKey: "activity.tool.team.seiraRead" };
   if (Object.hasOwn(BUILTIN_LABELS, name)) return { app: null, label: BUILTIN_LABELS[name]![1], labelKey: BUILTIN_LABELS[name]![0] };
 
   if (name.startsWith("mcp__")) {
@@ -275,6 +280,13 @@ const OUTCOME_OF_DECISION: Record<DecisionKind, ActivityOutcome> = {
 };
 
 function describeRow(base: Omit<ActivityRow, "app" | "label">, input?: unknown): ActivityRow {
+  // A recorded argument preview can name a skill the current reader may no longer see.
+  const tool = base.tool.endsWith("use_tool") ? bridgedCallName(base.tool, input ?? base.summary) : base.tool;
+  if (KNOWLEDGE_READ.has(tool) || SKILL_LIST.has(tool) || (tool.endsWith("use_tool") && /skill:|seira_read|skills_list/.test(base.summary ?? ""))) {
+    delete base.summary;
+    delete base.summaryCode;
+    delete base.summaryParams;
+  }
   const { app, label, labelKey, appKey } = describedTool(base.tool, input ?? base.summary);
   return { ...base, app, label, ...(labelKey ? { labelKey } : {}), ...(appKey ? { appKey } : {}) };
 }

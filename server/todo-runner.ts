@@ -217,7 +217,15 @@ export function createTodoRunner(deps: TodoRunnerDeps) {
         },
       });
     } catch (error) {
-      release(claimed.id);
+      const { code, message } = error as Error & { code?: unknown };
+      // An AI that may not work for this person refuses every time, so the todo says why instead of starting again.
+      if (code === "guest_engine") store.update(claimed.id, (todo) => {
+        if (todo.status !== "working") return false;
+        delete todo.leaseAt;
+        todo.status = "needs-you";
+        todo.question = clip(message, QUESTION_CHARS);
+      });
+      else release(claimed.id);
       throw error;
     }
   }

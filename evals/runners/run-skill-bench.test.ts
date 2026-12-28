@@ -32,13 +32,13 @@ describe("skill bench runner", () => {
     expect(report.errors).toEqual([]);
     expect(report.prompts).toHaveLength(3);
 
-    // With the skill: the block rides the system prompt, the scripted
+    // With the skill: the bot's list of skills names it, the scripted
     // follower dispatches, and every assertion holds.
     expect(report.summary.withSkill.passRate).toBe(1);
     expect(report.summary.withSkill.total).toBe(12);
 
-    // Without it: prompt delivery still holds (control) but no skill
-    // block, no dispatch, no target turn.
+    // Without it: prompt delivery still holds (control) but no entry in
+    // the list, no dispatch, no target turn.
     expect(report.summary.withoutSkill.passRate).toBe(0.25);
 
     // Deltas: per prompt, three discriminating assertions at +1 and one
@@ -52,7 +52,7 @@ describe("skill bench runner", () => {
       new Set(bench.prompts.map((prompt) => prompt.id)),
     );
 
-    // Measurement surfaces exist; the skill block also costs prompt tokens.
+    // Measurement surfaces exist; the skill's entry also costs prompt tokens.
     expect(report.summary.withSkill.durationMeanMs).toBeGreaterThan(0);
     expect(report.summary.withoutSkill.estimatedTokensMean).toBeGreaterThan(0);
     expect(report.summary.withSkill.estimatedTokensMean).toBeGreaterThan(report.summary.withoutSkill.estimatedTokensMean);

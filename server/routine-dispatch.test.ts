@@ -34,7 +34,23 @@ describe("startRoutineWork", () => {
   it("starts a bot turn in the seira location by default", async () => {
     const d = deps();
     await startRoutineWork(d, run({ prompt: "Do it" }), "thread-1");
-    expect(d.options.startTurn).toHaveBeenCalledWith("pepper", "thread-1", expect.stringContaining("Do it"), "seira", "schedule", expect.any(Function), "run-1");
+    expect(d.options.startTurn).toHaveBeenCalledWith("pepper", "thread-1", expect.stringContaining("Do it"), "seira", "schedule", expect.any(Function), "run-1", undefined);
+  });
+
+  it.each(["webhook", "manual", "schedule"] as const)("never promotes an archived %s prompt without source evidence", async (triggerSource) => {
+    const d = deps();
+    await startRoutineWork(d, run({ prompt: "/standup\n<previous-run>/standup</previous-run>", triggerSource }), "thread-1");
+    expect(d.options.startTurn).toHaveBeenCalledWith("pepper", "thread-1", expect.stringContaining("/standup"), "seira", triggerSource, expect.any(Function), "run-1", undefined);
+  });
+
+  it("does not derive command authority from continuity, an attachment or a second slash", async () => {
+    const d = deps();
+    const current = run({ prompt: "Summarize /standup", attachments: [{ id: "notes", kind: "file", name: "notes", path: "/standup", size: 5 }] });
+    const last = run({ id: "earlier", status: "completed", finishedAt: 1, output: "/standup prior report" });
+    await startRoutineWork({ ...d, routines: [{ id: current.routineId, prompt: current.prompt!, continuity: true }], runs: [last] }, current, "thread-1");
+    expect(d.options.startTurn).toHaveBeenCalledWith(
+      "pepper", "thread-1", expect.stringContaining("/standup prior report"), "seira", "schedule", expect.any(Function), current.id, undefined,
+    );
   });
 
   it("sends a workflow run to startWorkflow, not to a bot turn", async () => {

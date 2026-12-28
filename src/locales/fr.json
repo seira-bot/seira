@@ -3363,6 +3363,7 @@
   "runReview.causes": "Les bots écrivent eux-mêmes les causes",
   "runReview.causesHint": "Quand Dépenses signale une exécution, son bot écrit à côté la cause probable. Le workflow « Review bot work » décide quand.",
   "runReview.footnoteCauses": "« Revoir et améliorer » n'envoie toujours rien tant que vous n'appuyez pas sur Envoyer. Les causes viennent du workflow « Review bot work » : son bot ne change rien, n'accède à aucune app connectée et s'exécute au plus 20 fois par jour.",
+  "runReview.footnoteEngines": "Pour cela, le bot a besoin de Claude Code, Codex, pi ou d'un modèle avec clé API.",
   "runReview.saveFailed": "Impossible d'enregistrer. Réessayez.",
   "rhythm.page.privacy": "Seira l'apprend à partir des moments où vous l'utilisez. Cela reste dans votre Seira, et les bots voient un résumé d'une ligne.",
   "rhythm.page.privacyModel": "Les bots reçoivent avec chaque message un résumé d'une ligne de ces horaires, donc le service d'IA qu'un bot utilise le reçoit aussi. Les suggestions que vous avez refusées restent refusées après Oublier.",

@@ -307,7 +307,7 @@ export class ChatMcpClient {
     }
   }
 
-  async tools(signal: AbortSignal, include: (tool: unknown) => boolean = () => true, startupMs = STARTUP_MS, observer?: AppObserver): Promise<unknown[]> {
+  async tools(signal: AbortSignal, include: (tool: unknown, beside: readonly unknown[]) => boolean = () => true, startupMs = STARTUP_MS, observer?: AppObserver): Promise<unknown[]> {
     const deadline = Date.now() + startupMs;
     const remaining = () => {
       if (Date.now() >= deadline) throw new Error(STARTUP_TIMED_OUT);
@@ -335,7 +335,7 @@ export class ChatMcpClient {
       const result = await this.call("tools/list", cursor ? { cursor } : {}, signal, remaining(), false, STARTUP_TIMED_OUT);
       if (!object(result) || !Array.isArray(result.tools)) throw new Error("MCP tools/list returned an invalid result");
       observer?.listed(result);
-      tools.push(...result.tools.filter((tool) => modelVisible(tool) && include(tool)));
+      tools.push(...result.tools.filter((tool, _index, beside) => modelVisible(tool) && include(tool, beside)));
       if (tools.length > SERVER_TOOLS_MAX) throw new Error(`MCP server offers more than ${SERVER_TOOLS_MAX} tools`);
       if (result.nextCursor === undefined) return tools;
       if (typeof result.nextCursor !== "string" || !result.nextCursor || cursors.has(result.nextCursor)) throw new Error("MCP tools/list returned an invalid pagination cursor");
@@ -795,8 +795,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       startedAt[index] = client;
       const computer = descriptor === integrations?.localComputer;
       const keeps = (tool: unknown) => !computer || !object(tool) || typeof tool.name !== "string" || listsComputerTool(tool.name, besideBrowser);
-      const include = (tool: unknown) => keeps(tool) && (scope === undefined || (object(tool) && typeof tool.name === "string"
-        && ((searchable.has(name) && isDirectoryTool(tool.name)) || allowsTool(scope, { kind: "mcp", server: name, name: tool.name }))));
+      const include = (tool: unknown, beside?: readonly unknown[]) => keeps(tool) && (scope === undefined || (object(tool) && typeof tool.name === "string"
+        && ((searchable.has(name) && isDirectoryTool(tool.name)) || allowsTool(scope, { kind: "mcp", server: name, name: tool.name }, undefined, beside))));
       const hostComputer = descriptor === integrations?.localComputer && integrations?.localComputer?.scope === "local-computer";
       const host: HostComputerStart | undefined = hostComputer
         ? await startHostComputer(hostComputerKey(descriptor), (record) => client.tools(signal, record, hostComputerMs), include, { quickMs: Math.min(startupMs, HOST_COMPUTER_QUICK_MS), firstMs: startupMs }, signal)

@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 
 import type { PremiumPrice } from "../../shared/people-plan.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
+import type { MemberEngineAccess } from "../host/self-hosted-members.ts";
 import type { PeopleLimit } from "../people-limit.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { userError } from "../user-errors.ts";
@@ -14,17 +15,17 @@ export interface PeoplePlanRouteDeps {
   premiumPrice?: () => Promise<PremiumPrice | null>;
   /** Records an admin action. Receives the action without its actor. */
   audit?(auth: RequestAuth, req: IncomingMessage, row: Omit<AdminActionRow, "at" | "actor">): void;
-  /** Bots whose engine can't run a user's conversation without a shell, on a self-hosted server that users sign in to. */
-  shellBots?: () => string[];
+  /** The bots whose engine gives a user's conversation that access, by name, on a self-hosted server that users sign in to. */
+  botsForUsers?: (access: MemberEngineAccess) => string[];
   /** Users' conversations run in Ask without a shell here, so an admin may trust some of them with the bot's own level. */
   usersAsk?: () => boolean;
 }
 
-export function createPeoplePlanRoutes({ people, audit, premiumPrice, shellBots, usersAsk }: PeoplePlanRouteDeps): RouteHandler {
+export function createPeoplePlanRoutes({ people, audit, premiumPrice, botsForUsers, usersAsk }: PeoplePlanRouteDeps): RouteHandler {
   return async ({ req, res, path, method, json, readBody, auth }) => {
     if (path === "/api/people/plan" && method === "GET") {
-      const shell = shellBots?.() ?? [];
-      const status = { ...people.status(), ...(shell.length ? { shellBots: shell } : {}), ...(usersAsk?.() ? { usersAsk: true } : {}) };
+      const refused = botsForUsers?.("refused") ?? [], shell = botsForUsers?.("shell") ?? [];
+      const status = { ...people.status(), ...(refused.length ? { refusedBots: refused } : {}), ...(shell.length ? { shellBots: shell } : {}), ...(usersAsk?.() ? { usersAsk: true } : {}) };
       if (!premiumPrice || !status.applies || status.plan !== "free") return json(res, 200, status);
       const price = await premiumPrice();
       return json(res, 200, price ? { ...status, premiumPrice: price } : status);

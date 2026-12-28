@@ -69,7 +69,7 @@ import { t } from "@/lib/i18n";
 export { formatTime } from "@/lib/clock-time";
 import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
-import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
+import { isEngineRefusal, isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { dataSheetFromResponse, dataTablesFromResponse } from "./data-sheet-response";
 import { openLiveEvents, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events";
 import { noteStreamLost, noteStreamOpen, onServerBack, serverDown } from "@/lib/server-answer";
@@ -419,7 +419,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   readOnly?: boolean; /** The app is installing this engine by itself. */ installing?: boolean;
   trialCredit?: "active" | "used_up" | "ended";
   managed?: { organizationId: string; organizationName: string };
-  policy?: { organizationName: string; reason: string; team?: boolean };
+  policy?: { organizationName: string; reason: string; team?: boolean }; /** Users of this self-hosted server get no answer on it: it can't leave its own skills out. */ refusesUsers?: true;
   snapshot: {
     state: "available" | "unavailable";
     reason?: string;
@@ -2068,7 +2068,7 @@ export function StoreProvider({ children, restoreThreadFromAddress = false }: { 
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce();
     let creatingBot = false;
-    const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "no-ai", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof StartFreshFailed ? t("palette.chat.freshNotSent") : e instanceof Error ? e.message : String(e) }); };
+    const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "no-ai", botName: null, text: e.message } }); else if (isEngineRefusal(e)) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof StartFreshFailed ? t("palette.chat.freshNotSent") : e instanceof Error ? e.message : String(e) }); };
     const showSavedState = (owner: SavedOwner) => (error: unknown) => {
       showError(error);
       void api<SavedSnapshot>("/api/bots?messages=0").then((snapshot) => {

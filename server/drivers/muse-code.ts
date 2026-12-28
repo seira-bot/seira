@@ -580,6 +580,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           message: "This Muse Code cannot take Seira's tools (browser, teammates, apps). Update Muse Code to use them." });
       }
       const config = servers.length && host.grantedMcp ? { config: { mcpServers } } : {};
+      turn.assertRoute?.();
       const resumeId = cursor ?? state.sessionId;
       if (resumeId) {
         try {
@@ -639,6 +640,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         emit({ type: "turn.started", threadId, turnId: active.turnId });
         const effort = museEffort(turn.effort);
         // Notifications may settle the turn before turn/start's answer arrives.
+        turn.assertRoute?.();
         active.nativeTurnId = host.connection.mintCommandId();
         await host.connection.command("turn/start", {
           sessionId, input: [{ type: "text", text }, ...images], ...(effort ? { reasoningEffort: effort } : {}),
@@ -667,6 +669,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         localComputerMcp: true,
       },
       async sendTurn(turn) {
+        if (turn.skillsConfined) throw new Error("Muse Code can't leave its own skills out of this turn, so nothing was sent. Choose Claude Code, Codex, pi or an API model for it.");
+        turn.assertRoute?.();
         const state = threadOf(turn.threadId);
         if (state.active && !state.active.finished) throw new Error("Muse Code is still working on this thread.");
         const turnId = newId();

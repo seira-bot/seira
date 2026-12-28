@@ -65,6 +65,8 @@ describe("Seira keeps an eye on the day, hidden from the sidebar", () => {
     const found = bots.find((bot) => bot.defaultBot && !bot.defaultBot.person);
     await api("PATCH", `/api/bots/${found.id}`, { sidebarHidden: true });
     chief = { id: found.id, threadId: found.mainThreadId ?? found.threadId };
+    await api("POST", `/api/bots/${chief.id}/skill-template`, { name: "personal-notes", description: "personal-skill-marker", enabled: true, source: "template",
+      text: "---\nname: personal-notes\ndescription: personal-skill-marker\n---\n\nUse the private notebook.\n" }, 201);
     watch = (await api("GET", "/api/routines")).routines.find((routine: any) => routine.botId === chief.id && routine.deliver === "brief");
   }, 120_000);
 
@@ -116,6 +118,7 @@ describe("Seira keeps an eye on the day, hidden from the sidebar", () => {
     expect(prompt).toContain("[Records from Google Calendar.");
     expect(dump.argv[dump.argv.indexOf("--permission-mode") + 1]).toBe("default");
     expect(String(dump.systemPrompt)).not.toContain("MEMORY.md");
+    expect(String(dump.systemPrompt) + prompt).not.toMatch(/personal-skill-marker|skill:\/\/|personal-notes[\\/]SKILL\.md/);
     expect(apps.calls.map((call) => call.tool).every((tool) => /^(GMAIL_(FETCH|GET)|GOOGLECALENDAR_)/.test(tool))).toBe(true);
     for (const call of apps.calls) expect(Object.keys(call.item).sort()).toEqual(["arguments", "tool_slug"]);
 
@@ -175,6 +178,7 @@ describe("Seira keeps an eye on the day, hidden from the sidebar", () => {
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
     expect(dump.argv[dump.argv.indexOf("--permission-mode") + 1]).not.toBe("default");
     expect(String(dump.systemPrompt)).toContain("MEMORY.md");
+    expect(String(dump.systemPrompt)).toContain("personal-skill-marker");
     await expect.poll(async () => (await messages()).some((message) => message.automation?.runId === run.id && message.text === "hello from fake claude"), { timeout: 10_000 }).toBe(true);
   });
 

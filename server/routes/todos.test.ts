@@ -27,7 +27,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
   let asking = false, made = 0;
   const asked = <T>(answer: T): T => { if (!asking) throw new TodoError(403, "Only you can change a repeating job."); return answer; };
   const routines: TodoRoutines = options.routine ?? { create: () => asked({ id: `r${++made}` }), remove: () => asked(true), update: () => asked(null) };
-  const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
+  const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", known: () => true, limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
     thread: (id: string) => !(options.hiddenThreads ?? []).includes(id),

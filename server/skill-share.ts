@@ -24,8 +24,9 @@ import {
   updateLibrarySkill,
 } from "./skill-library.ts";
 import { archiveSkillDirectory, readPendingAssignments, writePendingAssignments } from "./skills-library-migration.ts";
-import { listMigratableSkills, listSkills, preparedLearnedSkill, removeManifestEntry, STAGED_SKILL_FILE_MAX_BYTES } from "./skills.ts";
-import type { SkillShareRecord } from "../shared/skill-request.ts";
+import { readRegularFile } from "./skill-storage.ts";
+import { listMigratableSkills, listSkills, preparedLearnedSkill, readManifest, removeManifestEntry, STAGED_SKILL_FILE_MAX_BYTES } from "./skills.ts";
+import type { SkillRequestCardData, SkillShareRecord } from "../shared/skill-request.ts";
 
 export type ShareLearnedSkillsMode = "off" | "ask" | "auto";
 
@@ -223,12 +224,27 @@ function assignTeam(args: {
   return { assigned, skipped };
 }
 
+function assignmentDigest(bots: readonly ShareBot[], name: string, added: SkillShareRecord["assigned"] = []) {
+  const recipients = bots.filter((bot) => bot.assignedSkills?.includes(name) || added.some((a) => a.botId === bot.id))
+    .map((bot) => [bot.id, sectionKey(bot.section), bot.visibility]).sort();
+  return sha256Hex(JSON.stringify(recipients));
+}
+
+const cannotUndo = "Keep this update private. Sharing it would prevent Undo from restoring the previous skill.";
+
+function restorable(name: string, skillMd: string, source: string): boolean {
+  if (!source?.startsWith(LEARN_SOURCE_PREFIX) || !skillMd) return false;
+  const previous = prepareLearnedSkillMd(skillMd);
+  return !("error" in previous) && previous.name === name && previous.content === skillMd;
+}
+
 /** Every refusal returns `{ error }` and leaves the skill where it was. */
 export function shareLearnedSkill(args: {
   author: ShareBot;
   bots: readonly ShareBot[];
   name: string;
   patchAssigned: PatchAssigned;
+  receipt?: SkillRequestCardData;
   /** The SKILL.md sha256 the receipt applied; any other version is `stale`. */
   expectSha256?: string;
   /** Who could see where it was learned; the author's audience if absent. */
@@ -243,7 +259,18 @@ export function shareLearnedSkill(args: {
   const copy = listMigratableSkills(author.id).find((skill) => skill.name === name);
   const changed = { error: `"${name}" changed since this receipt — share it from its latest receipt`, stale: true as const };
   let library: SkillShareRecord["library"];
+  const request = args.receipt;
+  if (request && (request.botId !== author.id || request.name !== name || !request.sha256 ||
+      (request.action !== "create" && request.action !== "update"))) return changed;
   if (copy) {
+    const entry = readManifest(author.id)[name];
+    if (!entry || (request && (entry.appliedStageId !== request.stagedId || request.sha256 !== copy.sha256 ||
+        request.referencesSha256 !== entry.referencesSha256))) return changed;
+    if (entry.storageRevision && request?.action !== "update") return { error: cannotUndo };
+    if (request?.action === "update") {
+      const prior = request.previous;
+      if (!prior || prior.references?.length || !restorable(name, prior.preview, prior.source)) return { error: cannotUndo };
+    }
     if (args.expectSha256 !== undefined && copy.sha256 !== args.expectSha256) return changed;
     if (!copy.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `"${name}" was imported, not learned — only learned skills are shared` };
     if (!copy.intact || !copy.directory) return { error: "the stored SKILL.md is missing or changed after review" };
@@ -253,16 +280,21 @@ export function shareLearnedSkill(args: {
       if (readdirSync(copy.directory).some((entry) => entry !== "SKILL.md")) {
         return { error: "the skill has supporting files — the library stores SKILL.md only" };
       }
-      instructions = readFileSync(join(copy.directory, "SKILL.md"), "utf8");
+      const text = readRegularFile(join(copy.directory, "SKILL.md"), STAGED_SKILL_FILE_MAX_BYTES);
+      if (text === null) return changed;
+      instructions = text;
     } catch {
       return { error: "could not read the stored SKILL.md" };
     }
     if (sha256Hex(instructions) !== copy.sha256) return { error: "the stored SKILL.md changed after review" };
     const existing = readSkillLibraryIndex(root)[name];
-    if (existing && existing.sha256 !== copy.sha256) {
+    if (existing && (existing.sha256 !== copy.sha256 || existing.files?.length || existing.filesSha256)) {
       return { error: `the library already has a different skill named "${name}"` };
     }
     if (existing && existing.reviewState !== "approved") return { error: `the library's "${name}" is switched off` };
+    if (existing && request?.action === "update") return { error: cannotUndo };
+    if (existing && readLibrarySkillFile(name, root) !== instructions) return changed;
+    if (!existing && args.bots.some((bot) => bot.id !== author.id && bot.assignedSkills?.includes(name))) return changed;
     if (!existing) {
       const installed = installLibrarySkill({
         name,
@@ -291,6 +323,7 @@ export function shareLearnedSkill(args: {
       console.warn(`[skill-share] ${name}: could not drop the private manifest entry: ${error instanceof Error ? error.message : String(error)}`);
     }
   } else {
+    if (request) return changed;
     const entry = readSkillLibraryIndex(root)[name];
     if (!entry || !author.assignedSkills?.includes(name)) return { error: `no learned skill named "${name}"` };
     if (args.expectSha256 !== undefined && entry.sha256 !== args.expectSha256) return changed;
@@ -312,7 +345,7 @@ export function shareLearnedSkill(args: {
     }
   }
   skillLibraryEvents.emit("invalidate", { kind: "share", name, botIds: team.assigned.map((bot) => bot.botId) });
-  return { library, sha256, sharedAt: at, ...team };
+  return { library, sha256, sharedAt: at, audienceSha256: assignmentDigest(args.bots, name, team.assigned), ...team };
 }
 
 export const SHARED_REVISION_CHARS = 12;
@@ -337,6 +370,7 @@ export function updateSharedLearnedSkill(args: {
   const entry = readSkillLibraryIndex(root)[args.name];
   if (!entry || !args.bot.assignedSkills?.includes(args.name)) return { error: `no shared skill named "${args.name}"` };
   if (!entry.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `skill "${args.name}" was imported — it cannot be rewritten` };
+  if (entry.everyBot || entry.files?.length || entry.filesSha256) return { error: cannotUndo };
   if (entry.reviewState !== "approved") return { error: `the library's "${args.name}" is switched off` };
   const audience = args.audience === undefined ? args.bot.visibility : args.audience;
   const wider = args.bots.filter((other) => other.id !== args.bot.id && other.assignedSkills?.includes(args.name) && !audienceWithin(other.visibility, audience));
@@ -348,6 +382,7 @@ export function updateSharedLearnedSkill(args: {
   if (prepared.name !== args.name) return { error: `updated SKILL.md name must remain "${args.name}"` };
   const previous = readLibrarySkillFile(args.name, root);
   if (previous === null) return { error: "stored SKILL.md changed after review — restore or remove it before proposing an update" };
+  if (!restorable(args.name, previous, entry.source)) return { error: cannotUndo };
   const read = args.expectSha256.trim().toLowerCase();
   if (read.length < SHARED_REVISION_CHARS || !entry.sha256.startsWith(read)) return { error: `skill "${args.name}" changed since it was read — read it again first` };
   const base = entry.sha256;
@@ -360,7 +395,8 @@ export function updateSharedLearnedSkill(args: {
     : { assigned: [], skipped: [] };
   skillLibraryEvents.emit("invalidate", { kind: "share", name: args.name, botIds: team.assigned.map((bot) => bot.botId) });
   return {
-    share: { library: "updated", sha256: prepared.sha256, sharedAt: at, ...team },
+    share: { library: "updated", sha256: prepared.sha256, sharedAt: at,
+      audienceSha256: assignmentDigest(args.bots, args.name, team.assigned), ...team },
     previous: { skillMd: previous, source: entry.source },
     content: prepared.content,
     sha256: prepared.sha256,
@@ -375,7 +411,7 @@ export function undoSharedLearnedSkill(args: {
   name: string;
   action: "create" | "update";
   share: SkillShareRecord;
-  previous?: { skillMd: string; source: string };
+  previous?: { skillMd: string; source: string; references?: SkillRequestCardData["references"] };
   bots: readonly ShareBot[];
   patchAssigned: PatchAssigned;
   root?: string;
@@ -384,17 +420,23 @@ export function undoSharedLearnedSkill(args: {
   const entry = readSkillLibraryIndex(root)[args.name];
   if (!entry || entry.sha256 !== args.share.sha256 || readLibrarySkillFile(args.name, root) === null) return { stale: true };
   const { library } = args.share;
+  if (args.share.audienceSha256 && args.share.audienceSha256 !== assignmentDigest(args.bots, args.name)) return { stale: true };
+  if ((library === "installed" || library === "updated") &&
+      (entry.files?.length || entry.filesSha256 || entry.everyBot || entry.reviewState !== "approved")) return { stale: true };
+  if (library === "installed" && args.bots.some((bot) => bot.assignedSkills?.includes(args.name)
+      && bot.id !== args.authorId && !args.share.assigned.some((assigned) => assigned.botId === bot.id))) return { stale: true };
   let unassign = args.share.assigned.map((bot) => bot.botId);
   if (library === "installed" && args.action === "create") {
     const retired = retireLibrarySkill(args.name, args.share.sha256, root);
     if (!("retired" in retired)) return retired;
-  } else if ((library === "installed" && args.action === "update") || library === "updated") {
-    if (!args.previous) return { error: "This change can't be undone here." };
+  } else if (args.action === "update" && (library === "installed" || library === "updated")) {
+    if (!args.previous || args.previous.references?.length ||
+        !restorable(args.name, args.previous.skillMd, args.previous.source)) return { error: cannotUndo };
     const restored = updateLibrarySkill({ name: args.name, instructions: args.previous.skillMd, expectSha256: args.share.sha256, source: args.previous.source, root });
     if (!("name" in restored)) return restored;
     // The author keeps the skill it had before this update.
     if (library === "installed") unassign = unassign.filter((botId) => botId !== args.authorId);
-  } else if (args.action === "update") {
+  } else if (args.action === "update" || library === "updated") {
     return { error: "This change can't be undone here." };
   }
   const targets = new Set(unassign);
@@ -411,5 +453,6 @@ export function sharedSkillEditable(botId: string, assigned: readonly string[] |
   if (!assigned?.includes(name)) return false;
   if (listSkills(botId).some((skill) => skill.name === name)) return false;
   const entry = readSkillLibraryIndex(root)[name];
-  return Boolean(entry && entry.source.startsWith(LEARN_SOURCE_PREFIX) && entry.reviewState === "approved" && readLibrarySkillFile(name, root) !== null);
+  return Boolean(entry && !entry.everyBot && !entry.files?.length && !entry.filesSha256 &&
+    entry.source.startsWith(LEARN_SOURCE_PREFIX) && entry.reviewState === "approved" && readLibrarySkillFile(name, root) !== null);
 }

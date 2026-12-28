@@ -50,7 +50,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import { noticeFailure } from "../chat-notices.ts";
 
-import { decodePiFrame, PiRpcChunks, piLineReader, readPiPromptImages } from "./pi-rpc.ts";
+import { decodePiFrame, PiRpcChunks, piLineReader, piNativeLogMessage, readPiPromptImages } from "./pi-rpc.ts";
 import { PiRunUsage, type PiUsage, type TurnUsage } from "./pi-usage.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 
@@ -69,21 +69,6 @@ const PI_SESSION_SLOW_MS = 20_000;
 
 /** pi answered success:false: an explicit refusal from a live runtime, not a transport failure. */
 class PiRpcRefusalError extends Error {}
-
-/** Native logs go into bug reports: keep the RPC shape and size, never image bytes. */
-function piNativeLogMessage(message: Record<string, unknown>): Record<string, unknown> {
-  if (!Array.isArray(message.images)) return message;
-  return {
-    ...message,
-    images: message.images.map((image) => {
-      if (!image || typeof image !== "object") return image;
-      const value = image as Record<string, unknown>;
-      return typeof value.data === "string"
-        ? { ...value, data: `[image data: ${value.data.length} base64 chars]` }
-        : value;
-    }),
-  };
-}
 
 export function piThinkingLevel(effort: EffortLevel): (typeof EFFORT_LEVELS)[number] | "off" {
   return effort === "none" ? "off" : effort;
@@ -433,6 +418,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupModelRefresh;
+      turn.assertRoute?.();
       const { threadId } = turn;
       const selection = parseToolScope(turn.toolScope);
       if (!selection.ok) throw new Error(selection.error);
@@ -476,7 +462,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         } catch {}
         throw err;
       }
-      const childArgs = [...PI_ARGS, "-e", SPAWNED_PROXIES.piMcpExtension];
+      const childArgs = [...PI_ARGS, ...(turn.skillsConfined ? ["--no-skills"] : []), "-e", SPAWNED_PROXIES.piMcpExtension];
 
       // spawnCli can throw synchronously, before settle() could remove the credential file.
       const child = (() => {
@@ -902,6 +888,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       }
       try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
+        turn.assertRoute?.();
         const accepted = awaitResponse("prompt", 120_000);
         send({ type: "prompt", message, ...(images.length ? { images } : {}) });
         void accepted.then(
@@ -991,7 +978,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           nativeImageInput: true,
           // pi rejects an unsupported level and the turn keeps the engine default.
           effortLevels: EFFORT_LEVELS,
-          queueing: true, askTool: { kind: "native", name: "ask_user" },
+          queueing: true, hidesOwnSkills: true, askTool: { kind: "native", name: "ask_user" },
         },
         sendTurn,
         interruptTurn: async (threadId) => { await active.get(threadId)?.stop(); }, endSession: async (threadId) => { await active.get(threadId)?.stop(); return !active.has(threadId); },

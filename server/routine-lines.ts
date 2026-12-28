@@ -1,7 +1,7 @@
 import { redactParams, redactSecretsInText } from "../shared/redact.ts";
 import { formatServerText, isReferenceParam, type ServerText, type ServerTextParams } from "../shared/server-text.ts";
 import { CHAT_NOTICE } from "./chat-notices.ts";
-import type { RoutineCheckResult } from "./routines.ts";
+import type { RoutineCheckResult } from "./routine-check-pacing.ts";
 
 /** The client words each line by key and falls back to this English, which the server keeps storing for older clients. */
 export const ROUTINE_LINE = {

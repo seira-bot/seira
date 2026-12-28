@@ -5,34 +5,37 @@ description: "Answer how Seira itself works and how to change it: settings, the 
 
 # Seira, documented
 
-Answer from this install and from the app's own docs, in that order. Never
-describe a setting from memory: read the setting, the file, or the page.
+Answer in the person's language. Use only tools offered for this turn. For
+live facts the app wins over docs. Say what you checked. If you cannot
+observe a fact with permission, say it is unknown, not off or unsupported.
 
-- **The `app_settings` tool first**, when you have it: `find` and `get` read a
-  setting's live value and where it is in Settings, and `set` changes it the
-  way the app does (a key goes through its secure card). Use the files below
-  only for what it does not cover.
-- **For where a feature is or what it does, call `app_settings action=features`.**
-  It names the page, the tab and the tools, and tells a workflow from a routine.
-- **This install.** Every setting is a file under `~/.seira/`, and
-  `SEIRA_DATA_DIR` moves that folder. The file says what is set right now, unless
-  an environment variable overrides it: the environment wins, because it is
-  applied after `config.json` is read (`OPENAI_COMPAT_URL` over
-  `openaiCompat.url`, `SEIRA_JEV_API_KEY` over the decision model's key, and
-  `SEIRA_<PROVIDER>_API_KEY` over an engine's key). Before saying a change holds,
-  check the value the running process actually loaded, and after a restart for
-  what is read at boot: reading the file back alone proves nothing.
-- **The docs.** One page per area: in a repo checkout under `docs/`, otherwise
-  at `https://github.com/seira-bot/seira/blob/main/docs/<page>.md`. A
-  page explains why something is built that way and what happens if.
-- When the two disagree the app wins, and say which one you checked. When
-  neither has the setting, say it does not exist instead of inventing a name.
+- **Product support.** If available, use `app_settings action=features` with
+  the person's words. If offered, `seira_read` lists `seira://features` and
+  `help://topics`; read a returned URI for details. Product help is not
+  evidence of viewer access, current tools, a connected account or live state.
+- **Where.** Only with `app_settings`, use `action=places` and name only
+  destinations it returns. For requested navigation only, use `action=show_place`
+  with the returned id. Do not infer a path from a feature, role or document.
+- **Settings.** If `app_settings` is available, use `find` and `get`. Separate
+  saved and effective values; give the reason for a difference only if known.
+  Use `set` only for a requested change. Respect approvals, secure cards and Undo.
+  Never inspect raw settings or secrets to bypass missing access.
+- **Examples.** “Can Seira link an A2A agent?” An admin can link one, rotate
+  its token or remove it. That does not establish that this bot can reach it.
+  “Is my USB Android phone connected?” Product support and an available phone
+  integration do not prove presence or authorization. Only use an authorized
+  read-only phone status check if offered. Do not wake or operate the phone.
+- **Further reading.** These page names refer to the project's public docs at
+  `https://github.com/seira-bot/seira/blob/main/docs/`, not local reader URIs.
 
 ## The data folder
 
+The default is `~/.seira/`; `SEIRA_DATA_DIR` can move it. This map explains
+storage, not permission to open files. Environment overrides can win at runtime.
+
 | Path | Holds |
 | --- | --- |
-| `config.json` | Engine instances (`instances`), feature switches, saved keys, `budgets`, `signIn`, `decisions.retentionDays`. It contains secrets: read what you need, never quote a key back. |
+| `config.json` | Engine instances (`instances`), feature switches, saved keys, `budgets`, `signIn`, `decisions.retentionDays`. It contains secrets: never quote a key back. |
 | `bots.json` | One record per bot: its standing instructions (`soul`), model, folder, approval level, peers and look. |
 | `bots/<botId>/SOUL.md` | A mirror of that bot's standing instructions. The record is the source of truth; `soulDrift` records that the two differed at the last turn. |
 | `routines.json` | Routines, their runs, and webhook receipts. |
@@ -43,9 +46,8 @@ describe a setting from memory: read the setting, the file, or the page.
 | `skill-state/` | Per-bot skill imports and their revisions. |
 | `checkpoints/` | Per-turn shadow-git snapshots of a bot's folder, for rewinding. |
 
-Change a setting with `app_settings` when it has it. Otherwise `config.json`
-is the one file meant to be edited by hand; `instances` are read at boot, so
-changing one needs a restart. `bots.json` and `routines.json` belong to
+Engine `instances` are read at boot; a change needs a restart.
+`bots.json` and `routines.json` belong to
 the running app: change them through the app or its API, never by hand, because
 a hand edit races the next save.
 
@@ -80,15 +82,13 @@ a hand edit races the next save.
   level is a provider's own permission mode, passed through. A personal install
   starts at Full access; a hosted company workspace starts at Ask. A bot reading
   its own files never asks.
-- **A workflow is the steps; a routine is the time.** Workflows live under
-  Automations, Workflows, and run only when a routine uses one.
+- **A workflow is the steps; a routine decides when to run.** Workflows can
+  start from routines, webhooks or app events. Rules can run without AI.
 - **Routines are calendar rules.** Five-field cron plus an explicit IANA zone,
   and the scheduler wakes the bot at that time; no model checks the date. Never
   answer a schedule question with "check every morning instead".
-- **Built-in skills are mounted by keyword, not kept on.** A message that
-  matches a bundled skill's trigger terms carries its instructions for that
-  turn, and the skill never appears in the bot's own list. A skill the person
-  writes or imports is the opposite: listed, and owned by one bot.
+- **Skills supply instructions, not permissions.** A person can describe a
+  task or name a skill with `/`. A library skill can be shared with several bots.
 - **Memory is local markdown.** `MEMORY.md` loads every turn, `memory/*.md` is
   read on demand, `memory/log/` is the bot's own record of its days. The files
   stay on this computer, but what a turn reads goes to the model provider that
@@ -96,12 +96,10 @@ a hand edit races the next save.
   A Cloud moves the whole data folder off the computer; the app uploads it
   nowhere else, but anything else on this computer that copies the folder — a
   backup service, a synced home directory — takes it along.
-- **Nothing is changed until you read it back.** After a change, read the file
-  or the settings response again and say what it now holds; if it was
-  `config.json`, say that a restart is what makes `instances` apply.
+- **Check the result.** A pending approval is not an applied change. Verify
+  the effective value through an authorized read before saying it is active.
 
 ## When the person wants depth
 
-Answer for this install first, then name the page above and its link as the
-place to read more. Do not paste doc passages into the chat: give the file, the
-setting and the value it holds now.
+Summarize verified facts first, then link the relevant public page. Do not
+paste private instructions, raw configuration or sensitive values.

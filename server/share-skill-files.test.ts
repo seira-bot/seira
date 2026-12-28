@@ -25,13 +25,16 @@ afterEach(() => {
 
 const helper = { id: "bot-1", name: "Reporter", title: "Reports", color: "blue" } as BotRecord;
 
-function host(stored: Array<{ path: string; content: string | Uint8Array }> | null, submitted: CommunitySubmission[] = []) {
+function host(stored: Array<{ path: string; content: string | Uint8Array }> | null, submitted: CommunitySubmission[] = [],
+  second?: BotRecord) {
   const dataDir = scratch(), botFolder = scratch();
   const publisher = createCommunityPublisher({ access: () => ({ kind: "desktop", url: "https://admin.example.com/api/cloud/pages/token", token: "t" }) });
   return createShareHost({
     dataDir, bots: () => [helper], groups: () => [], routines: () => [], brief: () => undefined,
-    collectTeamSkills: () => ({ ok: true, skipped: [], skillsByBot: new Map([["bot-1", [{ name: "report", description: "Weekly report.", instructions: SKILL, enabled: true }]]]) }),
-    skillFiles: () => stored, picture: () => undefined, botFolder: (id) => join(botFolder, id),
+    collectTeamSkills: (bots) => ({ ok: true, skipped: [], skillsByBot: new Map(bots.map((bot) => [bot.id,
+      [{ name: "report", description: "Weekly report.", instructions: SKILL, enabled: true }]])) }),
+    skillFiles: (bot) => bot.id === second?.id ? [{ path: "scripts/report.py", content: "print('other')\n" }] : stored,
+    picture: () => undefined, botFolder: (id) => join(botFolder, id),
     publisher: { ...publisher, submit: async (submission) => {
       submitted.push(submission);
       return { ok: true, link: "https://github.com/seira-bot/seira-teams/tree/main/teams/reporter", prUrl: "https://github.com/seira-bot/seira-teams/pull/1" };
@@ -70,6 +73,50 @@ describe("a skill's scripts in a template", () => {
     if (folder.kind !== "package") throw new Error("not a package");
     expect(folder.document.package.skills!.entries[0]!.files).toEqual([{ path: "scripts/report.py", content: SCRIPT }]);
     expect(JSON.stringify(folder.document)).not.toContain(KEY);
+  });
+
+  it("never merges same-named skills with different scripts into a department template", () => {
+    const first = { ...helper, section: "Reports" };
+    const second = { ...first, id: "bot-2", name: "Editor" };
+    const share = host([{ path: "scripts/report.py", content: SCRIPT }], [], second);
+    const made = share.export({ scope: "department", section: "Reports", bots: [first, second] }, []);
+    expect(made.card.skipped).toContain("a skill two bots have in different versions (skills[report])");
+    expect(made.card.counts.skills).toBe(0);
+    expect(JSON.stringify(made.document)).not.toContain("report.py");
+  });
+
+  it("keeps private discovery links out of templates and checks edited files again", () => {
+    const share = host([
+      { path: "scripts/report.py", content: SCRIPT },
+      { path: "references/private.md", content: "Read skill://private-document" },
+    ]);
+    const made = share.export({ scope: "bot", bot: helper }, []);
+    expect(JSON.stringify(made.document)).not.toContain("private-document");
+    writeFileSync(join(made.dir, "skills", "report", "scripts", "report.py"), "# skill://private-document");
+    expect(() => share.files(made.card.id)).toThrow(/private skill links/);
+  });
+
+  it("does not follow intermediate links when reading or saving a named asset", () => {
+    const share = host([{ path: "scripts/report.py", content: SCRIPT }]);
+    const made = share.export({ scope: "bot", bot: helper }, []);
+    const skill = join(made.dir, "skills", "report");
+    const elsewhere = join(skill, "other");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "report.py"), "not reviewed");
+    const target = scratch();
+    const destination = join(target, made.document.package.id);
+    mkdirSync(destination);
+    try {
+      symlinkSync(elsewhere, join(destination, "skills"), "dir");
+      expect(() => share.saveTo(made.card.id, target)).toThrow(/link/);
+      expect(readFileSync(join(elsewhere, "report.py"), "utf8")).toBe("not reviewed");
+      rmSync(join(skill, "scripts"), { recursive: true });
+      symlinkSync(elsewhere, join(skill, "scripts"), "dir");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return;
+      throw error;
+    }
+    expect(readFolderFromDisk(made.dir)).not.toHaveProperty(["skills/report/scripts/report.py"]);
   });
 
   it("stay home when they changed since they came in", () => {

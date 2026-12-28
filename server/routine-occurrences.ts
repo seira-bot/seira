@@ -232,6 +232,12 @@ export class Occurrences {
     return true;
   }
 
+  /** The run's occurrence is on record as over. */
+  ended(runId: string): boolean {
+    const record = this.ledger.ofRun(runId);
+    return record !== undefined && occurrenceEnded(record);
+  }
+
   /** When a run cut by a restart may start again: not before the lease another machine holds on it has lapsed. Undefined when nothing holds it back. */
   retryAfterBoot(run: Pick<RoutineRun, "id">): number | undefined {
     const lease = this.ledger.ofRun(run.id)?.lease;

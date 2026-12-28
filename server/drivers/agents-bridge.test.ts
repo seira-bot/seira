@@ -272,6 +272,7 @@ describe("find_tool", () => {
     ["use the desktop the user shared", "shared_computer"],
     ["open a separate job for each pull request", "start_thread"],
     ["read the whole message from an old conversation", "session_search"],
+    ["read a skill reference", "seira_read"],
     ["retry the failed thread", "retry_thread"],
     ["cron", "trigger"],
   ])("ranks the hidden tool first from how a person would ask: %s", async (query, expected) => {
@@ -291,6 +292,13 @@ describe("find_tool", () => {
   ])("returns the hidden tool among its few matches for a looser request: %s", async (query, expected) => {
     expect(names((await found(bridgeFor(FULL_CHIEF), query)).matches)).toContain(expected);
   });
+
+  it.each(["my skills", "what skills do I have", "find a skill for this task", "read a skill reference", "read help about settings", "skills_list"])(
+    "leads to seira_read where skills may not be written, and never to skills_list: %s", async (query) => {
+      const matches = names((await found(bridgeFor(), query)).matches);
+      expect(matches[0]).toBe("seira_read");
+      expect(matches).not.toContain("skills_list");
+    });
 
   it("matches on words, not meaning: a request that shares none with any tool gets the names instead", async () => {
     // A known limit of a lexical search: trigger is what "nudge me" wants, but no word of it is in any tool.
@@ -411,7 +419,7 @@ describe("use_tool", () => {
   it("names a tool outside this turn's profile for the front end to refuse as it refuses a direct call", () => {
     // No answer of its own: the proxy's one unknown-tool check rejects it,
     // in the same words as a direct call.
-    for (const name of ["made_up", "create_bot", "skill_manage", "shared_computer", "send_voice_note", "create_options_card", FIND_TOOL, USE_TOOL]) {
+    for (const name of ["made_up", "create_bot", "skills_list", "skill_manage", "shared_computer", "send_voice_note", "create_options_card", FIND_TOOL, USE_TOOL]) {
       expect(bridgeFor().use({ name, arguments: { anything: true } }), name).toEqual({ name, arguments: { anything: true } });
     }
   });

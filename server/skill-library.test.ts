@@ -119,7 +119,7 @@ describe("bundled data-dashboards skill", () => {
     for (const text of ["Build me a sales dashboard", "Chart revenue by month", "can you visualise this?", "Show our KPIs on a page", "make a graph of signups", "graph it by week"]) {
       expect(ids(text), text).toContain("data-dashboards");
     }
-    for (const text of ["Write a paragraph about photography", "fix the typo in my biography", "summarize this email", "book a call for Friday"]) {
+    for (const text of ["Draw a flowchart of the signup", "Write a paragraph about photography", "fix the typo in my biography", "summarize this email", "book a call for Friday"]) {
       expect(ids(text), text).not.toContain("data-dashboards");
     }
   });

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { SETTINGS_PLACES, type SettingsPlace } from "../../shared/settings-places.ts";
-import { findPlaceEntries, findPlaces, findUiPlaces, placePath, placesList, settingsPlaceById } from "./places.ts";
+import { findPlaceEntries, findPlaces, findUiPlaces, placeAccess, placePath, placesList, settingsPlaceById } from "./places.ts";
 import { UI_PLACES } from "../../shared/ui-places.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -70,10 +70,52 @@ describe("UI map search", () => {
 
   it("says when only Advanced mode shows a control, and gives the Simple path when it has one", () => {
     expect(findUiPlaces("find in conversation")[0]).toContain("Shown in Advanced mode only; in Simple mode: Click the bot's name at the top left of the chat, then Details, then Find in conversation.");
-    expect(findUiPlaces("all threads")[0]).toContain("Shown in Advanced mode only; app_settings set appearance.advanced true turns it on.");
+    expect(findUiPlaces("all threads")[0]).toContain("Shown in Advanced mode only.");
     expect(findUiPlaces("shared folders")[0]).toContain("In Advanced mode: Click Files under Tools, at the bottom of the sidebar.");
     expect(findUiPlaces("attach files")[0]).not.toContain("Advanced");
     expect(findUiPlaces("search apps")[0]).not.toContain("Advanced");
+  });
+
+  it("names the controls of a chat with one bot only in such a chat, and Stop in a group chat too", () => {
+    const names = (room: boolean) => findUiPlaces("permission interrupt later", 5, placeAccess({}, true, room)).join("\n");
+    expect(names(false)).toMatch(/How the bot works in this chat[\s\S]*Choose when to send|Choose when to send[\s\S]*How the bot works in this chat/);
+    expect(names(true)).not.toMatch(/How the bot works in this chat|Choose when to send/);
+    expect(names(true)).toContain("Stop: left of the round Send");
+  });
+
+  /** What server/index.ts tells of three kinds of place, everything switched on. */
+  const on = { macAppStore: false, skills: true, learn: true, workflows: true, installations: true, pages: true, phonePush: true, multipleThreads: true, helperTasks: true };
+  const ownServer = { ...on, desktop: false, shared: true, team: false, cloud: false, files: false, people: false };
+  const ownComputer = { ...ownServer, desktop: true, installations: false };
+  const teamCloud = { ...on, desktop: false, shared: true, team: true, cloud: true, admin: true, files: true, people: true };
+  const all = [...SETTINGS_PLACES, ...UI_PLACES].map((place) => place.id);
+  const missing = (facts: Parameters<typeof placeAccess>[0], room = false, owner = true) => { const access = placeAccess(facts, owner, room); return all.filter((id) => !access.visible(id)).sort(); };
+
+  it("leaves a place out only where the server knows that it is not there", () => {
+    const filesAndTeam = ["bot-access", "files.add", "files.page", "sidebar.files", "sidebar.people", "sidebar.people-invite"];
+    const onlyOnThisComputer = ["add-always-on", "always-on", "keep-awake", "move", "organization", "other-computers", "relay", "tailscale", "talk", "wake-automations", "wifi"];
+    const onlyOnAnOwnServer = ["clone", "dashboard", "domain", "estates"], plan = ["page:plan", "plan", "this-week", "together"];
+    expect(missing({})).toEqual([]);
+    expect(missing(ownServer)).toEqual([...filesAndTeam, ...onlyOnThisComputer, ...plan].sort());
+    expect(missing(ownComputer)).toEqual([...filesAndTeam, ...onlyOnAnOwnServer, "page:installations"].sort());
+    expect(missing(teamCloud)).toEqual([...onlyOnThisComputer, ...onlyOnAnOwnServer, ...plan, "linked-agents", "linked-servers", "members", "private-desktop", "tour", "your-rhythm"].sort());
+  });
+
+  it("names a place it cannot be sure of with its condition: a window, a view or a call set up only in the app", () => {
+    const access = placeAccess(ownServer, true, false);
+    for (const [words, id] of [["inbox", "sidebar.inbox"], ["new thread", "chat.new-thread"], ["live call", "composer.call"], ["search", "sidebar.search"]] as const) {
+      expect(findUiPlaces(words, 5, access).find((line) => line.endsWith(` Id for show_place: ${id}.`)), words).toContain(" Only on ");
+    }
+    for (const [words, condition] of [["check for updates", "the desktop app"], ["tray", "the desktop app"], ["audit log", "Seira in a browser"], ["decision log", "a place that reports how long it keeps approval history"]] as const) {
+      expect(findPlaces(words, 6, access)[0], words).toContain(`only in ${condition}`);
+    }
+  });
+
+  it("knows the owner's places in a group chat too, but not the controls of a chat with one bot", () => {
+    const direct = ["chat.all-threads", "chat.new-thread", "composer.call", "composer.setup", "composer.when"];
+    expect(missing(ownServer, true).filter((id) => !missing(ownServer).includes(id))).toEqual(direct);
+    expect(placeAccess(ownServer, true, true)).toMatchObject({ admin: false, cards: false });
+    expect(missing(ownServer, true, false)).toEqual(expect.arrayContaining(["keys", "page:ai", "backup-export", "members", "run-review"]));
   });
 
   it("limits what it returns and names where a control shows only on one kind of place", () => {

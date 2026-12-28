@@ -11,6 +11,8 @@ import { APP_FEATURE_DOES_MAX, APP_FEATURES, INTERNAL_AGENT_TOOLS } from "./app-
 import { findAppFeatures } from "./app-feature-search.ts";
 import { GITHUB_APP_TOOL_NAMES } from "./github-app.ts";
 import { AUTOMATION_VIEWS } from "./automation-views.ts";
+import { SETTINGS_PLACES } from "./settings-places.ts";
+import { UI_PLACES } from "./ui-places.ts";
 import { BUILT_IN_SLASH_COMMANDS } from "./skill-command.ts";
 import { MENTION_ROW_KINDS } from "../src/lib/mention-row-kinds.ts";
 
@@ -92,6 +94,19 @@ describe("app feature catalog", () => {
       expect(entry, `${id}. ${FIX}`).toBeDefined();
       for (const key of keys) expect(`${entry!.place} ${entry!.does}`, `${id}. ${FIX}`).toContain(screen[`apps.whatsapp.${key}`]);
     }
+  });
+
+  it("maps navigation candidates to real places, including A2A and Workflows", () => {
+    const places = new Set<string>([...SETTINGS_PLACES, ...UI_PLACES].map((place) => place.id));
+    for (const { id, placeId } of APP_FEATURES) {
+      if (placeId) expect(places.has(placeId), id).toBe(true);
+    }
+    const a2a = findAppFeatures("A2A")[0]!;
+    expect(a2a.id).toBe("a2a-agents");
+    expect(a2a.placeId).toBe("linked-agents");
+    expect(a2a.place).toContain("Settings → People → Linked agents");
+    expect(findAppFeatures("workflow")[0]!.placeId).toBe("automations.workflows");
+    expect(findAppFeatures("USB Android")[0]!.id).toBe("android-usb");
   });
 
   it("tells a workflow from a routine", () => {

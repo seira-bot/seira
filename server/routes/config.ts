@@ -477,12 +477,12 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.imageGen?.geminiKey !== undefined) persisted.imageGen.geminiKey = "";
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
-          saveConfig(persisted);
+          saveConfig(persisted, { expectedFeatures: body.expectedFeatures });
           configWriteCommitted = true;
           syncCredentialEnv(patch);
           Object.assign(cfg, loadConfig());
         } else {
-          saveConfig(patch);
+          saveConfig(patch, { expectedFeatures: body.expectedFeatures });
           configWriteCommitted = true;
           // loadConfig prefers env over the file for credentials, so the env must follow the save.
           syncCredentialEnv(patch);

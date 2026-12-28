@@ -7,6 +7,7 @@ import { modelSwitchNeedsAsk, type ApprovalMode } from "../shared/approval-mode.
 import type { ModelSelection } from "../shared/wire.ts";
 import { ROUTINE_MODEL_PERMISSIONS, routineModelRefusal, routineThreadModel, type RoutineModelChecks } from "./routine-input.ts";
 import { RoutineManager, type RoutineManagerOptions } from "./routines.ts";
+import { userError } from "./user-errors.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -74,6 +75,7 @@ describe("a routine's model and its bot's permissions", () => {
     check: (raw) => ({ ok: true, selection: raw as ModelSelection }),
     bot: (botId) => bots[botId],
     engineSwitchNeedsAsk: (mode, from, to) => modelSwitchNeedsAsk(mode, DRIVERS[from.instanceId], DRIVERS[to.instanceId]),
+    hidesOwnSkills: (botId, own) => { const { instanceId } = own ?? bots[botId]!.modelSelection; return instanceId === "later" ? undefined : instanceId !== "gemini"; },
   };
   const refusal = { status: 400, error: ROUTINE_MODEL_PERMISSIONS };
 
@@ -93,6 +95,20 @@ describe("a routine's model and its bot's permissions", () => {
     expect(routineModelRefusal({ botId: "custom" }, checks, existing)).toEqual(refusal);
     expect(routineModelRefusal({ botId: "custom", modelSelection: null }, checks, existing)).toBeNull();
     expect(routineModelRefusal({ prompt: "Sweep twice" }, checks, existing)).toBeNull();
+  });
+
+  it("says before the first run that an AI can't be held to reading and drafting, and leaves every other edit alone", () => {
+    const GEMINI = { instanceId: "gemini", model: "gemini-flash" }, access = "read-and-draft" as const, unfit = { status: 400, ...userError("serverError.routine.readsOnly") };
+    bots.gemini = { modelSelection: GEMINI, approvalMode: "full" };
+    bots.later = { modelSelection: { instanceId: "later", model: "x" }, approvalMode: "full" };
+    expect(routineModelRefusal({ botId: "gemini", access }, checks)).toEqual(unfit);
+    expect(routineModelRefusal({ botId: "full", access, modelSelection: GEMINI }, checks)).toEqual(unfit);
+    for (const body of [{ botId: "full", access }, { botId: "gemini", access, modelSelection: HAIKU }, { botId: "gemini" }, { botId: "later", access },
+      { botId: "gemini", access, checks: ["mail"] }, { botId: "gemini", access, workflowId: "wf-1" }]) expect(routineModelRefusal(body, checks), JSON.stringify(body)).toBeNull();
+    const saved = { botId: "gemini", modelSelection: HAIKU, access };
+    expect(routineModelRefusal({ modelSelection: null }, checks, saved)).toEqual(unfit);
+    expect(routineModelRefusal({ access }, checks, { botId: "gemini" })).toEqual(unfit);
+    for (const body of [{ enabled: true }, { prompt: "Look again" }, { access: null, modelSelection: null }]) expect(routineModelRefusal(body, checks, saved), JSON.stringify(body)).toBeNull();
   });
 
   it("opens a run on the bot's model once the bot's permissions no longer let the routine's model through", () => {

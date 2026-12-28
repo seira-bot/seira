@@ -30,6 +30,7 @@
 //   FAKE_CODEX_PLANS  JSON [[status, ...], ...] each turn first sends one turn/plan/updated per list (steps named "step <n>",
 //     status pending | inProgress | completed), as codex-cli 0.172.0's schema
 //   FAKE_CODEX_IGNORE_FEATURES  "1": config/read reports no `-c features.*` override
+//   FAKE_CODEX_SKILLS  JSON list of the SKILL.md paths skills/list reports, each on unless a `-c skills.config=…` switches it off
 //   FAKE_CODEX_NOTIFY  JSON notify command config.toml sets; a `-c notify=…` override wins
 //   FAKE_CODEX_SHELL_ENVIRONMENT_POLICY  JSON config/read reports, every field present and null unless set (codex-cli 0.160)
 //   FAKE_CODEX_APPROVAL_REQUEST  JSON {method, params} override in approval mode
@@ -89,6 +90,7 @@
 //     (-32603), "exit" (before it spends), "spend-then-exit" or "spend-then-error"
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 
 const mode = process.env.FAKE_CODEX_MODE ?? "happy";
@@ -747,6 +749,12 @@ process.stdin.on("data", (chunk) => {
           },
         });
         break;
+      case "skills/list": {
+        const found = JSON.parse(process.env.FAKE_CODEX_SKILLS ?? "[]") as string[], rules = process.argv.find((arg) => arg.startsWith("skills.config=")) ?? "";
+        const skills = found.map((path) => ({ name: basename(dirname(path)), description: "", path, scope: "user", enabled: !rules.includes(`{path=${JSON.stringify(path)},enabled=false}`) }));
+        out({ jsonrpc: "2.0", id: msg.id, result: { data: (msg.params?.cwds ?? []).map((cwd: string) => ({ cwd, skills, errors: [] })) } });
+        break;
+      }
       case "thread/resume":
         dump();
         developerInstructions = msg.params?.developerInstructions ?? "";
