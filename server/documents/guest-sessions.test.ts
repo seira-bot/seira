@@ -30,6 +30,8 @@ vi.mock("../atomic.ts", async (original) => {
 });
 
 const ADA: DocumentAuthor = { kind: "person", id: "ada@example.com" };
+/** Long, so that no random credential or key in the messages holds it by chance. */
+const THREAD = "owner-thread";
 const TAB = "tab-of-one-page";
 const OTHER = { tab: "tab-of-another", writeId: "tab-of-another_1" };
 const credential = newGuestCredential();
@@ -62,7 +64,7 @@ beforeEach(async () => {
   ended = [];
   service = await startFakeGuestService(credential);
   ({ store, guests } = boot(dir));
-  id = store.create({ threadId: "t1", title: "Plan", creator: ADA })!.id;
+  id = store.create({ threadId: THREAD, title: "Plan", creator: ADA })!.id;
   mine([insert("a"), insert("b"), insert("c")]);
 });
 afterEach(async () => {
@@ -123,7 +125,7 @@ describe("the messages between a server and the service", () => {
     guests.stop(id);
     await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     const all = service.raw.join("\n") + JSON.stringify(service.dials);
-    for (const secret of ["ada@", "holiday", "t1", id, "guest-1", "threadId", "createdBy", root]) expect(all, secret).not.toContain(secret);
+    for (const secret of ["ada@", "holiday", THREAD, id, "guest-1", "threadId", "createdBy", root]) expect(all, secret).not.toContain(secret);
     expect(service.got.map((one) => Object.keys(one).sort().join())).toEqual(expect.arrayContaining(["document,session,type", "blocks,seq,session,title,type", "seq,session,type,writeId", "code,session,type,writeId", "session,type"]));
   });
 
@@ -209,7 +211,7 @@ describe("the messages between a server and the service", () => {
   });
 
   it("show every open document at once after a restart, also one that changed before the connection was up", async () => {
-    const other = store.create({ threadId: "t1", title: "Other", creator: ADA })!.id;
+    const other = store.create({ threadId: THREAD, title: "Other", creator: ADA })!.id;
     await open();
     await begin(other);
     await until(() => expect(service.of("version")).toHaveLength(2));
@@ -474,7 +476,7 @@ describe("a session", () => {
 
   it("ends with its document, and with the conversation of it", async () => {
     const session = await open();
-    store.dropThread("t1");
+    store.dropThread(THREAD);
     expect(ended).toEqual([id]);
     await until(() => expect(closes()).toEqual([{ type: "close", session }]));
     await until(() => expect(guests.status(id)).toBeNull());
@@ -493,7 +495,7 @@ describe("a session", () => {
 
   it("starts once for a document, for at most five of them, and for none that is gone", async () => {
     expect([await begin(), await begin()]).toEqual([{ ok: true }, { ok: true }]);
-    const others = Array.from({ length: L.guestDocuments }, () => store.create({ threadId: "t1", title: "", creator: ADA })!.id);
+    const others = Array.from({ length: L.guestDocuments }, () => store.create({ threadId: THREAD, title: "", creator: ADA })!.id);
     expect((await Promise.all(others.map((one) => begin(one)))).map((one) => one.ok)).toEqual([true, true, true, true, false]);
     expect(await begin(others[4]!)).toEqual({ ok: false, code: "guest_limit" });
     guests.stop(id);
