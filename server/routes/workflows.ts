@@ -20,7 +20,7 @@ export interface WorkflowRoutesDeps {
   starts(): WorkflowStarts | null;
   routineEdits: WorkflowRoutineEdits;
   /** Who wrote the steps, on a server users sign in to. */
-  writers?: Pick<MemberRoutines, "workflowSaved" | "workflowRemoved">;
+  writers?: Pick<MemberRoutines, "workflowSaved" | "workflowRemoved" | "wordsMoved">;
   /** Why this person may not do this much with these bots (Team Cloud levels); null when they may. */
   botsRefusal(auth: RequestAuth, botIds: readonly string[], needed: "chat" | "edit"): string | null;
   /** What this person needs on the bots of a routine they save: "chat" on their own or a new one, else "edit". */
@@ -147,7 +147,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       return save(await readBody(req), null, (input) => {
         const created = host.create(input, deps.routineEdits.writer(auth));
-        deps.writers?.workflowSaved(auth, created.id);
+        deps.writers?.workflowSaved(auth, undefined, created);
         return created;
       }, 201);
     }
@@ -178,7 +178,6 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       }, { botName: shownName });
       if (!checked.ok) return json(res, 400, problemBody(checked.problems));
       const created = host.create(checked.value, deps.routineEdits.writer(auth));
-      deps.writers?.workflowSaved(auth, created.id, id);
       try {
         if (info.routine) {
           const routines = deps.routines();
@@ -186,10 +185,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
           if (!linked) throw new Error("no such automation");
         } else if (kind !== "routine") await starts.linkEvent(kind, id, created.id);
       } catch (error) {
-        deps.writers?.workflowRemoved(created.id, []);
         host.remove(created.id);
         return json(res, 409, publicErrorBody(error, "turn an automation into steps", "This could not be turned into steps."));
       }
+      deps.writers?.wordsMoved(auth, id, created.id);
       return json(res, 201, { workflow: host.get(created.id) ?? created, start: starts.list(created.id).find((start) => start.kind === kind && start.id === id) ?? null });
     }
 
@@ -260,7 +259,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       }) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
       return save(body, workflow, (input) => {
         const saved = deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input));
-        if (saved) deps.writers?.workflowSaved(auth, saved.id);
+        if (saved) deps.writers?.workflowSaved(auth, workflow, saved);
         return saved;
       }, 200, linked);
     }

@@ -12030,7 +12030,7 @@ const createRoutineAs = (auth: RequestAuth, body: unknown): Routine => {
   const routine = withRoutineWriter(writer, () => routines!.create(teamRoutines.justMe(auth, body as never)));
   if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
   cloudRoutineAuthors?.wrote(routine.id, writer);
-  if (ownerOrAdmin(auth)) phones.routineAuthors?.record(routine.id, routine); memberRoutines.startSaved(auth, undefined, routine, true);
+  if (ownerOrAdmin(auth)) phones.routineAuthors?.record(routine.id, routine); memberRoutines.startSaved(auth, undefined, routine);
   return routine;
 };
 const updateRoutineAs = (auth: RequestAuth, id: string, body: unknown): Routine | null => {
@@ -12048,7 +12048,7 @@ const updateRoutineAs = (auth: RequestAuth, id: string, body: unknown): Routine 
       : previous && !cloudOwnerPerson(previous) ? previous : CLOUD_NOBODY_KEY;
   const routine = withRoutineWriter(writer, () => routines!.update(id, teamRoutines.justMe(auth, body as never, id)));
   // Anyone else's edit, of any field, makes the routine no longer the owner's until the owner rewrites it; off a Cloud home the same for the desktop owner's phones.
-  if (routine) phones.routineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body)); if (routine) memberRoutines.startSaved(auth, before, routine, ownerOrAdmin(auth) ? Boolean(body && typeof body === "object" && "prompt" in body) : !before || !sameRoutineWork(before, routine));
+  if (routine) phones.routineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body)); if (routine) memberRoutines.startSaved(auth, before, routine, Boolean(before && !sameRoutineWork(before, routine)));
   if (routine && cloudRoutineAuthors) {
     if (!cloudOwnerSession(auth)) cloudRoutineAuthors.forget(routine.id);
     else if (ownerAuthors) cloudRoutineAuthors.record(routine.id, routine);

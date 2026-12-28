@@ -4,11 +4,12 @@
 // words it carries: they change while it waits or works.
 import type { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { Workflow } from "../../shared/workflows.ts";
 import type { Routine } from "../routines.ts";
 import { personKey } from "../person-key.ts";
 
 /** What starts a run: a routine, a webhook or an app trigger. */
-export interface StartRef { id: string; workflowId?: string }
+export interface StartRef { id: string; prompt?: string; workflowId?: string }
 type RunRef = { id: string; routineId: string; workflowId?: string };
 
 export interface MemberRoutinesDeps {
@@ -27,35 +28,48 @@ const steps = (workflowId: string) => `workflow:${workflowId}`;
 
 export function createMemberRoutines(deps: MemberRoutinesDeps) {
   const { records } = deps;
-  /** The person without the admin role who last wrote what this does, its workflow included, if one did. */
-  const writer = (id: string, workflowId?: string): string | undefined =>
-    records?.writer(id) ?? (workflowId === undefined ? undefined : records?.writer(steps(workflowId)));
-  const runBy = (run: RunRef): string | undefined => deps.runWriter(run.id) ?? writer(run.routineId, run.workflowId);
-  const wrote = (auth: RequestAuth, key: string): void => {
-    if (ownerOrAdmin(auth)) records?.unwrote(key);
-    else if (auth.kind === "session") records?.wrote(key, personKey(auth.session));
+  /** Of the people whose words these are, one who is confined, else the first. */
+  const confinedFirst = (people: readonly (string | undefined)[]): string | undefined => people.find(deps.confined) ?? people.find(Boolean);
+  /** The person without the admin role who last wrote what this does, its workflow included, if one did. `earlier`: the
+   * writer of the run it takes up again. */
+  const writer = (id: string, workflowId?: string, earlier?: string): string | undefined =>
+    records ? confinedFirst([earlier, records.writer(id), workflowId === undefined ? undefined : records.writer(steps(workflowId))]) : undefined;
+  const runBy = (run: RunRef): string | undefined => writer(run.routineId, run.workflowId, deps.runWriter(run.id));
+  /** Security invariant: only new words take a record over from a confined person. A save that leaves their words as they
+   * were changes no record, whoever saves, and what else a confined person changes is theirs. */
+  const saved = (auth: RequestAuth, key: string, words: boolean, other: boolean): void => {
+    if (!records) return;
+    if (ownerOrAdmin(auth)) { if (words) records.unwrote(key); return; }
+    if (auth.kind !== "session") return;
+    const person = personKey(auth.session);
+    if (words || (other && deps.confined(person) && !deps.confined(records.writer(key)))) records.wrote(key, person);
   };
   /** A start cut off its workflow keeps the workflow's words as its own. */
-  const keepWords = (start: StartRef): void => {
-    const person = start.workflowId === undefined ? undefined : records?.writer(steps(start.workflowId));
-    if (person) records?.wrote(start.id, person);
+  const keepWords = (id: string, workflowId: string): void => {
+    const person = writer(id, workflowId);
+    if (person) records?.wrote(id, person);
   };
   return {
     writer,
-    /** A save of a start. `words`: it wrote what the start does, more than a pause or another time. */
-    startSaved(auth: RequestAuth, before: StartRef | undefined, after: StartRef, words: boolean): void {
-      if (before?.workflowId !== undefined && before.workflowId !== after.workflowId) keepWords(before);
-      if (words) wrote(auth, after.id);
+    /** A save of a start. `other`: something besides its words changed that is more than a pause or another time. */
+    startSaved(auth: RequestAuth, before: StartRef | undefined, after: StartRef, other = false): void {
+      if (before?.workflowId !== undefined && before.workflowId !== after.workflowId) keepWords(after.id, before.workflowId);
+      saved(auth, after.id, !before || before.prompt !== after.prompt, other);
     },
-    /** A save of a workflow's steps. `from`: the start whose words became the steps. */
-    workflowSaved(auth: RequestAuth, workflowId: string, from?: string): void {
-      const earlier = from === undefined ? undefined : records?.writer(from);
-      if (earlier && ownerOrAdmin(auth)) records?.wrote(steps(workflowId), earlier);
-      else wrote(auth, steps(workflowId));
+    /** A save of a workflow, over `before` when it was there. */
+    workflowSaved(auth: RequestAuth, before: Workflow | undefined, after: Workflow): void {
+      saved(auth, steps(after.id), !before || !sameSteps(before, after), before?.name !== after.name);
+    },
+    /** A start's words became the steps of a new workflow, which it runs now. */
+    wordsMoved(auth: RequestAuth, id: string, workflowId: string): void {
+      const saver = ownerOrAdmin(auth) || auth.kind !== "session" ? undefined : personKey(auth.session);
+      const person = confinedFirst([records?.writer(id), saver]);
+      if (person) records?.wrote(steps(workflowId), person);
+      records?.unwrote(id);
     },
     /** Before a workflow goes, while its starts still name it. */
     workflowRemoved(workflowId: string, starts: readonly string[]): void {
-      for (const id of starts) keepWords({ id, workflowId });
+      for (const id of starts) keepWords(id, workflowId);
       records?.unwrote(steps(workflowId));
     },
     /** A run opened this conversation. */
@@ -69,6 +83,13 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
 }
 
 export type MemberRoutines = ReturnType<typeof createMemberRoutines>;
+
+/** Whether two saves have the same steps in the same order, wherever they sit on the canvas. */
+function sameSteps(before: Workflow, after: Workflow): boolean {
+  const words = ({ steps, connections }: Workflow) => JSON.stringify([steps.map(({ position: _position, ...step }) => step), connections], (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value);
+  return words(before) === words(after);
+}
 
 /** What the scheduler and a switch or a new time change: none of it is what the routine does. */
 const NOT_ITS_WORK = new Set<keyof Routine>(["enabled", "schedule", "updatedAt", "nextRunAt", "heldFor", "wakeAt", "notBefore", "warning", "checkedAt",

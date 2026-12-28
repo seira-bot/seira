@@ -216,7 +216,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
           ...(typeof body.workflowId === "string" && body.workflowId ? { workflowId: body.workflowId } : body.workflowId === null ? { workflowId: null } : {}),
         };
         const trigger = await manager.update(id, patch);
-        if (trigger) deps.saved?.(auth, current ?? undefined, trigger, patch.prompt !== undefined);
+        if (trigger) deps.saved?.(auth, current ?? undefined, trigger);
         return trigger ? json(res, 200, { trigger }) : json(res, 404, { error: "no such automation" });
       }
       if (!match[2] && method === "DELETE") {

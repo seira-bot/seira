@@ -1,3 +1,4 @@
+import type { Workflow } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { personKey } from "../person-key.ts";
 import { describe, expect, it } from "vitest";
@@ -10,74 +11,118 @@ const routine = (over: Partial<Routine> = {}): Routine => ({ id: "r", name: "Cou
 
 describe("a member's routines", () => {
   const session = (email: string, scopes: string[]) => ({ kind: "session", scopes, session: { id: email, email } }) as unknown as RequestAuth;
-  const ana = session("ana@x.test", ["client"]), admin = session("root@x.test", ["admin", "client"]);
-  const ANA = personKey({ id: "", email: "ana@x.test" });
+  const key = (email: string) => personKey({ id: "", email });
+  const ana = session("ana@x.test", ["client"]), bob = session("bob@x.test", ["client"]), tia = session("tia@x.test", ["client"]), admin = session("root@x.test", ["admin", "client"]);
+  const ANA = key("ana@x.test"), BOB = key("bob@x.test"), TIA = key("tia@x.test");
   const setup = (kept = true) => {
     const writers = new Map<string, string>(), runs = new Map<string, string>(), opened: string[][] = [];
     const records = { writer: (id: string) => writers.get(id), wrote: (id: string, person: string) => { writers.set(id, person); }, unwrote: (id: string) => { writers.delete(id); } };
-    const members = createMemberRoutines({ records: kept ? records : null, runWriter: (id) => runs.get(id), confined: (person) => person === ANA,
+    // Tia is a user an admin trusts: she has records, and is not confined.
+    const members = createMemberRoutines({ records: kept ? records : null, runWriter: (id) => runs.get(id), confined: (person) => person === ANA || person === BOB,
       driven: (threadId) => threadId === "confined", opened: (threadId, person) => { opened.push([threadId, person]); } });
     return { writers, runs, opened, members };
   };
   const run = (routineId: string, workflowId?: string) => ({ id: `run of ${routineId}`, routineId, workflowId });
+  const start = (prompt: string, workflowId?: string) => ({ id: "r", prompt, ...(workflowId ? { workflowId } : {}) });
+  const flow = (instruction: string, over: Partial<Workflow> = {}, x = 0): Workflow =>
+    ({ id: "w", name: "W", steps: [{ id: "s", kind: "bot", botId: "b", instruction, position: { x, y: 0 } }], connections: [], createdAt: 1, updatedAt: 1, ...over });
 
   it("run as the member who wrote them, and go on only in a confined conversation", () => {
     const { members, opened } = setup();
-    members.startSaved(ana, undefined, { id: "hers" }, true);
-    members.startSaved(admin, undefined, { id: "admins" }, true);
+    members.startSaved(ana, undefined, { id: "hers" });
+    members.startSaved(admin, undefined, { id: "admins" });
     members.opened(run("hers"), "a");
     members.opened(run("admins"), "b");
     expect(opened).toEqual([["a", ANA]]);
     expect([members.mayJoin(run("hers"), "open"), members.mayJoin(run("hers"), "confined"), members.mayJoin(run("admins"), "open")]).toEqual([false, true, true]);
   });
 
-  it("stay the member's until someone else writes the words", () => {
-    const { members } = setup();
-    members.startSaved(ana, undefined, { id: "r" }, true);
-    members.startSaved(admin, { id: "r" }, { id: "r" }, false);
-    expect(members.writer("r")).toBe(ANA);
-    members.startSaved(admin, { id: "r" }, { id: "r" }, true);
-    expect(members.writer("r")).toBeUndefined();
+  it("stay the member's through any save by someone else that keeps the words", () => {
+    for (const [other, after] of [[admin, undefined], [tia, TIA], [bob, BOB]] as const) {
+      const { members } = setup();
+      members.startSaved(ana, undefined, start("Hers"));
+      members.startSaved(other, start("Hers"), start("Hers"), true);
+      expect(members.writer("r")).toBe(ANA);
+      members.startSaved(other, start("Hers"), start("Other"), true);
+      expect(members.writer("r")).toBe(after);
+    }
   });
 
-  it("a run keeps the writer it was made with", () => {
+  it("become the member's when they change more than the time", () => {
+    const { members } = setup();
+    members.startSaved(ana, start("Admin's"), start("Admin's"), false);
+    expect(members.writer("r")).toBeUndefined();
+    members.startSaved(tia, start("Admin's"), start("Admin's"), true);
+    expect(members.writer("r")).toBeUndefined();
+    members.startSaved(ana, start("Admin's"), start("Admin's"), true);
+    expect(members.writer("r")).toBe(ANA);
+  });
+
+  it("a run keeps the writer it was made with, and takes a confined one that comes later", () => {
     const { members, runs, opened } = setup();
     runs.set("run of r", ANA);
     members.opened(run("r"), "a");
     expect(opened).toEqual([["a", ANA]]);
     expect(members.mayJoin(run("r"), "open")).toBe(false);
+    runs.set("run of r", TIA);
+    expect(members.mayJoin(run("r", "w"), "open")).toBe(true);
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    expect(members.mayJoin(run("r", "w"), "open")).toBe(false);
+    expect(members.writer("r", undefined, ANA)).toBe(ANA);
   });
 
-  it("steps a member saved count for whatever starts them, until an admin saves them", () => {
+  it("steps a member saved count for whatever starts them, until someone else writes them", () => {
     const { members } = setup();
-    members.workflowSaved(ana, "w");
-    for (const start of ["routine", "webhook"]) expect(members.writer(start, "w")).toBe(ANA);
-    members.workflowSaved(admin, "w");
-    expect(members.writer("routine", "w")).toBeUndefined();
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    members.startSaved(tia, undefined, start("copy", "w"));
+    for (const id of ["r", "webhook"]) expect(members.writer(id, "w")).toBe(ANA);
+    for (const other of [admin, tia]) members.workflowSaved(other, flow("Hers"), flow("Hers", { name: "Other", updatedAt: 2 }, 40));
+    expect(members.writer("webhook", "w")).toBe(ANA);
+    members.workflowSaved(admin, flow("Hers"), flow("Admin's"));
+    expect(members.writer("webhook", "w")).toBeUndefined();
   });
 
-  it("words an admin turns into steps stay the member's", () => {
+  it("a member who only moves a box did not write the steps", () => {
     const { members } = setup();
-    members.startSaved(ana, undefined, { id: "r" }, true);
-    members.workflowSaved(admin, "w", "r");
-    expect(members.writer("hook", "w")).toBe(ANA);
-    members.workflowSaved(admin, "of an admin", "other");
-    expect(members.writer("other", "of an admin")).toBeUndefined();
+    members.workflowSaved(ana, flow("Admin's"), flow("Admin's", {}, 40));
+    expect(members.writer("r", "w")).toBeUndefined();
+    members.workflowSaved(ana, flow("Admin's"), flow("Admin's", { name: "Hers" }));
+    expect(members.writer("r", "w")).toBe(ANA);
+  });
+
+  it("words turned into steps stay the member's until someone else writes the steps", () => {
+    for (const saver of [admin, tia]) {
+      const { members } = setup();
+      members.startSaved(ana, undefined, start("Hers"));
+      members.wordsMoved(saver, "r", "w");
+      expect(members.writer("r", "w")).toBe(ANA);
+      members.workflowSaved(admin, flow("Hers"), flow("Admin's"));
+      expect(members.writer("r", "w")).toBeUndefined();
+    }
+    const { members } = setup();
+    members.wordsMoved(admin, "r", "w");
+    expect(members.writer("r", "w")).toBeUndefined();
+    members.wordsMoved(ana, "r", "w");
+    expect(members.writer("r", "w")).toBe(ANA);
   });
 
   it("a start cut off a member's steps keeps their words", () => {
-    const { members, writers } = setup();
-    members.workflowSaved(ana, "w");
-    members.startSaved(admin, { id: "unlinked", workflowId: "w" }, { id: "unlinked" }, false);
-    expect(members.writer("unlinked")).toBe(ANA);
-    members.workflowRemoved("w", ["left"]);
-    expect([...writers.keys()]).toEqual(["unlinked", "left"]);
+    for (const saver of [admin, tia]) {
+      const { members, writers } = setup();
+      members.startSaved(tia, undefined, start("copy", "w"));
+      members.workflowSaved(ana, undefined, flow("Hers"));
+      members.startSaved(saver, start("copy", "w"), start("copy"), true);
+      expect(members.writer("r")).toBe(ANA);
+      members.workflowRemoved("w", ["left"]);
+      expect([...writers.keys()]).toEqual(["r", "left"]);
+    }
   });
 
   it("nothing is kept where no conversation is confined by its writer", () => {
     const { members } = setup(false);
-    members.startSaved(ana, undefined, { id: "r" }, true);
-    members.workflowSaved(ana, "w");
+    members.startSaved(ana, undefined, start("Hers"));
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    members.wordsMoved(ana, "r", "w");
     members.workflowRemoved("w", ["r"]);
     expect(members.writer("r", "w")).toBeUndefined();
   });

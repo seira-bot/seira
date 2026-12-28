@@ -77,7 +77,7 @@ export function createWebhookRoutes({ webhooks, saved, ingress, visible, runOf, 
       const linkRefused = body && typeof body === "object" && !Array.isArray(body) && (typeof body.workflowId === "string" || body.workflowId === null) ? workflowGate?.(auth, body, known?.workflowId) : null;
       if (linkRefused) return json(res, linkRefused.status, { error: linkRefused.error });
       const webhook = webhooks.update(id, body);
-      if (webhook) saved?.(auth, known, webhook, typeof body?.prompt === "string");
+      if (webhook) saved?.(auth, known, webhook);
       return webhook ? json(res, 200, { webhook }) : json(res, 404, { error: "no such webhook" });
     }
     if (!match[2] && method === "DELETE") {
