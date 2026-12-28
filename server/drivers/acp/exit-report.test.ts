@@ -90,7 +90,7 @@ describe("masking an engine's diagnostic lines", () => {
       const half = piece.repeat(Math.floor((64 * 1024) / piece.length));
       let started = performance.now();
       maskDiagnosticLine(half);
-      expect(performance.now() - started, piece).toBeLessThan(1000);
+      expect(performance.now() - started, piece).toBeLessThan(250);
       const tail = new StderrTail();
       started = performance.now();
       tail.write(half);
