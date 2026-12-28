@@ -157,10 +157,11 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
       if (routine && record(body.record) && body.record.botId === bot && body.record.target === "bot") {
         const elsewhere = deps.routines()?.listRoutines().find((held) => held.id === routine[1] && held.botId !== bot);
         if (elsewhere) return refused;
-        const own = body.record;
+        // Where My Cloud put the reports by itself is no choice here.
+        const { resultsByDefault: _byDefault, resultsToMain: _toMain, ...own } = body.record;
         // A routine reports into a conversation of the mover's that came with it, never into the team's main chat.
         const reports = typeof own.resultsThreadId === "string" && deps.store.botByThread(own.resultsThreadId)?.id === bot && deps.starters.get(own.resultsThreadId) === move.person;
-        return !reports && move.threadId ? { ...body, record: { ...own, resultsThreadId: move.threadId } } : body;
+        return { ...body, record: !reports && move.threadId ? { ...own, resultsThreadId: move.threadId } : own };
       }
       const skill = /^library-skill:([a-z0-9-]{1,64})$/u.exec(key);
       if (skill && !Object.hasOwn(deps.library(), skill[1]!)) return body;

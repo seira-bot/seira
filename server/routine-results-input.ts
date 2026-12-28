@@ -15,13 +15,16 @@ export function applyResultsInput(routine: Routine, value: RoutineInput["results
   }
   if (!routine.resultsThreadId) delete routine.resultsByDefault;
   if (value === undefined || (value === null && routine.resultsByDefault)) return;
-  if (value === null || value === RESULTS_MAIN) {
+  if (value === RESULTS_MAIN) {
+    // Kept as said; each run decides whether this routine's writer may report there.
+    delete routine.resultsThreadId; delete routine.resultsByDefault;
+    routine.resultsToMain = true;
+    return;
+  }
+  if (value === null) {
     const destination = hooks.resolveResultsThread?.(routine, true);
     delete routine.resultsThreadId; delete routine.resultsByDefault; delete routine.resultsToMain;
-    if (!destination || destination.main) {
-      if (value === RESULTS_MAIN) routine.resultsToMain = true;
-      return;
-    }
+    if (!destination || destination.main) return;
     routine.resultsThreadId = destination.threadId;
     return () => hooks.discardResultsThread?.(routine.botId, destination.threadId);
   }

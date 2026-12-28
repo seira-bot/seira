@@ -21,6 +21,9 @@ export interface ResultsByDefaultDeps {
   language(threadId: string): string | undefined;
 }
 
+/** How Seira names a results thread it opens, also for an automation deleted since. */
+const RESULTS_TITLE = /^Reports: | · Results$/u;
+
 export type DefaultResults = { threadId: string; byDefault: true; opened?: true };
 export type ResultsByDefault = ReturnType<typeof createResultsByDefault>;
 
@@ -34,10 +37,11 @@ export function createResultsByDefault(deps: ResultsByDefaultDeps) {
       const main = deps.chosenMain(routine.botId);
       if (shown === false || (main && open.some((task) => task.threadId === main))) return undefined;
       const current = routine.resultsByDefault && routine.resultsThreadId ? store.taskByThread(routine.botId, routine.resultsThreadId) : undefined;
-      if (current && !current.routineRunId) return { threadId: current.threadId, byDefault: true };
+      if (current && !current.routineRunId && current.archivedAt === undefined) return { threadId: current.threadId, byDefault: true };
       if (!shown) return undefined;
       const reports = deps.reportThreads();
-      if (open.filter((task) => task.askedAt !== undefined || !reports.has(task.threadId)).length < 2) return undefined;
+      const conversation = (task: MainThreadCandidate) => task.askedAt !== undefined || !(reports.has(task.threadId) || RESULTS_TITLE.test(store.taskByThread(routine.botId, task.threadId)?.title ?? ""));
+      if (open.filter(conversation).length < 2) return undefined;
       const earlier = routine.ownReportsThreadId ? open.find((task) => task.threadId === routine.ownReportsThreadId) : undefined;
       if (earlier) return { threadId: earlier.threadId, byDefault: true };
       const threadId = deps.open(routine.botId, ownThreadTitle(routine.name));

@@ -95,6 +95,8 @@ describe("where an automation reports when nobody chose a place", () => {
     const f = setup({ threads: 1 });
     f.world.tasks.push({ threadId: "old", title: "Old", createdAt: 3, archivedAt: 4 }, { threadId: "run", title: "Run", createdAt: 5, routineRunId: "r" });
     expect(f.run(f.make())).toMatchObject({ resultsThreadId: "everyday" });
+    f.world.tasks.push({ threadId: "hook", title: "Hook · Results", createdAt: 5 }, { threadId: "gone", title: "Reports: Deleted since", createdAt: 5 });
+    expect(f.run(f.make()), "results threads nobody wrote in").toMatchObject({ resultsThreadId: "everyday" });
     f.world.tasks.push({ threadId: "project", title: "Project", createdAt: 6 });
     expect(f.run(f.make({ name: "First" }))).toMatchObject({ resultsThreadId: "reports-1" });
     f.world.tasks = f.world.tasks.filter((task) => task.threadId !== "project");
@@ -128,11 +130,43 @@ describe("where an automation reports when nobody chose a place", () => {
     expect(f.run(f.make({ resultsThreadId: "legacy" }))).toMatchObject({ resultsThreadId: "reports-1" });
   });
 
-  it("opens another one after the person deletes it", () => {
+  it("opens another one after the person deletes or archives it", () => {
     const f = setup(), id = f.make();
     f.run(id);
     f.world.tasks = f.world.tasks.filter((task) => task.threadId !== "reports-1");
     expect(f.run(id)).toMatchObject({ resultsThreadId: "reports-2" });
+    f.world.tasks.find((task) => task.threadId === "reports-2")!.archivedAt = 1;
+    expect(f.run(id)).toMatchObject({ resultsThreadId: "reports-3" });
+  });
+
+  it("does not let an archived main thread the person had chosen count as their choice", () => {
+    const f = setup(), id = f.make();
+    f.world.tasks.push({ threadId: "third", title: "Third", createdAt: 3, archivedAt: 4 });
+    f.world.chosenMain = "third";
+    expect(f.run(id)).toMatchObject({ resultsThreadId: "reports-1" });
+  });
+
+  it("writes no reason into a thread the person chose, also an empty one", () => {
+    const f = setup(), id = f.make({ resultsThreadId: "project" });
+    f.run(id);
+    expect(f.messages.has("project")).toBe(false);
+  });
+
+  it("tells a thread it opened from one it uses again, so only a new one is taken back when a run cannot be saved", () => {
+    const f = setup(), id = f.make();
+    expect(f.byDefault.thread(f.saved(id))).toEqual({ threadId: "reports-1", byDefault: true, opened: true });
+    f.run(id);
+    expect(f.byDefault.thread(f.saved(id))).toEqual({ threadId: f.saved(id).resultsThreadId, byDefault: true });
+  });
+
+  it("is no edit of the automation, so Undo of an earlier change still works after the run", async () => {
+    const f = setup(), id = f.make(), service = f.service();
+    const { requestId } = await service.submit({ botId: "scout", threadId: "everyday", proposal: { action: "update", routineId: id, changes: { name: "Evening brief" } } });
+    const at = f.saved(id).updatedAt;
+    f.run(id);
+    expect(f.saved(id).updatedAt).toBe(at);
+    expect(service.undo({ botId: "scout", threadId: "everyday", requestId })).toMatchObject({ state: "undone" });
+    expect(f.saved(id)).toMatchObject({ name: "Morning brief", resultsThreadId: "reports-1", resultsByDefault: true });
   });
 
   it("goes back to the main thread while the person hides threads, and to the same results thread after", () => {

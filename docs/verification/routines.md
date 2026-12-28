@@ -154,7 +154,8 @@ whether it was made in a chat, the editor or the API, and whether a teammate
 (such as a Chief) asked for it. The exception: the window shows threads, the bot
 has more than one open thread (results threads nobody wrote in do not count), and
 no thread is set as its main one. Then the routine's next run opens one results
-thread, saved on the routine, which every later run uses; hiding threads or
+thread, saved on the routine, which every later run uses until it is deleted or
+archived; hiding threads or
 setting a main thread sends the reports back to the main thread. The server
 knows what the window shows only from a window that has been open since it
 started; until then a routine keeps the results thread it has, or uses the main

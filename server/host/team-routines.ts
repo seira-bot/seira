@@ -80,7 +80,9 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
      * Security invariant: a new routine for a bot that names no audience is its writer's alone, as a new conversation
      * is; only the person's own choice (the shared chat, or an older app's null) makes one the team's. */
     justMe<T>(auth: RequestAuth, body: T, routineId?: string): T {
-      if (!deps.team || auth.kind !== "session") return body;
+      if (!deps.team) return body;
+      if (field(body, "resultsThreadId") === RESULTS_MAIN) return { ...body, resultsThreadId: null };
+      if (auth.kind !== "session") return body;
       const person = personKey(auth.session), named = field(body, "botId");
       const unsaid = !routineId && field(body, "resultsThreadId") === undefined && typeof named === "string" &&
         (field(body, "target") ?? "bot") === "bot" && deps.ownBot?.(named) !== person;
