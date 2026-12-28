@@ -87,7 +87,7 @@ describe("AC-08 a member never reaches the owner's browser", () => {
   it("refuses a member's new routine, workflow or room, and lets them read and chat", () => {
     for (const [method, path] of [
       ["POST", "/api/routines"], ["PATCH", "/api/routines/r-1"], ["DELETE", "/api/routines/r-1"], ["POST", "/api/routines/r-1/run"],
-      ["POST", "/api/workflows"], ["PATCH", "/api/workflows/w-1"], ["POST", "/api/workflows/from-start"],
+      ["POST", "/api/workflows"], ["PATCH", "/api/workflows/w-1"], ["PATCH", "/api/workflows/w-1/words"], ["POST", "/api/workflows/from-start"],
       ["POST", "/api/workflow-runs/run-1/steps/s-1/run-again"], ["POST", "/api/groups"],
       ["POST", "/api/routine-runs/run-1/cancel"],
     ] as const) expect(memberRequestRefusal(true, method, path), `${method} ${path}`).toBe(AUTOMATION_REFUSAL);

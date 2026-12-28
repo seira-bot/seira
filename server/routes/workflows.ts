@@ -9,6 +9,7 @@ import type { Routine, RoutineManager } from "../routines.ts";
 import { isPublicError, publicErrorBody } from "../public-error.ts";
 import { workflowCopy } from "../workflows/routine-link.ts";
 import { problemBody, validateWorkflowInput } from "../workflows/validate.ts";
+import { workflowWithWords } from "../workflows/words.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { PlaceLostError } from "../place-lost.ts";
 
@@ -95,7 +96,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     const again = /^\/api\/workflow-runs\/([\w-]+)\/steps\/([\w-]+)\/run-again$/.exec(path);
     const runMatch = /^\/api\/workflow-runs\/([\w-]+)$/.exec(path);
     const runsMatch = /^\/api\/workflows\/([\w-]+)\/runs$/.exec(path);
-    const oneMatch = /^\/api\/workflows\/([\w-]+)(\/proposal)?$/.exec(path);
+    const oneMatch = /^\/api\/workflows\/([\w-]+)(\/proposal|\/words)?$/.exec(path);
     const switchMatch = /^\/api\/workflows\/([\w-]+)\/switch$/.exec(path);
     if (path !== "/api/workflows" && path !== "/api/workflows/from-start" && !again && !runMatch && !runsMatch && !oneMatch && !switchMatch) return PASS;
     const host = deps.workflows();
@@ -223,7 +224,9 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     }
 
     if (oneMatch) {
-      const review = Boolean(oneMatch[2]);
+      const review = oneMatch[2] === "/proposal";
+      const words = oneMatch[2] === "/words";
+      if (words && method !== "PATCH") return json(res, 405, { error: "method not allowed" });
       if (review && method !== "GET" && method !== "DELETE") return json(res, 405, { error: "method not allowed" });
       const before = shown(oneMatch[1]!);
       if (!before) return json(res, 404, { error: "no such workflow" });
@@ -257,7 +260,9 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         deps.writers?.workflowRemoved(workflow, deps.starts()?.list(workflow.id).map((start) => start.id) ?? linked.map((routine) => routine.id));
         return host.remove(workflow.id);
       }) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
-      return save(body, workflow, (input) => {
+      const reworded = words ? workflowWithWords(body, workflow) : null;
+      if (reworded && !reworded.ok) return "stale" in reworded ? stale() : json(res, 400, problemBody([reworded.problem]));
+      return save(reworded ? reworded.value : body, workflow, (input) => {
         const saved = deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input));
         if (saved && deps.writers) {
           const starts = deps.starts(), copy = host.copyFor(saved.id);

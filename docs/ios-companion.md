@@ -551,7 +551,12 @@ Allowed in the first release:
   failed step again, which reuses the event of a run that a webhook or an app
   started. A new run starts from a routine that holds the workflow
   (`POST /api/routines/:id/run`); a phone may create, edit and switch such a
-  routine. The workflow's own steps, switch, proposals and deletion stay on the
+  routine.
+- Change the words of a workflow step that exists (`PATCH
+  /api/workflows/:id/words`): the instruction of a `bot` step, the question of a
+  `check` step, and the text of a `post` step. See
+  [Change the words of a workflow step](#change-the-words-of-a-workflow-step).
+  The workflow's other changes, its switch, proposals and deletion stay on the
   computer.
 - Submit a supported pending credential card as an RFC 9180 HPKE envelope
   bound to the authenticated device, bot, task, message, request, and target.
@@ -574,7 +579,7 @@ Intentionally refused:
   paired phones is to read only.
 - Every change to who can sign in. The list of people is to read only.
 - Local VM lifecycle, webhooks, connector service setup and removal, changes to
-  a workflow, team import/export, and internal peer-agent routes.
+  a workflow other than the words of its steps, team import/export, and internal peer-agent routes.
 - Cloud computer provisioning, sleep, and shell execution.
   The phone receives stills and the fresh `join` viewer URL, never the provider
   key.
@@ -692,8 +697,38 @@ node scripts/capture-companion-fixtures.mjs --workflows-only --out <empty folder
 ```
 
 It writes the workflow list (empty and with one workflow), one workflow, a run with a failed step, the answers to "run
-again", the run that then completes, and the run history. CI runs it in the job `phone fixtures` and keeps the files as
+again", the run that then completes, the run history, and the answers to a change of a step's words. CI runs it in the job `phone fixtures` and keeps the files as
 an artifact (`docs/ci.md`).
+
+## Change the words of a workflow step
+
+`PATCH /api/workflows/:id/words` changes texts of a workflow and nothing else. Its body is `WorkflowWordsInput` from
+`phone-protocol`:
+
+```json
+{ "updatedAt": 1700000000000, "steps": [{ "id": "write", "text": "Write them up in five lines." }] }
+```
+
+- `updatedAt` is the one of the workflow that the person read.
+- `steps` has 1 to 50 entries, one for each changed step. `text` is the new `instruction` of a `bot` step, `question` of
+  a `check` step, or `text` of a `post` step. The first two cannot be empty. An instruction and a post text have 20,000
+  characters at most, a question 2,000.
+- The host takes everything else from the saved workflow. It refuses a body with any other field.
+- As with a save on the computer, a bot's change to this workflow that still waits for review can no longer be accepted
+  afterwards. A phone cannot read such a change.
+
+| Status | Body | Meaning |
+|---|---|---|
+| 200 | `{ workflow }` | The saved workflow, with its new `updatedAt`. Runs that already started keep the old words. |
+| 400 | `{ error, code, stepId?, problems }` | Nothing changed. `workflow_shape`: another field, a bad body, or a step of another kind. `workflow_unknown_step`, `workflow_duplicate_id`, `workflow_text_too_long`, `workflow_instruction_missing` and `workflow_question_missing` name the step. The checks of the whole workflow also apply, so a step whose bot is gone (`workflow_bot_missing`) must be repaired on the computer first. |
+| 403 | `{ error }` | The person may not change this workflow. The rules are those of a save on the desktop. |
+| 404 | `{ error }` | The workflow is unknown, or the person cannot see it. |
+| 409 | `{ error, code: "workflow_changed" }` | The workflow is newer than `updatedAt`. Read it again and keep the text that the person typed. A request that is sent again after a lost answer also gets this when the first one was saved. |
+
+An older computer or server has no such route: a phone that connects through the computer gets 404 with
+`no route: PATCH /api/workflows/<id>/words`, and a phone that is paired with a server directly gets 403 or 404. Tell the
+person to update the computer. The fixture `workflow-words.json` holds the request, a saved answer, a stale one and a
+refused one.
 
 ## Phone apps as bot tools
 

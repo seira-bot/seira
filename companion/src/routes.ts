@@ -295,10 +295,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/routines\/[\w-]+\/run$/ },
   { method: "POST", path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   // Workflows: the list, one workflow, its runs, one run, and a failed step again. A run starts from the routine that
-  // holds the workflow. Creating, editing, switching, deleting and reviewing a proposal stay on the host.
+  // holds the workflow. The harness lets the words route change three texts of steps that exist and nothing else.
+  // Creating, every other edit, switching, deleting and reviewing a proposal stay on the host.
   { method: "GET", path: /^\/api\/workflows$/ },
   { method: "GET", path: /^\/api\/workflows\/[\w-]+$/ },
   { method: "GET", path: /^\/api\/workflows\/[\w-]+\/runs$/ },
+  { method: "PATCH", path: /^\/api\/workflows\/[\w-]+\/words$/ },
   { method: "GET", path: /^\/api\/workflow-runs\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/workflow-runs\/[\w-]+\/steps\/[\w-]+\/run-again$/ },
   // Read only: how much of each AI plan is used and when it resets. Releasing a hold stays with the host.
