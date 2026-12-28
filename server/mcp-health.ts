@@ -1,7 +1,8 @@
 // Whether each command MCP server starts, started the way a bot's AI would start it. One that does not start is left
 // out of turns (an engine that mounts it anyway fails it on every session, and Claude Code then repeats the failure
 // under every tool search), the person hears about it once, and it is tried again on its own. A bot's own server is
-// checked for that bot; any other server starts the same for every bot on this computer, so one check stands for all.
+// checked for that bot, and so is any server for a bot whose box shows it only its chosen folders. For the others a
+// server starts the same, so one check stands for them all.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -12,8 +13,11 @@ import type { McpServerSpec, StdioMcpSpec } from "./contracts.ts";
 /** A server that did not start is tried again after this long; one that started is trusted this long. */
 export const RECHECK_FAILED_MS = 30 * 60_000;
 export const RECHECK_STARTED_MS = 6 * 60 * 60_000;
+/** A server that did not start is first tried again this soon, with or without a turn: at a restart what it needs (the
+ * network, a port or lock of the process before) may come back only a moment later. */
+export const RETRY_SOON_MS: readonly number[] = [15_000, 60_000, 5 * 60_000];
 const CHECKS_AT_ONCE = 2;
-/** The check of a server that is no bot's own. */
+/** The check that stands for every bot that starts the server the same way. */
 const EVERY_BOT = "*";
 
 export interface McpStartCheck { ok: boolean; at: number; error?: string }
@@ -31,7 +35,11 @@ export interface McpHealthDeps {
   start(name: string, server: StdioMcpSpec, botId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Says it to the person, once. */
   tell(text: string, about: Bot): void;
+  /** Whether this bot's commands see another computer than the other bots' do (a box with only its chosen folders). */
+  apart?(botId: string): boolean;
   now?(): number;
+  /** Runs `work` after `ms`, without keeping the server alive for it. */
+  later?(work: () => void, ms: number): void;
 }
 
 /** The server's identity for its checks: what runs, and the files its command line names, so a fix shows. */
@@ -53,59 +61,99 @@ export function offNotice(name: string, owner: Bot | null): string {
 
 export function createMcpHealth(deps: McpHealthDeps) {
   const now = deps.now ?? Date.now;
+  const later = deps.later ?? ((work: () => void, ms: number) => { setTimeout(work, ms).unref(); });
   let state: Record<string, ServerHealth> = {};
   try { state = JSON.parse(readFileSync(deps.file, "utf8")) as Record<string, ServerHealth>; } catch {}
   const save = () => { try { writeFileAtomic(deps.file, JSON.stringify(state), { mode: 0o600 }); } catch (error) { console.warn("[mcp] could not save server checks:", error); } };
   const running = new Map<string, Promise<void>>();
   const generations = new Map<string, number>();
-  const waiting: Array<() => void> = [];
+  /** The early tries used up since a check last passed, by check. */
+  const retried = new Map<string, number>();
+  const retrying = new Set<string>();
+  const waiting: Array<{ id: string; go: () => void }> = [];
   let active = 0;
-  const slot = async <T,>(work: () => Promise<T>): Promise<T> => {
-    if (active >= CHECKS_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+  const slot = async <T,>(id: string, work: () => Promise<T>): Promise<T> => {
+    if (active >= CHECKS_AT_ONCE) await new Promise<void>((resolve) => waiting.push({ id, go: resolve }));
     active += 1;
-    try { return await work(); } finally { active -= 1; waiting.shift()?.(); }
+    try { return await work(); } finally { active -= 1; waiting.shift()?.go(); }
+  };
+  /** A turn waits for this check: it goes before the ones that only fill in the rest. */
+  const hurry = (id: string) => {
+    const at = waiting.findIndex((entry) => entry.id === id);
+    if (at > 0) waiting.unshift(...waiting.splice(at, 1));
   };
 
-  const standsFor = (server: CommandServer, botId: string) => (server.bot ? botId : EVERY_BOT);
+  const standsFor = (server: CommandServer, botId: string) => (server.bot || deps.apart?.(botId) ? botId : EVERY_BOT);
   const checkOf = (name: string, server: CommandServer, botId: string): McpStartCheck | undefined => {
     const health = state[name];
     return health && health.key === startKey(server) ? health.checks?.[standsFor(server, botId)] : undefined;
   };
   const due = (check: McpStartCheck | undefined) => !check || now() - check.at >= (check.ok ? RECHECK_STARTED_MS : RECHECK_FAILED_MS);
 
-  const record = (name: string, server: CommandServer, botId: string, key: string, generation: number, result: { ok: true } | { ok: false; error: string }) => {
+  const stillSet = (name: string, server: CommandServer, key: string, generation: number): boolean => {
     const current = deps.servers()[name];
-    if (!current || (generations.get(name) ?? 0) !== generation || current.bot !== server.bot || startKey(current) !== key) return;
-    const health = state[name]?.key === key && state[name]!.checks ? state[name]! : (state[name] = { key, checks: {} });
-    health.checks[standsFor(server, botId)] = result.ok ? { ok: true, at: now() } : { ok: false, at: now(), error: result.error };
-    const tell = !result.ok && health.told !== key;
-    if (tell) health.told = key;
-    save();
-    if (!tell) return;
-    const about = deps.users(name).find((bot) => bot.id === botId) ?? deps.users(name)[0];
-    if (about) deps.tell(offNotice(name, server.bot ? about : null), about);
+    return Boolean(current) && (generations.get(name) ?? 0) === generation && current!.bot === server.bot && startKey(current!) === key;
   };
 
-  const check = (name: string, server: CommandServer, botId: string): Promise<void> => {
+  const retrySoon = (id: string, name: string, server: CommandServer, stand: string, key: string, generation: number) => {
+    const wait = RETRY_SOON_MS[retried.get(id) ?? 0];
+    if (wait === undefined || retrying.has(id)) return;
+    retrying.add(id);
+    retried.set(id, (retried.get(id) ?? 0) + 1);
+    later(() => {
+      retrying.delete(id);
+      if (!stillSet(name, server, key, generation) || state[name]?.checks?.[stand]?.ok !== false) return;
+      const bot = deps.users(name).find((user) => standsFor(server, user.id) === stand);
+      if (bot) void check(name, server, bot.id);
+    }, wait);
+  };
+
+  const record = (id: string, name: string, server: CommandServer, botId: string, stand: string, key: string, generation: number, result: { ok: true } | { ok: false; error: string }) => {
+    if (!stillSet(name, server, key, generation)) return;
+    if (result.ok) retried.delete(id);
+    else retrySoon(id, name, server, stand, key, generation);
+    const health = state[name]?.key === key && state[name]!.checks ? state[name]! : (state[name] = { key, checks: {} });
+    health.checks[stand] = result.ok ? { ok: true, at: now() } : { ok: false, at: now(), error: result.error };
+    // Said for one bot's box, it can still be said for every bot; the other way round it is already known.
+    const forAll = stand === EVERY_BOT;
+    const tell = !result.ok && (forAll ? health.told !== key : !health.told?.startsWith(key));
+    if (tell) health.told = forAll || server.bot ? key : `${key} ${stand}`;
+    save();
+    if (!tell) return;
+    const users = deps.users(name);
+    const about = users.find((bot) => bot.id === botId) ?? (forAll ? users[0] : undefined);
+    if (about) deps.tell(offNotice(name, forAll ? null : about), about);
+  };
+
+  const check = (name: string, server: CommandServer, botId: string, turnWaits = false): Promise<void> => {
     const key = startKey(server);
     const generation = generations.get(name) ?? 0;
-    const id = `${name}\u0000${standsFor(server, botId)}\u0000${key}\u0000${generation}`;
+    const stand = standsFor(server, botId);
+    const id = `${name}\u0000${stand}\u0000${key}\u0000${generation}`;
     const pending = running.get(id);
-    if (pending) return pending;
-    const work = slot(() => deps.start(name, server, botId))
+    if (pending) {
+      if (turnWaits) hurry(id);
+      return pending;
+    }
+    // A bot that was limited, or no longer is, while its check waited: the result would stand for the wrong bots.
+    const work = slot(id, async () => (standsFor(server, botId) === stand ? deps.start(name, server, botId) : null))
       .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }))
-      .then((result) => record(name, server, botId, key, generation, result))
+      .then((result) => { if (result) record(id, name, server, botId, stand, key, generation, result); })
       .finally(() => running.delete(id));
     running.set(id, work);
+    if (turnWaits) hurry(id);
     return work;
   };
 
-  const checkUsers = (name: string, force: boolean) => {
+  const checkUsers = (name: string, wanted: (last: McpStartCheck | undefined) => boolean) => {
     const server = deps.servers()[name];
     if (!server) return;
+    const seen = new Set<string>();
     for (const bot of deps.users(name)) {
-      if (force || due(checkOf(name, server, bot.id))) void check(name, server, bot.id);
-      if (!server.bot) return;
+      const stand = standsFor(server, bot.id);
+      if (seen.has(stand)) continue;
+      seen.add(stand);
+      if (wanted(checkOf(name, server, bot.id))) void check(name, server, bot.id);
     }
   };
 
@@ -118,7 +166,7 @@ export function createMcpHealth(deps: McpHealthDeps) {
         const server = servers[name];
         if (!server) continue;
         const last = checkOf(name, server, botId);
-        if (!last) first.push(check(name, server, botId));
+        if (!last) first.push(check(name, server, botId, true));
         else if (due(last)) void check(name, server, botId);
       }
       await Promise.all(first);
@@ -151,11 +199,11 @@ export function createMcpHealth(deps: McpHealthDeps) {
       generations.set(name, (generations.get(name) ?? 0) + 1);
       delete state[name];
       save();
-      checkUsers(name, true);
+      checkUsers(name, () => true);
     },
-    /** In the background, every enabled command server not checked yet. */
+    /** At start, in the background: every enabled command server not checked yet, or that did not start last time. */
     checkAll(): void {
-      for (const name of Object.keys(deps.servers())) checkUsers(name, false);
+      for (const name of Object.keys(deps.servers())) checkUsers(name, (last) => due(last) || last?.ok === false);
     },
     /** Settles once every check started so far has. */
     async settled(): Promise<void> {

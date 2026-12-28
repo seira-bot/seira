@@ -121,6 +121,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     users: (name) => deps.bots().filter((bot) => started(bot).includes(name)),
     start,
     tell: deps.tell,
+    apart: (botId) => deps.boxed(botId) && !deps.boxed(),
   });
   const restarts = new Map<string, number>();
   const health = { ...checks, changed(name: string): void { restarts.set(name, (restarts.get(name) ?? 0) + 1); checks.changed(name); } };
