@@ -714,6 +714,8 @@ an artifact (`docs/ci.md`).
   a `check` step, or `text` of a `post` step. The first two cannot be empty. An instruction and a post text have 20,000
   characters at most, a question 2,000.
 - The host takes everything else from the saved workflow. It refuses a body with any other field.
+- As with a save on the computer, a bot's change to this workflow that still waits for review can no longer be accepted
+  afterwards. A phone cannot read such a change.
 
 | Status | Body | Meaning |
 |---|---|---|

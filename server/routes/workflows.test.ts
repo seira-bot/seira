@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Workflow, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
+import type { Workflow, WorkflowStep, WorkflowInput, WorkflowProposal, WorkflowRun } from "../../shared/workflows.ts";
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { frameForMember, routineRunVisible, routineVisible, VisibleSet, type StreamSeen, type Viewer } from "../bot-visibility.ts";
 import type { WorkflowHost } from "../host/workflow-host.ts";
@@ -19,7 +19,7 @@ import { createCloudRoutineAuthors, routineFingerprint } from "../cloud-lending.
 import { createWorkflowRoutineEdits, type WorkflowRoutineEdits } from "../host/workflow-routine-edits.ts";
 import { runReviewWorkflow } from "../run-causes.ts";
 import { linkWorkflow, workflowCopy } from "../workflows/routine-link.ts";
-import { createWorkflowRoutes, startLinkRefusal, workflowBotIds, workflowLinkRefusal, workflowTargetHidden } from "./workflows.ts";
+import { createWorkflowRoutes, startLinkRefusal, workflowBotIds, workflowLinkRefusal, workflowTargetHidden, type WorkflowRoutesDeps } from "./workflows.ts";
 
 const BOB: Viewer = { kind: "member", email: "bob@example.test" };
 const bots = [
@@ -48,7 +48,7 @@ function run(runId: string, workflowId: string, over: Partial<WorkflowRun> = {})
   };
 }
 
-function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?: Array<Partial<Routine>>; viewer?: Viewer; again?: WorkflowHost["runAgain"]; edits?: WorkflowRoutineEdits; rewrite?: (routine: Routine) => void; creators?: Record<string, string>; levels?: Record<string, BotAccessLevel>; own?: string[]; owner?: boolean; starts?: Partial<WorkflowStart>[] } = {}) {
+function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?: Array<Partial<Routine>>; viewer?: Viewer; again?: WorkflowHost["runAgain"]; edits?: WorkflowRoutineEdits; rewrite?: (routine: Routine) => void; creators?: Record<string, string>; levels?: Record<string, BotAccessLevel>; own?: string[]; owner?: boolean; starts?: Partial<WorkflowStart>[]; writers?: WorkflowRoutesDeps["writers"] } = {}) {
   const flows = new Map((over.workflows ?? [workflow("open", "pub", "pub"), workflow("secret", "pub", "hr")]).map((flow) => [flow.id, flow]));
   const runs = over.runs ?? [run("run-open", "open"), run("run-secret", "secret", { botIds: ["pub", "hr"] })];
   const calls: string[] = [];
@@ -68,7 +68,7 @@ function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?
   const routes = createWorkflowRoutes({ visible: () => visible, botName: (id) => names[id], workflows: () => host, routines: () => ({ listRoutines: () => routines, update: () => null }), starts: () => (over.starts ? { list: () => over.starts } as unknown as WorkflowStarts : null),
     routineEdits: over.edits ?? { writer: () => "me", refusal: () => null, edit: (_auth, _routines, change) => change() },
     botsRefusal: (_auth, ids, needed) => (ids.some((id) => !atLeast(over.levels?.[id] ?? "edit", needed)) ? "You can't change this bot." : null),
-    routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit"), isOwner: () => over.owner === true });
+    routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit"), isOwner: () => over.owner === true, ...(over.writers ? { writers: over.writers } : {}) });
   async function call(method: string, path: string, body?: unknown, caller = auth) {
     const sent: { status?: number; body?: any } = {};
     const context = {
@@ -447,8 +447,8 @@ describe("changing the words of steps that exist", () => {
     id: "open", name: "Flow", manual: true, createdAt: 1, updatedAt: 5,
     steps: [
       { ...botStep("bot", "pub"), access: "read-and-draft" },
-      { id: "check", kind: "check", question: "Is it good?", position },
-      { id: "post", kind: "post", text: "Old text", position: { x: 7, y: 8 } },
+      { id: "check", kind: "check", question: "Is it good?", position, label: "Kept" } as WorkflowStep,
+      { id: "post", kind: "post", text: "Old text", destination: "board", each: "items", position: { x: 7, y: 8 } },
       { id: "wait", kind: "wait", minutes: 5, position },
       { id: "note", kind: "note", text: "A note", position },
     ],
@@ -522,17 +522,19 @@ describe("changing the words of steps that exist", () => {
   it("gets each refusal that the desktop save gets", async () => {
     const client = { kind: "session", scopes: ["client"] } as unknown as RequestAuth;
     const refusal: WorkflowRoutineEdits = { writer: () => "me", refusal: () => "This workflow runs a routine you can't change.", edit: (_auth, _routines, work) => work() };
-    const board: Workflow = { ...flow(), steps: flow().steps.map((step) => (step.kind === "post" ? { ...step, destination: "board" } : step)) };
-    const hidden: Workflow = { ...flow(), steps: flow().steps.map((step) => (step.kind === "bot" ? { ...step, botId: "hr" } : step)) };
-    const gone: Workflow = { ...flow(), steps: flow().steps.map((step) => (step.kind === "bot" ? { ...step, botId: "deleted" } : step)) };
+    const plain = (): Workflow => ({ ...flow(), steps: flow().steps.map((step) => (step.kind === "post" ? { id: step.id, kind: "post", text: step.text, position } : step)) });
+    const hidden: Workflow = { ...plain(), steps: plain().steps.map((step) => (step.kind === "bot" ? { ...step, botId: "hr" } : step)) };
+    const gone: Workflow = { ...plain(), steps: plain().steps.map((step) => (step.kind === "bot" ? { ...step, botId: "deleted" } : step)) };
     const cases: [string, Parameters<typeof fixture>[0], RequestAuth, number][] = [
       ["a hidden workflow", { workflows: [hidden] }, client, 404],
       ["an unknown workflow", { workflows: [] }, client, 404],
-      ["a built-in workflow", { workflows: [{ ...flow(), builtIn: "run-review" }] }, client, 404],
-      ["Board steps", { workflows: [board] }, client, 403],
-      ["a routine of someone else", { workflows: [flow()], ...linked, edits: refusal }, client, 403],
-      ["a bot below the level", { workflows: [flow()], routines: [], levels: { pub: "chat" } }, client, 403],
-      ["a webhook start", { workflows: [flow()], routines: [], starts: [{ kind: "webhook", id: "w1", botId: "pub" }] }, client, 403],
+      ["a built-in workflow", { workflows: [{ ...plain(), builtIn: "run-review" }] }, client, 404],
+      ["Board steps", { workflows: [flow()] }, client, 403],
+      ["a routine of someone else", { workflows: [plain()], ...linked, edits: refusal }, client, 403],
+      ["a bot below the level", { workflows: [plain()], routines: [], levels: { pub: "chat" } }, client, 403],
+      ["their own workflow at chat level, in a routine of someone else", { workflows: [plain()], ...linked, creators: { open: "me" }, levels: { pub: "chat" } }, client, 403],
+      ["a routine whose bot is below the level", { workflows: [plain()], routines: [{ id: "r1", botId: "other", workflowId: "open" }], levels: { other: "view" } }, client, 403],
+      ["a webhook start", { workflows: [plain()], routines: [], starts: [{ kind: "webhook", id: "w1", botId: "pub" }] }, client, 403],
       ["a deleted bot", { workflows: [gone], viewer: { kind: "all" } }, phone, 400],
     ];
     for (const [name, over, caller, status] of cases) {
@@ -545,6 +547,18 @@ describe("changing the words of steps that exist", () => {
       expect(words, name).toEqual(desktop);
       expect(host.list(), name).toEqual(before);
     }
+  });
+
+  it("records who wrote the words, for the workflow and the routines that run it", async () => {
+    const edits = { writer: () => "me", refusal: () => null, edit: ((_auth, _routines, work) => work()) as WorkflowRoutineEdits["edit"] };
+    const edit = vi.spyOn(edits, "edit");
+    const workflowSaved = vi.fn();
+    const { call, host, routines } = fixture({ workflows: [flow()], ...linked, starts: [], edits,
+      writers: { workflowSaved, workflowRemoved: vi.fn(), wordsMoved: vi.fn() } });
+    host.copyFor = () => null;
+    expect((await call("PATCH", path, change(), phone)).status).toBe(200);
+    expect(edit).toHaveBeenCalledExactlyOnceWith(phone, routines, expect.any(Function));
+    expect(workflowSaved).toHaveBeenCalledExactlyOnceWith(phone, flow(), host.get("open"), [], undefined);
   });
 
   it("lets the owner change the words of the workflow that Seira keeps for run reviews", async () => {
