@@ -54,11 +54,16 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
     /** A save of a start. `other`: something besides its words changed that is more than a pause or another time. */
     startSaved(auth: RequestAuth, before: StartRef | undefined, after: StartRef, other = false): void {
       if (before?.workflowId !== undefined && before.workflowId !== after.workflowId) keepWords(after.id, before.workflowId);
-      saved(auth, after.id, !before || before.prompt !== after.prompt, other);
+      saved(auth, after.id, !before || !sameWords(before.prompt, after.prompt), other);
     },
-    /** A save of a workflow, over `before` when it was there. */
-    workflowSaved(auth: RequestAuth, before: Workflow | undefined, after: Workflow): void {
-      saved(auth, steps(after.id), !before || !sameSteps(before, after), before?.name !== after.name);
+    /** A save of a workflow, over `before` when it was there. `starts`: what runs it. New steps are also theirs to run, so
+     * who writes them takes the starts over too; a start that did not take the new `copy` still holds the earlier words. */
+    workflowSaved(auth: RequestAuth, before: Workflow | undefined, after: Workflow, starts: readonly StartRef[] = [], copy?: string): void {
+      const words = !before || !sameSteps(before, after);
+      saved(auth, steps(after.id), words, before?.name !== after.name);
+      if (words && !(auth.kind === "session" && !ownerOrAdmin(auth) && deps.confined(personKey(auth.session)))) {
+        for (const start of starts) if (copy !== undefined && sameWords(start.prompt, copy)) records?.unwrote(start.id);
+      }
     },
     /** A start's words became the steps of a new workflow, which it runs now. */
     wordsMoved(auth: RequestAuth, id: string, workflowId: string): void {
@@ -84,10 +89,13 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
 
 export type MemberRoutines = ReturnType<typeof createMemberRoutines>;
 
+/** A save may trim the text again, which writes nothing. */
+const sameWords = (before: string | undefined, after: string | undefined): boolean => before?.trim() === after?.trim();
+
 /** Whether two saves have the same steps in the same order, wherever they sit on the canvas. */
 function sameSteps(before: Workflow, after: Workflow): boolean {
   const words = ({ steps, connections }: Workflow) => JSON.stringify([steps.map(({ position: _position, ...step }) => step), connections], (_key, value: unknown) =>
-    value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value);
+    value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : typeof value === "string" ? value.trim() : value);
   return words(before) === words(after);
 }
 

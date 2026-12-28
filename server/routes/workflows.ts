@@ -259,7 +259,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       }) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
       return save(body, workflow, (input) => {
         const saved = deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input));
-        if (saved) deps.writers?.workflowSaved(auth, workflow, saved);
+        if (saved && deps.writers) {
+          const starts = deps.starts(), copy = host.copyFor(saved.id);
+          deps.writers.workflowSaved(auth, workflow, saved, (starts?.list(saved.id) ?? []).flatMap((start) => starts!.describe(start.kind, start.id) ?? []), copy && "prompt" in copy ? copy.prompt : undefined);
+        }
         return saved;
       }, 200, linked);
     }

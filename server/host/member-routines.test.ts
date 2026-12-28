@@ -82,6 +82,31 @@ describe("a member's routines", () => {
     expect(members.writer("webhook", "w")).toBeUndefined();
   });
 
+  it("someone else's steps take over what runs them, and a start that still holds the earlier words stays the member's", () => {
+    for (const other of [admin, tia]) {
+      const { members } = setup();
+      members.workflowSaved(ana, undefined, flow("Hers"));
+      members.startSaved(ana, undefined, { id: "r", prompt: "copy", workflowId: "w" });
+      members.startSaved(ana, undefined, { id: "stale", prompt: "copy", workflowId: "w" });
+      const starts = [{ id: "r", prompt: "new copy", workflowId: "w" }, { id: "stale", prompt: "copy", workflowId: "w" }];
+      members.workflowSaved(other, flow("Hers"), flow("Hers ", {}, 40), starts, "copy");
+      expect(members.writer("r", "w")).toBe(ANA);
+      members.workflowSaved(other, flow("Hers"), flow("Other"), starts, "new copy");
+      expect([members.writer("r", "w"), members.writer("stale", "w")]).toEqual([other === tia ? TIA : undefined, ANA]);
+    }
+    const { members } = setup();
+    members.startSaved(ana, undefined, start("copy", "w"));
+    members.workflowSaved(bob, flow("Hers"), flow("Other"), [start("new copy", "w")], "new copy");
+    expect(members.writer("r")).toBe(ANA);
+  });
+
+  it("text that is only trimmed again is the same text", () => {
+    const { members } = setup();
+    members.startSaved(ana, undefined, start("Hers "));
+    members.startSaved(admin, start("Hers "), start("Hers"), true);
+    expect(members.writer("r")).toBe(ANA);
+  });
+
   it("a member who only moves a box did not write the steps", () => {
     const { members } = setup();
     members.workflowSaved(ana, flow("Admin's"), flow("Admin's", {}, 40));

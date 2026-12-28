@@ -4818,3 +4818,10 @@ describe("who wrote what a run does", () => {
     expect(h.manager.runWriter(queued.id)).toBe("ana");
   });
 });
+
+it("cleans a routine's text once, so a later save doesn't change it", () => {
+  const h = harness();
+  const routine = h.manager.create({ name: "Long", prompt: `${"x".repeat(19_999)} and more`, target: "bot", botId: "seira-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+  expect(routine.prompt).toHaveLength(19_999);
+  expect(h.manager.update(routine.id, { enabled: false })!.prompt).toBe(routine.prompt);
+});

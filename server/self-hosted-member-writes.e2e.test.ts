@@ -155,6 +155,15 @@ it("runs a member's steps at the member's level, whoever links, switches or star
   await admin("PATCH", `/api/workflows/${made}`, steps(mine));
   expect.soft(await run(admin, ownId, mine), "those steps after an admin rewrote them").toBe(false);
 
+  // A user's own routine and workflow: another time or name keeps them theirs, new steps by an admin take over both.
+  const all = words("all hers"), whole = (await member("POST", "/api/workflows", steps(all))).workflow.id as string;
+  const wholeId = await routine(member, "unused", { workflowId: whole });
+  await admin("PATCH", `/api/routines/${wholeId}`, { name: "Renamed" });
+  expect.soft(await run(admin, wholeId, all), "a member's routine and steps, renamed").toBe(true);
+  const taken = words("all taken over");
+  await admin("PATCH", `/api/workflows/${whole}`, steps(taken));
+  expect.soft(await run(admin, wholeId, taken), "after an admin rewrote the steps").toBe(false);
+
   // Steps that a running workflow has still to do stay the member's when an admin saves others and the routine goes.
   const one = words("first of two"), two = words("second of two"), both = (await member("POST", "/api/workflows", { ...steps(one, two) })).workflow;
   const bothId = await routine(member, "unused", { workflowId: both.id });
