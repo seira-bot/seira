@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // scripts/mcp-server.ts snapshots process.env at import time: scrub ambient SEIRA_* / SEIRA_* values first.
 import "./testing/scrub-ambient-seira-env.ts";
 
+import { PHONE_WIRE_NAMES } from "../electron/phone-wire-names.mjs";
 import {
   handleToolCall,
   SeiraApiError,
@@ -761,6 +762,15 @@ describe("connection security and discovery", () => {
       throw new Error("unexpected port");
     }) as any;
     await expect(probeBaseUrls(["http://127.0.0.1:8799", "http://127.0.0.1:18799"])).resolves.toBe("http://127.0.0.1:18799");
+  });
+
+  it("does not take a server that answers with the old name, and says that it is too old", async () => {
+    const old = { app: PHONE_WIRE_NAMES.healthApp.legacy };
+    globalThis.fetch = vi.fn(async (url: any) => jsonResponse(String(url).includes(":8799") ? old : { app: "seira" })) as any;
+    await expect(probeBaseUrls(["http://127.0.0.1:8799", "http://127.0.0.1:18799"])).resolves.toBe("http://127.0.0.1:18799");
+    await expect(probeBaseUrls(["http://127.0.0.1:8799"])).rejects.toMatchObject({ tooOld: "http://127.0.0.1:8799", message: expect.stringContaining("too old: update it first") });
+    await expect(handleToolCall("get_system_health", {}, async () => old)).rejects.toThrow("The configured Seira server is too old for this program");
+    await expect(handleToolCall("get_system_health", {}, async () => ({ app: "other" }))).rejects.toThrow("not a Seira server");
   });
 
   it("rejects successful non-JSON responses and sends an optional bearer token", async () => {

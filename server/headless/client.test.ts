@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { PHONE_WIRE_NAMES } from "../../electron/phone-wire-names.mjs";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { HeadlessError } from "./args.ts";
 import { explain, namedServer, openClient, readToken } from "./client.ts";
@@ -41,6 +42,21 @@ describe("the server and the credential", () => {
     await expect(openClient({}, { env: { SEIRA_TOKEN: "seira_sess_abc" } }, false)).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("never sent while looking") });
     await expect(openClient({ url: "http://203.0.113.9:8799" }, { env: {} }, false)).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("open internet") });
     await expect(openClient({ port: "70000" }, { env: {} }, false)).rejects.toMatchObject({ exitCode: 2 });
+  });
+
+  it("names a server that is too old when it finds no other, and exits as unreachable", async () => {
+    const old = PHONE_WIRE_NAMES.healthApp.legacy;
+    const fetchMock = vi.fn(async (_url: string | URL | Request) => Response.json({ app: old }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(openClient({}, { env: {} }, false)).rejects.toMatchObject({ exitCode: 5, message: "the Seira server at http://127.0.0.1:8799 is too old for this command" });
+      const client = await openClient({ url: "http://127.0.0.1:19990" }, { env: {} }, false);
+      expect(await client.tool("get_system_health", {}).catch((error: unknown) => explain(error))).toMatchObject({ exitCode: 5, hint: "update Seira on that server first" });
+      fetchMock.mockImplementation(async () => Response.json({ app: "other" }));
+      await expect(openClient({}, { env: {} }, false)).rejects.toMatchObject({ exitCode: 5, message: expect.stringContaining("no Seira server answered") });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses control-seira's changes on a server it merely found", async () => {

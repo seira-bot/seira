@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { PHONE_WIRE_NAMES } from "../../electron/phone-wire-names.mjs";
 import type { VerbContext } from "./context.ts";
-import { checkHost, hostDoctor, hostReport, listeningPorts, type CommandResult, type HostCheck, type HostProbe } from "./host-doctor.ts";
+import { checkHost, hostDoctor, hostReport, listeningPorts, systemProbe, type CommandResult, type HostCheck, type HostProbe } from "./host-doctor.ts";
 import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";
 
@@ -184,6 +185,17 @@ describe("doctor --host", () => {
     const ours = await checkHost(probe({ ...taken, serverAnswers: async () => true }), { ...OPTIONS, domain: "seira.example.com" });
     expect(byId(ours, "port")).toMatchObject({ status: "ok", message: "Seira already answers on port 8799" });
     expect(byId(ours, "web-ports")!.status).toBe("warn");
+    const old = await checkHost(probe({ ...taken, serverAnswers: async () => "tooOld" }), OPTIONS);
+    expect(byId(old, "port")).toMatchObject({ status: "FAIL", message: "A Seira server that is too old for this version answers on port 8799" });
+  });
+
+  it.each([["seira", true], [PHONE_WIRE_NAMES.healthApp.legacy, "tooOld"], ["another-program", false]])("reads who answers on the port from its health: %s", async (app, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ app })));
+    try {
+      expect(await systemProbe().serverAnswers(8799)).toBe(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reads listening sockets from /proc/net, IPv4 and IPv6", () => {

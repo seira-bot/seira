@@ -2,6 +2,7 @@
 // is being looked for; it comes from SEIRA_TOKEN or --token-file only (a command line leaks).
 import { readFileSync } from "node:fs";
 
+import { SERVER_TOO_OLD } from "../../electron/old-server.mjs";
 import { EXIT, flag, HeadlessError, usageError, type Flags } from "./args.ts";
 
 type McpModule = typeof import("../../scripts/mcp-server.ts");
@@ -90,7 +91,9 @@ export async function openClient(flags: Flags, deps: ClientDeps, mutating: boole
     }
     try {
       baseUrl = await mcp.probeBaseUrls(DISCOVERY_PORTS.map((port) => `http://127.0.0.1:${port}`));
-    } catch {
+    } catch (error) {
+      const { tooOld } = error as { tooOld?: string };
+      if (tooOld) throw new HeadlessError(`the Seira server at ${tooOld} is too old for this command`, EXIT.unreachable, "update Seira on that server first");
       throw new HeadlessError(`no Seira server answered on 127.0.0.1 ports ${DISCOVERY_PORTS.join(", ")}`, EXIT.unreachable,
         "start one with `seira serve`, or name one with --url or SEIRA_URL");
     }
@@ -146,6 +149,7 @@ export async function explain(error: unknown, baseUrl?: string): Promise<Headles
   if (status === 404 && /^no such (bot|channel|conversation|task|message)\b/i.test(message)) {
     return usageError(message, "seira bots and seira channels list the ids");
   }
+  if (message === SERVER_TOO_OLD) return new HeadlessError(message, EXIT.unreachable, "update Seira on that server first");
   if (/cannot report a conversation's job/.test(message)) return new HeadlessError(message, EXIT.unreachable, "update Seira on the server");
   const cause = (error as { cause?: { code?: unknown } })?.cause?.code;
   if ((error instanceof TypeError && /fetch failed/i.test(message)) || cause === "ECONNREFUSED" || cause === "ENOTFOUND"

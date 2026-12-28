@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PHONE_WIRE_NAMES } from "../electron/phone-wire-names.mjs";
 import { isWorkspaceRunning, runOnboardingCommand, runServe, type CliOptions } from "./cli.ts";
 import { qrToString } from "./cli-pairing.ts";
 import { acquireDataDirLease } from "./data-dir-lease.ts";
@@ -355,6 +356,18 @@ describe("CLI startup lifecycle", () => {
     const prompts = {} as never;
     await runOnboardingCommand({ ...options, command: "setup" }, io, start, { prompts }).catch(() => undefined);
     expect(io.error.mock.calls.flat().join("\n"), "setup itself is not held up").not.toContain("too old for this command");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await runServe(options)).toBe(1);
+    expect(error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("does not take a server that answers with the old name for this workspace, and starts no second server", async () => {
+    writeFileSync(join(dataDir, "environment-id"), workspaceId);
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => Response.json(String(url).endsWith("/api/health")
+      ? { app: PHONE_WIRE_NAMES.healthApp.legacy, pid: childPid } : { environmentId: workspaceId })));
+    expect(await isWorkspaceRunning(options)).toBe(false);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await runServe(options)).toBe(1);
     expect(error.mock.calls).toEqual([[expect.stringContaining("is too old for this command. Stop it")]]);

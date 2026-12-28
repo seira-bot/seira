@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
 import { createProxyHandler } from "../src/proxy.ts";
+import { PHONE_WIRE_NAMES } from "../src/wire-names.ts";
 
 const servers: Server[] = [];
 async function listen(server: Server): Promise<number> {
@@ -119,7 +120,7 @@ it("answers 500 and logs the cause when pairing itself fails", async () => {
   }
 });
 
-const fakeHarness = async () => {
+const fakeHarness = async (app = "seira") => {
   const seen: { method?: string; url?: string; bytes: number }[] = [];
   const server = createServer((req, res) => {
     const entry: { method?: string; url?: string; bytes: number } = { method: req.method, url: req.url, bytes: 0 };
@@ -129,7 +130,7 @@ const fakeHarness = async () => {
     });
     req.on("end", () => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ app: "seira" }));
+      res.end(JSON.stringify({ app }));
     });
   });
   return { seen, port: await listen(server) };
@@ -182,6 +183,13 @@ it("forwards GET /api/health to the harness as one request with no body", async 
   const response = await fetch(`http://127.0.0.1:${port}/api/health`);
   expect(response.status).toBe(200);
   expect(harness.seen).toEqual([{ method: "GET", url: "/api/health", bytes: 0 }]);
+});
+
+it("does not pass on the health of a server that answers with the old name", async () => {
+  const harness = await fakeHarness(PHONE_WIRE_NAMES.healthApp.legacy);
+  const response = await fetch(`http://127.0.0.1:${await proxyToHarness(harness.port)}/api/health`);
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ error: "Seira is not ready on this computer" });
 });
 
 it("does not forward the body of a GET that has a Content-Length", async () => {

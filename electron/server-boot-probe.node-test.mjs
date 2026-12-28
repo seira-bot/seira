@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { PHONE_WIRE_NAMES } from "./phone-wire-names.mjs";
 import {
   BOOT_PROBE_FAST_INTERVAL_MS,
   BOOT_PROBE_FAST_WINDOW_MS,
@@ -96,15 +97,15 @@ test("an incomplete response body that reaches the deadline is a timeout", async
   assert.equal(outcome.outcome, "timeout");
 });
 
-test("the server is recognised under either app name", async () => {
-  for (const app of ["openmausbot", "seira"]) {
+test("the server is recognised under its Seira name only", async () => {
+  for (const [app, expected] of [[PHONE_WIRE_NAMES.healthApp.legacy, "foreign-owner"], ["seira", "ready"]]) {
     const outcome = await pollServerIdentity({
       port: 8799,
       pid: () => 4242,
       bootTimeoutMs: 5_000,
       fetchImpl: okFetch({ body: { app, pid: 4242, static: true } }),
     });
-    assert.equal(outcome.outcome, "ready");
+    assert.equal(outcome.outcome, expected);
   }
 });
 

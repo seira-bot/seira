@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
-import { acceptedWireNames } from "../electron/phone-wire-names.mjs";
+import { sentWireName } from "../electron/phone-wire-names.mjs";
 import { runControlSeira, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-seira.ts";
 import { restartPolicy } from "./restart.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -58,7 +58,7 @@ it.skipIf(process.platform === "win32")("dies clearly when the heap is exhausted
       if (child!.exitCode !== null || child!.signalCode !== null) throw new Error(readFileSync(logPath, "utf8").slice(-4_000));
       try {
         const body = await (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).json() as { app?: string };
-        return acceptedWireNames("healthApp").includes(body.app ?? "");
+        return body.app === sentWireName("healthApp");
       } catch {
         return false;
       }

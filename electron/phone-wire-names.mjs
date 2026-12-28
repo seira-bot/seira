@@ -21,6 +21,7 @@ export const PHONE_WIRE_SEND = {
   linkScheme: "seira",
   // A server answers the old path too, because released desktop apps ask for it.
   environmentPath: "seira",
+  // A reader takes only this value. The old one comes from a server older than the oldest supported one.
   healthApp: "seira",
   // Phone apps 1.0.3 give their own alert the old id. A push and that alert must share one id.
   pushCollapsePrefix: "legacy",

@@ -4,7 +4,7 @@
 import readline from "node:readline";
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
 import { isRecord, projectMessage } from "./mcp-message-projection.ts";
-import { acceptedWireNames } from "../electron/phone-wire-names.mjs";
+import { healthProblem, SERVER_TOO_OLD } from "../electron/old-server.mjs";
 import { createBotThrough } from "../shared/new-bot-request.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
@@ -90,23 +90,22 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
 }
 
 export async function probeBaseUrls(candidates: string[]): Promise<string> {
-  const failures: string[] = [];
+  const failures: string[] & { tooOld?: string } = [];
   for (const unvalidated of candidates) {
     const candidate = validateBaseUrl(unvalidated);
     try {
       const health = await fetchJson(`${candidate}/api/health`, {
         signal: AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000)),
       });
-      if (!acceptedWireNames("healthApp").includes(health?.app)) {
-        failures.push(`${candidate} answered, but it was not Seira`);
-        continue;
-      }
-      return candidate;
+      const problem = healthProblem(health);
+      if (!problem) return candidate;
+      if (problem === "tooOld") failures.tooOld ??= candidate;
+      failures.push(`${candidate} answered, but it ${problem === "tooOld" ? "runs a version of Seira that is too old: update it first" : "was not Seira"}`);
     } catch (error) {
       failures.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  throw new Error(`Could not find a running Seira server. ${failures.join("; ")}`);
+  throw Object.assign(new Error(`Could not find a running Seira server. ${failures.join("; ")}`), { tooOld: failures.tooOld });
 }
 
 export async function resolveBaseUrl(): Promise<string> {
@@ -805,7 +804,8 @@ export async function handleToolCall(
   switch (name) {
     case "get_system_health": {
       const res = await fetcher("/api/health");
-      if (!acceptedWireNames("healthApp").includes(res?.app)) throw new Error("The configured endpoint is not a Seira server");
+      const problem = healthProblem(res);
+      if (problem) throw new Error(problem === "tooOld" ? SERVER_TOO_OLD : "The configured endpoint is not a Seira server");
       return {
         status: "connected",
         endpoint: discoveredBaseUrl ?? SEIRA_BASE_URL,

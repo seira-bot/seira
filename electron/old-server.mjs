@@ -1,3 +1,5 @@
+import { PHONE_WIRE_NAMES, sentWireName } from "./phone-wire-names.mjs";
+
 /**
  * A Seira server too old for this app does not know the environment path that this app asks for, and refuses it with its own
  * words: `no route` to a caller it knows, or a request to pair or sign in to one it does not. Every supported server answers that path to
@@ -18,6 +20,20 @@ const OLD_REFUSALS = [
 export function isOldServerRefusal(status, error) {
   return (status === 401 || status === 403 || status === 404) && typeof error === "string" && error.length <= 300 && OLD_REFUSALS.some((refusal) => refusal.test(error));
 }
+
+/**
+ * What is wrong with the answer of `/api/health`: null for a supported Seira server. `tooOld` only picks the sentence that a
+ * person reads, so a caller refuses such a server like any other program.
+ * @param {unknown} health
+ * @returns {null | "tooOld" | "notSeira"}
+ */
+export function healthProblem(health) {
+  const app = /** @type {{ app?: unknown } | null | undefined} */ (health)?.app;
+  if (app === sentWireName("healthApp")) return null;
+  return app === PHONE_WIRE_NAMES.healthApp.legacy ? "tooOld" : "notSeira";
+}
+
+export const SERVER_TOO_OLD = "The configured Seira server is too old for this program";
 
 export const UPDATE_SERVER = "Update this server to enable computer sharing";
 

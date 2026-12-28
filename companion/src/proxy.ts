@@ -28,7 +28,7 @@ import { answerWorkspaces, workspaceRoute, type WorkspaceChannel } from "./works
 import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
 import { CompanionViewerRelay, requestTarget } from "./viewer-relay.ts";
 import { createSseScrubber, isJson, scrub } from "./wire.ts";
-import { acceptedWireNames, sentWireName } from "./wire-names.ts";
+import { sentWireName } from "./wire-names.ts";
 
 export interface ProxyOptions {
   harnessPort: number;
@@ -645,7 +645,7 @@ export function createProxyHandler(options: ProxyOptions) {
             if (
               (harness.statusCode ?? 500) < 200 ||
               (harness.statusCode ?? 500) >= 300 ||
-              !acceptedWireNames("healthApp").includes((identity as { app?: string } | null)?.app ?? "")
+              (identity as { app?: string } | null)?.app !== sentWireName("healthApp")
             ) {
               fail();
               return;
