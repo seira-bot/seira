@@ -19,7 +19,7 @@ export function SidebarPhoneBoardRow({ large, onOpened }: { large: boolean; onOp
   if (member) return null;
   const label = count > 0 ? t("board.row.count", { count }) : t("sidebar.nav.board");
   const number = count > 0 && (
-    <span aria-hidden="true" data-board-count="" className="shrink-0 rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-panel">{count > 99 ? "99+" : count}</span>
+    <span aria-hidden="true" data-board-count="" className="shrink-0 rounded-full bg-warning px-1.5 text-[12px] font-semibold tabular-nums text-panel">{count > 99 ? "99+" : count}</span>
   );
   return (
     <div className="px-3 pb-1">

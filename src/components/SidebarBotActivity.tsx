@@ -169,7 +169,7 @@ export function AttentionThreadRows({ entries, onJump, inset = false }: { entrie
         <Icon size={inset ? 16 : 15} aria-hidden="true" className={cn("shrink-0", colorClass)} />
         <span className="min-w-0 flex-1">
           <span className="block truncate">{entry.task.title}</span>
-          <span className="block truncate text-[11px] text-ink-secondary">{name} · {status}</span>
+          <span className="block truncate text-[12px] leading-4 text-ink-secondary">{name} · {status}</span>
         </span>
       </button>;
     })}
@@ -194,7 +194,7 @@ export function PinnedThreadRows({ entries, now, onJump, onUnpin }: { entries: A
           <Icon size={15} aria-hidden="true" className={cn("shrink-0", status.active ? status.colorClass : "text-ink-secondary")} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{entry.task.title}</span>
-            <span className="block truncate text-[11px] text-ink-secondary">{byline}</span>
+            <span className="block truncate text-[12px] leading-4 text-ink-secondary">{byline}</span>
           </span>
         </button>
         <button type="button" aria-label={unpinLabel} title={unpinLabel} onClick={() => onUnpin(entry)}
@@ -226,9 +226,9 @@ export function SidebarBotActivity({ bot, rowThreadId, density, pendingQueued, d
       const Icon = waiting ? CircleAlert : working ? Loader2 : teammateWait || task.queued ? Clock3 : pinnedOnly ? Pin : UnreadDot;
       return <button key={task.threadId} type="button" data-sidebar-activity-row={task.threadId} aria-label={label} title={label}
         onClick={() => dispatch({ type: "switchTask", botId: bot.id, threadId: task.threadId })}
-        className={cn("flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] outline-none hover:bg-raised/50 focus-visible:ring-1 focus-visible:ring-accent/60", iconOnly && "justify-center", waiting ? "text-warning" : "text-ink-secondary")}>
+        className={cn("flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[13px] outline-none hover:bg-raised/50 focus-visible:ring-1 focus-visible:ring-accent/60", iconOnly && "justify-center", waiting ? "text-warning" : "text-ink-secondary")}>
         <Icon size={12} aria-hidden="true" className={cn("shrink-0", working && "animate-spin text-success", teammateWait && "text-warning", task.unread && task.queued && !waiting && !working && !teammateWait && "text-accent")} />
-        {!iconOnly && <><span className="min-w-0 flex-1 truncate">{title}</span>{!pinnedOnly && !plainUnread && <span className="shrink-0 text-[10px]">{waiting ? t("task.waiting") : status}</span>}
+        {!iconOnly && <><span className="min-w-0 flex-1 truncate">{title}</span>{!pinnedOnly && !plainUnread && <span className="max-w-[45%] shrink-0 truncate text-[12px]">{waiting ? t("task.waiting") : status}</span>}
           {task.unread && (waiting || working || teammateWait || task.queued) && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />}</>}
       </button>;
     })}

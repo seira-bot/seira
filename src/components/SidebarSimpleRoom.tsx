@@ -24,7 +24,7 @@ export function SimpleRoomStack({ members, picture }: { members: Bot[]; picture?
   return <RoomPicture url={picture} size={32} fallback={faces} className="me-3.5" />;
 }
 
-/** A Simple room row's text: 13px title, 12px time, one-line preview, an accent dot and bold title while unread. */
+/** A Simple room row's text: 13px title, 12px time, one-line 13px preview, an accent dot and bold title while unread. */
 export function SimpleRoomText({ name, unread, time, preview, expanded }: { name: string; unread: boolean; time?: string; preview: string; expanded: boolean }) {
   return (
     <div className="min-w-0 flex-1">
@@ -34,7 +34,7 @@ export function SimpleRoomText({ name, unread, time, preview, expanded }: { name
       </div>
       {!expanded && (
         <div className="flex items-center justify-between gap-2">
-          <span className={cn("truncate text-[12px] leading-4", unread ? "text-ink-secondary" : "text-ink-tertiary")}>{preview}</span>
+          <span className={cn("truncate text-[13px] leading-4", unread ? "text-ink-secondary" : "text-ink-tertiary")}>{preview}</span>
           {unread && <span data-testid="unread-dot" title={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
         </div>
       )}

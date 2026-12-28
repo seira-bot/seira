@@ -2,7 +2,7 @@ import { createElement, type ComponentProps, type MemoExoticComponent, type Reac
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import { formatUpdatedAt, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
+import { formatUpdatedAt, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadRowStamp, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
 
 type ThreadRowProps = ComponentProps<typeof SidebarThreadRow>;
 
@@ -308,13 +308,25 @@ describe("threadUpdatedLabel", () => {
     expect(markup).toContain(`dateTime="${new Date(at).toISOString()}"`);
   });
 
-  it("keeps the absolute date when no shared clock is supplied", () => {
+  it("shows the day alone on a row a week old and keeps the time in the tooltip", () => {
+    const now = Date.now();
+    const at = now - 8 * 86_400_000;
+    const markup = renderToStaticMarkup(createElement(SidebarThreadRow, {
+      task: { threadId: "t", title: "Notes", updatedAt: at },
+      ownerId: "b", current: false, now, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
+    }));
+    expect(markup).toContain(`>${new Date(at).toLocaleDateString("en", { dateStyle: "short" })}<`);
+    expect(markup).toContain(`title="Notes · ${formatUpdatedAt(at)}"`);
+    expect(threadRowStamp(0, now)).toBe("");
+  });
+
+  it("shows the day alone when no shared clock is supplied", () => {
     const at = Date.now() - 5 * 60_000;
     const markup = renderToStaticMarkup(createElement(SidebarThreadRow, {
       task: { threadId: "t", title: "Notes", updatedAt: at },
       ownerId: "b", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
     }));
-    expect(markup).toContain(`>${formatUpdatedAt(at)}<`);
+    expect(markup).toContain(`>${new Date(at).toLocaleDateString("en", { dateStyle: "short" })}<`);
   });
 
   it("translates through the locale catalog", () => {
