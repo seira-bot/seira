@@ -1731,7 +1731,10 @@ On a self-hosted server whose sign-in list names users, a conversation a user
 This holds from the user's first line, also in a conversation an admin
 opened, and when they edit an admin's message there. A routine or workflow a user
 wrote, or changed what it does, runs the same way, whoever starts it, until an
-admin saves its instructions again. An automation a user made in an earlier
+admin saves its instructions again. Switching it, moving its time or turning it
+into steps does not count as writing it. A run that already waits or works keeps
+the level it started with. Only the user who wrote an automation, and admins,
+can answer the cards of its runs. An automation a user made in an earlier
 version has no writer on record: review those once, and have the user save them
 again.
 A line a user sends while the bot works on something that isn't confined waits

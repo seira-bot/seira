@@ -1,5 +1,6 @@
 // Wires app-event automations into the server: the manager over the managed connected-apps service, the routes the
 // app and the bot tools use, and the chat receipts. index.ts builds it once and hands it what it needs.
+import type { MemberRoutines } from "./host/member-routines.ts";
 import type { ServerResponse } from "node:http";
 
 import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
@@ -50,6 +51,8 @@ export interface AppTriggerHostDeps {
   workflowCopy?: WorkflowCopyLookup;
   /** Why this person may not link this body's workflow, or change the one an automation runs now; null when they may. */
   workflowGate?: (auth: RequestAuth, body: unknown, current: string | undefined) => { status: number; error: string } | null;
+  /** Who wrote what a trigger does, on a server users sign in to. */
+  saved?: MemberRoutines["startSaved"];
 }
 
 export interface InternalTriggerContext {
@@ -213,6 +216,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
           ...(typeof body.workflowId === "string" && body.workflowId ? { workflowId: body.workflowId } : body.workflowId === null ? { workflowId: null } : {}),
         };
         const trigger = await manager.update(id, patch);
+        if (trigger) deps.saved?.(auth, current ?? undefined, trigger, patch.prompt !== undefined);
         return trigger ? json(res, 200, { trigger }) : json(res, 404, { error: "no such automation" });
       }
       if (!match[2] && method === "DELETE") {

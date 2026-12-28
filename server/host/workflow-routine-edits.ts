@@ -8,9 +8,8 @@ export interface WorkflowRoutineEdits {
   refusal(auth: RequestAuth, routine: Routine): string | null;
   /** Who a save by this person is recorded under. */
   writer(auth: RequestAuth): string;
-  /** Runs a workflow change as this person's rewrite of these routines, then settles who wrote them. `switched`: they
-   * only turn on or off. */
-  edit<T>(auth: RequestAuth, routines: readonly Routine[], change: () => T, switched?: boolean): T;
+  /** Runs a workflow change as this person's rewrite of these routines, then settles who wrote them. */
+  edit<T>(auth: RequestAuth, routines: readonly Routine[], change: () => T): T;
 }
 
 export interface WorkflowRoutineEditsDeps {
@@ -21,19 +20,19 @@ export interface WorkflowRoutineEditsDeps {
   withWriter<T>(writer: string, work: () => T): T;
   current(id: string): Routine | undefined;
   /** The same follow-up as the routine save: the Cloud author record and the phones' owner record. */
-  edited(auth: RequestAuth, routine: Routine, writer: string, switched: boolean): void;
+  edited(auth: RequestAuth, routine: Routine, writer: string): void;
 }
 
 export function createWorkflowRoutineEdits(deps: WorkflowRoutineEditsDeps): WorkflowRoutineEdits {
   return {
     writer: (auth) => deps.writer(auth),
     refusal: (auth, routine) => (deps.refusal(auth, routine) === null ? null : WORKFLOW_ROUTINE_REFUSAL),
-    edit(auth, routines, change, switched = false) {
+    edit(auth, routines, change) {
       const writer = deps.writer(auth);
       const result = deps.withWriter(writer, change);
       for (const routine of routines) {
         const now = deps.current(routine.id);
-        if (now) deps.edited(auth, now, writer, switched);
+        if (now) deps.edited(auth, now, writer);
       }
       return result;
     },

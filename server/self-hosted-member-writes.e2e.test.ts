@@ -15,9 +15,37 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MEMBER = "member@example.test";
 const ADMIN = "admin@example.test";
 
-it("runs what a member rewords or schedules on a shared self-hosted server at the member's level", async () => {
+function people(url: string, dumps: string, botId: string, memberToken: string, adminToken: string) {
+  const as = (token: string) => async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url, authorization: `Bearer ${token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const result = await response.json() as any;
+    expect(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(result)}`).toBe(true);
+    return result;
+  };
+  const member = as(memberToken), admin = as(adminToken);
+  /** Whether the engine ran the turn that was asked this without a shell. */
+  const confined = async (text: string): Promise<boolean> => {
+    let argv: string[] = [];
+    await expect.poll(() => {
+      const turns = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")) as { argv: string[]; prompt?: unknown });
+      argv = turns.find((turn) => JSON.stringify(turn.prompt ?? "").includes(text))?.argv ?? [];
+      return argv.length > 0;
+    }, { timeout: hostTimeout(30_000) }).toBe(true);
+    return argv.includes("--restricted");
+  };
+  const idle = () => expect.poll(async () => (await admin("GET", "/api/bots")).bots.find((one: any) => one.id === botId).tasks.some((task: any) => task.busy), { timeout: hostTimeout(30_000) }).toBe(false);
+  const words = (what: string) => `${what} ${randomUUID()}`;
+  const routine = async (by: typeof admin, prompt: string, extra: object = {}) =>
+    (await by("POST", "/api/routines", { name: "Count", prompt, botId, target: "bot", schedule: { type: "once", at: Date.now() + 86_400_000 }, ...extra })).routine.id as string;
+  const run = async (by: typeof admin, id: string, prompt: string) => { await by("POST", `/api/routines/${id}/run`); const answer = await confined(prompt); await idle(); return answer; };
+  return { dumps, botId, member, admin, confined, idle, words, routine, run };
+}
+
+/** A self-hosted server with an admin and a member signed in, and one bot. */
+async function shared(work: (at: Awaited<ReturnType<typeof people>>) => Promise<void>) {
   const dumps = mkdtempSync(join(tmpdir(), "self-hosted-writes-"));
-  const parentEnv = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_DUMP_DIR: dumps };
+  const parentEnv = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_DUMP_DIR: dumps, FAKE_CLAUDE_TOOL_CALLS_FILE: join(dumps, "calls"), FAKE_CLAUDE_RELEASE: join(dumps, "release") };
   const fixture = await launchVerificationServer(parentEnv);
   const { url, dataDir } = fixture.info;
   let server: ChildProcess = fixture.child;
@@ -40,65 +68,81 @@ it("runs what a member rewords or schedules on a shared self-hosted server at th
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: hostTimeout(30_000) }).toBe(true);
 
-    const as = (token: string) => async (method: string, path: string, body?: unknown) => {
-      const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url, authorization: `Bearer ${token}` },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-      const result = await response.json() as any;
-      expect(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(result)}`).toBe(true);
-      return result;
-    };
-    const member = as(memberToken), admin = as(adminToken);
-    /** Whether the engine ran the turn that was asked this without a shell. */
-    const confined = async (text: string): Promise<boolean> => {
-      let argv: string[] = [];
-      await expect.poll(() => {
-        const turns = readdirSync(dumps).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(dumps, name), "utf8")) as { argv: string[]; prompt?: unknown });
-        argv = turns.find((turn) => JSON.stringify(turn.prompt ?? "").includes(text))?.argv ?? [];
-        return argv.length > 0;
-      }, { timeout: hostTimeout(30_000) }).toBe(true);
-      return argv.includes("--restricted");
-    };
-    const idle = () => expect.poll(async () => (await admin("GET", "/api/bots")).bots.find((one: any) => one.id === bot.id).tasks.some((task: any) => task.busy), { timeout: hostTimeout(30_000) }).toBe(false);
-    const words = (what: string) => `${what} ${randomUUID()}`;
-
-    // An admin's conversation runs at the bot's level until a member rewords a line in it.
-    const threadId = (await admin("POST", `/api/bots/${bot.id}/tasks`, { title: "admin" })).task.threadId as string;
-    const asked = words("asked");
-    const line = (await admin("POST", `/api/bots/${bot.id}/messages`, { text: asked, threadId })).message.id as string;
-    expect(await confined(asked)).toBe(false);
-    await idle();
-    const reworded = words("reworded");
-    await member("POST", `/api/bots/${bot.id}/messages/${line}/edit`, { text: reworded, threadId });
-    expect.soft(await confined(reworded), "a member's reworded line").toBe(true);
-    await idle();
-    const after = words("after");
-    await admin("POST", `/api/bots/${bot.id}/messages`, { text: after, threadId });
-    expect.soft(await confined(after), "the conversation after it").toBe(true);
-    await idle();
-
-    // A routine runs as whoever last wrote it, whoever starts it.
-    const routine = async (by: typeof admin, prompt: string, extra: object = {}) =>
-      (await by("POST", "/api/routines", { name: "Count", prompt, botId: bot.id, target: "bot", schedule: { type: "once", at: Date.now() + 86_400_000 }, ...extra })).routine.id as string;
-    const run = async (by: typeof admin, id: string, prompt: string) => { await by("POST", `/api/routines/${id}/run`); const answer = await confined(prompt); await idle(); return answer; };
-    const admins = words("admin routine"), adminsId = await routine(admin, admins);
-    expect(await run(member, adminsId, admins)).toBe(false);
-    const members = words("member routine"), membersId = await routine(member, members);
-    expect.soft(await run(admin, membersId, members), "a member's routine").toBe(true);
-    const changed = words("changed routine");
-    await member("PATCH", `/api/routines/${adminsId}`, { prompt: changed });
-    expect.soft(await run(admin, adminsId, changed), "an admin's routine a member changed").toBe(true);
-    const back = words("admin again");
-    await admin("PATCH", `/api/routines/${adminsId}`, { prompt: back });
-    expect.soft(await run(admin, adminsId, back), "the admin's again").toBe(false);
-    // One that goes on in its own conversation opens a new one for the member's words.
-    const kept = words("kept routine"), keptId = await routine(admin, kept, { sameConversation: true });
-    expect(await run(admin, keptId, kept)).toBe(false);
-    const keptChanged = words("kept changed");
-    await member("PATCH", `/api/routines/${keptId}`, { prompt: keptChanged });
-    expect.soft(await run(admin, keptId, keptChanged), "a kept conversation").toBe(true);
+    await work(people(url, dumps, bot.id, memberToken, adminToken));
   } finally {
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
     await removeTempDir(dumps);
   }
-}, hostTimeout(120_000));
+}
+
+it("runs what a member rewords or schedules on a shared self-hosted server at the member's level", () => shared(async ({ botId, member, admin, confined, idle, words, routine, run }) => {
+  // An admin's conversation runs at the bot's level until a member rewords a line in it.
+  const threadId = (await admin("POST", `/api/bots/${botId}/tasks`, { title: "admin" })).task.threadId as string;
+  const asked = words("asked");
+  const line = (await admin("POST", `/api/bots/${botId}/messages`, { text: asked, threadId })).message.id as string;
+  expect(await confined(asked)).toBe(false);
+  await idle();
+  const reworded = words("reworded");
+  await member("POST", `/api/bots/${botId}/messages/${line}/edit`, { text: reworded, threadId });
+  expect.soft(await confined(reworded), "a member's reworded line").toBe(true);
+  await idle();
+  const after = words("after");
+  await admin("POST", `/api/bots/${botId}/messages`, { text: after, threadId });
+  expect.soft(await confined(after), "the conversation after it").toBe(true);
+  await idle();
+
+  // A routine runs as whoever last wrote it, whoever starts it.
+  const admins = words("admin routine"), adminsId = await routine(admin, admins);
+  expect(await run(member, adminsId, admins)).toBe(false);
+  const members = words("member routine"), membersId = await routine(member, members);
+  expect.soft(await run(admin, membersId, members), "a member's routine").toBe(true);
+  const changed = words("changed routine");
+  await member("PATCH", `/api/routines/${adminsId}`, { prompt: changed });
+  expect.soft(await run(admin, adminsId, changed), "an admin's routine a member changed").toBe(true);
+  const back = words("admin again");
+  await admin("PATCH", `/api/routines/${adminsId}`, { prompt: back });
+  expect.soft(await run(admin, adminsId, back), "the admin's again").toBe(false);
+  // One that goes on in its own conversation opens a new one for the member's words.
+  const kept = words("kept routine"), keptId = await routine(admin, kept, { sameConversation: true });
+  expect(await run(admin, keptId, kept)).toBe(false);
+  const keptChanged = words("kept changed");
+  await member("PATCH", `/api/routines/${keptId}`, { prompt: keptChanged });
+  expect.soft(await run(admin, keptId, keptChanged), "a kept conversation").toBe(true);
+}), hostTimeout(120_000));
+
+it("runs a member's steps at the member's level, whoever links, switches or starts them", () => shared(async ({ dumps, botId, member, admin, confined, idle, words, routine, run }) => {
+  const second = (await admin("POST", "/api/bots", { name: "Writer" })).bot.id as string;
+  const steps = (...instructions: string[]) => ({ name: "Steps", steps: instructions.map((instruction, at) => ({ id: `s${at}`, kind: "bot", botId: at ? second : botId, instruction, position: { x: 0, y: 0 } })),
+    connections: instructions.slice(1).map((_, at) => ({ id: `c${at}`, from: `s${at}`, to: `s${at + 1}` })) });
+
+  // An admin's routine runs a workflow that a member saved last, until an admin saves the steps.
+  const first = words("admin step"), { workflow } = await admin("POST", "/api/workflows", steps(first));
+  const linked = await routine(admin, "unused", { workflowId: workflow.id });
+  expect(await run(admin, linked, first)).toBe(false);
+  const changed = words("member step");
+  await member("PATCH", `/api/workflows/${workflow.id}`, steps(changed));
+  expect.soft(await run(admin, linked, changed), "an admin's routine with a member's steps").toBe(true);
+  const back = words("admin step again");
+  await admin("PATCH", `/api/workflows/${workflow.id}`, steps(back));
+  expect.soft(await run(admin, linked, back), "the admin's steps again").toBe(false);
+
+  // An admin who only turns a member's routine into steps, or switches it off and on, did not write it.
+  const own = words("member words"), ownId = await routine(member, own);
+  const made = (await admin("POST", "/api/workflows/from-start", { kind: "routine", id: ownId })).workflow.id as string;
+  for (const enabled of [false, true]) await admin("POST", `/api/workflows/${made}/switch`, { enabled });
+  expect.soft(await run(admin, ownId, own), "a member's words turned into steps").toBe(true);
+
+  // Steps that a running workflow has still to do stay the member's when an admin saves others and the routine goes.
+  const one = words("first of two"), two = words("second of two"), both = (await member("POST", "/api/workflows", { ...steps(one, two) })).workflow;
+  const bothId = await routine(member, "unused", { workflowId: both.id });
+  writeFileSync(join(dumps, "calls"), JSON.stringify([{ name: "Read", hold: true }]));
+  await admin("POST", `/api/routines/${bothId}/run`);
+  expect.soft(await confined(one), "the first step").toBe(true);
+  await admin("PATCH", `/api/workflows/${both.id}`, steps(words("admin one"), words("admin two")));
+  await member("DELETE", `/api/routines/${bothId}`);
+  writeFileSync(join(dumps, "calls"), "[]");
+  writeFileSync(join(dumps, "release"), "");
+  expect.soft(await confined(two), "the step after the save").toBe(true);
+  await idle();
+}), hostTimeout(120_000));

@@ -4786,3 +4786,27 @@ describe("a routines file an earlier version saved", () => {
     expect(reloaded.update(created.id, { name: "Renamed" })).toMatchObject({ name: "Renamed", runOn: "seira" });
   });
 });
+
+describe("who wrote what a run does", () => {
+  it("stays with the run, across a later save, a delete and a restart, and is not sent to clients", async () => {
+    const h = harness();
+    const writers: Record<string, string | undefined> = {};
+    h.options.runWriter = (startId, workflowId) => writers[startId] ?? (workflowId ? writers[`workflow:${workflowId}`] : undefined);
+    h.setBot("busy");
+    const routine = h.manager.create({ name: "Hers", prompt: "Hers", target: "bot", botId: "seira-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    writers[routine.id] = "ana";
+    writers.hook = "ana";
+    const queued = h.manager.runNow(routine.id)!;
+    const event = h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "Hook", prompt: "Incoming", botId: "seira-1", runOn: "seira", deliveryId: "d1", receivedAt: Date.now() });
+    writers[routine.id] = writers.hook = undefined;
+    h.manager.update(routine.id, { prompt: "The admin's" });
+    const later = h.manager.runNow(routine.id)!;
+    const again = h.manager.runNow(routine.id, undefined, { fromRunId: queued.id, startStepId: "s" })!;
+    const ids = [queued.id, event.id, later.id, again.id];
+    expect(ids.map((id) => h.manager.runWriter(id))).toEqual(["ana", "ana", undefined, "ana"]);
+    expect(new RoutineManager(h.options).runWriter(queued.id)).toBe("ana");
+    expect(JSON.stringify([queued, h.manager.listRuns(), h.manager.findRun(queued.id), h.emitted])).not.toContain("ana\"");
+    h.manager.remove(routine.id);
+    expect(h.manager.runWriter(queued.id)).toBe("ana");
+  });
+});

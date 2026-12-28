@@ -206,17 +206,11 @@ export function createPhones(deps: PhonesDeps) {
         record: (routine) => routineAuthors.record(routine.id, routine), persist: () => routineAuthors.persist(),
       });
     },
-    /** Anyone else's edit makes the routine no longer the owner's; the owner's keeps or renews it. Security invariant: who
-     * made that edit stays on record until the owner writes it again, for the level its runs get (self-hosted-members.ts). */
-    routineEdited(auth: RequestAuth, routine: Routine, ownersAgain: boolean, sameWork = false) {
+    /** Anyone else's edit makes the routine no longer the owner's; the owner's keeps or renews it. */
+    routineEdited(auth: RequestAuth, routine: Routine, ownersAgain: boolean) {
       if (!routineAuthors) return;
-      if (!deps.ownerOrAdmin(auth)) {
-        routineAuthors.forget(routine.id);
-        if (auth.kind === "session" && !sameWork) routineAuthors.wrote(routine.id, personKey(auth.session));
-      } else if (ownersAgain) {
-        routineAuthors.record(routine.id, routine);
-        routineAuthors.unwrote(routine.id);
-      }
+      if (!deps.ownerOrAdmin(auth)) routineAuthors.forget(routine.id);
+      else if (ownersAgain) routineAuthors.record(routine.id, routine);
     },
     close: () => { unsubscribe(); jobs.close(); },
   };
