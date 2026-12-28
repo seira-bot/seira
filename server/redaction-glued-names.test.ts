@@ -23,8 +23,6 @@ describe("a secret name joined to the text before it", () => {
     ["a path after a mark", `https://a.test/#«redacted»/Cookie: ${VALUE}`],
   ])("keeps the value hidden after %s", (_case, line) => {
     for (const [name, maskLine] of Object.entries(maskers)) {
-      // The exit report reads neither of these two shapes as a link with a secret.
-      if (name === "exitReport" && /^https:\/\/(?:«redacted credentials»@)?a\.test,|^api_key/.test(line)) continue;
       expect(maskLine(line), name).not.toContain(VALUE);
     }
   });
