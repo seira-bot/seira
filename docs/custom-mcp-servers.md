@@ -311,8 +311,12 @@ folder), when it is added, changed or turned on, before a bot's first turn
 with it, and again whenever the bot's AI reports it did not connect. A server
 that doesn't start for a bot is left out of that bot's turns, so its failure
 doesn't follow every session or tool search; you hear about it once, the
-server's row in Settings says who it is off for, and it is tried again on its
-own every half hour (one that started is checked again every six hours). The
+server's row in Settings says who it is off for. It is tried again on its own
+after 15 seconds, 1 minute and 5 minutes, then with a bot's turn once half an
+hour has passed, and each time Seira starts (one that started is checked again
+every six hours). On a computer where only the bots limited to chosen folders
+run boxed, each of those bots has a check of its own: a server whose files are
+outside its folders is off for that bot and stays on for the others. The
 checks are kept in `<data>/mcp-health.json`.
 
 ### Antigravity and unavailable URL servers

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { StdioMcpSpec } from "./contracts.ts";
-import { RECHECK_FAILED_MS, createMcpHealth, offNotice, type McpHealthDeps } from "./mcp-health.ts";
+import { RECHECK_FAILED_MS, RETRY_SOON_MS, createMcpHealth, offNotice, type McpHealthDeps } from "./mcp-health.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -13,14 +13,17 @@ const IRIS = { id: "iris", name: "Iris" }, PAUL = { id: "paul", name: "Paul" };
 const blender: StdioMcpSpec & { bot?: string } = { command: "/usr/bin/python3", args: ["/data/workspaces/iris/tools/blender-mcp/server.py"], env: {}, bot: "iris" };
 const notes: StdioMcpSpec = { command: "npx", args: ["-y", "@x/notes-mcp"], env: {} };
 
-function fixture(options: { startsFor?: (name: string, botId: string) => boolean; servers?: Record<string, StdioMcpSpec & { bot?: string }> } = {}) {
+function fixture(options: { startsFor?: (name: string, botId: string) => boolean; apart?: (botId: string) => boolean; servers?: Record<string, StdioMcpSpec & { bot?: string }> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "seira-mcp-health-"));
   dirs.push(dir);
   let now = 1_000_000;
   const starts: string[] = [];
   const told: Array<{ text: string; about: string }> = [];
   const servers: Record<string, StdioMcpSpec & { bot?: string }> = options.servers ?? { blender, notes };
+  const waits: Array<{ ms: number; work: () => void }> = [];
   const deps: McpHealthDeps = {
+    later: (work, ms) => { waits.push({ ms, work }); },
+    ...(options.apart ? { apart: options.apart } : {}),
     file: join(dir, "mcp-health.json"),
     servers: () => servers,
     users: (name) => (servers[name]?.bot ? [IRIS] : [IRIS, PAUL]),
@@ -31,7 +34,7 @@ function fixture(options: { startsFor?: (name: string, botId: string) => boolean
     tell: (text, about) => told.push({ text, about: about.id }),
     now: () => now,
   };
-  return { deps, health: createMcpHealth(deps), starts, told, tick: (ms: number) => { now += ms; }, servers };
+  return { deps, health: createMcpHealth(deps), starts, told, waits, tick: (ms: number) => { now += ms; }, servers };
 }
 
 describe("checking that command servers start", () => {
@@ -87,6 +90,93 @@ describe("checking that command servers start", () => {
     await health.settled();
     expect(starts).toEqual(["notes:paul", "notes:paul", "notes:paul"]);
     expect(health.usable("iris", { notes })).toEqual({});
+  });
+
+  it("tries a server that did not start again soon without a turn, a few times, until it starts", async () => {
+    let up = false;
+    const { health, starts, waits, told } = fixture({ servers: { notes }, startsFor: () => up });
+    health.checkAll();
+    await health.settled();
+    expect(health.usable("paul", { notes })).toEqual({});
+    up = true;
+    waits.shift()!.work();
+    await health.settled();
+    expect(Object.keys(health.usable("paul", { notes })), "back with no turn in between").toEqual(["notes"]);
+    expect(waits, "a server that starts is not tried again").toEqual([]);
+    up = false;
+    const tried: number[] = [];
+    health.engineFailed("paul", ["notes"]);
+    await health.settled();
+    for (let wait = waits.shift(); wait; wait = waits.shift()) {
+      tried.push(wait.ms);
+      wait.work();
+      await health.settled();
+    }
+    expect(tried).toEqual(RETRY_SOON_MS);
+    expect(starts).toHaveLength(2 + 1 + RETRY_SOON_MS.length);
+    expect(told).toHaveLength(1);
+  });
+
+  it("drops an early try once the server was changed or removed, or already starts", async () => {
+    let up = false;
+    const { health, starts, waits, servers } = fixture({ servers: { notes }, startsFor: () => up });
+    await health.prepare("iris", ["notes"]);
+    up = true;
+    health.engineFailed("iris", ["notes"]);
+    await health.settled();
+    waits.shift()!.work();
+    expect(starts, "it already starts").toHaveLength(2);
+    up = false;
+    health.changed("notes");
+    await health.settled();
+    health.changed("notes");
+    await health.settled();
+    expect(waits).toHaveLength(2);
+    waits.shift()!.work();
+    await health.settled();
+    expect(starts, "the check before the change has no say").toHaveLength(4);
+    delete servers.notes;
+    waits.shift()!.work();
+    await health.settled();
+    expect(starts).toHaveLength(4);
+  });
+
+  it("checks a server that did not start again when the app starts, however recent the failure", async () => {
+    const { health, deps, starts } = fixture({ startsFor: (name) => name !== "notes" });
+    health.checkAll();
+    await health.settled();
+    starts.length = 0;
+    const restarted = createMcpHealth(deps);
+    restarted.checkAll();
+    await restarted.settled();
+    expect(starts, "one that started is still trusted").toEqual(["notes:iris"]);
+  });
+
+  it("checks a server for a bot with a box of its own apart from the other bots, whichever comes first", async () => {
+    const { health, starts, told } = fixture({ servers: { notes }, apart: (botId) => botId === "iris", startsFor: (_name, botId) => botId !== "iris" });
+    health.checkAll();
+    await health.settled();
+    expect(starts).toEqual(["notes:iris", "notes:paul"]);
+    expect(health.usable("iris", { notes })).toEqual({});
+    expect(health.usable("paul", { notes })).toEqual({ notes });
+    expect(health.offFor("notes")).toEqual(["iris"]);
+    expect(told).toEqual([{ text: "Iris's Notes tool doesn't start, so it's off for now. It comes back on its own once it starts.", about: "iris" }]);
+  });
+
+  it("says that a server is off for every bot after it was off for one bot's box, and not the other way round", async () => {
+    let shared = true;
+    const first = fixture({ servers: { notes }, apart: (botId) => botId === "iris", startsFor: (_name, botId) => botId !== "iris" && shared });
+    first.health.checkAll();
+    await first.health.settled();
+    shared = false;
+    first.health.engineFailed("paul", ["notes"]);
+    await first.health.settled();
+    expect(first.told.map(({ about }) => about)).toEqual(["iris", "paul"]);
+    expect(first.told[1]!.text).toBe("The Notes tool doesn't start, so it's off for now. It comes back on its own once it starts.");
+    const second = fixture({ servers: { notes }, apart: (botId) => botId === "iris", startsFor: () => false });
+    await second.health.prepare("paul", ["notes"]);
+    await second.health.prepare("iris", ["notes"]);
+    expect(second.told.map(({ about }) => about)).toEqual(["paul"]);
   });
 
   it("checks a server afresh once its command line changes", async () => {
