@@ -477,7 +477,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const first = run(["--domain", "seira.example.com", "--email", "owner@example.com"]);
     expect(first.status).toBe(0);
     expect(first.stdout).toContain("needs a mail server");
-    appendFileSync(join(first.install, ".env"), "SEIRA_SIGNIN_SMTP_URL=smtps://user:secret@smtp.example.test:465\n");
+    appendFileSync(join(first.install, ".env"), "SEIRA_SIGNIN_SMTP_URL=smtps://seira%40example.test:secret@smtp.example.test:465\n");
     const again = run(["--domain", "seira.example.com", "--email", "owner@example.com"], {}, { dir: first.dir });
     expect(again.status).toBe(0);
     expect(again.stdout).toContain("Or open https://seira.example.com/pair and sign in with an emailed code as: owner@example.com");
@@ -985,7 +985,7 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     mkdirSync(install, { recursive: true });
     writeFileSync(join(install, ".env"), `SEIRA_LOOPBACK_TRUST=${value}\n${more}`);
   };
-  const MAIL = "SEIRA_SIGNIN_EMAILS=owner@example.com\nSEIRA_SIGNIN_SMTP_URL=smtps://user:secret@smtp.example.test:465\n";
+  const MAIL = "SEIRA_SIGNIN_EMAILS=owner@example.com\nSEIRA_SIGNIN_SMTP_URL=smtps://user:secret@smtp.example.test:465\nSEIRA_SIGNIN_SMTP_FROM=seira@example.test\n";
 
   // Any value but "owner" and an empty one is service trust, as server/request-auth.ts reads it.
   it.each(["service", " Service ", '"service"', "service # shared", "servce"])("points at the emailed sign-in, never at `seira pair`, when .env has SEIRA_LOOPBACK_TRUST=%s", (value) => {
@@ -1014,6 +1014,20 @@ describe.skipIf(!posix)("deploy/install.sh --tunnel", () => {
     expect(lines.at(-2)).toMatch(/^::seira step pair fail .*sign in with an emailed code as: owner@example\.com$/);
     expect(lines.some((line) => /^::seira (pair|fail) /.test(line))).toBe(false);
     expect(result.all).not.toContain("seira pair");
+  });
+
+  // The server refuses to send a code without a sender address: SEIRA_SIGNIN_SMTP_FROM, or the mail server's user name.
+  it.each([
+    ["user", "", false], ["user", "SEIRA_SIGNIN_SMTP_FROM=Seira\n", false], ["user%40example.test", "", true],
+    ["user%40example.test", "SEIRA_SIGNIN_SMTP_FROM=Seira\n", false], ["user", "SEIRA_SIGNIN_SMTP_FROM=Seira <seira@example.test>\n", true],
+  ])("asks for SEIRA_SIGNIN_SMTP_FROM when codes have no sender address (user %s, %j)", (user, from, ready) => {
+    const mail = `SEIRA_SIGNIN_EMAILS=owner@example.com\nSEIRA_SIGNIN_SMTP_URL=smtps://${user}:p%40ss@smtp.example.test:465\n${from}`;
+    for (const trust of ["service", "owner"]) {
+      const result = tunnel(["--tunnel"], { signedIn: true, prepare: trusting(trust, mail) });
+      expect(result.status, result.all).toBe(0);
+      expect(result.stdout.includes("sign in with an emailed code as: owner@example.com"), trust).toBe(ready);
+      expect(result.stdout.includes(`set SEIRA_SIGNIN_SMTP_FROM in ${result.install}/.env to the address codes come from`), trust).toBe(!ready);
+    }
   });
 
   it("still fails with --events when the link cannot be made under owner trust", () => {

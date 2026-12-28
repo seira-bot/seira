@@ -2095,9 +2095,21 @@ service_trust() {
   esac
 }
 
+# Whether the server can send sign-in codes: it takes the sender from SEIRA_SIGNIN_SMTP_FROM, or else from the user name in
+# SEIRA_SIGNIN_SMTP_URL, and that must be an address.
+mail_sender() {
+  sender=$(env_value SEIRA_SIGNIN_SMTP_FROM | sed 's/ #.*//' | tr -d " \t\r\"'")
+  if [ -z "$sender" ]; then
+    sender=$(env_value SEIRA_SIGNIN_SMTP_URL | sed -n 's|^[^:]*://\([^/?#]*\)@.*|\1|p' | sed 's/:.*//; s/%40/@/')
+  fi
+  case "$sender" in *@*) ;; *) return 1 ;; esac
+}
+
 # How the first admin signs in where `seira pair` is refused.
 emailed_signin() {
-  if [ -n "$(env_value SEIRA_SIGNIN_EMAILS)" ] && [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
+  if [ -n "$(env_value SEIRA_SIGNIN_EMAILS)" ] && [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ] && ! mail_sender; then
+    say "To sign in as the first admin with an emailed code, set SEIRA_SIGNIN_SMTP_FROM in $INSTALL_DIR/.env to the address codes come from, run this again, and open $ADDRESS/pair."
+  elif [ -n "$(env_value SEIRA_SIGNIN_EMAILS)" ] && [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
     say "To sign in as the first admin, open $ADDRESS/pair and sign in with an emailed code as: $(env_value SEIRA_SIGNIN_EMAILS)"
   else
     say "To sign in as the first admin with an emailed code, set SEIRA_SIGNIN_EMAILS, SEIRA_SIGNIN_SMTP_URL and SEIRA_SIGNIN_SMTP_FROM in $INSTALL_DIR/.env, run this again, and open $ADDRESS/pair."
@@ -2141,7 +2153,9 @@ finish() {
   fi
   admins=$(env_value SEIRA_SIGNIN_EMAILS)
   if [ -n "$admins" ] && ! service_trust; then
-    if [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
+    if [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ] && ! mail_sender; then
+      say "Signing in with an emailed code needs a sender: set SEIRA_SIGNIN_SMTP_FROM in $INSTALL_DIR/.env to the address codes come from, then run this again. The pairing link works without it."
+    elif [ -n "$(env_value SEIRA_SIGNIN_SMTP_URL)" ]; then
       say "Or open $ADDRESS/pair and sign in with an emailed code as: $admins"
     else
       say "Signing in with an emailed code needs a mail server: set SEIRA_SIGNIN_SMTP_URL (and SEIRA_SIGNIN_SMTP_FROM) in $INSTALL_DIR/.env, then run this again. The pairing link works without it."

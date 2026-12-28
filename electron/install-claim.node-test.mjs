@@ -169,6 +169,22 @@ test("expired, revoked and done stop polling; a missing claim stops it too", asy
   assert.equal(done.timers.some((timer) => timer.live), false);
 });
 
+test("a claim that is done without a link is installed, with the server's page and the installer's sentence", async () => {
+  const said = `To sign in as the first admin, open ${PAIR}/pair and sign in with an emailed code as: owner@example.com`;
+  const lines = [line(1, `::seira address ${PAIR}`), line(2, "::seira step pair start"), line(3, `::seira step pair fail ${said}`), line(4, "::seira done")];
+  const h = harness([created(), polled("signed_in", lines.slice(0, 2)), polled("done", lines)]);
+  await h.claim.start();
+  await h.fire();
+  await h.fire();
+  assert.deepEqual(h.events.at(-1), { type: "installed", address: PAIR, sentence: said });
+  assert.equal(h.events.some((event) => event.type === "failed"), false);
+  assert.equal(h.timers.some((timer) => timer.live), false);
+  const other = harness([created(), polled("done", [line(1, "::seira address https://example.com"), ...lines.slice(1)])]);
+  await other.claim.start();
+  await other.fire();
+  assert.equal(other.events.at(-1).reason, "pairFailed");
+});
+
 test("three network errors in a row slow polling to ten seconds, and a good answer speeds it up again", async () => {
   const h = harness([created(), new Error("x"), new Error("x"), new Error("x"), polled("waiting"), polled("waiting")]);
   await h.claim.start();

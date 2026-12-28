@@ -1,4 +1,4 @@
-import { pairingLink, parseSeiraLine } from "./vps-install.mjs";
+import { announcedOrigin, pairingLink, parseSeiraLine } from "./vps-install.mjs";
 
 export const INSTALL_SCRIPT_URL = "https://raw.githubusercontent.com/seira-bot/seira/main/deploy/install.sh";
 export const POLL_MS = 2_000;
@@ -36,7 +36,7 @@ const failureReason = (status) => (status === 401 ? "signedOut" : status === 501
 export function createInstallClaim({ request, emit, addServer, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let id = null, cursor = 0, status = null, timer = null, errors = 0, stopped = true, generation = 0;
   let controller = new AbortController();
-  let announced = "", lastStep = null, paired = false;
+  let announced = "", lastStep = null, paired = false, noLink = null;
   const checks = [];
 
   const stopPolling = () => { stopped = true; if (timer !== null) clearTimer(timer); timer = null; };
@@ -68,6 +68,7 @@ export function createInstallClaim({ request, emit, addServer, setTimer = setTim
     } else if (event.type === "checks") emit({ type: "checks", result: event.result, items: checks.slice() });
     else if (event.type === "step") {
       if (event.state === "start") lastStep = event.id;
+      if (event.state === "fail" && event.id === "pair") noLink = { sentence: event.sentence || null };
       emit({ type: "step", id: event.id, state: event.state, sentence: event.sentence || null });
     } else if (event.type === "address") announced = event.url;
     else if (event.type === "pair" && !paired) {
@@ -115,7 +116,10 @@ export function createInstallClaim({ request, emit, addServer, setTimer = setTim
     if (Number.isSafeInteger(data.next) && data.next > cursor) cursor = data.next;
     if (ENDED.includes(next)) {
       stopPolling();
-      if (next === "done" && !paired) emit({ type: "failed", reason: "pairFailed", step: "pair", sentence: null });
+      if (next === "done" && !paired) {
+        const address = announcedOrigin(announced);
+        emit(noLink && address ? { type: "installed", address, ...noLink } : { type: "failed", reason: "pairFailed", step: "pair", sentence: null });
+      }
       return;
     }
     schedule(advanced >= 200 ? 1 : POLL_MS);
@@ -124,7 +128,7 @@ export function createInstallClaim({ request, emit, addServer, setTimer = setTim
   return {
     async start() {
       await this.cancel();
-      generation += 1; cursor = 0; status = null; errors = 0; announced = ""; lastStep = null; paired = false; checks.length = 0;
+      generation += 1; cursor = 0; status = null; errors = 0; announced = ""; lastStep = null; paired = false; noLink = null; checks.length = 0;
       controller = new AbortController();
       let answer;
       try { answer = await request({ method: "POST", path: "", signal: controller.signal }); } catch { return { ok: false, reason: "failed" }; }

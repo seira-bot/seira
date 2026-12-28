@@ -142,6 +142,14 @@ export function pairingLink(url, addressUrl) {
   } catch { return null; }
 }
 
+/** The origin of a server the installer announced, for a page to open, or null when it is no tunnel address of ours. */
+export function announcedOrigin(url) {
+  try {
+    const { protocol, hostname, origin } = new URL(String(url).trim());
+    return protocol === "https:" && TUNNEL_HOST.test(hostname) && hostname.endsWith(tunnelSuffix()) ? origin : null;
+  } catch { return null; }
+}
+
 /** The bundled installer: the resources folder in a packaged app, the repository's own file in development. */
 export function installerPath({ packaged, resourcesPath }) {
   return packaged ? path.join(resourcesPath, "installer", "install.sh") : path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "deploy", "install.sh");
@@ -245,7 +253,7 @@ export function createInstallSession(deps) {
     return text;
   };
   const emit = (event) => {
-    if (finished && event.type !== "cancelled" && event.type !== "failed" && event.type !== "connected") return;
+    if (finished && event.type !== "cancelled" && event.type !== "failed" && event.type !== "connected" && event.type !== "installed") return;
     const clean = { ...event };
     if ("sentence" in clean) clean.sentence = scrub(clean.sentence);
     if (Array.isArray(clean.items)) clean.items = clean.items.map((item) => ({ ...item, sentence: scrub(item.sentence) }));
@@ -616,6 +624,17 @@ export function createInstallSession(deps) {
     send(ok ? { type: "connected", ...said } : { type: "failed", reason: "pairFailed", step: "pair", sentence: null, ...said });
   }
 
+  /** The server runs and gives no pairing link: the person signs in on its own page. */
+  async function finishWithoutLink(address, sentence) {
+    if (cancelled || finished) return;
+    finished = true;
+    await within(removeTemporaryFolder(), CANCEL_BUDGET_MS, () => undefined);
+    await within(dropAccessKey(), QUICK_MS, () => undefined);
+    closeConnection();
+    drop();
+    if (!cancelled) emit({ type: "installed", address, sentence });
+  }
+
   async function launch(args) {
     const made = await run(`rm -f ${inFolder("input")} && mkfifo -m 600 ${inFolder("input")} && : > ${inFolder("log")} && : > ${inFolder("pid")} && chmod 600 ${inFolder("log")} ${inFolder("pid")}`);
     if (made.code !== 0) throw new InstallFailure("upload");
@@ -665,7 +684,7 @@ export function createInstallSession(deps) {
     stage = "installing";
     emit({ type: "phase", phase: "installing" });
     const args = `--tunnel --events${newOnly} --account-email ${shellQuote(email)}${installDocker ? " --install-docker" : ""}${installApparmor ? " --install-apparmor" : ""}${allowUntestedOs ? " --allow-untested-os" : ""}`;
-    let pair = null, pairSeen = false, announced = "", failedStep = null, failedSentence = null, fatal = null, exited = false;
+    let pair = null, pairSeen = false, announced = "", failedStep = null, failedSentence = null, fatal = null, exited = false, done = false;
     let asks = 0, lines = 0, announce = () => {}, doneSeen = () => {};
     const pairWait = new Promise((resolve) => { announce = resolve; });
     const doneWait = new Promise((resolve) => { doneSeen = resolve; });
@@ -681,7 +700,7 @@ export function createInstallSession(deps) {
       } else if (event.type === "ask") { asks += 1; codeSent = false; waitingForCode = true; stage = "code"; emit({ type: "askCode", email, ...(asks > 1 ? { again: true } : {}) }); }
       else if (event.type === "address") { announced = event.url; lastAddress = event.url; }
       else if (event.type === "pair") { pair = pairingLink(event.url, announced); pairSeen = true; announce(); }
-      else if (event.type === "done") doneSeen();
+      else if (event.type === "done") { done = true; doneSeen(); }
       else if (event.type === "fail") fatal = event.sentence;
     };
     await launch(args);
@@ -701,6 +720,8 @@ export function createInstallSession(deps) {
       if (finished) return;
     }
     detached = false;
+    const origin = announcedOrigin(announced);
+    if (!clone && done && !pairSeen && !fatal && failedStep === "pair" && origin) return finishWithoutLink(origin, failedSentence);
     throw new InstallFailure(pairSeen && !clone ? "pairFailed" : "installer", { step: failedStep ?? lastStep, sentence: failedSentence ?? fatal });
   }
 
@@ -857,7 +878,7 @@ export function installVpsInstall({ ipcMain, guard, dialog, add, dataDir, resour
     let session = null;
     const send = (message) => {
       if (current !== session) return;
-      const ends = message.type === "connected" || message.type === "failed" || message.type === "cancelled";
+      const ends = ["connected", "installed", "failed", "cancelled"].includes(message.type);
       if (ends) pickedKey = null;
       if (!sender.isDestroyed()) sender.send(EVENT_CHANNEL, message);
       if (ends && !(message.type === "failed" && message.reason === "hostKeyChanged" && message.source === "saved")) {
