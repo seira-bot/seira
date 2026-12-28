@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { TODO_DONE_WINDOW_MS, TODO_UNDO_MS, type Todo } from "../shared/todo.ts";
-import type { Routine } from "./routines.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { TEAM_AUDIENCE, type Audience } from "./audience.ts";
 import type { Viewer } from "./bot-visibility.ts";
@@ -33,15 +32,6 @@ export interface TodoRecord extends Todo {
   audience?: Audience;
   /** Absent on a todo stored before it was recorded: it then counts as nobody's, which may do the least. */
   person?: TodoPerson;
-  /** On a deleted repeating todo: its routine, for Undo. */
-  goneRoutine?: GoneRoutine;
-}
-
-/** A removed routine with whose it was: `writer`'s, and with the owner's rights only when `owners`. */
-export interface GoneRoutine {
-  routine: Routine;
-  writer?: string;
-  owners?: true;
 }
 
 interface TodoMeta {
@@ -63,7 +53,7 @@ export interface TodoBotInfo {
 
 const FILE = "todos.json";
 
-const INTERNAL_KEYS = ["deletedAt", "offeredIn", "offeredAt", "leaseAt", "audience", "person", "workflowReceipt", "goneRoutine"] as const;
+const INTERNAL_KEYS = ["deletedAt", "offeredIn", "offeredAt", "leaseAt", "audience", "person", "workflowReceipt"] as const;
 
 export function publicTodo(record: TodoRecord): Todo {
   const todo: Record<string, unknown> = { ...record };
@@ -219,11 +209,10 @@ export class TodoStore {
     this.#save();
   }
 
-  remove(id: string, goneRoutine?: GoneRoutine): TodoRecord | undefined {
+  remove(id: string): TodoRecord | undefined {
     const found = this.#data.todos.find((todo) => todo.id === id && todo.deletedAt === undefined);
     if (!found) return undefined;
     found.deletedAt = this.#now();
-    if (goneRoutine) found.goneRoutine = goneRoutine;
     this.#changed();
     return structuredClone(found);
   }

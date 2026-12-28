@@ -448,7 +448,16 @@ describe("security: repeating todos and reach", () => {
     refused = false;
     expect(host.restore(todo.id)).toMatchObject({ routineId: "r2" });
     expect(restored).toEqual([gone]);
-    expect(store.get(todo.id)).not.toHaveProperty("goneRoutine");
+  });
+
+  it("keeps a deleted routine out of the todo file, and refuses Undo after a restart", () => {
+    const { host, store } = setup();
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    host.remove(todo.id);
+    expect(store.getDeleted(todo.id)).toEqual({ ...todo, deletedAt: expect.any(Number) });
+    const restarted = createTodosHost({ store, bots: () => BOTS, routines: () => ({ create: () => ({ id: "x" }), restore: () => ({ id: "x" }), remove: () => null, update: () => null }), teamCloud: false, levelFor: () => "chat" });
+    expect(() => restarted.restore(todo.id)).toThrow("can't be brought back as it was");
+    expect(store.live()).toEqual([]);
   });
 
   it("passes a refusal from the routine check on as the plain reason", () => {

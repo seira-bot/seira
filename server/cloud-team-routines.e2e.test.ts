@@ -285,7 +285,6 @@ it("a repeating todo is deleted only by someone who sees its routine, and Undo k
   expect((await team.as(admin, "DELETE", `/api/todos/${shared.id}`)).status).toBe(200);
   const back = await team.as(admin, "POST", `/api/todos/${shared.id}/restore`);
   expect(back.status, JSON.stringify(back.body)).toBe(200);
-  expect(back.body.todo).not.toHaveProperty("goneRoutine");
   expect((await routinesOf(bob)).routines.find((routine) => routine.name === "Sort the seeds")).toMatchObject({ id: back.body.todo.routineId, enabled: false });
   const writers = JSON.parse(readFileSync(dataDir("lending-routines.json"), "utf8")).writers as Record<string, string>;
   expect(writers[back.body.todo.routineId]).toBe(personKey({ id: "", email: BOB.email }));

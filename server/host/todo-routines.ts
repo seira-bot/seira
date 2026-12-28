@@ -11,7 +11,7 @@ type Refusal = { status: number; error: string } | null;
 export interface TodoRoutinesDeps {
   /** index.ts's routines, made after this host. */
   routines(): Pick<RoutineManager, "listRoutines" | "create"> | null;
-  authors(): Pick<ReturnType<typeof createCloudRoutineAuthors>, "authored" | "record" | "writer" | "wrote"> | null;
+  authors(): Pick<ReturnType<typeof createCloudRoutineAuthors>, "authored" | "record" | "recorded" | "writer" | "wrote"> | null;
   /** Why this person may not change this routine. `writer`: who wrote it, for one that is gone. */
   editRefusal(auth: RequestAuth, routine: Routine | undefined, writer?: string): string | null;
   bodyRefusal(auth: RequestAuth, body: unknown, existing?: Routine): Refusal;
@@ -47,7 +47,9 @@ export function createTodoRoutines(deps: TodoRoutinesDeps) {
       const auth = person("Only you can remove a repeating job."), routine = find(id);
       refuse(deps.editRefusal(auth, routine));
       if (!routine) return null;
-      const authors = deps.authors(), writer = authors?.writer(id), owners = authors?.authored(id, routine) === true;
+      const authors = deps.authors(), owners = authors?.authored(id, routine) === true;
+      // A record that no longer matches means someone else changed what it runs, so it comes back as nobody's.
+      const writer = !owners && authors?.recorded(id) ? undefined : authors?.writer(id);
       return deps.remove(id) ? { routine, ...(writer === undefined ? {} : { writer }), ...(owners ? { owners } : {}) } : null;
     },
     /** Security invariant: the routine comes back as its writer's, never as that of the person who asks for it back, and
