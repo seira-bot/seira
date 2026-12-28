@@ -292,6 +292,30 @@ it("a refused root sign-in suggests another user, and a failed link shows the co
   expect(document.body.textContent).toContain("cd /opt/seira && sudo docker compose exec seira seira pair");
 });
 
+const PAGE = "https://c-0123456789abcdef0123456789abcdef.seira.run";
+const SAID = `To sign in as the first admin, open ${PAGE}/pair and sign in with an emailed code as: me@example.com`;
+const expectInstalled = async () => {
+  const openExternal = vi.fn(async () => {});
+  Object.assign(window.ogb!, { openExternal });
+  expect(screenName()).toBe("installed");
+  expect(document.body.textContent).toContain(t("serverInstall.installed.title"));
+  expect(document.body.textContent).not.toContain("seira pair");
+  expect(document.querySelector("[role=alert], [data-install-failed-step], [data-install-retry]")).toBeNull();
+  expect(document.querySelector("[data-install-details][open]")!.textContent).toContain(SAID);
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-email-sign-in]")!.click(); });
+  expect(openExternal).toHaveBeenCalledWith(`${PAGE}/pair`);
+  expect(connected).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector<HTMLButtonElement>("[data-install-close]")!.click(); });
+  expect(connected).toHaveBeenCalledTimes(1);
+};
+
+it("an install without a link says it is installed and opens the server's email sign-in", async () => {
+  await fill();
+  await act(async () => { emit({ type: "step", id: "pair", state: "fail", sentence: SAID }); });
+  await act(async () => { emit({ type: "installed", address: PAGE, sentence: SAID }); });
+  await expectInstalled();
+});
+
 it("a Mac or a server without Linux is named in plain words", async () => {
   await fill();
   await act(async () => { emit({ type: "failed", reason: "macServer", step: null, sentence: null }); });
@@ -404,6 +428,14 @@ it("an installer failure from the server shows the failure screen", async () => 
   await act(async () => { emitClaim({ type: "failed", reason: "installer", step: "image", sentence: "The image could not be pulled." }); });
   expect(screenName()).toBe("failed");
   expect(document.querySelector("[data-install-problem]")!.textContent).toBe("The installation did not finish.");
+});
+
+it("a pasted command that installs without a link shows the same end", async () => {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await openClaim();
+  await act(async () => { emitClaim({ type: "installed", address: PAGE, sentence: SAID }); });
+  await expectInstalled();
 });
 
 it("closing while a claim is open does not say the installation stops", async () => {

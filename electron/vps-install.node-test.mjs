@@ -707,6 +707,37 @@ test("when the second try fails too, it fails as pairFailed and closes", async (
   } finally { await w.close(); }
 });
 
+const noLink = async (markers = ["no-link"]) => {
+  const w = await world({ password: "pw" });
+  for (const marker of markers) writeFileSync(path.join(w.box, marker), "");
+  const h = harness(w);
+  await toChecks(w, h);
+  void h.session.install({});
+  await h.wait("askCode");
+  h.session.sendCode("12345678");
+  const last = await until(() => h.events.find((event) => ["installed", "failed", "connected"].includes(event.type)), "the end");
+  await until(() => w.state.closed >= 1, "the connection to close");
+  return { w, h, last };
+};
+
+test("an install that finishes without a link is installed, not failed, and names the server's page", async () => {
+  const { w, h, last } = await noLink();
+  try {
+    assert.deepEqual(last, { type: "installed", address: "https://c-0123456789abcdef0123456789abcdef.example.test",
+      sentence: "To sign in as the first admin, open https://c-0123456789abcdef0123456789abcdef.example.test/pair and sign in with an emailed code as: me@example.com" });
+    assert.deepEqual(h.added, []);
+    assert.equal(existsSync(path.join(w.box, "docker.log")), false, "no link is asked for again");
+    assert.deepEqual(readdirSync(w.box).filter((name) => name.startsWith("seira-install")), []);
+  } finally { await w.close(); }
+});
+
+test("without a link, an install that stops, never says done, failed at another step or names another host is a failure", async () => {
+  for (const marker of ["no-link-fails", "no-done", "other-step", "plain-host"]) {
+    const { w, last } = await noLink(["no-link", marker]);
+    try { assert.equal(last.type, "failed", marker); } finally { await w.close(); }
+  }
+});
+
 for (const [name, uname, reason] of [["a Mac", "Darwin", "macServer"], ["a server with no uname, as Windows", null, "notLinux"], ["a BSD server", "FreeBSD", "notLinux"]]) {
   test(`${name} is said as such before the administrator check or any upload`, async () => {
     const w = await world({ password: "pw", uname });
