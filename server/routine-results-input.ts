@@ -17,6 +17,8 @@ export function applyResultsInput(routine: Routine, value: RoutineInput["results
   if (value === undefined || (value === null && routine.resultsByDefault)) return;
   if (value === RESULTS_MAIN) {
     // Kept as said; each run decides whether this routine's writer may report there.
+    // Said again, as the editor does on every save, it keeps the chat a writer who may not has been given instead.
+    if (routine.resultsToMain) return;
     delete routine.resultsThreadId; delete routine.resultsByDefault;
     routine.resultsToMain = true;
     return;
