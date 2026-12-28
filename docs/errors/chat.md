@@ -229,3 +229,9 @@ Language key: `serverError.card.cloudOwnerOnly`
 You see: Someone else made this repeating todo, so you can't change what it does. Add one of your own, or ask an admin.
 
 Language key: `serverError.todo.repeats`
+
+### SEI-CHAT-139
+
+You see: Choose a bot for this todo. Here, users choose the bot for their own todos.
+
+Language key: `serverError.todo.needsBot`

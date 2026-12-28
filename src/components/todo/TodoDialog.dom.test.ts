@@ -5,16 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { todoOf } from "./todo-fixtures";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), addTodos: vi.fn(), toast: vi.fn(), deleteTodo: vi.fn(async () => {}), request: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), addTodos: vi.fn(), toast: vi.fn(), deleteTodo: vi.fn(async () => {}), request: vi.fn(), choosesBot: undefined as "you" | "users" | undefined }));
 vi.mock("@/state/store-select", () => ({
   useStoreSelector: (select: (state: unknown) => unknown) => select({ bots: [{ id: "felix", name: "Felix", color: "blue" }, { id: "hidden", name: "Hidden", hidden: true }] }),
   useStoreDispatch: () => fixture.dispatch,
 }));
-vi.mock("@/state/todos", () => ({ useTodos: () => ({ todos: [], picker: "felix" }), addTodos: fixture.addTodos, deleteTodo: fixture.deleteTodo }));
+vi.mock("@/state/todos", () => ({ useTodos: () => ({ todos: [], picker: "felix", choosesBot: fixture.choosesBot }), addTodos: fixture.addTodos, deleteTodo: fixture.deleteTodo }));
 vi.mock("@/lib/power", () => ({ showToast: fixture.toast }));
 vi.mock("@/lib/board-focus", () => ({ requestBoardCard: fixture.request }));
 vi.mock("../Select", () => ({ Select: (props: Record<string, unknown>) => createElement("select", props) }));
 
+import { ApiError } from "@/state/api";
 import { closeTodoDialog } from "./todo-dialog-state";
 import { todoMenuItems } from "./todo-menu";
 import { TodoDialogHost } from "./TodoDialog";
@@ -33,6 +34,7 @@ const type = async (input: HTMLInputElement, value: string) => {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   for (const mock of [fixture.dispatch, fixture.addTodos, fixture.toast, fixture.deleteTodo, fixture.request]) mock.mockClear();
+  fixture.choosesBot = undefined;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(createElement(TodoDialogHost)));
 });
@@ -75,6 +77,20 @@ describe("the todo dialog", () => {
     expect(container.querySelector("[data-todo-source]")?.textContent).toMatch(/^From you · /);
   });
 
+  it("asks a user for the bot where users choose it, and says so next to the choice", async () => {
+    fixture.choosesBot = "you";
+    fixture.addTodos.mockResolvedValue([todoOf("new", { botId: "felix" })]);
+    await open(undefined, { threadId: "t2", groupId: "g1", at: 0, user: true });
+    const select = container.querySelector<HTMLSelectElement>("[data-todo-bot]")!, hint = container.querySelector("[data-todo-picker-hint]")!;
+    expect([select.value, select.options[0]!.textContent, hint.textContent]).toEqual(["", "Choose a bot…", "Here, you choose the bot for your own todos."]);
+    expect(select.getAttribute("aria-describedby")).toBe(hint.id);
+    expect(button("Add todo").hasAttribute("disabled")).toBe(true);
+    await act(async () => { select.value = "felix"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container.querySelector("[data-todo-picker-hint]")).toBeNull();
+    await act(async () => button("Add todo").click());
+    expect(fixture.addTodos.mock.calls[0]![0][0]).toMatchObject({ title: "Check the competitors’ December prices", botId: "felix" });
+  });
+
   it("adds the todo with its source, closes, and offers Undo and Open board", async () => {
     fixture.addTodos.mockResolvedValue([todoOf("new", { botId: "felix" })]);
     await open("December prices");
@@ -110,6 +126,10 @@ describe("the todo dialog", () => {
     await act(async () => button("Add todo").click());
     expect(dialog()).not.toBeNull();
     expect(container.querySelector("[role=alert]")?.textContent).toBe("The todo was not added. Try again.");
+    fixture.addTodos.mockRejectedValue(new ApiError("x", 400, { errorKey: "serverError.todo.needsBot", errorCode: "SEI-CHAT-139" }));
+    await act(async () => button("Add todo").click());
+    expect(container.querySelector("[role=alert]")?.textContent).toMatch(/^Choose a bot for this todo\./);
+    expect(field<HTMLInputElement>("Todo").value).toBe("December prices");
     expect(fixture.toast).not.toHaveBeenCalled();
   });
 

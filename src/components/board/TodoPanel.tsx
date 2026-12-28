@@ -15,10 +15,11 @@ import { useStore, type Bot } from "@/state/store";
 import { patchTodo, startTodo } from "@/state/todos";
 import { BotAvatar } from "../Avatar";
 import { TodoWhenFields, startFromWhen, type TodoWhen } from "../todo/TodoFields";
+import { todoRefusal } from "../todo/todo-refusal";
 import { TodoBotMenu } from "./TodoBotMenu";
 import { ActivityList, Block, PANEL_ACTION, RoutineBlock, SourceBlock } from "./TodoPanelBlocks";
 import { isStoppable } from "./board-model";
-import { deleteTodoWithUndo, moveTodoCard, refusalOf } from "./todo-actions";
+import { deleteTodoWithUndo, moveTodoCard } from "./todo-actions";
 import { madeByLine, makerName, todoActivity, todoStatusLine } from "./todo-activity";
 
 const PRIMARY_MENU = "bg-ink text-app hover:bg-ink/90 font-medium";
@@ -33,11 +34,13 @@ function whenOf(todo: Todo): TodoWhen {
   return todo.start.kind === "at" ? { kind: "at", at: localInputValue(todo.start.at) } : { kind: "free" };
 }
 
-export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onOpenConversation, onStop, onFollowUp }: {
+export function TodoPanel({ card, todo, bots, picker, mustChoose, todos, cards, onClose, onOpenConversation, onStop, onFollowUp }: {
   card: BoardCard;
   todo: Todo;
   bots: readonly Bot[];
   picker: string | null;
+  /** The reader chooses the bot for their own todos, so the menu has no Any bot. */
+  mustChoose: boolean;
   todos: ReadonlyMap<string, Todo>;
   cards: readonly BoardCard[];
   onClose: () => void;
@@ -74,7 +77,7 @@ export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onO
       void loadBoard({ background: true });
       return true;
     } catch (error) {
-      setFailed(refusalOf(error, t("board.todo.saveFailed")));
+      setFailed(todoRefusal(error, t("board.todo.saveFailed")));
       return false;
     }
   };
@@ -133,11 +136,11 @@ export function TodoPanel({ card, todo, bots, picker, todos, cards, onClose, onO
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-[13px]">
         <dt className="text-ink-tertiary">{t("todo.fields.for")}</dt>
         <dd className="min-w-0">
-          <TodoBotMenu label={t("board.todo.moveTo")} bots={bots} current={todo.botId ?? null} allowAny={!working} disabled={settled} onChoose={chooseBot}
+          <TodoBotMenu label={t("board.todo.moveTo")} bots={bots} current={todo.botId ?? null} allowAny={!working && !mustChoose} disabled={settled} onChoose={chooseBot}
             triggerClass="h-7 rounded-md bg-transparent px-1.5 font-normal hover:bg-ink/[0.06]" caret={!settled}
             summary={bot
               ? <><BotAvatar bot={bot} size={18} label="" /><span className="min-w-0 truncate">{bot.name}</span></>
-              : <><CircleDashed size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ink-tertiary" /><span className="min-w-0 truncate">{pickerBot ? t("board.todo.anyBotPicks", { bot: pickerBot.name }) : t("board.todo.anyBotYouPick")}</span></>} />
+              : <><CircleDashed size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-ink-tertiary" /><span className="min-w-0 truncate">{pickerBot && todo.stuck !== "unread" ? t("board.todo.anyBotPicks", { bot: pickerBot.name }) : t("board.todo.anyBotYouPick")}</span></>} />
         </dd>
         <dt className="text-ink-tertiary">{t("todo.fields.when")}</dt>
         <dd className="min-w-0">

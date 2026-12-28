@@ -2,21 +2,15 @@ import type { BoardCard } from "../../../shared/board";
 import type { Todo, TodoDraft, TodoPatch } from "../../../shared/todo";
 import { t } from "@/lib/i18n";
 import { showToast } from "@/lib/power";
-import { serverErrorText } from "@/lib/server-error";
-import { ApiError } from "@/state/api";
 import { loadBoard } from "@/state/board";
 import type { Bot } from "@/state/store";
 import { addTodos, deleteTodo, patchTodo, restoreTodo } from "@/state/todos";
+import { todoRefusal } from "../todo/todo-refusal";
 import { inLineOrder, isTodoCard, todoGroupOf } from "./board-model";
 
 const UNDO_TTL_MS = 8000;
 
 const reload = () => void loadBoard({ background: true });
-
-/** Why the server refused a change, in the reader's language where the server names the reason. */
-export function refusalOf(error: unknown, fallback: string): string {
-  return serverErrorText(error instanceof ApiError ? error.body : undefined, fallback);
-}
 
 export interface TodoMove {
   /** null makes the todo open again. */
@@ -42,7 +36,7 @@ export async function moveTodoCard(card: BoardCard, move: TodoMove, cards: reado
   try {
     await patchTodo(id, patch);
   } catch (error) {
-    showToast(refusalOf(error, t("board.todo.moveFailed")));
+    showToast(todoRefusal(error, t("board.todo.moveFailed")));
     return false;
   }
   reload();

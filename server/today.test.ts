@@ -374,9 +374,10 @@ describe("failed work in needs you", () => {
     const w = world();
     const todo = { id: "t1", title: "Plan the offsite", status: "open", start: { kind: "free" }, rank: 1, madeBy: { kind: "person", name: "R" },
       attempts: 0, depth: 0, createdAt: at(9), updatedAt: at(9) } as unknown as Todo;
-    const board: BoardSources = { handoffs: () => [], threads: [], runs: () => w.runs, todos: () => ({ todos: [todo], picker: null }) };
+    const unread: Todo = { ...todo, id: "t2", status: "needs-you", stuck: "unread" };
+    const board: BoardSources = { handoffs: () => [], threads: [], runs: () => w.runs, todos: () => ({ todos: [todo, unread], picker: null }) };
     const everyone = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
-    expect(boardView(board, everyone, NOW).cards).toEqual([expect.objectContaining({ column: "todo", state: "unassigned", todoId: "t1" })]);
+    expect(boardView(board, everyone, NOW).cards).toEqual(["t1", "t2"].map((todoId) => expect.objectContaining({ column: "todo", state: "unassigned", todoId })));
     expect(needsYouNow({ ...w.sources(), handoffs: board.handoffs }, ADMIN, NOW)).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -82,10 +82,26 @@ describe("TodoStore", () => {
     const { store, dir, clock } = open();
     expect(store.chosenPicker()).toBeUndefined();
     store.setPicker(null);
-    store.setPickerThread("atlas", "th1");
+    store.setPickerThread("atlas", "th1", ["p_ana"]);
+    store.setPickerThread("atlas", "th1", ["p_ben", "p_ana"]);
     const again = open(clock, dir).store;
     expect(again.chosenPicker()).toBeNull();
-    expect(again.pickerThread("atlas")).toBe("th1");
+    expect([again.pickerThread("atlas"), again.pickerPeople("atlas")]).toEqual(["th1", ["p_ana", "p_ben"]]);
+    again.setPickerThread("atlas", "th2", []);
+    again.pickerRead("atlas", ["p_cleo"]);
+    expect(["th1", "th2"].map((threadId) => again.pickerIn(threadId))).toEqual([undefined, "atlas"]);
+    const last = open(clock, dir).store;
+    expect([last.pickerThread("atlas"), last.pickerPeople("atlas")]).toEqual(["th2", ["p_cleo"]]);
+  });
+
+  it("doesn't know whose todos a bot was given in a conversation that an older version kept", () => {
+    const { dir, clock } = open();
+    writeFileSync(join(dir, "todos.json"), JSON.stringify({ version: 1, todos: [], meta: { pickerThreads: { atlas: "th1" } } }));
+    const { store } = open(clock, dir);
+    expect([store.pickerThread("atlas"), store.pickerPeople("atlas")]).toEqual(["th1", undefined]);
+    store.setPickerThread("atlas", "th1", ["p_ana"]);
+    store.pickerRead("atlas", ["p_ana"]);
+    expect([store.pickerIn("th1"), store.pickerPeople("atlas")]).toEqual(["atlas", undefined]);
   });
 
   it("tells listeners about a change but not about a lease touch", () => {

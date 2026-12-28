@@ -9,6 +9,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { addTodos, useTodos } from "@/state/todos";
 import { draftFromFields, emptyTodoFields, TodoFields } from "./TodoFields";
 import { closeTodoDialog, useTodoDialogSeed, type TodoDialogSeed } from "./todo-dialog-state";
+import { todoRefusal } from "./todo-refusal";
 import { announceTodosAdded } from "./todo-toast";
 
 const TITLE = "todo-dialog-title";
@@ -17,27 +18,28 @@ const PILL = "ui-button ui-button-pill min-w-[88px] border-transparent bg-ink te
 function TodoDialog({ seed }: { seed: TodoDialogSeed }) {
   const dispatch = useStoreDispatch();
   const bots = useStoreSelector((state) => state.bots);
-  const { picker } = useTodos();
+  const { picker, choosesBot } = useTodos();
   const visible = useMemo(() => bots.filter((bot) => !bot.hidden), [bots]);
   const [values, setValues] = useState(() => emptyTodoFields(seed.botId, seed.title, seed.note));
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   useModalDialog(dialog, closeTodoDialog);
-  const draft = draftFromFields(values);
+  const mustChoose = choosesBot === "you";
+  const draft = mustChoose && !values.botId ? null : draftFromFields(values);
   const quote = seed.source.quote?.slice(0, TODO_QUOTE_CHARS);
   const time = formatTime(seed.at);
 
   const submit = async () => {
     if (!draft || pending) return;
     setPending(true);
-    setFailed(false);
+    setFailed(null);
     try {
       const made = await addTodos([{ ...draft, source: { ...seed.source, ...(quote ? { quote } : {}) } }]);
       closeTodoDialog();
       announceTodosAdded(made, visible.find((bot) => bot.id === draft.botId)?.name ?? null, dispatch);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(todoRefusal(error, t("chat.todo.failed")));
       setPending(false);
     }
   };
@@ -52,8 +54,8 @@ function TodoDialog({ seed }: { seed: TodoDialogSeed }) {
         <p data-todo-source="" dir="auto" className="min-w-0 truncate text-[12px] text-ink-tertiary">
           {quote ? t("chat.todo.source", { who: seed.who, time, quote }) : t("chat.todo.sourceNoQuote", { who: seed.who, time })}
         </p>
-        <TodoFields values={values} onChange={setValues} bots={visible} picker={picker} autoFocus onSubmit={() => void submit()} />
-        {failed && <p role="alert" className="text-[12px] text-danger">{t("chat.todo.failed")}</p>}
+        <TodoFields values={values} onChange={(next) => { setFailed(null); setValues(next); }} bots={visible} picker={picker} mustChoose={mustChoose} autoFocus onSubmit={() => void submit()} />
+        {failed && <p role="alert" className="text-[12px] text-danger">{failed}</p>}
         <div className="mt-1 flex justify-end gap-2">
           <button type="button" onClick={closeTodoDialog} className="ui-button ui-button-pill">{t("common.cancel")}</button>
           <button type="button" data-primary="" disabled={!draft || pending} onClick={() => void submit()} className={PILL}>{t("chat.todo.add")}</button>

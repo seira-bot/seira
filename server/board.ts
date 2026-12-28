@@ -266,7 +266,7 @@ function todoCards(source: NonNullable<BoardSources["todos"]>, viewer: BoardView
       else cards.push({ ...base, column: "todo", state: "scheduled", group: "scheduled" });
     } else if (todo.status === "working") cards.push({ ...base, column: "working", state: "running" });
     else if (todo.status === "needs-you") {
-      if (todo.stuck === "unassigned") cards.push({ ...base, column: "todo", state: "unassigned", group: "open" });
+      if (todo.stuck === "unassigned" || todo.stuck === "unread") cards.push({ ...base, column: "todo", state: "unassigned", group: "open" });
       else if (todo.question) cards.push({ ...base, column: "needs-you", state: "needs-input", question: todo.question });
       else cards.push({ ...base, column: "needs-you", state: "waiting-on-you" });
     } else {

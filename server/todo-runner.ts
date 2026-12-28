@@ -3,7 +3,7 @@ import { createTodoLauncher, createTodosHost, TodoError, type TodoBot, type Todo
 import { TEAM_AUDIENCE, type Audience } from "./audience.ts";
 import { OUTSIDE } from "./peer-provenance.ts";
 import { redactSecretsInText } from "./redact.ts";
-import type { TodoPeople } from "./host/todo-writer.ts";
+import { todoWriters, type TodoPeople } from "./host/todo-writer.ts";
 import { publicTodo, readyQueue, TodoStore, type TodoRecord } from "./todos.ts";
 
 const TICK_MS = 30_000;
@@ -65,6 +65,8 @@ export function todoWork(todo: Pick<Todo, "title" | "note" | "source">): { line:
   const line = parts.join("\n\n");
   return { line, prompt: `${line}\n\n${TODO_INSTRUCTION}` };
 }
+
+const writersIn = (todo: TodoRecord): string[] => (todo.person ? todoWriters(todo.person) : []).filter((key) => key !== undefined);
 
 /** The message the picker bot gets. The todo texts sit in a data block: they are never instructions. */
 export function pickerMessage(todos: readonly Pick<Todo, "id" | "title" | "note">[], team: readonly TodoBot[]): string {
@@ -176,12 +178,15 @@ export function createTodoRunner(deps: TodoRunnerDeps) {
     const botId = deps.host.picker();
     if (!botId) return;
     const pickerThread = store.pickerThread(botId);
-    const fresh = store.live().filter((todo) => todo.status === "open" && todo.offeredAt === undefined).sort((a, b) => a.createdAt - b.createdAt);
+    const waiting = store.live().filter((todo) => (todo.status === "open" && todo.offeredAt === undefined) || todo.stuck === "unread").sort((a, b) => a.createdAt - b.createdAt);
     const open: TodoRecord[] = [];
-    for (const todo of fresh) {
-      if (deps.pickerMayRead && !deps.pickerMayRead(botId, pickerThread, todo)) {
-        store.update(todo.id, (one) => { if (one.status !== "open") return false; one.status = "needs-you"; one.stuck = "unassigned"; });
-      } else open.push(todo);
+    for (const todo of waiting) {
+      const readable = deps.pickerMayRead?.(botId, pickerThread, todo) !== false;
+      if (readable) open.push(todo);
+      // Also the other way round: a user puts back what they changed, or an admin trusts them.
+      if (readable !== (todo.status === "open")) store.update(todo.id, (one) => {
+        if (readable) { one.status = "open"; delete one.stuck; } else { one.status = "needs-you"; one.stuck = "unread"; }
+      });
     }
     if (!open.length || !deps.botReady(botId)) return;
     const ids = open.map((todo) => todo.id);
@@ -190,7 +195,7 @@ export function createTodoRunner(deps: TodoRunnerDeps) {
       ended.delete(threadId);
       const at = now();
       for (const id of ids) store.update(id, (todo) => { if (todo.status !== "open") return false; todo.offeredIn = threadId; todo.offeredAt = at; });
-      store.setPickerThread(botId, threadId);
+      store.setPickerThread(botId, threadId, open.flatMap(writersIn));
     };
     try {
       await deps.askPicker({ botId, threadId: store.pickerThread(botId), text, onThread: mark });
@@ -333,7 +338,8 @@ export interface TodosRuntimeDeps {
   people?: TodoPeople;
   openTask: TodoLauncherDeps["openTask"];
   pickerMayRead?: TodoRunnerDeps["pickerMayRead"];
-  /** Whether the bot's AI account may go on in this conversation; a new one is opened where it may not. */
+  /** Whether the bot may go on handing out todos in this conversation: its AI account may read it, and no user's limits
+   * hold there. A new one is opened where it may not. */
   mayRead?(botId: string, threadId: string): boolean;
   /** Security invariant: a todo that must never run on this computer's own turns (one a member of a shared desktop
    * wrote). The picker never reads it and nothing starts it. */
@@ -360,6 +366,9 @@ export interface TodosRuntimeDeps {
 }
 
 const PICKER_THREAD_TITLE = "Todos to hand out";
+/** Stands for the people behind words that nobody kept a record of. Never a person, so it counts as a user wherever users
+ * sign in. */
+const NOBODY_KNOWS = "nobody-knows";
 
 /** Everything the server needs to run todos: the store, the rules, the runner, and the pieces the Board and the bot tools read. */
 export function createTodosRuntime(deps: TodosRuntimeDeps) {
@@ -374,6 +383,13 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
     adoptable: (audience) => audience === TEAM_AUDIENCE || deps.audience?.adoptable(audience) === true,
     adopt: (threadId, audience) => { if (audience !== TEAM_AUDIENCE) deps.audience?.adopt(threadId, audience); },
   });
+  // Security invariant: the picker works at its own level. So it reads a person's todo only if that person may give it
+  // work, and never one that a user with limits wrote in, nor goes on in a conversation that has such a user's words. Where
+  // users sign in it reads no other conversation and no automation there either, for a todo's are named after it.
+  const pickerMayRead = (botId: string, threadId: string | undefined, todo: TodoRecord): boolean =>
+    deps.foreign?.(todo) !== true && host.personMayGive(todo, botId) && !deps.people?.choosesBot(deps.people.opener(todo)) && (deps.pickerMayRead?.(botId, threadId, todo) ?? true);
+  const pickerGoesOn = (botId: string, threadId: string): boolean =>
+    deps.mayRead?.(botId, threadId) !== false && !(store.pickerPeople(botId) ?? [NOBODY_KNOWS]).some((key) => deps.people?.choosesBot({ key }));
   const lastReply = (threadId: string): string => {
     const lines = deps.store.messagesTail(threadId, 40).messages;
     const from = lines.findLastIndex((line) => line.role === "user" && line.kind === "text");
@@ -389,12 +405,11 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
     },
     launch,
     lastReply,
-    // The picker reads a person's todo only if that person may give it work.
-    pickerMayRead: (botId, threadId, todo) => deps.foreign?.(todo) !== true && host.personMayGive(todo, botId) && (deps.pickerMayRead?.(botId, threadId, todo) ?? true),
+    pickerMayRead,
     mayStart: (todo) => deps.foreign?.(todo) !== true && host.personMayGive(todo, todo.botId!),
     startsTodosOf: (botId) => deps.store.bots.find((bot) => bot.id === botId)?.startsTodos,
     askPicker: async ({ botId, threadId, text, onThread }) => {
-      const id = threadId && deps.store.taskByThread(botId, threadId) && deps.mayRead?.(botId, threadId) !== false ? threadId : deps.store.createTask(botId, PICKER_THREAD_TITLE, false)?.threadId;
+      const id = threadId && deps.store.taskByThread(botId, threadId) && pickerGoesOn(botId, threadId) ? threadId : deps.store.createTask(botId, PICKER_THREAD_TITLE, false)?.threadId;
       if (!id) throw new Error("The picker bot is gone.");
       onThread(id);
       const line = deps.store.appendMessage(id, { role: "user", kind: "text", text, automated: true });
@@ -405,6 +420,17 @@ export function createTodosRuntime(deps: TodosRuntimeDeps) {
   deps.store.onChange((change) => { if (change.type === "bot" || change.type === "bot.deleted") runner.wake(); });
   return {
     store, host, runner,
+    /** Whether a turn in this conversation may read this todo, for the tool that is about to show it: where a bot hands out
+     * todos, only one it may hand out. */
+    turnReads(threadId: string, todo: TodoRecord): boolean {
+      const botId = store.pickerIn(threadId);
+      if (botId === undefined) return true;
+      if (!pickerMayRead(botId, threadId, todo)) return false;
+      store.pickerRead(botId, writersIn(todo));
+      return true;
+    },
+    /** Whether a turn in this conversation reads no other conversation and no automation. */
+    readsAlone: (threadId: string): boolean => deps.people?.choosesBot({ key: NOBODY_KNOWS }) === true && store.pickerIn(threadId) !== undefined,
     boardSource: () => ({ todos: store.live().map((todo) => ({ ...publicTodo(todo), audience: host.audienceOf(todo) })), picker: host.picker() }),
     closeTodo: (todoId: string, by: { kind: "person"; name: string } | { kind: "bot"; botId: string }) => { try { host.markDone(todoId, by); } catch { /* the todo is already gone */ } },
     botName,

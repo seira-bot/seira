@@ -35,7 +35,7 @@ code such as `SEI-TEAM-124`.
 | [INST](inst.md) | Installing and updating engines and other programs | 25 |
 | [ENG](eng.md) | Engines and AI providers: models, accounts, keys and limits | 39 |
 | [BOT](bot.md) | Bots, departments, bot defaults, presets and setup | 59 |
-| [CHAT](chat.md) | Chats, rooms, turns, questions, approvals, routines and the inbox | 37 |
+| [CHAT](chat.md) | Chats, rooms, turns, questions, approvals, routines and the inbox | 38 |
 | [TOOL](tool.md) | MCP servers, connectors, the browser and computer use | 34 |
 | [FILE](file.md) | Files, attachments, pages, backups and the data folder | 26 |
 | [SEC](sec.md) | Secrets, credentials and mailboxes | 25 |

@@ -535,6 +535,16 @@ describe("a todo that several people change", () => {
     }
   });
 
+  it("needs a bot from the start when a user adds it, and not when anyone else does", () => {
+    const { host, store, trusted, id } = shared();
+    const draft = { title: "Buy milk" }, refusal = USER_ERROR["serverError.todo.needsBot"];
+    expect(() => host.add([{ title: "Buy tea", botId: "atlas" }, draft], person, { person: ana })).toThrow(refusal);
+    expect(store.live().map((one) => one.id)).toEqual([id]);
+    for (const by of [rama, ben]) expect(host.add([draft], person, { person: by }).todos[0]!.status).toBe("open");
+    trusted.clear();
+    expect(() => host.add([draft], person, { person: ben })).toThrow(refusal);
+  });
+
   it("stays its maker's through a change of time, place or status, and with a bot on the same level", () => {
     const { host, change, opensAs, changes } = shared();
     const next = host.add([{ title: "Water the plants", botId: "atlas" }], person).todos[0]!;

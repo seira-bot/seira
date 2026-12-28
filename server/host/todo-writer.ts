@@ -2,7 +2,8 @@
 // person who wrote in it. Its title and its note count, and the choice of a bot with a higher approval level. It opens as
 // its maker, or as a user who wrote in it and has the limits of a user's chat, and whom an admin trusts is asked at each
 // start. A later change lifts no limit, an admin's neither, for the rest of the text is still the user's: only a todo
-// that is back as its maker left it is its maker's again.
+// that is back as its maker left it is its maker's again. The bot that hands out todos works at its own level, so it
+// never reads such a todo: a person chooses its bot.
 
 import type { TodoChange } from "../../shared/todo.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -75,8 +76,16 @@ export function createTodoPeople(deps: TodoPeopleDeps) {
       const key = [person.key, ...(person.others ?? []), maker].find((one) => one !== undefined && deps.limited(one)) ?? person.key;
       return { key, ...(key === undefined || key === maker ? {} : { name: deps.nameOf(key) }) };
     },
+
+    /** No bot hands out what this person wrote, so their todos need a bot that a person chose. */
+    choosesBot: (person: Pick<TodoPerson, "key"> | undefined): boolean => person?.key !== undefined && deps.limited(person.key),
   };
 }
 
+/** Everyone who wrote in a todo, by key, its maker first and the one it works for last. */
+export function todoWriters(person: TodoPerson): Array<string | undefined> {
+  return [...(person.before ? [person.before.person?.key] : []), ...(person.others ?? []), person.key];
+}
+
 /** What the rules for todos and their launch ask about people. */
-export type TodoPeople = Pick<ReturnType<typeof createTodoPeople>, "settle" | "opener">;
+export type TodoPeople = Pick<ReturnType<typeof createTodoPeople>, "settle" | "opener" | "choosesBot">;

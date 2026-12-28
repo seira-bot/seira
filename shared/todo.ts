@@ -52,8 +52,8 @@ export interface Todo {
   /** The bot's own question while the status is needs-you. */
   question?: string;
   /** Why the todo is in needs-you when its bot asked nothing. stopped: the work stopped TODO_MAX_ATTEMPTS times.
-   * unassigned: the bot picker gave it to no bot. */
-  stuck?: "stopped" | "unassigned";
+   * unassigned: the bot picker gave it to no bot. unread: the bot picker may not read it, so a person picks its bot. */
+  stuck?: "stopped" | "unassigned" | "unread";
   /** The bot's last reply, once done. */
   result?: string;
   /** How many times the work started. After TODO_MAX_ATTEMPTS the todo goes to needs-you. */
@@ -78,10 +78,13 @@ export interface TodoChange {
   what: "title" | "note" | "bot";
 }
 
-/** GET /api/todos. `picker` is the bot that gives open todos to a bot, or null when the person picks. */
+/** GET /api/todos. `picker` is the bot that gives open todos to a bot, or null when the person picks. `choosesBot`: on a
+ * server with users no bot reads a user's open todo, so whoever wrote it chooses its bot: `you` when that goes for the
+ * reader's own todos, `users` when it goes for the users' only. */
 export interface TodoList {
   todos: Todo[];
   picker: string | null;
+  choosesBot?: "you" | "users";
 }
 
 /** What POST /api/todos takes for each new todo. `afterIndex` points at an earlier draft of the same request. */
