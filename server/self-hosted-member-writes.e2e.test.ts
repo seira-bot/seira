@@ -43,7 +43,10 @@ function people(url: string, dumps: string, botId: string, memberToken: string, 
   const routine = async (by: typeof admin, prompt: string, extra: object = {}) =>
     (await by("POST", "/api/routines", { name: "Count", prompt, botId, target: "bot", schedule: { type: "once", at: Date.now() + 86_400_000 }, ...extra })).routine.id as string;
   const run = async (by: typeof admin, id: string, prompt: string) => { await by("POST", `/api/routines/${id}/run`); const answer = await confined(prompt); await idle(); return answer; };
-  return { dumps, botId, member, admin, trusted, confined, idle, words, routine, run };
+  /** The answer's status for a request that may be refused; no token: the app on the server itself. */
+  const status = async (token: string | null, method: string, path: string, body: unknown) => (await fetch(url + path, { method, body: JSON.stringify(body),
+    headers: { "content-type": "application/json", origin: url, ...(token ? { authorization: `Bearer ${token}` } : {}) } })).status;
+  return { url, status, memberToken, adminToken, dumps, botId, member, admin, trusted, confined, idle, words, routine, run };
 }
 
 /** A self-hosted server with an admin and a member signed in, and one bot. */
@@ -164,6 +167,12 @@ it("runs a member's steps at the member's level, whoever links, switches or star
   await admin("PATCH", `/api/workflows/${whole}`, steps(taken));
   expect.soft(await run(admin, wholeId, taken), "after an admin rewrote the steps").toBe(false);
 
+  // An admin who puts deleted steps back did not write them.
+  const undone = words("deleted and put back"), before = (await member("POST", "/api/workflows", steps(undone))).workflow;
+  await admin("DELETE", `/api/workflows/${before.id}`);
+  const again = (await admin("POST", "/api/workflows", { name: before.name, steps: before.steps, connections: before.connections })).workflow.id as string;
+  expect.soft(await run(admin, await routine(admin, "unused", { workflowId: again }), undone), "steps an admin put back").toBe(true);
+
   // Steps that a running workflow has still to do stay the member's when an admin saves others and the routine goes.
   const one = words("first of two"), two = words("second of two"), both = (await member("POST", "/api/workflows", { ...steps(one, two) })).workflow;
   const bothId = await routine(member, "unused", { workflowId: both.id });
@@ -176,4 +185,21 @@ it("runs a member's steps at the member's level, whoever links, switches or star
   writeFileSync(join(dumps, "release"), "");
   expect.soft(await confined(two), "the step after the save").toBe(true);
   await idle();
+}), hostTimeout(120_000));
+
+it("lets only an admin change what every conversation carries", () => shared(async ({ status, memberToken, adminToken, botId, member, admin }) => {
+  for (const patch of [{ soul: "New" }, { memberInstructions: "New" }, { title: "New" }, { description: "New" }, { name: "New" }]) {
+    expect.soft(await status(memberToken, "PATCH", `/api/bots/${botId}/profile`, patch), JSON.stringify(patch)).toBe(403);
+    expect.soft(await status(adminToken, "PATCH", `/api/bots/${botId}/profile`, patch), JSON.stringify(patch)).toBe(200);
+  }
+  await member("PATCH", `/api/bots/${botId}/profile`, { name: "New", mascotFaceColor: "black" });
+
+  const room = (await admin("POST", "/api/groups", { name: "Team", memberIds: [botId], setup: { bulletin: "Ours", defaultResponder: { kind: "member", botId } } })).group.id as string;
+  expect.soft(await status(memberToken, "PATCH", `/api/groups/${room}`, { bulletin: "Theirs" })).toBe(403);
+  expect.soft(await status(adminToken, "PATCH", `/api/groups/${room}`, { bulletin: "New" })).toBe(200);
+  await member("PATCH", `/api/groups/${room}`, { name: "Team two", bulletin: "New" });
+
+  const setup = (bulletin: string) => ({ name: "Theirs", memberIds: [botId], setup: { bulletin, defaultResponder: { kind: "member", botId } } });
+  expect.soft(await status(memberToken, "POST", "/api/groups", setup("Theirs"))).toBe(403);
+  expect.soft(await status(memberToken, "POST", "/api/groups", setup(""))).toBe(201);
 }), hostTimeout(120_000));

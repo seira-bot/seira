@@ -1725,7 +1725,10 @@ On a self-hosted server whose sign-in list names users, a conversation a user
   read, search, edit and web-search ones of the engine, never a command line;
 - none of this server's own Claude Code or Codex setup (its MCP servers,
   plugins, hooks and settings) loads for the turn;
-- the bot keeps its own instructions, memory and departments;
+- the bot keeps its own instructions, memory and departments, and only an admin
+  or a trusted user changes a bot's name, title, description, instructions and
+  skills or a room's bulletin;
+- a user uses the apps of a chat only in such a conversation;
 - work such a conversation hands to another bot runs the same way.
 
 This holds from the user's first line, also in a conversation an admin opened,

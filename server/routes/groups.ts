@@ -8,6 +8,8 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 export const OUTSIDE_YOUR_DEPARTMENTS = "You do not have access to that department.";
 
+export const ADMIN_BULLETIN = "Only an admin can change what a room tells every bot.";
+
 export interface GroupRouteDeps {
   store: Pick<Store, "bot" | "group" | "messagesFor" | "patchGroup">;
   cloudHome: boolean;
@@ -16,6 +18,8 @@ export interface GroupRouteDeps {
   actorKey(auth: RequestAuth & { kind: "session" }): string;
   threadStarters: Pick<ThreadStarters, "set">;
   createChannel(value: unknown): GroupRecord;
+  /** A user of a self-hosted server whose conversations run without a shell (host/self-hosted-members.ts). */
+  selfHostedUser?(auth: RequestAuth): boolean;
   publicGroupState(record: GroupRecord): WireGroup;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
@@ -55,6 +59,8 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       const hiddenMember = Array.isArray(body?.memberIds) ? body.memberIds.find((id: unknown) => typeof id === "string" && store.bot(id) && !visible.bot(id)) : undefined;
       if (hiddenMember) return json(res, 400, { error: `unknown channel member: ${String(hiddenMember)}` });
       if (!visible.departmentAllowed(body?.section)) return json(res, 403, { error: OUTSIDE_YOUR_DEPARTMENTS });
+      // Security: every conversation in the room carries the bulletin, an admin's too.
+      if (typeof body?.setup?.bulletin === "string" && body.setup.bulletin.trim() && deps.selfHostedUser?.(auth)) return json(res, 403, { error: ADMIN_BULLETIN });
       const group = createChannel(body);
       // On a Cloud home whoever opens a room names it (cloudThreadRefusal).
       if (CLOUD_HOME && auth.kind === "session") threadStarters.set(group.threadId, actorKey(auth));

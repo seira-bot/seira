@@ -1101,6 +1101,10 @@ function guestsHere(): boolean {
   return guestsMayWrite({ cloudHome: CLOUD_HOME !== null, desktopShared: isDesktopShared(), sharedMembership: sharedMembership(), hostedWorkspace: HOSTED_WORKSPACE });
 }
 
+/** A user of this self-hosted server, in a conversation that is not confined for them: they read along there. */
+const userOutside = (auth: RequestAuth, threadId: string): boolean => selfHostedUser(auth) && !selfHostedMembers.driven(threadId);
+const selfHostedUser = (auth: RequestAuth): boolean => auth.kind === "session" && !auth.scopes.includes("admin") && selfHostedMembers.sends(personKey(auth.session));
+
 /** Decides only whose answer to an existing card counts; it adds no card, gate or prompt. */
 function cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
   if (auth.kind === "loopback") {
@@ -1116,7 +1120,11 @@ function cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: strin
   if (CLOUD_PERSONAL) return cloudCardRefusal(auth);
   if (auth.scopes.includes("admin") || !sharedMembership()) return null; const setupRefused = CLOUD_TEAM || visibleTo(viewerFor(auth)).limitedToDepartments ? botAccess.cardRefusal(auth, threadId, requestId) : null; if (setupRefused) return setupRefused;
   const known = [threadStarters.get(threadId), cardRequesterKey(threadId, requestId)].filter((person): person is string => Boolean(person));
-  if (!known.length || known.includes(personKey(auth.session)) || (CLOUD_TEAM && teamOwners.routing.askedPerson(store.messagesFor(threadId).find((line) => line.card?.requestId === requestId)?.from?.botId ?? store.botByThread(threadId)?.id, threadId) === personKey(auth.session))) return null;
+  if (!known.length || known.includes(personKey(auth.session)) || (CLOUD_TEAM && teamOwners.routing.askedPerson(store.messagesFor(threadId).find((line) => line.card?.requestId === requestId)?.from?.botId ?? store.botByThread(threadId)?.id, threadId) === personKey(auth.session))) {
+    // Security: every conversation with the bot carries these words, an admin's too.
+    const card = behavior !== "deny" && selfHostedUser(auth) ? store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card : undefined;
+    return card?.profileRequest ? "Only an admin can change a bot's name, title, description or instructions." : card?.skillRequest ? "Only an admin can change a bot's skills." : null;
+  }
   return "Only the person who started this conversation or sent this request, or a workspace admin, can answer this card.";
 }
 
@@ -11924,7 +11932,7 @@ ROUTES.push(createBotMessageRoutes({
 }));
 const liveRoots = (threadId: string, botId: string | undefined) => { const bot = botId ? store.bot(botId) : store.botByThread(threadId); return bot ? messageFileRootsForThread(bot.id, threadId).filter((root) => root !== ATTACHMENTS_DIR) : null; }; const chatApps = createChatApps({ store, dataDir: DATA_DIR, liveRows: liveAppRows, liveRoots, paused: () => workspaceMaintenance.active || moveFreeze.frozen() });
 const chatAppsMcp = createChatAppsMcp({ store, apps: chatApps, dataDir: DATA_DIR, keys: mcpKeys, storedServers: () => cfg.mcpServers ?? {}, mountedServers: (bot) => teamConnections.engineMcp(bot), personMcp: teamConnections.personMcp, probeAs: (server) => mcpServersHost.probeAs(server), oauth: mcpOAuth, memberThread: (threadId) => memberTurns.driven(threadId) });
-ROUTES.push(createChatAppRoutes({ store, apps: chatApps, threadRefusal: cloudThreadRefusal, mcpRpc: chatAppsMcp.rpc, threadVisible: canStillReadThread }));
+ROUTES.push(createChatAppRoutes({ store, apps: chatApps, threadRefusal: (auth, threadId) => cloudThreadRefusal(auth, threadId) ?? (userOutside(auth, threadId) ? "Only someone who writes in this conversation, or a workspace admin, can use this app." : null), mcpRpc: chatAppsMcp.rpc, threadVisible: canStillReadThread }));
 const { react } = createReactions({
   store, reply: (input) => teamMessages.reactedIn(input.auth, input.threadId, input.target.id, input.answer, { sendId: input.sendId, sender: messageSender(input.auth) }) ?? personReplies.deliver({ ...input, about: "message" }),
   answerCard: (input) => respondToCard({ ...input, via: "reaction" }), withdraw: personReplies.withdraw,
@@ -11958,7 +11966,7 @@ const botCreateDeps: BotCreateRouteDeps = {
   profileOf: (email) => teamHost.people.profile(personKey({ id: "", email })) }));
 ROUTES.push(createBotSettingsRoutes({
   store, cfg, registry, sessions, cacheKeepWarm, desktopManaged: DESKTOP_MANAGED, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS,
-  cloudHome: Boolean(CLOUD_HOME), cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
+  cloudHome: Boolean(CLOUD_HOME), cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS, selfHostedUser,
   hostedModels, supportsApprovalMode, directTurnBots, broadcast, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
   requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
   canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal, threadRead: teamMessages.seen, levelOf, personMarkThread: personRooms.personMarkThread,
@@ -12130,7 +12138,7 @@ ROUTES.push(createGroupRoutes({
   visibleFor: (auth) => visibleTo(viewerFor(auth)),
   actorKey,
   threadStarters,
-  createChannel,
+  createChannel, selfHostedUser,
   publicGroupState,
   groupFor: personRooms.groupForAuth,
 }));
@@ -12152,7 +12160,7 @@ ROUTES.push(createChannelRoutes({
   groupSpeakers,
   groupTurnOperations, speakerOnHandedWork: (threadId, botId) => coordinator.runningIn(threadId).some((node) => node.botId === botId && node.parentId !== undefined),
   lastReply,
-  cloudThreadRefusal, sectionRefusal: departmentAccess.sectionRefusal,
+  cloudThreadRefusal, selfHostedUser, sectionRefusal: departmentAccess.sectionRefusal,
   messageSender,
   usageTriggerFor,
   publicGroupState,

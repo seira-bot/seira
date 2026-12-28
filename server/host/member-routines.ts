@@ -28,6 +28,14 @@ const steps = (workflowId: string) => `workflow:${workflowId}`;
 
 export function createMemberRoutines(deps: MemberRoutinesDeps) {
   const { records } = deps;
+  /** Steps a confined person wrote that were deleted or replaced since the start: whoever puts them back did not write them. */
+  const earlier: { workflow: Workflow; person: string }[] = [];
+  const remember = (workflow: Workflow): void => {
+    const person = records?.writer(steps(workflow.id));
+    if (!person || !deps.confined(person)) return;
+    earlier.push({ workflow, person });
+    if (earlier.length > 100) earlier.shift();
+  };
   /** Of the people whose words these are, one who is confined, else the first. */
   const confinedFirst = (people: readonly (string | undefined)[]): string | undefined => people.find(deps.confined) ?? people.find(Boolean);
   /** The person without the admin role who last wrote what this does, its workflow included, if one did. `earlier`: the
@@ -60,7 +68,10 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
      * who writes them takes the starts over too; a start that did not take the new `copy` still holds the earlier words. */
     workflowSaved(auth: RequestAuth, before: Workflow | undefined, after: Workflow, starts: readonly StartRef[] = [], copy?: string): void {
       const words = !before || !sameSteps(before, after);
+      if (before && words) remember(before);
       saved(auth, steps(after.id), words, before?.name !== after.name);
+      const back = words ? earlier.find(({ workflow }) => sameSteps(workflow, after)) : undefined;
+      if (back && !deps.confined(records?.writer(steps(after.id)))) records?.wrote(steps(after.id), back.person);
       if (words && !(auth.kind === "session" && !ownerOrAdmin(auth) && deps.confined(personKey(auth.session)))) {
         for (const start of starts) if (copy !== undefined && sameWords(start.prompt, copy)) records?.unwrote(start.id);
       }
@@ -73,7 +84,9 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
       records?.unwrote(id);
     },
     /** Before a workflow goes, while its starts still name it. */
-    workflowRemoved(workflowId: string, starts: readonly string[]): void {
+    workflowRemoved(workflow: Workflow, starts: readonly string[]): void {
+      const workflowId = workflow.id;
+      remember(workflow);
       for (const id of starts) keepWords(id, workflowId);
       records?.unwrote(steps(workflowId));
     },
@@ -92,9 +105,9 @@ export type MemberRoutines = ReturnType<typeof createMemberRoutines>;
 /** A save may trim the text again, which writes nothing. */
 const sameWords = (before: string | undefined, after: string | undefined): boolean => before?.trim() === after?.trim();
 
-/** Whether two saves have the same steps in the same order, wherever they sit on the canvas. */
+/** Whether two saves have the same steps in the same order, wherever they sit on the canvas. No bot reads a note. */
 function sameSteps(before: Workflow, after: Workflow): boolean {
-  const words = ({ steps, connections }: Workflow) => JSON.stringify([steps.map(({ position: _position, ...step }) => step), connections], (_key, value: unknown) =>
+  const words = ({ steps, connections }: Workflow) => JSON.stringify([steps.filter((step) => step.kind !== "note").map(({ position: _position, ...step }) => step), connections], (_key, value: unknown) =>
     value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : typeof value === "string" ? value.trim() : value);
   return words(before) === words(after);
 }
