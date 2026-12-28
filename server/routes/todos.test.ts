@@ -8,6 +8,7 @@ import type { Audience } from "../audience.ts";
 import type { ThreadOwner, VisibleSet } from "../bot-visibility.ts";
 import { createTodoPeople } from "../host/todo-writer.ts";
 import { createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "../host/todos-host.ts";
+import type { Routine } from "../routines.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { TodoStore, type TodoRecord } from "../todos.ts";
 import { createTodoRoutes } from "./todos.ts";
@@ -26,7 +27,7 @@ function setup(options: { hiddenThreads?: string[]; hiddenBots?: string[]; hidde
   // As on the server, a routine changes only while a person asks.
   let asking = false, made = 0;
   const asked = <T>(answer: T): T => { if (!asking) throw new TodoError(403, "Only you can change a repeating job."); return answer; };
-  const routines: TodoRoutines = options.routine ?? { create: () => asked({ id: `r${++made}` }), remove: () => asked(true), update: () => asked(null) };
+  const routines: TodoRoutines = options.routine ?? { create: () => asked({ id: `r${++made}` }), remove: (id) => asked({ routine: { id } as Routine }), restore: () => asked({ id: `r${++made}` }), update: () => asked(null) };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => routines, teamCloud: false, levelFor: () => "chat", audienceOf: (threadId) => options.audiences?.[threadId] ?? "team", ...(options.userNamed ? { people: createTodoPeople({ actorKey: () => "", viewerFor: () => undefined, nameOf: () => options.userNamed!, user: (key) => key === "p_rama", known: () => true, limited: (key) => key === "p_rama", raises: () => false }) } : {}) });
   const visible = {
     everything: false,
@@ -187,7 +188,7 @@ describe("todo routes", () => {
   });
 
   it("refuses the todo with the routine check's own reason (gate parity)", async () => {
-    const routine: TodoRoutines = { create: () => { throw new TodoError(403, "Not for you."); }, remove: () => true, update: () => null };
+    const routine: TodoRoutines = { create: () => { throw new TodoError(403, "Not for you."); }, remove: () => null, restore: () => ({ id: "r2" }), update: () => null };
     const { call, store } = setup({ routine });
     const refused = await call("POST", "/api/todos", { todos: [{ title: "Digest", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
     expect(refused.status).toBe(403);
@@ -250,6 +251,16 @@ describe("todo routes", () => {
     expect((await call("PATCH", "/api/todos/once", { title: "Ana's" })).body.todo).toMatchObject({ title: "Ana's", madeBy: { name: "Owner" }, changes: [{ name: "Ana", what: "title" }] });
     expect(await call("PATCH", "/api/todos/daily", { title: "Ana's" })).toMatchObject({ status: 403, body: { error: expect.stringContaining("ask an admin"), errorKey: "serverError.todo.repeats", errorCode: "SEI-CHAT-137" } });
     expect(store.get("daily")).toMatchObject({ title: "Owner's", person: { key: "p_owner" } });
+  });
+
+  it("keeps a repeating todo and its routine when the person may not change the routine (security)", async () => {
+    const removed: string[] = [];
+    const { call, store } = setup({ routineRefusal: "You can only view this bot.", routine: { create: () => ({ id: "r1" }), remove: (id) => { removed.push(id); return null; }, restore: () => ({ id: "r2" }), update: () => null } });
+    const added = await call("POST", "/api/todos", { todos: [{ title: "Water the plants", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }] });
+    const id = added.body.todos[0].id;
+    expect(await call("DELETE", `/api/todos/${id}`)).toMatchObject({ status: 403, body: { error: "You can only view this bot." } });
+    expect(removed).toEqual([]);
+    expect(store.get(id)).toMatchObject({ routineId: "r1" });
   });
 
   it("treats a todo the person may not read as a missing one (security)", async () => {

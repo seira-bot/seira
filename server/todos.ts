@@ -221,13 +221,18 @@ export class TodoStore {
     return structuredClone(found);
   }
 
-  restore(id: string): TodoRecord | undefined {
-    const found = this.#data.todos.find((todo) => todo.id === id && todo.deletedAt !== undefined);
+  /** `change` runs before the todo is back: when it throws, the todo stays deleted. */
+  restore(id: string, change?: (todo: TodoRecord) => void): TodoRecord | undefined {
+    const at = this.#data.todos.findIndex((todo) => todo.id === id && todo.deletedAt !== undefined);
+    const found = this.#data.todos[at];
     if (!found || this.#now() - found.deletedAt! > TODO_UNDO_MS) return undefined;
-    delete found.deletedAt;
-    found.updatedAt = this.#now();
+    const back = structuredClone(found);
+    change?.(back);
+    delete back.deletedAt;
+    back.updatedAt = this.#now();
+    this.#data.todos[at] = back;
     this.#changed();
-    return structuredClone(found);
+    return structuredClone(back);
   }
 
   /** The rank that puts a todo last in a bot's Up next. */

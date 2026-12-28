@@ -9,6 +9,7 @@ import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import { publicTodo, TodoStore, type TodoPerson } from "../todos.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createTodoPeople, type TodoPeople } from "./todo-writer.ts";
+import type { Routine } from "../routines.ts";
 import { createTodoLauncher, createTodosHost, TodoError, type TodoBot, type TodoRoutines } from "./todos-host.ts";
 
 const dirs: string[] = [];
@@ -27,8 +28,9 @@ function setup(over: { routines?: TodoRoutines | null; audiences?: Record<string
   const removed: string[] = [];
   const updated: Array<[string, unknown]> = [];
   const routines: TodoRoutines = {
+    restore: (gone) => { made.push(gone); return { id: `r${made.length}` }; },
     create: (input) => { made.push(input); return { id: `r${made.length}` }; },
-    remove: (id) => { removed.push(id); return true; },
+    remove: (id) => { removed.push(id); return { routine: { id } as Routine }; },
     update: (id, patch) => { updated.push([id, patch]); return null; },
   };
   const host = createTodosHost({ store, bots: () => BOTS, routines: () => (over.routines === undefined ? routines : over.routines), teamCloud: false, levelFor: over.levelFor ?? (() => "chat"), ...(over.people ? { people: over.people } : {}), audienceOf: (threadId) => over.audiences?.[threadId] ?? "team" });
@@ -204,19 +206,6 @@ describe("patch and delete", () => {
     const todo = host.add([{ title: "Mine", botId: "atlas" }], person).todos[0]!;
     store.claim(todo.id);
     expect(() => host.patch(todo.id, { botId: "scout" }, person)).toThrow(TodoError);
-  });
-
-  it("stays deleted when its routine can't be made again, so Undo works once it can", () => {
-    let refused = false;
-    const routines: TodoRoutines = { create: () => { if (refused) throw new TodoError(409, "Not now."); return { id: "r" }; }, remove: () => true, update: () => null };
-    const { host, store } = setup({ routines });
-    const { id } = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
-    host.remove(id);
-    refused = true;
-    expect(() => host.restore(id)).toThrow("Not now.");
-    expect(store.live()).toEqual([]);
-    refused = false;
-    expect(host.restore(id)).toMatchObject({ id, routineId: "r" });
   });
 
   it("deletes with its routine and restores with a new routine", () => {
@@ -430,15 +419,49 @@ describe("security: repeating todos and reach", () => {
   });
 
   it("keeps the todo when the routine check refuses its removal", () => {
-    const routines: TodoRoutines = { create: () => ({ id: "r1" }), remove: () => { throw new TodoError(403, "No."); }, update: () => null };
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), restore: () => ({ id: "r2" }), remove: () => { throw new TodoError(403, "No."); }, update: () => null };
     const { host, store } = setup({ routines });
     const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
     expect(() => host.remove(todo.id)).toThrow("No.");
     expect(store.get(todo.id)).toBeDefined();
   });
 
+  it("keeps a repeating todo when its routine can't be removed, and says so", () => {
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), restore: () => ({ id: "r2" }), remove: () => { throw new Error("disk full"); }, update: () => null };
+    const { host, store } = setup({ routines });
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    expect(() => host.remove(todo.id)).toThrow("disk full");
+    expect(store.get(todo.id)).toMatchObject({ routineId: "r1" });
+  });
+
+  it("leaves a repeating todo deleted when its routine may not come back, so Undo works later", () => {
+    let refused = true;
+    const gone = { routine: { id: "r1" } as Routine, writer: "p_ana" };
+    const restored: unknown[] = [];
+    const routines: TodoRoutines = { create: () => ({ id: "r1" }), remove: () => gone, update: () => null,
+      restore: (one) => { if (refused) throw new TodoError(403, "No."); restored.push(one); return { id: "r2" }; } };
+    const { host, store } = setup({ routines });
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    host.remove(todo.id);
+    expect(() => host.restore(todo.id)).toThrow("No.");
+    expect(store.live()).toEqual([]);
+    refused = false;
+    expect(host.restore(todo.id)).toMatchObject({ routineId: "r2" });
+    expect(restored).toEqual([gone]);
+  });
+
+  it("keeps a deleted routine out of the todo file, and refuses Undo after a restart", () => {
+    const { host, store } = setup();
+    const todo = host.add([{ title: "Digest", botId: "atlas", repeat: { time: "08:00", weekdays: [] } }], person).todos[0]!;
+    host.remove(todo.id);
+    expect(store.getDeleted(todo.id)).toEqual({ ...todo, deletedAt: expect.any(Number) });
+    const restarted = createTodosHost({ store, bots: () => BOTS, routines: () => ({ create: () => ({ id: "x" }), restore: () => ({ id: "x" }), remove: () => null, update: () => null }), teamCloud: false, levelFor: () => "chat" });
+    expect(() => restarted.restore(todo.id)).toThrow("can't be brought back as it was");
+    expect(store.live()).toEqual([]);
+  });
+
   it("passes a refusal from the routine check on as the plain reason", () => {
-    const refusing: TodoRoutines = { create: () => { throw new TodoError(403, "Not allowed here."); }, remove: () => true, update: () => null };
+    const refusing: TodoRoutines = { create: () => { throw new TodoError(403, "Not allowed here."); }, restore: () => ({ id: "r2" }), remove: () => null, update: () => null };
     expect(() => setup({ routines: refusing }).host.add([{ title: "x", botId: "atlas", repeat: { time: "09:00", weekdays: [] } }], person)).toThrow("Not allowed here.");
   });
 

@@ -1,5 +1,5 @@
 import {
-  TODO_BATCH_MAX, TODO_BOT_DAILY_MAX, TODO_MAX_DEPTH, TODO_NOTE_CHARS, TODO_QUOTE_CHARS, TODO_TITLE_CHARS,
+  TODO_BATCH_MAX, TODO_BOT_DAILY_MAX, TODO_MAX_DEPTH, TODO_NOTE_CHARS, TODO_QUOTE_CHARS, TODO_TITLE_CHARS, TODO_UNDO_MS,
   type Todo, type TodoDraft, type TodoMaker, type TodoPatch, type TodoRepeat, type TodoSource, type TodoStart,
 } from "../../shared/todo.ts";
 import { TEAM_AUDIENCE, type Audience } from "../audience.ts";
@@ -7,7 +7,7 @@ import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { botMayClose } from "../board.ts";
 import { namesTeammate } from "../peer-roster.ts";
 import { OUTSIDE, type WorkOrigin } from "../peer-provenance.ts";
-import type { RoutineRun } from "../routines.ts";
+import type { Routine, RoutineRun } from "../routines.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import type { TodoLaunch } from "../todo-runner.ts";
 import { effectivePicker, sameTitle, todoAudienceFrom, type TodoPerson, type TodoRecord, type TodoStore } from "../todos.ts";
@@ -16,6 +16,7 @@ import type { TodoPeople } from "./todo-writer.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const REASON_CHARS = 200;
+const CANNOT_RETURN = "This repeating todo can't be brought back as it was. Add it again.";
 
 export class TodoError extends Error {
   readonly status: number;
@@ -35,9 +36,18 @@ export interface TodoBot {
   section?: string;
 }
 
+/** A removed routine with whose it was: `writer`'s, and with the owner's rights only when `owners`. */
+export interface GoneRoutine {
+  routine: Routine;
+  writer?: string;
+  owners?: true;
+}
+
 export interface TodoRoutines {
   create(input: { name: string; prompt: string; botId: string; schedule: { type: "daily"; time: string; weekdays: number[] } }): { id: string };
-  remove(id: string): boolean;
+  /** What `restore` needs to bring it back, or null when it was gone already. */
+  remove(id: string): GoneRoutine | null;
+  restore(gone: GoneRoutine): { id: string };
   update(id: string, patch: { botId?: string; name?: string; prompt?: string }): unknown;
 }
 
@@ -368,24 +378,41 @@ export function createTodosHost(deps: TodosHostDeps) {
     return updated;
   }
 
+  /** The routines of deleted todos, for Undo. Security invariant: in memory only. A routine can be one person's alone, and
+   * on disk its instructions would reach the team's backup and stay after that person leaves. */
+  const goneRoutines = new Map<string, { gone: GoneRoutine | null; at: number }>();
+
   function remove(id: string): void {
     const current = store.get(id);
     if (!current) throw new TodoError(404, "That todo is gone.");
-    dropRoutine(current.routineId);
+    // Any failure keeps the todo: without it nobody would see that its routine still runs.
+    const gone = current.routineId ? deps.routines()?.remove(current.routineId) ?? null : null;
     store.remove(id);
+    for (const [other, { at }] of goneRoutines) if (now() - at > TODO_UNDO_MS) goneRoutines.delete(other);
+    if (current.routineId) goneRoutines.set(id, { gone, at: now() });
   }
 
-  /** A repeating todo comes back with a new routine. When that can't be made, the todo stays deleted. */
+  /** A repeating todo comes back with its routine. When that can't be made, the todo stays deleted. */
   function restore(id: string): TodoRecord {
-    const back = store.restore(id);
+    const back = store.restore(id, (todo) => {
+      if (!todo.routineId || !todo.botId || !botById(todo.botId)) return;
+      const kept = goneRoutines.get(id);
+      if (!kept) throw new TodoError(409, CANNOT_RETURN);
+      if (kept.gone) todo.routineId = restoreRoutine(kept.gone);
+    });
     if (!back) throw new TodoError(404, "That todo can no longer be brought back.");
-    const botId = back.botId;
-    if (!back.routineId || !botId || !botById(botId)) return back;
+    goneRoutines.delete(id);
+    return back;
+  }
+
+  function restoreRoutine(gone: GoneRoutine): string {
+    const routines = deps.routines();
+    if (!routines) throw new TodoError(409, "Repeating todos are not available on this server.");
     try {
-      return store.update(id, (todo) => { todo.routineId = makeRoutine(todo, botId); }) ?? back;
+      return routines.restore(gone).id;
     } catch (error) {
-      store.remove(id);
-      throw error;
+      if (error instanceof TodoError) throw error;
+      throw new TodoError(409, CANNOT_RETURN);
     }
   }
 
