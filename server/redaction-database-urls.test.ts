@@ -67,3 +67,34 @@ describe("a value that a masked token separates from its name", () => {
     expectHidden(`${GOOGLE}${flag} ${SECRET}`);
   });
 });
+
+describe("a second name after a masked token", () => {
+  it.each(["pwd", "SMTP_PASS"])("keeps the value after %s hidden", (name) => {
+    for (const line of [`secret=${GOOGLE}=${name}=${SECRET}`, `token="A"=${name}=${SECRET}`, `token="A"=${name}==${SECRET}`, `token="A"=${name}=&${SECRET}`]) {
+      expect(redactReportText(line), line).not.toContain(SECRET);
+      expect(redactReportText(redactSecretsInLine(line)), line).not.toContain(SECRET);
+    }
+    for (const line of [`secret=${GOOGLE}=${name}: ${SECRET}`, `secret=${GOOGLE}=${name} = ${SECRET}`]) {
+      expect(redactReportText(line), line).not.toContain(SECRET);
+    }
+  });
+
+  it.each(["", "=", "=="])("still hides a value that ends in %j", (padding) => {
+    expectHidden(`secret=${GOOGLE}=${SECRET}${padding}`);
+    expectHidden(`secret=${GOOGLE}=${SECRET}${padding} next`.replace(/(?<!=)= next$/, "="));
+  });
+});
+
+describe("a long run of blanks", () => {
+  const blanks = 256 * 1024;
+  it.each([
+    ["spaces", " ".repeat(blanks)],
+    ["tabs", "\t".repeat(blanks)],
+    ["spaces after a flag against a mark", `${GOOGLE}--token${" ".repeat(blanks)}`],
+    ["spaces between a flag and its value", `«redacted 29 chars»--token${" ".repeat(blanks)}${SECRET}`],
+  ])("is read in linear time: %s", (_case, line) => {
+    const started = performance.now();
+    redactSecretsInLine(line);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});

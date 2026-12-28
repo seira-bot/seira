@@ -97,8 +97,9 @@ const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-ke
  * A name=value rule in front of this one may have masked the scheme (`token=postgres://…`), so a mark, or the hole
  * `secretSpans` puts in its place, counts as a scheme too. */
 const URL_USERINFO = /(?<=(?:\b[a-z][a-z0-9+.-]*|[»\uE000]):\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
-/** `secret=<token>=value`: the token is masked by its shape, which leaves the value after it with no name of its own. */
-const VALUE_AFTER_MASKED = /(?<=(?:api[_-]?key|apikey|secret|token|password|passwd)s?=(?:«redacted \d+ chars»|\uE000+)=)[A-Za-z0-9._~+/-]+={0,2}/gi;
+/** `secret=<token>=value`: the token is masked by its shape, which leaves the value after it with no name of its own. What
+ *  is itself a name (`=pwd=value`, `=pwd: value`) stays, so that a later masker still finds what follows it. */
+const VALUE_AFTER_MASKED = /(?<=(?:api[_-]?key|apikey|secret|token|password|passwd)s?=(?:«redacted \d+ chars»|\uE000+)=)(?![A-Za-z0-9._~+/-]*["']?(?:[ \t]*:|[ \t]+=|=+(?:[^\s="']|["'][^\s,;)\]}])|=[ \t]+[^\s=]))[A-Za-z0-9._~+/-]+={0,2}/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below

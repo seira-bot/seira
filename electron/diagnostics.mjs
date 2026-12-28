@@ -95,8 +95,9 @@ const ADDRESS_PASSWORD = /(?<=(?:\b[a-z][a-z0-9+.-]*|»):\/\/)([^\s/:@'"]*:)([^\
 const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)$/i;
 
 // `<token>--token value`: once the token is masked, the flag stands against the mark. A value that is itself a
-// name (`password:`) stays, so that a later masker still finds what follows it.
-const FLAG_AFTER_MARK = /(?<=»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?!-)(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
+// name (`password:`) stays, so that a later masker still finds what follows it. The flag is matched forwards
+// from the mark: a look back over the blanks would be read again at every blank of a long run.
+const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
 
 // Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
 const TRAILING_SECRET_NAME = new RegExp(
@@ -160,7 +161,7 @@ export function redactSecretsInLine(line) {
   }
   out = out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
   out = out.replace(ADDRESS_PASSWORD, (_match, user, password) => `${user}${mask(password)}@`);
-  return out.replace(FLAG_AFTER_MARK, (value) => mask(value));
+  return out.replace(FLAG_AFTER_MARK, (found, flag) => `${flag}${mask(found.slice(flag.length))}`);
 }
 
 export function decodeLogTail(buffer, truncated = false) {
