@@ -85,6 +85,8 @@ export interface BoardSources {
   threads: ReadonlyArray<{ botId: string; task: ThreadRow }>;
   runs(from: number): readonly RunRow[];
   closed?: (cardId: string) => BoardClosure | undefined;
+  /** When this bot finished what a person wrote in the conversation after `since`; undefined when it did not. */
+  carriedOn?: (threadId: string, botId: string, since: number) => number | undefined;
   /** The conversations where a bot still waits for a page, a file or a program, with the failed checks in a row. */
   openWaits?: () => readonly { threadId: string; errors: number }[];
   /** The bot's newest words in a conversation. Only `withStatusLines` asks for them. */
@@ -338,6 +340,16 @@ function rested(card: BoardCard, rest: Rest, now: number): BoardCard {
   return done;
 }
 
+/** Failed work is done once its person went on in its conversation and the bot finished that. */
+function withRecovery(card: BoardCard, carriedOn: BoardSources["carriedOn"]): BoardCard {
+  if (card.state !== "failed" || !card.threadId) return card;
+  const at = carriedOn?.(card.threadId, card.botId, card.updatedAt);
+  if (at === undefined) return card;
+  const done: BoardCard = { ...card, column: "done", state: "completed", updatedAt: at };
+  delete done.error;
+  return done;
+}
+
 function withClosure(card: BoardCard, closed: BoardSources["closed"]): BoardCard {
   // A conversation closed by hand stays in Done when its bot goes idle; only a newer message brings it back.
   if (card.column !== "needs-you" && !card.idle) return card;
@@ -376,16 +388,16 @@ function comingUp(routines: readonly RoutineRow[], runs: readonly RunRow[], view
   };
 }
 
-/** The failed hand-offs and routine runs still on the Board's Needs you column: not moved to Done, and not older than
+/** The failed hand-offs and routine runs still on the Board's Needs you column: not moved to Done, not carried on, and not older than
  * BOARD_DONE_WINDOW_MS. */
 export function failedWork<Run extends RunRow>(
-  sources: Pick<BoardSources, "handoffs" | "closed"> & { runs(from: number): readonly Run[] },
+  sources: Pick<BoardSources, "handoffs" | "closed" | "carriedOn"> & { runs(from: number): readonly Run[] },
   viewer: Pick<BoardViewer, "thread" | "bot"> & { routine(run: Run): boolean },
   now = Date.now(),
 ): BoardCard[] {
   const cutoff = now - BOARD_DONE_WINDOW_MS;
   return [...handoffCards(sources.handoffs(cutoff), viewer), ...runCards(sources.runs(cutoff), viewer)]
-    .map((card) => withClosure(card, sources.closed))
+    .map((card) => withRecovery(withClosure(card, sources.closed), sources.carriedOn))
     .filter((card) => card.state === "failed" && card.updatedAt >= cutoff);
 }
 
@@ -429,7 +441,7 @@ export function boardView(sources: BoardSources, viewer: BoardViewer, now = Date
     asksPerson: (id) => waiting.has(id), snoozed: (id) => snoozed.has(id),
   };
   const recent = [...handoffs, ...threadCards(sources.threads, taken, viewer), ...runCards(runs, viewer, waiting)]
-    .map((card) => rested(withClosure(stalled(card, rest, now), sources.closed), rest, now))
+    .map((card) => rested(withRecovery(withClosure(stalled(card, rest, now), sources.closed), sources.carriedOn), rest, now))
     .concat(todos)
     .filter((card) => (card.column !== "done" && card.state !== "failed") || card.updatedAt >= cutoff);
   const shown = options.goals ? withGoalCards(recent, rows, sources, viewer) : recent;
