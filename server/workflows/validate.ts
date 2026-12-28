@@ -18,7 +18,7 @@ export interface WorkflowFacts { botName(botId: string): string | undefined; bui
 export type WorkflowCheck = { ok: true; value: WorkflowInput } | { ok: false; problems: WorkflowProblem[] };
 
 const MAX_PROBLEMS = 20;
-const SHAPE_MESSAGE = "This workflow could not be saved. Reload it and try again.";
+export const SHAPE_MESSAGE = "This workflow could not be saved. Reload it and try again.";
 
 const id = z.string().regex(/^[\w-]{1,64}$/);
 const text = z.string().default("");

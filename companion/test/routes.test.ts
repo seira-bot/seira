@@ -161,6 +161,7 @@ describe("what the app may do", () => {
     ["GET", "/api/workflows"],
     ["GET", "/api/workflows/wf_1"],
     ["GET", "/api/workflows/wf_1/runs"],
+    ["PATCH", "/api/workflows/wf_1/words"],
     ["GET", "/api/workflow-runs/run_1"],
     ["POST", "/api/workflow-runs/run_1/steps/step-1/run-again"],
     // The stopped turn's "Continue when your limit resets" makes a one-time automation, like POST /api/routines.
@@ -480,11 +481,19 @@ describe("what it may not", () => {
     }
   });
 
-  it("keeps every change to a workflow on the computer", () => {
+  it("keeps every change to a workflow but its words on the computer", () => {
     for (const [method, path] of [
       ["POST", "/api/workflows"],
       ["POST", "/api/workflows/from-start"],
       ["PATCH", "/api/workflows/wf_1"],
+      ["PATCH", "/api/workflows/wf_1/words/"],
+      ["PATCH", "/api/workflows/wf_1/words/step-1"],
+      ["PATCH", "/api/workflows/wf_1%2Fwords"],
+      ["PATCH", "/api/workflows/../words"],
+      ["GET", "/api/workflows/wf_1/words"],
+      ["POST", "/api/workflows/wf_1/words"],
+      ["PUT", "/api/workflows/wf_1/words"],
+      ["DELETE", "/api/workflows/wf_1/words"],
       ["DELETE", "/api/workflows/wf_1"],
       ["POST", "/api/workflows/wf_1/switch"],
       ["POST", "/api/workflows/wf_1/runs"],

@@ -543,6 +543,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET", "DELETE"], path: /^\/api\/workflows\/[\w-]+\/proposal$/ },
   { methods: ["GET", "PATCH", "DELETE"], path: /^\/api\/workflows\/[\w-]+$/ },
   { methods: ["GET"], path: /^\/api\/workflows\/[\w-]+\/runs$/ },
+  { methods: ["PATCH"], path: /^\/api\/workflows\/[\w-]+\/words$/ },
   { methods: ["POST"], path: /^\/api\/workflows\/from-start$/ },
   { methods: ["POST"], path: /^\/api\/workflows\/[\w-]+\/switch$/ },
   { methods: ["GET"], path: /^\/api\/workflow-runs\/[\w-]+$/ },

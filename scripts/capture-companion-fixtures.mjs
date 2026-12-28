@@ -557,6 +557,17 @@ async function captureWorkflows(replyPlan) {
   const history = await read(`/api/workflows/${workflow.id}/runs`);
   if (history.runs?.length !== 2) throw new Error(`expected two runs: ${JSON.stringify(history)}`);
 
+  const reword = (body) => json(`${SIDECAR}/api/workflows/${workflow.id}/words`, asDevice({
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }));
+  const request = { updatedAt: one.workflow.updatedAt, steps: [{ id: "write", text: "Write them up in five lines." }] };
+  const reworded = await reword(request);
+  const { updatedAt } = expectStatus("change the words of a step", reworded, 200).workflow;
+  const stale = await reword(request);
+  expectStatus("change the words of an older workflow", stale, 409);
+  const emptied = await reword({ updatedAt, steps: [{ id: "write", text: " " }] });
+  expectStatus("empty the words of a step", emptied, 400);
+
   const names = new Map([
     [scout.id, "fixture-bot-scout"], [writer.id, "fixture-bot-writer"], [workflow.id, "fixture-workflow"],
     [routine.id, "fixture-routine"], [started.id, "fixture-run-failed"], [rerun.id, "fixture-run-again"],
@@ -575,6 +586,7 @@ async function captureWorkflows(replyPlan) {
     "workflow-run-again": { refused, accepted },
     "workflow-run-completed": completed,
     "workflow-runs": history,
+    "workflow-words": { request, saved: reworded, stale, refused: emptied },
   }, names);
   for (const [name, body] of Object.entries(files)) write(name, body);
 }
