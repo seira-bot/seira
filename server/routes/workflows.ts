@@ -204,10 +204,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       if (blocked) return json(res, 409, { error: blocked });
       const before = starts.list(workflow.id);
       try {
-        deps.routineEdits.edit(auth, linked, () => starts.setRoutinesEnabled(workflow.id, enabled));
+        deps.routineEdits.edit(auth, linked, () => starts.setRoutinesEnabled(workflow.id, enabled), true);
         await starts.setEventsEnabled(workflow.id, enabled);
       } catch (error) {
-        deps.routineEdits.edit(auth, linked, () => starts.restoreRoutines(before));
+        deps.routineEdits.edit(auth, linked, () => starts.restoreRoutines(before), true);
         await starts.restoreEvents(before);
         return json(res, 409, publicErrorBody(error, "switch an automation", "This could not be switched."));
       }

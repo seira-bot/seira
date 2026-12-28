@@ -190,6 +190,8 @@ export function createCloudRoutineAuthors(file: string) {
     /** Security invariant: what outside work wrote stays outside until a person saves it; a bot's change never makes it nobody's. */
     wrote(id: string, person: string) { if (writers[id] !== person && !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY)) { writers = { ...writers, [id]: person }; save(); } },
     writer(id: string): string | undefined { return Object.hasOwn(writers, id) ? writers[id] : undefined; },
+    /** Nobody but the owner has a hand in it any more. */
+    unwrote(id: string) { if (Object.hasOwn(writers, id)) { const next = { ...writers }; delete next[id]; writers = next; save(); } },
     remove(id: string) {
       if (!Object.hasOwn(routines, id) && !Object.hasOwn(writers, id)) return;
       const nextRoutines = { ...routines }; delete nextRoutines[id]; routines = nextRoutines;

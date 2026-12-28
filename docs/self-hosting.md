@@ -1729,7 +1729,13 @@ On a self-hosted server whose sign-in list names users, a conversation a user
 - work such a conversation hands to another bot runs the same way.
 
 This holds from the user's first line, also in a conversation an admin
-opened. Only Claude Code, Codex and the API models can run without a shell.
+opened, and when they edit an admin's message there. A routine or workflow a user
+wrote, or changed what it does, runs the same way, whoever starts it, until an
+admin saves its instructions again. An automation a user made in an earlier
+version has no writer on record: review those once, and have the user save them
+again.
+A line a user sends while the bot works on something that isn't confined waits
+for its own turn. Only Claude Code, Codex and the API models can run without a shell.
 A bot on another engine (Grok, or another ACP engine) still answers a user,
 but its engine keeps its own shell, so it can run commands on the
 server for them. Settings → People names such bots to admins; move them to

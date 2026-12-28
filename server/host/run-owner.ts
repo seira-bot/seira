@@ -120,6 +120,8 @@ export interface RunOwnersDeps {
   language(threadId: string): string | undefined;
   /** A guest may write here: a desktop lent to a guest, or a personal Cloud. Absent: no. */
   guests?(): boolean;
+  /** This person's line needs a run of its own here: their turns are confined, and this conversation's runs are not. */
+  ownRun?(threadId: string, person: string | undefined): boolean;
 }
 
 export function createRunOwners(deps: RunOwnersDeps) {
@@ -171,6 +173,7 @@ export function createRunOwners(deps: RunOwnersDeps) {
     typedRunning: (threadId: string): boolean => typedRun(threadId) !== null,
     /** A new line while a typed run goes on, where a guest may write: as today, or into the queue, never into the run. */
     typedArrival(threadId: string, sender: ResolvedSender | undefined, person: boolean, ownerProof = false): ArrivalDecision {
+      if (deps.ownRun?.(threadId, sender?.id)) return "queue";
       return typedRunArrival({ run: typedRun(threadId), from: { person, sender, ownerProof } });
     },
     /** A waiting line's writer as the chat names them, where several people write; nothing elsewhere. */
@@ -208,7 +211,7 @@ export function createRunOwners(deps: RunOwnersDeps) {
     /** `ownerProofs[i]`: line `i` was sent with the place's owner proof, with no sign-in to name it. */
     joinRefusal(threadId: string, senders: ReadonlyArray<ResolvedSender | undefined>, by: Actor, ownerProofs: ReadonlyArray<boolean> = []): string | null {
       const shared = deps.shared(threadId);
-      const typedOk = mayJoinTypedRun({ run: typedRun(threadId), writers: senders.map((sender, at) => ({ sender, ownerProof: ownerProofs[at] === true })) });
+      const typedOk = !senders.some((sender) => deps.ownRun?.(threadId, sender?.id)) && mayJoinTypedRun({ run: typedRun(threadId), writers: senders.map((sender, at) => ({ sender, ownerProof: ownerProofs[at] === true })) });
       return typedOk && mayJoinRun({ shared, asker: shared ? asker(threadId) : null, senders, by }) ? null : serverLine(deps.language(threadId), "server.runOwner.waitsItsTurn");
     },
     /** The sentence someone who may not run this request again reads, or null when they may. */

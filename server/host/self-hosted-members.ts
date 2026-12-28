@@ -30,6 +30,9 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   const active = (): boolean => deps.selfHosted && deps.shared();
   /** The person sending this turn is a member: their first line in someone else's conversation is not written yet. */
   const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
+  /** Security invariant: a member's line never joins a run that started before their first line here, since that run may
+   * have a shell. */
+  const ownRun = (threadId: string, person: string | undefined): boolean => sends(person) && !driven(threadId);
   const people = (threadId: string): Set<string> =>
     new Set([deps.starter(threadId), ...deps.writers(threadId)].filter((person): person is string => member(person)));
   /** Security invariant: who work handed on from a member's conversation opens its new conversation as, so that
@@ -43,5 +46,5 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
     const from = people(fromThreadId);
     return [...people(toThreadId)].every((person) => from.has(person));
   };
-  return { driven, sends, reads, member, active, memberOf };
+  return { driven, sends, ownRun, reads, member, active, memberOf };
 }
