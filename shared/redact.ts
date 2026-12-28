@@ -249,10 +249,46 @@ function maskOversize(text: string): string {
   return fillTo(`[redacted ${units} chars]`, units, bytes) ?? fillTo("", units, bytes) ?? "";
 }
 
+/** A secret's name at the end of a longer match. It belongs to the value that follows it, not to the match. */
+const GLUED_NAME = /(?:(?:--[A-Za-z-]{0,20}?)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?|bearer)$/i;
+const ASSIGNS = /^["']?[ \t]*[:=]/;
+const VALUE_START = /^["']?[ \t]*(?:[:=][ \t]*)?["']?(?=[^\s"',;&|:=])/;
+const ANOTHER_NAME =
+  /^(?:--|https?:\/\/|«redacted|[A-Za-z0-9_.-]+=(?!=*(?:[\s"']|$))|[^\s"']*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie|bearer|key)s?["']?(?=[:=\s]|$))/i;
+
+/** Whether the text after a kept name starts with its value. A name kept in front of another name would take that
+ * name as its value and leave the real value in the text. */
+export function valueFollows(rest: string): boolean {
+  const head = rest.slice(0, 200);
+  const start = VALUE_START.exec(head);
+  return start !== null && !ANOTHER_NAME.test(head.slice(start[0].length));
+}
+
+/** The name a URL or a query ends with. Security invariant: a masker that cuts a URL writes it back, or the value
+ * after the next space or quote has no name left and stays in the text. */
+export function trailingSecretName(cut: string): string {
+  return /(?:(?:--)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?["']?[:=]?|bearer)$/i.exec(cut.slice(-32))?.[0] ?? "";
+}
+
+/** True when the user info of a URL holds a separator and then a named secret: the `@` then ends a value, not the user
+ * info, so no part of the rest of that URL is safe to keep. */
+export function userInfoHoldsNamedSecret(userInfo: string): boolean {
+  return /[,;|&@][^,;|&@]*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie)s?["']?[:=]/i.test(userInfo);
+}
+
 /** Every shape but a private key block. Only the values change, so `hide` alone decides where the rest of the text stands. */
 function hideShapes(text: string, hide: Hide): string {
   let out = text;
-  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => hide(m));
+  for (const re of KEY_PREFIXES) {
+    out = out.replace(re, (m: string, at: number, whole: string) => {
+      const rest = whole.slice(at + m.length, at + m.length + 200);
+      const glued = GLUED_NAME.exec(m)?.[0] ?? "";
+      // A flag and `Bearer` take their value after a space, a name needs `=` or `:`.
+      const takesSpace = /^(?:--|bearer$)/i.test(glued) && /^[ \t]/.test(rest);
+      const name = (ASSIGNS.test(rest) || takesSpace) && valueFollows(rest) ? glued : "";
+      return `${hide(m.slice(0, m.length - name.length))}${name}`;
+    });
+  }
   out = hideJwts(out, hide);
   out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${hide(tok)}`);
   out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${hide(creds)}`);

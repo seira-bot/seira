@@ -1,7 +1,7 @@
 // What an engine's exit means, in plain words, and the last lines it wrote to stderr with anything secret-shaped masked.
 // The one description of an ACP engine's exit: a turn's (host.ts, core.ts) and Antigravity's setup (antigravity-acp.ts).
 // Lines are masked as they arrive and only the last few are kept, so no raw sign-in code or key is held.
-import { mask, redactSecretsInText } from "../../../shared/redact.ts";
+import { mask, redactSecretsInText, trailingSecretName, valueFollows } from "../../../shared/redact.ts";
 import { type ServerText } from "../../../shared/server-text.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { nodeOlderThan } from "./node-version.ts";
@@ -42,10 +42,20 @@ const KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/;
 const OPAQUE = /[A-Za-z0-9_-]{32,}/g;
 const LINE_CHARS = 300;
+/** A longer line is masked whole before any pattern reads it: a long URL overflows the stack of the pattern engine. */
+const SCAN_CHARS = 64 * 1024;
+/** The names only this masker knows, at the end of a link's query. */
+const SIGN_IN_NAME = new RegExp(`${SECRET_NAME}s?["']?[:=]?$`, "i");
 
 export function maskDiagnosticLine(line: string): string {
+  if (line.length > SCAN_CHARS) return mask(line);
   let out = redactSecretsInText(line);
-  out = out.replace(LINK_QUERY, (match: string, link: string, query?: string) => query === undefined ? match : `${link}?${mask(query)}`);
+  out = out.replace(LINK_QUERY, (match: string, link: string, query: string | undefined, at: number, whole: string) => {
+    if (query === undefined) return match;
+    const rest = whole.slice(at + match.length, at + match.length + 200);
+    const name = valueFollows(rest) ? trailingSecretName(query) || (SIGN_IN_NAME.exec(query.slice(-32))?.[0] ?? "") : "";
+    return `${link}?${mask(query.slice(0, query.length - name.length))}${name}`;
+  });
   for (const shape of GOOGLE_SHAPES) out = out.replace(shape, (match) => mask(match));
   for (const pair of [SECRET_ASSIGNMENT, SECRET_PAIR]) {
     out = out.replace(pair, (match, name: string, separator: string, value: string) => value.startsWith("«redacted") ? match : `${name}${separator}${mask(value)}`);

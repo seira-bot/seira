@@ -69,8 +69,10 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // google oauth client secrets
   /\b4(?:\\?\/|%2[Ff])0(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{20,}/g, // google sign-in codes; mixed case keeps `4/0` fractions and hex paths
 ];
+// Starts at the secret word, not at the start of the whole name: a free-length prefix is read again from every dot and
+// hyphen in it, which costs quadratic time. The rest of the name stays in place either way.
 const KEY_VALUE_PAIR =
-  /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
+  /((?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
 const AUTHORIZATION =
   /\b(authorization)["']?\s*[:=]\s*(?:"|')?([A-Za-z][A-Za-z0-9_-]*\s+[A-Za-z0-9._~+/=-]+)(?:"|')?/gi;
 const COOKIE = /\b((?:set-)?cookie)["']?\s*[:=]\s*("[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)/gi;
@@ -88,17 +90,38 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 // secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
 const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
 
+// Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
+const TRAILING_SECRET_NAME = new RegExp(
+  `(?:(?:--)?(?:${CREDENTIAL_ENV_NAMES.join("|")}|api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?["']?[:=]?|bearer)$`,
+  "i",
+);
+const NAMED_SECRET_IN_USER_INFO =
+  /[,;|&@][^,;|&@]*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie)s?["']?[:=]/i;
+const VALUE_START = /^["']?[ \t]*(?:[:=][ \t]*)?["']?(?=[^\s"',;&|:=])/;
+const ANOTHER_NAME =
+  /^(?:--|https?:\/\/|«redacted|[A-Za-z0-9_.-]+=(?!=*(?:[\s"']|$))|[^\s"']*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie|bearer|key)s?["']?(?=[:=\s]|$))/i;
+const trailingSecretName = (cut, rest) => {
+  const head = rest.slice(0, 200);
+  const start = VALUE_START.exec(head);
+  if (!start || ANOTHER_NAME.test(head.slice(start[0].length))) return "";
+  return TRAILING_SECRET_NAME.exec(cut.slice(-64))?.[0] ?? "";
+};
+
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
   // A redaction mark holds spaces, so a URL reads it as one piece.
-  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
+  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url, at, whole) => {
+    const rest = whole.slice(at + url.length, at + url.length + 200);
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
+    const userInfo = /^https?:\/\/([^/]*)@/i.exec(address)?.[1];
+    if (userInfo !== undefined && NAMED_SECRET_IN_USER_INFO.test(userInfo)) {
+      return `${address.slice(0, address.indexOf("//") + 2)}«redacted credentials»${trailingSecretName(url, rest)}`;
+    }
     return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")
-      + (query < 0 ? "" : "?«redacted URL parameters»");
+      + (query < 0 ? "" : `?«redacted URL parameters»${trailingSecretName(url.slice(query + 1), rest)}`);
   });
-  const alreadyMasked = (value) => String(value).includes("«redacted");
   for (const name of CREDENTIAL_ENV_NAMES) {
     out = out.replace(
       new RegExp(`\\b(${name})["']?\\s*[:=]\\s*${VALUE_PART}`, "gi"),
@@ -109,9 +132,15 @@ export function redactSecretsInLine(line) {
   out = out.replace(COOKIE, (_match, key, value) => `${key}=${mask(unquote(value))}`);
   out = out.replace(BEARER, (_match, lead, token) => `${lead}${mask(token)}`);
   out = out.replace(PEM_BLOCK, (_match, open, close) => `${open}«redacted private key»${close}`);
-  out = out.replace(KEY_VALUE_PAIR, (_match, key, value) =>
-    alreadyMasked(value) ? _match : `${key}=${mask(unquote(value))}`,
-  );
+  out = out.replace(KEY_VALUE_PAIR, (_match, key, value) => {
+    const marked = value.indexOf("«redacted");
+    if (marked < 0) return `${key}=${mask(unquote(value))}`;
+    // Text before a mark is part of the value and still readable. An `@` there ends the user info of a link, which
+    // the last step still has to find.
+    const head = unquote(value.slice(0, marked));
+    if (head.includes("@")) return _match;
+    return head ? `${key}=${mask(head)}${value.slice(marked)}` : _match;
+  });
   for (const format of CREDENTIAL_TOKEN_FORMATS) out = out.replace(format, (found) => mask(found));
   return out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
 }

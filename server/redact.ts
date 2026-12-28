@@ -3,7 +3,7 @@
 import { RESERVED_MCP_NAMES } from "../shared/mcp-name.ts";
 import { isSecretName, mask, redactSecretsInText } from "../shared/redact.ts";
 
-export { addHeldSecretScrubber, HELD_SECRET_MASK, isSecretName, mask, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactParams, redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
+export { addHeldSecretScrubber, HELD_SECRET_MASK, isSecretName, mask, maskHomePaths, maskPrivateAddresses, redactForExternalText, redactForPublicText, redactParams, redactSecretsInText, scrubHeldSecrets, trailingSecretName, userInfoHoldsNamedSecret, valueFollows } from "../shared/redact.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
