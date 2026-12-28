@@ -11,7 +11,7 @@ import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { ensureEngineSessions } from "./message-db-engine-sessions.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
-import { answeredCards, askedIn, attachmentCarried, attentionSelect, goalRun, workingGoalRuns, type AnsweredCardRow, type GoalRunRow, unreadAsks } from "./message-db-attention.ts";
+import { answeredCards, askedIn, attachmentCarried, attentionSelect, carriedOnAt, goalRun, workingGoalRuns, type AnsweredCardRow, type GoalRunRow, unreadAsks } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
@@ -476,7 +476,7 @@ export function updateMessage(threadId: string, message: Message): void {
 }
 
 export const workingGoalRunMessages = (): Array<{ threadId: string; message: Message }> => workingGoalRuns(db());
-
+export const personCarriedOn = (threadId: string, botId: string, since: number): number | undefined => carriedOnAt(db(), threadId, botId, since);
 export const goalRunOf = (threadId: string, runId: string): GoalRunRow | undefined => goalRun(db(), threadId, runId);
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */

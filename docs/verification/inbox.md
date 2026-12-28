@@ -21,7 +21,9 @@ pnpm exec vitest run server/place-inbox.e2e.test.ts
 
 `src/components/board/needs-you-count.test.ts` puts a question, a failed hand-off, a failed run, a todo with no bot and a
 line of news in one place, and reads the Inbox, the Board and `GET /api/inbox/count` through their routes. All three say 3,
-and 2 after one answer. `server/today.test.ts` checks that a team member's list holds nothing of another person's question.
+and 2 after one answer. `server/today.test.ts` checks that a team member's list holds nothing of another person's question,
+and that a failed hand-off or run leaves once its person goes on in the same conversation and the bot finishes.
+`server/routine-recovery.e2e.test.ts` checks the same for a run on a running server.
 
 ```sh
 pnpm exec vitest run src/components/board/needs-you-count.test.ts server/today.test.ts

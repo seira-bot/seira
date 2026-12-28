@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { personWrote } from "../shared/person-wait.ts";
 import type { Message } from "./store.ts";
 
 export function attentionSelect(multiExecuteInput: string): string {
@@ -65,4 +66,16 @@ export function unreadAsks(db: DatabaseSync) {
  * answers `requestId` in the notification's own `threadId`. */
 export function askedIn(db: DatabaseSync, id: string, ask: { threadId: string; requestId: string }): void {
   db.prepare("UPDATE notification_log SET asked_in = ? WHERE id = ?").run(JSON.stringify({ threadId: ask.threadId, requestId: ask.requestId }), id);
+}
+
+/** When a bot first finished what a person wrote in this conversation after `since`. */
+export function carriedOnAt(db: DatabaseSync, threadId: string, botId: string, since: number): number | undefined {
+  const rows = db.prepare(
+    "SELECT turn.at AS at, asked.json AS asked FROM messages turn INDEXED BY messages_thread_at " +
+    "JOIN messages asked ON asked.thread_id = turn.thread_id AND asked.id = json_extract(turn.json, '$.requestMessageId') " +
+    "WHERE turn.thread_id = ? AND turn.at > ? AND asked.at > ? AND turn.kind = 'digest' " +
+    "AND json_extract(turn.json, '$.turnSucceeded') = 1 AND json_extract(turn.json, '$.digest.botId') = ? ORDER BY turn.at",
+  ).iterate(threadId, since, since, botId) as unknown as Iterable<{ at: number; asked: string }>;
+  for (const row of rows) if (personWrote(JSON.parse(row.asked) as Message)) return row.at;
+  return undefined;
 }

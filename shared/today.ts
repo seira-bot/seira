@@ -40,7 +40,7 @@ export type NeedsYouItem =
    * Board card's id when no ask is open there. */
   | { kind: "question"; id: string; at: number; botId: string; threadId: string; text: string }
   /** Work one bot handed to another that failed; `id` is its Board card's id, `text` what was asked for and `error` the
-   * failure's own words. It goes once the card moves to Done. */
+   * failure's own words. It goes once the card moves to Done, or once the bot finishes what a person wrote there after it. */
   | { kind: "failed-handoff"; id: string; at: number; botId: string; threadId: string; text: string; error?: string }
   /** A routine run that failed; `id` is its Board card's id and `text` the routine's name. It goes as the hand-off's does. */
   | { kind: "failed-run"; id: string; at: number; botId: string; routineId: string; threadId?: string; text: string; error?: string }
