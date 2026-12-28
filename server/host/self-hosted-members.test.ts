@@ -28,6 +28,13 @@ describe("members on a self-hosted server", () => {
     expect(members({ shared: () => false }).sends("ana")).toBe(false);
   });
 
+  it("gives a member's line a run of its own only where the conversation isn't confined yet", () => {
+    const m = members({ trusted: () => new Set(["tia"]) }, { a: "ana" });
+    expect(m.ownRun("b", "ana")).toBe(true);
+    expect(m.ownRun("a", "ana")).toBe(false);
+    for (const person of ["owner", "tia", undefined]) expect(m.ownRun("b", person)).toBe(false);
+  });
+
   it("lets a member's turn reach only conversations no other member opened or wrote in", () => {
     const m = members({}, { a: "ana", b: "ben", c: "owner", d: "owner" }, { c: ["owner", "ana"], d: ["ben"] });
     expect(m.reads("a", "c")).toBe(true);

@@ -277,7 +277,7 @@ export function unmatchedPayloadField(filter: Record<string, string> | undefined
 
 function cleanInput(input: WebhookTriggerInput): CleanWebhookInput {
   const name = input.name.trim().slice(0, 80);
-  const prompt = input.prompt.trim().slice(0, 20_000);
+  const prompt = input.prompt.trim().slice(0, 20_000).trimEnd();
   const botId = input.botId.trim();
   const runOn = input.runOn ?? "seira";
   if (!name) fail(400, "Give the webhook a name");

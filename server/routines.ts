@@ -148,7 +148,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
   /** The webhook's room at delivery. Null means a direct chat. Older runs omit this field. */
   workflowRoomId?: string | null;
-  workflowRetry?: { fromRunId: string; startStepId: string };
+  workflowRetry?: { fromRunId: string; startStepId: string }; /** Server only: who wrote what it does, when that is a user (host/member-routines.ts). */ writer?: string;
   workflowInput?: string; postsResult?: true; stepThreads?: StepThreads;
   threadId?: string;
   startedAt?: number;
@@ -256,7 +256,7 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTa
   /** Every payload must be `{ kind, … }`: the server numbers and replays frames by it. */
   emit?: (payload: Record<string, unknown>) => void;
   /** Why this bot takes no runs now, in the person's words (a Starter Cloud keeps only so many bots awake); null when it does. */ pausedText?: (botId: string) => string | null; /** The person paused this bot: its runs are let go quietly, not failed into To review. */ held?: (botId: string) => boolean; /** A reached usage cap (host/usage-cap-gate.ts): `capSkip` for a scheduled occurrence, which is counted on one `missed` row per cap and period and never switches the routine off; `capText` for a run already queued. */ capSkip?: (botId: string, routineId: string) => { behind: string; resetsAt: number; words(count: number): RoutineLine } | null; capText?: (botId: string, trigger: RoutineRunTrigger) => string | null;
-  createTask: (botId: string, title: string, run?: RoutineRun, modelSelection?: ModelSelection) => { threadId: string } | null;
+  createTask: (botId: string, title: string, run?: RoutineRun, modelSelection?: ModelSelection) => { threadId: string } | null; runWriter?: (startId: string, workflowId?: string, earlier?: string) => string | undefined;
   joinConversation?: (run: RoutineRun) => string | null;
   createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
   isResultsThread?: (botId: string, threadId: string) => boolean;
@@ -474,7 +474,7 @@ export class RoutineManager {
   }
 
   /** One run by id, or null; unlike listRuns it copies only the run it finds. */
-  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } everStarted(routineId: string): boolean { return this.routines.some((routine) => routine.id === routineId) && everStarted(this.runs, routineId); }
+  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } runWriter(id: string): string | undefined { return this.runs.find((run) => run.id === id)?.writer; } everStarted(routineId: string): boolean { return this.routines.some((routine) => routine.id === routineId) && everStarted(this.runs, routineId); }
 
   activeRunForBot(botId: string): RoutineRun | null { return activeRunOf(this.runs, botId); }
 
@@ -748,7 +748,7 @@ export class RoutineManager {
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
       run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId);
-      if (workflowRetry) run.workflowRetry = { ...workflowRetry };
+      if (workflowRetry) Object.assign(run, { workflowRetry: { ...workflowRetry }, writer: this.options.runWriter?.(routine.id, routine.workflowId, this.runWriter(workflowRetry.fromRunId)) });
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
@@ -790,7 +790,7 @@ export class RoutineManager {
     const run: RoutineRun = {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
-      triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
+      writer: this.options.runWriter?.(input.webhookId, input.workflowId, input.workflowRetry && this.runWriter(input.workflowRetry.fromRunId)), triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.eventSource === "run" ? { access: "read-and-draft" as const } : {}),
       ...(input.workflowRetry ? { workflowRetry: { ...input.workflowRetry } } : {}),
@@ -1229,7 +1229,7 @@ export class RoutineManager {
         applyCheckResult(current, result, this.now());
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);
-          if (queued) Object.assign(run, routineRunDefinition(current), {
+          if (queued) Object.assign(run, routineRunDefinition(current), { writer: this.options.runWriter?.(current.id, current.workflowId),
             timeoutMinutes: current.timeoutMinutes,
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
           });
@@ -1434,7 +1434,7 @@ export class RoutineManager {
     const run: RoutineRun = {
       id: randomUUID(),
       routineId: routine.id,
-      ...routineRunDefinition(routine),
+      ...routineRunDefinition(routine), writer: this.options.runWriter?.(routine.id, routine.workflowId),
       scheduledFor,
       status: "queued",
       manual,
@@ -1516,7 +1516,7 @@ export class RoutineManager {
   private commitMutation(mutate: () => void, rollback?: () => void): void {
     const before = {
       routines: this.routines.map(cloneRoutine),
-      runs: this.runs.map(cloneRun),
+      runs: this.runs.map((run) => ({ ...cloneRun(run), ...(run.writer ? { writer: run.writer } : {}) })),
       receipts: this.routineRequestReceipts.map((receipt) => ({ ...receipt })),
     };
     try {
