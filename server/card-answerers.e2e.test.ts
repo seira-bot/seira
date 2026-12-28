@@ -295,6 +295,41 @@ posixOnly("who may answer a card on a shared workspace", () => {
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((candidate: { id: string }) => candidate.id === bot.id).title).toBe("");
   }, 90_000);
 
+  it("lets only an admin allow a change of a bot's own words or skills that a member's conversation proposes", async () => {
+    const bot = await makeBot("Proposed");
+    const threadId = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Ada's thread" }, ADA)).body.task.threadId as string;
+    const internal = async (path: string, body: object) => {
+      const { token } = await (await fetch(`${BASE}/api/testing/internal-capability`, {
+        method: "POST", headers: { "content-type": "application/json", "x-seira-test-capability": CAPABILITY_KEY },
+        body: JSON.stringify({ botId: bot.id, threadId, skillAuthoring: true }),
+      })).json() as { token: string };
+      return fetch(`${BASE}/api/internal/${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    };
+    const propose = async (title: string) => {
+      const proposed = await (await internal("profile-requests", { fromBotId: bot.id, fromThreadId: threadId, changes: { title }, reason: "asked" })).json() as { requestId: string; state: string };
+      expect(proposed.state, JSON.stringify(proposed)).not.toBe("applied");
+      return proposed.requestId;
+    };
+    const answer = async (requestId: string, behavior: string, person: string, reviewed: object = {}) => (await api("POST", `/api/threads/${threadId}/respond`, { requestId, behavior, ...reviewed }, person)).status;
+    const first = await propose("Hers");
+    expect(await answer(first, "allow", ADA)).toBe(403);
+    expect(await answer(first, "deny", ADA)).toBe(200);
+    expect(await answer(await propose("Agreed"), "allow", BOSS)).toBe(200);
+
+    const stage = async (name: string) => {
+      const staged = await (await internal("skills/stage", { action: "create", source: "conversation",
+        skill_md: `---\nname: ${name}\ndescription: Files an expense in the company portal.\n---\n\n# File expense\n\nOpen the portal and file it.\n` })).json() as { state: string };
+      expect(staged.state, JSON.stringify(staged)).toBe("pending");
+      const { messages } = (await api("GET", `/api/threads/${threadId}/messages`, undefined, BOSS)).body as { messages: any[] };
+      return messages.find((message) => message.card?.skillRequest?.name === name).card as { requestId: string; skillRequest: { sha256: string } };
+    };
+    const skill = (await stage("her-skill")).requestId;
+    expect(await answer(skill, "allow", ADA)).toBe(403);
+    expect(await answer(skill, "deny", ADA)).toBe(200);
+    const agreed = await stage("agreed-skill");
+    expect(await answer(agreed.requestId, "allow", BOSS, { reviewedSha256: agreed.skillRequest.sha256 })).toBe(200);
+  }, 60_000);
+
   it("names to an admin each bot whose engine keeps a shell in a member's conversation", async () => {
     await makeBot("Shell desk");
     const plan = await api("GET", "/api/people/plan", undefined, BOSS);

@@ -254,7 +254,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
       }
       if (method === "DELETE" && workflow.builtIn && !review) return json(res, 409, { error: BUILT_IN_DELETE });
       if (method === "DELETE") return deps.routineEdits.edit(auth, linked, () => {
-        deps.writers?.workflowRemoved(workflow.id, deps.starts()?.list(workflow.id).map((start) => start.id) ?? linked.map((routine) => routine.id));
+        deps.writers?.workflowRemoved(workflow, deps.starts()?.list(workflow.id).map((start) => start.id) ?? linked.map((routine) => routine.id));
         return host.remove(workflow.id);
       }) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
       return save(body, workflow, (input) => {

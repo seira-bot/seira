@@ -100,6 +100,26 @@ describe("a member's routines", () => {
     expect(members.writer("r")).toBe(ANA);
   });
 
+  it("deleted steps that someone puts back stay the member's", () => {
+    const { members } = setup();
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    members.workflowRemoved(flow("Hers"), []);
+    members.workflowSaved(admin, undefined, flow("Hers", { id: "back" }));
+    members.workflowSaved(admin, undefined, flow("Admin's", { id: "new" }));
+    expect([members.writer("r", "back"), members.writer("r", "new")]).toEqual([ANA, undefined]);
+  });
+
+  it("steps someone changes and then changes back, or adds a note to, stay the member's", () => {
+    const { members } = setup();
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    members.workflowSaved(admin, flow("Hers"), flow("", { steps: [...flow("Hers").steps, { id: "n", kind: "note", text: "Look", position: { x: 0, y: 0 } }] }));
+    expect(members.writer("r", "w")).toBe(ANA);
+    members.workflowSaved(admin, flow("Hers"), flow("Slip"));
+    expect(members.writer("r", "w")).toBeUndefined();
+    members.workflowSaved(admin, flow("Slip"), flow("Hers"));
+    expect(members.writer("r", "w")).toBe(ANA);
+  });
+
   it("text that is only trimmed again is the same text", () => {
     const { members } = setup();
     members.startSaved(ana, undefined, start("Hers "));
@@ -138,7 +158,7 @@ describe("a member's routines", () => {
       members.workflowSaved(ana, undefined, flow("Hers"));
       members.startSaved(saver, start("copy", "w"), start("copy"), true);
       expect(members.writer("r")).toBe(ANA);
-      members.workflowRemoved("w", ["left"]);
+      members.workflowRemoved(flow("Hers"), ["left"]);
       expect([...writers.keys()]).toEqual(["r", "left"]);
     }
   });
@@ -148,7 +168,7 @@ describe("a member's routines", () => {
     members.startSaved(ana, undefined, start("Hers"));
     members.workflowSaved(ana, undefined, flow("Hers"));
     members.wordsMoved(ana, "r", "w");
-    members.workflowRemoved("w", ["r"]);
+    members.workflowRemoved(flow("Hers"), ["r"]);
     expect(members.writer("r", "w")).toBeUndefined();
   });
 });

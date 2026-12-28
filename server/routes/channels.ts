@@ -53,6 +53,7 @@ import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { publicErrorBody } from "../public-error.ts";
 import { PublicError } from "../public-error.ts";
+import { ADMIN_BULLETIN } from "./groups.ts";
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
@@ -85,6 +86,8 @@ export interface ChannelRouteDeps {
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
   /** Why this session may not put a room in that department (a member limited to some departments), else null. */
   sectionRefusal?(auth: RequestAuth, section: unknown): string | null;
+  /** A user of a self-hosted server whose conversations run without a shell (host/self-hosted-members.ts). */
+  selfHostedUser?(auth: RequestAuth): boolean;
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   publicGroupState(record: GroupRecord): WireGroup;
@@ -337,6 +340,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const outside = body && typeof body === "object" && body.section !== undefined ? deps.sectionRefusal?.(auth, body.section) : null;
       if (outside) return json(res, 403, { error: outside });
       const renamed = store.group(m[1]);
+      // Security: every conversation in the room carries the bulletin, an admin's too.
+      if (renamed && body && typeof body === "object" && body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "") && deps.selfHostedUser?.(auth)) {
+        return json(res, 403, { error: ADMIN_BULLETIN });
+      }
       if (renamed && body && typeof body === "object" &&
         ((body.name !== undefined && body.name !== renamed.name) || (body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "")) || roomPictureChanges(body, renamed))) {
         const notYours = cloudThreadRefusal(auth, renamed.threadId);

@@ -46,6 +46,8 @@ export interface BotSettingsRouteDeps {
   notificationListed: NotificationListed;
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
+  /** A user of a self-hosted server whose conversations run without a shell (host/self-hosted-members.ts). */
+  selfHostedUser?(auth: RequestAuth): boolean;
   /** On a Team Cloud a member who can edit the bot changes its profile as its owner would. */
   levelOf?(auth: RequestAuth, botId: string): string;
   storedAvatarExists(avatarUrl: string): boolean;
@@ -124,6 +126,11 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
           ? (parsed.patch.notifications !== false) !== (existingBot.notifications !== false)
           : parsed.patch[field] !== (existingBot[field] ?? "")));
         if (changed) return json(res, 403, { error: "On this Cloud only its owner can change a bot's name, title, description, instructions or notifications." });
+      }
+      // Security: every conversation with the bot carries these words, an admin's too.
+      if (existingBot && deps.selfHostedUser?.(auth)
+        && (["name", "title", "description", "soul", "memberInstructions"] as const).some((field) => parsed.patch[field] !== undefined && parsed.patch[field] !== (existingBot[field] ?? ""))) {
+        return json(res, 403, { error: "Only an admin can change a bot's name, title, description or instructions." });
       }
       const beforeProfile = existingBot ? profileSnapshot(existingBot) : undefined;
       const bot = store.patchBotProfile(m[1], parsed.patch);
