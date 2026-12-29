@@ -202,7 +202,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Routines decide when a bot works: on a schedule, an app event, or a webhook call. They can run a workflow. The Calendar shows runs; drag to move one. When a bot has several threads, reports get their own; pick another in the editor or ask.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
+    releaseNotes: ["ownReports", "routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -826,7 +826,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
+    releaseNotes: ["optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
