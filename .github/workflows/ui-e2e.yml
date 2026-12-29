@@ -17,16 +17,11 @@ concurrency:
 
 jobs:
   ui:
-    name: UI e2e (v0.1.238, shard ${{ matrix.shard }}/4)
-    # Off: any push to this pull request starts the workflow, and another UI run is not approved yet.
-    # Remove this line to turn the job back on.
-    if: false
+    # One diagnostic run of 15 cases. Turn this job off again when the run is over: any push to the open
+    # pull request starts it, and cancels a run that is still going.
+    name: UI e2e (v0.1.238, diagnostic)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +36,7 @@ jobs:
       - name: Apply the test script fixes
         run: |
           git apply --verbose harness/scripts/testing/ui-e2e-v0.1.238.patch
+          git apply --verbose harness/scripts/testing/ui-e2e-v0.1.238-langkah13.patch
           rm -rf harness
       # Test harness of this throwaway checkout only: Linux caps a socket path at 108 bytes, and Chrome's
       # profile socket in a test home under the long temp folder name passes it. No product code changes.
@@ -64,17 +60,28 @@ jobs:
           SEIRA_UI_EVIDENCE_DIR: ${{ runner.temp }}/ui-evidence
           # Puts the workspace tests' own screenshots, failure ones included, in the upload below.
           SEIRA_ONE_WORKSPACE_SHOTS: ${{ runner.temp }}/ui-evidence/workspace
-          SHARD: ${{ matrix.shard }}
+        # Two commands, so the name filter applies to the last file only. The second runs even if the first fails.
         run: |
           set -euo pipefail
-          files=$(grep -l SEIRA_UI_E2E scripts/testing/*.test.ts)
-          echo "$files" | wc -l
-          pnpm exec vitest run $files --shard="$SHARD/4" --maxWorkers=1 --reporter=default --reporter=github-actions
+          status=0
+          pnpm exec vitest run \
+            scripts/testing/automations-journey.ui.e2e.test.ts \
+            scripts/testing/cron-routines-ui.e2e.test.ts \
+            scripts/testing/included-hosting-ui.e2e.test.ts \
+            scripts/testing/published-apps-ui.e2e.test.ts \
+            scripts/testing/team-lifecycle-ui.e2e.test.ts \
+            scripts/testing/team-side-switch-ui.e2e.test.ts \
+            scripts/testing/workspace-backup-ui.e2e.test.ts \
+            --maxWorkers=1 --reporter=default --reporter=github-actions || status=1
+          pnpm exec vitest run scripts/testing/routine-run-feedback-ui.e2e.test.ts \
+            -t 'real double click|closing and reopening' \
+            --maxWorkers=1 --reporter=default --reporter=github-actions || status=1
+          exit "$status"
       - name: Upload screenshots of a failed run
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ui-evidence-${{ matrix.shard }}
+          name: ui-evidence-diagnostic
           path: ${{ runner.temp }}/ui-evidence
           if-no-files-found: ignore
           retention-days: 7

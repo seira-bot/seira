@@ -1,0 +1,399 @@
+diff --git a/scripts/testing/automations-journey.ui.e2e.test.ts b/scripts/testing/automations-journey.ui.e2e.test.ts
+index cbcaf5b9e2c67e965913f8043cfeeb0aee30f654..f92bbb95a42be02b87acbe66923fb83b75204349 100644
+--- a/scripts/testing/automations-journey.ui.e2e.test.ts
++++ b/scripts/testing/automations-journey.ui.e2e.test.ts
+@@ -16,7 +16,7 @@ import { freePortBlock } from "../../server/testing/ports.ts";
+ import { launchRestartableServer, type RestartableServer } from "../../server/testing/restartable-server.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { agentBrowser, ensureUiBrowser, sessionEnv, type UiHandle } from "./control-seira-ui.ts";
+-import { controlPage, saveFailureState } from "./ui-failure-probe.ts";
++import { controlPage, recordingFailure, saveFailureState } from "./ui-failure-probe.ts";
+ import { mountPreview } from "./preview-fixture.ts";
+ import { readJsonLines } from "../../server/testing/json-lines.ts";
+ 
+@@ -74,7 +74,8 @@ type App = Awaited<ReturnType<typeof openApp>>;
+     app = await openApp(server, { shots: join(SHOTS, "notification"), bots: { [bot.name]: bot.id } });
+     await app.openAutomations();
+     await expect.poll(() => app!.rowText(routine.name)).toContain("Provider disconnected.");
+-    expect(await app.evaluate('Boolean(document.querySelector(\'[data-testid="routines-attention"]\'))')).toBe(true);
++    await recordingFailure("routines-attention", controlPage(app.ui), [{ selector: '[data-testid="routines-attention"]' }, { selector: "[data-automation]" }], async () =>
++      expect(await app!.evaluate('Boolean(document.querySelector(\'[data-testid="routines-attention"]\'))')).toBe(true));
+     await app.screenshot("unread-failure-explained");
+     await app.openRow(routine.name);
+     await expect.poll(app.panel).toContain("Provider disconnected.");
+@@ -230,7 +231,8 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
+     const wrong = await fetch(address.replace(/whsec_[\w-]+$/, "whsec_not-the-secret"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+     expect(wrong.status).toBe(401);
+     await openAutomations();
+-    await expect.poll(() => rowText(FORM)).toMatch(/Working · last ran today/);
++    await recordingFailure("webhook-row-last-ran", controlPage(app.ui), [{ selector: "[data-automation]" }], () =>
++      expect.poll(() => rowText(FORM)).toMatch(/Working · last ran today/));
+     await openRow(FORM);
+     await expect.poll(panel).toMatch(/recent runs/i);
+     await evaluate(`document.querySelector('aside[aria-label="Automation"] details summary').click(); true`);
+diff --git a/scripts/testing/cron-routines-ui.e2e.test.ts b/scripts/testing/cron-routines-ui.e2e.test.ts
+index c27738cf3205b5ec5763991936bd0cd4253ab2f6..f8f2e31181c8f3bd2ddd1c5d989fc8b086abcb8b 100644
+--- a/scripts/testing/cron-routines-ui.e2e.test.ts
++++ b/scripts/testing/cron-routines-ui.e2e.test.ts
+@@ -8,6 +8,7 @@ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import type { Routine } from "../../src/lib/routines.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { ENABLE_ADVANCED_UI, UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const enabled = process.env.SEIRA_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
+@@ -51,7 +52,8 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+   const title = 'input[placeholder="What should happen?"]';
+   const newButton = "[...document.querySelectorAll('main header button')].find(button => button.textContent === 'New')";
+   await click("Automations");
+-  await expect.poll(() => evaluate(`Boolean(${newButton})`)).toBe(true);
++  await recordingFailure("automations-new-button", controlPage(ui), [{ selector: "main header button" }, { name: "Automations" }], () =>
++    expect.poll(() => evaluate(`Boolean(${newButton})`)).toBe(true));
+   await evaluate(`${newButton}.click()`);
+   await click("Set it up yourself"); await click("On a schedule"); await click("Continue");
+   await fill(title, "Monthly close");
+diff --git a/scripts/testing/included-hosting-ui.e2e.test.ts b/scripts/testing/included-hosting-ui.e2e.test.ts
+index e1cd8c0e476912d28ac26f218c25549a46e5e964..bbb7bc2c099360ea5eefea96e5eabcb80284c2dc 100644
+--- a/scripts/testing/included-hosting-ui.e2e.test.ts
++++ b/scripts/testing/included-hosting-ui.e2e.test.ts
+@@ -20,6 +20,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
+ import { publish } from "../../skills/publish-to-netlify/deploy.mjs";
+ import { runControlSeira } from "../control-seira.ts";
+ import { agentBrowser, OPEN_SIDEBAR_TOOLS, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ import { fixtureApi } from "./preview-fixture.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+@@ -153,7 +154,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+ 
+     // Preview: the bot's chat on the left, the included app on the right, in the same sandbox as any published site.
+     await press(`${card(bakeryKey)} button[aria-label="Preview Bakery order page"]`);
+-    await until(() => evaluate(`Boolean(document.querySelector('aside[data-app-preview] iframe[data-app-preview-frame]') && document.querySelector('textarea[aria-label="Message Pepper"]'))`), "the preview beside Pepper's chat");
++    await recordingFailure("preview-beside-chat", controlPage(ui), [{ selector: "aside[data-app-preview]" }, { selector: "textarea" }, { selector: "[data-published-app] button" }], () =>
++      until(() => evaluate(`Boolean(document.querySelector('aside[data-app-preview] iframe[data-app-preview-frame]') && document.querySelector('textarea[aria-label="Message Pepper"]'))`), "the preview beside Pepper's chat"));
+     expect(await evaluate(`(() => { const frame = document.querySelector('aside[data-app-preview] iframe'); return [frame.getAttribute("src"), frame.getAttribute("sandbox")]; })()`))
+       .toEqual([bakery.body.url, "allow-scripts allow-same-origin allow-forms allow-popups"]);
+     await until(() => shows("Order before noon for same-day pickup."), "the framed app's own text");
+diff --git a/scripts/testing/published-apps-ui.e2e.test.ts b/scripts/testing/published-apps-ui.e2e.test.ts
+index bae5d89c064fa378e366fa3607c32b921d596798..725c976a1d7c426b63bb84a6dcf3009e3a033904 100644
+--- a/scripts/testing/published-apps-ui.e2e.test.ts
++++ b/scripts/testing/published-apps-ui.e2e.test.ts
+@@ -19,6 +19,7 @@ import { startFakeNetlify } from "../../server/testing/fake-netlify.ts";
+ import { publish } from "../../skills/publish-to-netlify/deploy.mjs";
+ import { runControlSeira } from "../control-seira.ts";
+ import { agentBrowser, OPEN_SIDEBAR_TOOLS, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ import { fixtureApi } from "./preview-fixture.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+@@ -163,7 +164,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
+         main: getComputedStyle(header.parentElement).backgroundColor }; })()`);
+     const appsChrome = await chrome();
+     await press('[data-sidebar-nav="automations"]');
+-    await until(() => evaluate(`document.querySelector("main > header h1")?.textContent === "Automations"`), "the Automations page");
++    await recordingFailure("estates-to-automations", controlPage(ui), [{ selector: '[data-sidebar-nav="automations"]' }, { selector: "main > header h1" }], () =>
++      until(() => evaluate(`document.querySelector("main > header h1")?.textContent === "Automations"`), "the Automations page"));
+     await shot("automations-desktop");
+     expect(appsChrome).toEqual(await chrome());
+     expect(appsChrome.sidebar).toBe(true);
+diff --git a/scripts/testing/routine-run-feedback-ui.e2e.test.ts b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
+index bfbc0cf3968a6f75c8b165b976ba50224084d38b..42d80513778c1c3df4e15bb6fdf9623b2a47cd3f 100644
+--- a/scripts/testing/routine-run-feedback-ui.e2e.test.ts
++++ b/scripts/testing/routine-run-feedback-ui.e2e.test.ts
+@@ -1,9 +1,11 @@
+ import { spawn, type ChildProcess } from "node:child_process";
++import { readFileSync } from "node:fs";
+ import { fileURLToPath } from "node:url";
+ import { afterAll, expect, it } from "vitest";
+ import { runControlSeira } from "../control-seira.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+-import { ENABLE_ADVANCED_UI } from "./control-seira-ui.ts";
++import { agentBrowser, ENABLE_ADVANCED_UI, sessionEnv, type UiHandle } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ 
+ let child: ChildProcess | undefined;
+ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+@@ -102,3 +104,96 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
+   await expectEntryOpens(0, retried);
+   if (process.env.SEIRA_RUN_FEEDBACK_SCREENSHOT) await ui("screenshot", "--out", process.env.SEIRA_RUN_FEEDBACK_SCREENSHOT);
+ }, 180_000);
++
++const PANEL = 'aside[aria-label="Automation"]';
++// After a reopen, a build that remembers the pending run may show the button as already starting.
++const RUN_BUTTON = `[...document.querySelectorAll('${PANEL} button')].find(b => ['Run now', 'Starting…'].includes(b.textContent.trim()))`;
++
++/** A fixture of its own with one routine's panel open and every run POST from this page held until released. */
++async function withHeldRunPanel(label: string, body: (panel: Awaited<ReturnType<typeof heldRunPanel>>) => Promise<void>) {
++  const root = fileURLToPath(new URL("../..", import.meta.url));
++  const launched = spawn(process.execPath, ["--experimental-strip-types", "scripts/control-seira.ts", "ui", "launch"], { cwd: root, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
++  try {
++    const panel = await heldRunPanel(launched);
++    await recordingFailure(label, controlPage(panel.ui), [{ selector: `${PANEL} button` }], () => body(panel));
++  } finally {
++    await waitForExit(launched, { signal: "SIGINT", graceMs: 30_000 });
++  }
++}
++
++async function heldRunPanel(launched: ChildProcess) {
++  let output = "";
++  launched.stdout!.on("data", chunk => { output += chunk; });
++  let fixture: { ui: string; url: string; botId: string };
++  await expect.poll(() => {
++    try { fixture = JSON.parse(output); return Boolean(fixture.ui); } catch { return false; }
++  }, { timeout: 120_000 }).toBe(true);
++  const ui = (verb: string, ...args: string[]) => runControlSeira(["ui", verb, "--ui", fixture.ui, ...args]) as Promise<any>;
++  const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
++  const click = (name: string) => ui("click", "--name", name);
++  const browser = JSON.parse(readFileSync(fixture!.ui, "utf8")) as UiHandle;
++  const mouse = (...args: string[]) => agentBrowser(browser.binary, sessionEnv(browser), ["mouse", ...args]);
++  const response = await fetch(`${fixture!.url}/api/routines`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Feedback fixture", prompt: "Reply with the fixture response.", botId: fixture!.botId, enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } }) });
++  expect(response.ok).toBe(true);
++  const { routine } = await response.json() as { routine: { id: string } };
++  const row = `li[data-automation="${routine.id}"] button`;
++  const openPanel = async () => {
++    await expect.poll(() => evaluate(`!!document.querySelector('${row}')`)).toBe(true);
++    await evaluate(`document.querySelector('${row}').click()`);
++    await expect.poll(() => evaluate(`!!(${RUN_BUTTON})`)).toBe(true);
++  };
++  await ui("eval", "--js", ENABLE_ADVANCED_UI);
++  await click("Tools"); await click("Automations"); await click("List");
++  await openPanel();
++  // One gate for all of them, so a second POST cannot be left hanging and hidden.
++  await evaluate(`window.fixtureFetch = window.fetch; window.runPosts = 0; window.runGate = new Promise(resolve => window.releaseRuns = resolve); window.fetch = async (...args) => { if (String(args[0]).endsWith('/${routine.id}/run')) { window.runPosts++; await window.runGate; } return window.fixtureFetch(...args); }; true`);
++
++  /** Moves the real pointer onto the panel's run button and records each press that lands on it. */
++  const aimAtRunButton = async () => {
++    const read = () => evaluate(`(() => { const b = ${RUN_BUTTON}; if (!b) return null; const r = b.getBoundingClientRect(); const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2); return { x, y, onTop: b.contains(document.elementFromPoint(x, y)) }; })()`);
++    await expect.poll(read).toMatchObject({ onTop: true });
++    const at = await read();
++    // A disabled button still gets pointerdown, never click, so this also sees a press the page ignores.
++    await evaluate(`window.runButton = ${RUN_BUTTON}; window.presses = []; if (window.recordPress) removeEventListener('pointerdown', window.recordPress, true); window.recordPress = e => { if (window.runButton.contains(e.target)) window.presses.push({ trusted: e.isTrusted, disabled: window.runButton.disabled }); }; addEventListener('pointerdown', window.recordPress, true); true`);
++    await mouse("move", String(at.x), String(at.y));
++  };
++  const press = async () => { await mouse("down"); await mouse("up"); };
++  const presses = (): Promise<{ trusted: boolean; disabled: boolean }[]> => evaluate('window.presses');
++  const routineRuns = async (): Promise<any[]> => (await fetch(`${fixture!.url}/api/routines`).then(r => r.json() as Promise<{ runs: any[] }>)).runs.filter((run: any) => run.routineId === routine.id);
++  const entries = (): Promise<string[]> => evaluate(`[...document.querySelectorAll('${PANEL} section > ul > li > button')].map(b => b.innerText)`);
++
++  /** Lets the held requests go, waits until nothing is still running, then reports what one intent produced. */
++  const releaseAndCount = async () => {
++    await evaluate('window.releaseRuns()');
++    await expect.poll(async () => { const runs = await routineRuns(); return runs.length > 0 && !runs.some((run: any) => ["queued", "running", "waiting"].includes(run.status)); }, { timeout: 30_000 }).toBe(true);
++    const runs = await routineRuns();
++    await expect.poll(async () => (await entries()).length).toBe(runs.length);
++    return { posts: await evaluate('window.runPosts') as number, runs: runs.map((run: any) => run.status as string), entries: (await entries()).length };
++  };
++
++  return { ui, evaluate, openPanel, aimAtRunButton, press, presses, releaseAndCount };
++}
++
++(process.env.SEIRA_UI_E2E === "1" ? it : it.skip)("a real double click on Run now sends one request and starts one run", () => withHeldRunPanel("run-double-click", async ({ evaluate, aimAtRunButton, press, presses, releaseAndCount }) => {
++  await aimAtRunButton();
++  await press(); await press();
++  // Both presses reached the button, and it was already disabled when the second one did.
++  await expect.poll(presses).toEqual([{ trusted: true, disabled: false }, { trusted: true, disabled: true }]);
++  await expect.poll(() => evaluate(`document.querySelector('${PANEL}')?.innerText ?? ""`)).toContain("Starting…");
++  expect(await evaluate('window.runPosts')).toBe(1);
++  expect(await releaseAndCount()).toEqual({ posts: 1, runs: ["completed"], entries: 1 });
++}), 180_000);
++
++(process.env.SEIRA_UI_E2E === "1" ? it : it.skip)("closing and reopening the panel while Run now is pending does not send a second request", () => withHeldRunPanel("run-reopen", async ({ evaluate, openPanel, aimAtRunButton, press, presses, releaseAndCount }) => {
++  await aimAtRunButton();
++  await press();
++  await expect.poll(() => evaluate('window.runPosts')).toBe(1);
++  await evaluate(`document.querySelector('${PANEL} button[aria-label="Close"]').click()`);
++  await expect.poll(() => evaluate(`!document.querySelector('${PANEL}')`)).toBe(true);
++  await openPanel();
++  await aimAtRunButton();
++  await press();
++  // The press must have landed, whether or not the page chose to act on it.
++  await expect.poll(async () => (await presses()).map(p => p.trusted)).toEqual([true]);
++  expect(await releaseAndCount()).toEqual({ posts: 1, runs: ["completed"], entries: 1 });
++}), 180_000);
+diff --git a/scripts/testing/team-lifecycle-ui.e2e.test.ts b/scripts/testing/team-lifecycle-ui.e2e.test.ts
+index 39f74732889bfd312147f27746c492b9cbf304db..ea3831d0febab6fd5801cf8df43b779e354993f7 100644
+--- a/scripts/testing/team-lifecycle-ui.e2e.test.ts
++++ b/scripts/testing/team-lifecycle-ui.e2e.test.ts
+@@ -9,6 +9,7 @@ import { runControlSeira } from "../control-seira.ts";
+ import { request } from "../mcp-server.ts";
+ import { mountPreview, type MountedPreview } from "./preview-fixture.ts";
+ import { ENABLE_ADVANCED_UI, OPEN_SIDEBAR_TOOLS, UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const binary = resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env });
+@@ -92,11 +93,13 @@ if (!enabled) console.log("skipping team lifecycle UI e2e: set SEIRA_UI_E2E=1 to
+     await expect.poll(snapshot, { timeout: 15_000 }).toContain('button "Delivery · 0"');
+     await teamMenu("Delivery");
+     await ui("press", "--keys", "Escape");
+-    expect((await ui("eval", "--js", "document.activeElement.closest('[data-section]')?.dataset.section")).result).toBe("Delivery");
++    await recordingFailure("department-focus-1", controlPage(ui), [{ selector: "[data-section]" }, { selector: '[role="menu"]' }], async () =>
++      expect((await ui("eval", "--js", "document.activeElement.closest('[data-section]')?.dataset.section")).result).toBe("Delivery"));
+     await teamMenu("Delivery");
+     await click("Rename department");
+     await click("Cancel");
+-    expect((await ui("eval", "--js", "document.activeElement.closest('[data-section]')?.dataset.section")).result).toBe("Delivery");
++    await recordingFailure("department-focus-2", controlPage(ui), [{ selector: "[data-section]" }, { selector: '[role="menu"]' }], async () =>
++      expect((await ui("eval", "--js", "document.activeElement.closest('[data-section]')?.dataset.section")).result).toBe("Delivery"));
+     await teamMenu("Delivery");
+     await click("Rename department");
+     await type("Department name", "Dispatch");
+diff --git a/scripts/testing/team-side-switch-ui.e2e.test.ts b/scripts/testing/team-side-switch-ui.e2e.test.ts
+index 418f7d1b7c79ea63171e965a98618aabc13ac1c0..d8a4456cd20dc3d32770fccce315cbed0dc934a2 100644
+--- a/scripts/testing/team-side-switch-ui.e2e.test.ts
++++ b/scripts/testing/team-side-switch-ui.e2e.test.ts
+@@ -16,6 +16,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture }
+ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./control-seira-ui.ts";
+ import { mountPreview, REPO_ROOT } from "./preview-fixture.ts";
+ import { keepScreensOnFailure } from "./ui-failure-hook.ts";
++import { recordingFailure } from "./ui-failure-probe.ts";
+ 
+ keepScreensOnFailure();
+ 
+@@ -30,6 +31,41 @@ const DESKTOP = ["1280", "800"] as const, PHONE = ["390", "844"] as const;
+ /** A new member is offered their own Seira in a dialog over the app; this run leaves it for later. */
+ const DISMISS = `(() => { [...document.querySelectorAll('[role="dialog"] button, dialog button')].find((button) => button.textContent.trim() === "Not now")?.click(); return true; })()`;
+ 
++// A passive log of what the page did, for a step that fails: API requests, keys, clicks, focus, and the switch, label and
++// message box each time they change. It is prefixed to an eval the step already makes, so it adds no round trip, and it
++// only reads. A request that is not in the log ended before the log started, or had not ended yet.
++const RECORD = `(() => {
++  if (window.__seiraRecord) return;
++  const log = window.__seiraRecord = [];
++  const push = (kind, detail) => { log.push({ t: Math.round(performance.now()), kind, ...detail }); if (log.length > 500) log.shift(); };
++  const about = (el) => el instanceof Element ? { tag: el.tagName.toLowerCase(), placeholder: el.getAttribute("placeholder") ?? undefined, disabled: el.disabled || undefined,
++    option: el.closest("[data-team-side-option]")?.getAttribute("data-team-side-option") ?? undefined, row: el.closest("[data-sidebar-bot-row]")?.getAttribute("data-sidebar-bot-row") ?? undefined } : null;
++  const boxes = new WeakMap();
++  let made = 0, last = "";
++  const look = () => {
++    const box = document.querySelector('textarea[aria-label^="Message"]');
++    if (box && !boxes.has(box)) boxes.set(box, ++made);
++    const now = { side: document.querySelector("[data-team-side]")?.getAttribute("data-team-side") ?? null,
++      audience: document.querySelector("[data-team-audience]")?.getAttribute("data-team-audience") ?? null,
++      box: box ? { n: boxes.get(box), value: box.value.slice(0, 80), disabled: box.disabled, busy: box.getAttribute("aria-busy"), focused: box === document.activeElement } : null };
++    const key = JSON.stringify(now);
++    if (key !== last) { last = key; push("state", now); }
++  };
++  for (const type of ["keydown", "click", "focusin", "focusout", "input"]) window.addEventListener(type, (event) => {
++    push(type, { key: event.key, target: about(event.target), trusted: event.isTrusted });
++    if (type === "keydown") setTimeout(() => push("keydown-handled", { key: event.key, prevented: event.defaultPrevented }), 0);
++    look();
++  }, true);
++  new PerformanceObserver((list) => { for (const entry of list.getEntries()) {
++    const url = new URL(entry.name, location.href);
++    if (url.pathname.startsWith("/api/")) push("request", { path: url.pathname, started: Math.round(entry.startTime), ended: Math.round(entry.responseEnd), status: entry.responseStatus });
++  } }).observe({ type: "resource", buffered: true });
++  new MutationObserver(look).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
++  setInterval(look, 100);
++  push("watching", {});
++  look();
++})();`;
++
+ type Task = { threadId: string; private?: true; sharedChat?: true; unread?: boolean };
+ type Bot = { id: string; threadId: string; mainThreadId: string; tasks: Task[] };
+ type App = Awaited<ReturnType<typeof openAs>>;
+@@ -61,6 +97,10 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
+   await browser("open", new URL("/package.json", preview.previewUrl).href);
+   await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
+   await browser("open", preview.previewUrl);
++  const recorded = <T>(label: string, step: () => Promise<T>) => recordingFailure(label, { name: who,
++    evaluate: async (js) => ({ page: await evaluate(js), record: await evaluate("window.__seiraRecord ?? null") }),
++    screenshot: (file) => browser("screenshot", file) },
++  [{ selector: 'textarea[aria-label^="Message"]' }, { selector: "[data-team-side-option]" }, { selector: "[data-team-audience]" }], step);
+   const side = () => evaluate<string | null>("document.querySelector('[data-team-side]')?.dataset.teamSide ?? null");
+   const audience = () => evaluate<string | null>("(() => { const label = document.querySelector('[data-team-audience]'); return label ? label.dataset.teamAudience + ':' + label.textContent : null; })()");
+   const app = {
+@@ -72,9 +112,11 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
+       await browser("screenshot", join(SHOTS, `${name}.png`));
+     },
+     async openScout(on: "me" | "team") {
+-      await evaluate(DISMISS);
+-      await expect.poll(() => evaluate<boolean>(`(() => { const row = document.querySelector('[data-sidebar-bot-row="${scout}"]'); row?.click(); return Boolean(row); })()`), { timeout: 60_000, interval: 500 }).toBe(true);
+-      await expect.poll(async () => `${await evaluate<string>("document.querySelector('textarea')?.getAttribute('placeholder') ?? ''")} ${(await audience())?.split(":")[0]}`, { timeout: 30_000 }).toBe(`Message Scout ${on}`);
++      await recorded(`open-scout-${on}`, async () => {
++        await evaluate(`${RECORD} ${DISMISS}`);
++        await expect.poll(() => evaluate<boolean>(`(() => { const row = document.querySelector('[data-sidebar-bot-row="${scout}"]'); row?.click(); return Boolean(row); })()`), { timeout: 60_000, interval: 500 }).toBe(true);
++        await expect.poll(async () => `${await evaluate<string>("document.querySelector('textarea')?.getAttribute('placeholder') ?? ''")} ${(await audience())?.split(":")[0]}`, { timeout: 30_000 }).toBe(`Message Scout ${on}`);
++      });
+     },
+     async openList() {
+       await evaluate(DISMISS);
+@@ -83,16 +125,29 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
+       await expect.poll(() => evaluate<boolean>(`Boolean(document.querySelector('button[aria-label="Open bot list"][aria-expanded="true"]') && document.querySelector('[data-team-side]'))`), { timeout: 30_000 }).toBe(true);
+     },
+     async choose(next: "me" | "team") {
+-      await evaluate(`document.querySelector('[data-team-side-option="${next}"]').click(); true`);
+-      await expect.poll(side, { timeout: 30_000 }).toBe(next);
+-      await expect.poll(async () => (await audience())?.split(":")[0] ?? null, { timeout: 30_000 }).toBe(next);
++      await recorded(`choose-${next}`, async () => {
++        await evaluate(`${RECORD} document.querySelector('[data-team-side-option="${next}"]').click(); true`);
++        await expect.poll(side, { timeout: 30_000 }).toBe(next);
++        await expect.poll(async () => (await audience())?.split(":")[0] ?? null, { timeout: 30_000 }).toBe(next);
++      });
+     },
+     async say(text: string) {
+-      await evaluate(`(() => { const field = document.querySelector('textarea[placeholder^="Message"]'); field.focus();
+-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
+-        field.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+-      await browser("press", "Enter");
+-      await expect.poll(() => evaluate<string>("document.querySelector('main')?.innerText ?? ''"), { timeout: 30_000 }).toContain(text);
++      await recorded("say", async () => {
++        await evaluate(`${RECORD} (() => { const field = document.querySelector('textarea[placeholder^="Message"]'); field.focus();
++          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
++          field.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
++        await browser("press", "Enter");
++        // Sent, not only typed: main's text holds the message box too, so on its own it passes with the words still in the box.
++        // By its label: the placeholder changes while the bot answers, the label does not.
++        await expect.poll(() => evaluate<string | null>(`document.querySelector('textarea[aria-label^="Message"]')?.value ?? null`), { timeout: 30_000, message: "Enter empties the message box" }).toBe("");
++        await expect.poll(() => evaluate<string>("document.querySelector('main')?.innerText ?? ''"), { timeout: 30_000 }).toContain(text);
++        // Which conversation it must be in stays the caller's check.
++        await expect.poll(async () => {
++          const threads = new Set([main, ...(await scoutAs(who)).tasks.map((task) => task.threadId)]);
++          const pages = await Promise.all([...threads].map((threadId) => wordsIn(who, threadId)));
++          return pages.some((page) => page.text.includes(text));
++        }, { timeout: 30_000, message: "the server has the message" }).toBe(true);
++      });
+     },
+     /** Types without sending. */
+     async draft(text: string) {
+diff --git a/scripts/testing/ui-failure-probe.ts b/scripts/testing/ui-failure-probe.ts
+index 12c14b206b78449d200bbaddea00e0befee5f8bd..2f781d6bd493670ddd92749c79082cdfd357e64e 100644
+--- a/scripts/testing/ui-failure-probe.ts
++++ b/scripts/testing/ui-failure-probe.ts
+@@ -67,3 +67,13 @@ export async function saveFailureState(label: string, page: ProbePage, targets:
+     await within(page.screenshot(`${base}.png`)).catch(() => {});
+   } catch { /* evidence must never change the test's own failure */ }
+ }
++
++/** Runs one step; if it fails, records what the page showed and throws the step's own error. */
++export async function recordingFailure<T>(label: string, page: ProbePage, targets: ProbeTarget[], step: () => PromiseLike<T>): Promise<T> {
++  try {
++    return await step();
++  } catch (error) {
++    await saveFailureState(label, page, targets);
++    throw error;
++  }
++}
+diff --git a/scripts/testing/workspace-backup-ui.e2e.test.ts b/scripts/testing/workspace-backup-ui.e2e.test.ts
+index 731e7a3456abb24e9c3fb7360298a38a8afc6c27..66f53506d95224827e879a554699c4a505c6783d 100644
+--- a/scripts/testing/workspace-backup-ui.e2e.test.ts
++++ b/scripts/testing/workspace-backup-ui.e2e.test.ts
+@@ -9,6 +9,7 @@ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+ import { waitForExit } from "../../server/testing/cleanup.ts";
+ import { runControlSeira } from "../control-seira.ts";
+ import { ENABLE_ADVANCED_UI, UI_TOOLS_DIR } from "./control-seira-ui.ts";
++import { controlPage, recordingFailure } from "./ui-failure-probe.ts";
+ 
+ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+ const binary = resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env });
+@@ -127,7 +128,8 @@ describe("full backup Settings in the real renderer", () => {
+     // A File is delivered through the native input's change event. This
+     // does not claim to automate the OS file-picker dialog.
+     await evaluate(`(() => { const input = document.querySelector('[role=dialog] input[type=file]'); const transfer = new DataTransfer(); transfer.items.add(new File(['encrypted fixture bytes'], 'fixture.seirabackup', { type: 'application/octet-stream' })); input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+-    await expect.poll(() => evaluate("document.querySelector('[role=dialog] input[autocomplete=off][type=password]')?.disabled")).toBe(false);
++    await recordingFailure("backup-import-password", controlPage(ui), [{ selector: "[role=dialog] input" }, { selector: "[role=dialog] button" }], () =>
++      expect.poll(() => evaluate("document.querySelector('[role=dialog] input[autocomplete=off][type=password]')?.disabled")).toBe(false));
+     await type("Password for this backup", "wrong password");
+     await click("Validate backup");
+     await expect.poll(snapshot, { timeout: 10_000 }).toContain("Fixture password rejected");
