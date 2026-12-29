@@ -25,7 +25,7 @@ import { browserRoot, profileDir, profileHash, profileKind, removeProfile, works
 import { BROWSER_CONTROL_REFUSAL, ProfileControl, type TakeResult } from "./control.ts";
 import { executeTool, personUrl, toolFailure, type ToolContext } from "./dispatch.ts";
 import { installedExtensions } from "./extensions.ts";
-import { HealthShown, pageHealthLine } from "./health.ts";
+import { HealthShown, humanCheckIsNew, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
 import { errorResult, shapeResult, textResult, withParts, type ToolResult } from "./shape.ts";
 import { TabRegistry, type Tab } from "./tabs.ts";
@@ -43,6 +43,8 @@ export const BROWSER_STUCK = `The browser engine is stuck. Press Restart in the 
 const RESTART_COST = "a restart closes every tab and loses page state such as form input";
 const PROBE_MS = 5_000;
 const CAPACITY_WAIT_MS = 30_000;
+/** Turnstile usually passes or asks for a click within this. */
+const HUMAN_CHECK_WAIT_MS = 5_000;
 const SERVER_TAB_LIMIT = 32;
 const PROFILE_TAB_LIMIT = 8;
 
@@ -592,17 +594,22 @@ export class BrowserService {
       closeBrowser: () => this.#stop(profile, null),
       pointer: (tab) => profile.hub.pointer(tab),
       paused: (tab, work) => profile.hub.paused(tab, work),
-      health: (tab) => this.#health(profile, tab),
+      health: (tab) => this.#health(profile, tab, deadline),
       secretOnPage: (tab) => this.#holds.refuses(profile.session, async () => tab.page.url(), tab.page.targetId),
       saveScreenshot: (data, pageUrl) => this.#saveScreenshot(profile, data, pageUrl),
       downloads: () => run.browser.downloads?.list() ?? [],
     };
   }
 
-  #health(profile: ProfileState, tab: Tab): string | null {
+  async #health(profile: ProfileState, tab: Tab, deadline: number): Promise<string | null> {
     let shown = profile.shown.get(tab);
     if (!shown) profile.shown.set(tab, shown = new HealthShown());
-    const line = pageHealthLine(tab.page.takeHealth(), { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown });
+    const report = tab.page.takeHealth();
+    const visit = { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown };
+    if (humanCheckIsNew(report, visit)) {
+      report.humanChecks = await tab.page.openHumanChecks(Math.max(0, Math.min(HUMAN_CHECK_WAIT_MS, deadline - Date.now() - 1_000)));
+    }
+    const line = pageHealthLine(report, visit);
     const gate = this.#options.egressNotice?.(profile.key) ?? null;
     return [line, gate].filter(Boolean).join(" ") || null;
   }

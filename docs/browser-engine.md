@@ -158,6 +158,11 @@ paths become `#`. The first read of a session only notes where the lists stand,
 and what the page reported while a person held the browser is theirs: neither
 the bot nor a step hears of it.
 
+On Seira's own driver the line also names a human check, such as a CAPTCHA, and
+tells the bot to hand it to the person. A Cloudflare Turnstile widget that is
+invisible or has passed is not named, and a visible one gets up to 5 seconds to
+pass on its own first.
+
 It is best effort, never proof of absence: the engine drops DevTools events past
 4,096 and does not record CSP, CORS or network-level failures, and the bot's
 prompt says so.

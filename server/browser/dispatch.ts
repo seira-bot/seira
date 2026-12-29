@@ -56,7 +56,7 @@ export interface ToolContext {
   pointer(tab: Tab): PointerReporter | undefined;
   /** Viewers' screencasts stop while a scaled capture renders, or they would show it. */
   paused<T>(tab: Tab, work: () => Promise<T>): Promise<T>;
-  health(tab: Tab): string | null;
+  health(tab: Tab): Promise<string | null>;
   secretOnPage(tab: Tab): Promise<boolean>;
   saveScreenshot(data: Buffer, pageUrl: string): string;
   downloads(): Download[];
@@ -177,7 +177,7 @@ async function act(context: ToolContext, tab: Tab | null, run: () => Promise<Too
     if (mark && !tab.page.dialogs.pending) await tab.page.navigations.follow(mark, Math.min(NAVIGATION_FOLLOW_MS, remaining(context)));
     const after = before && !tab.page.dialogs.pending ? await observe(tab) : null;
     const opened = observeChange ? await openedNote(context, tab, known) : null;
-    return withParts(result, before && after ? describePageChange(before, after) : null, opened, dialogNote(tab), context.health(tab));
+    return withParts(result, before && after ? describePageChange(before, after) : null, opened, dialogNote(tab), await context.health(tab));
   });
 }
 
@@ -194,7 +194,7 @@ export function pictureNote(shot: Pick<Screenshot, "width" | "height" | "scale" 
 async function snapshotResult(context: ToolContext, tab: Tab, { includeImage = false, save = false }: { includeImage?: boolean; save?: boolean } = {}): Promise<ToolResult> {
   const snapshot = await tab.page.snapshot();
   await context.browser.refreshTargets().catch(() => undefined);
-  const text = snapshotText({ ...describe(tab), tree: snapshot.tree, truncated: snapshot.truncated, frames: snapshot.frames, health: context.health(tab) });
+  const text = snapshotText({ ...describe(tab), tree: snapshot.tree, truncated: snapshot.truncated, frames: snapshot.frames, health: await context.health(tab) });
   if (!includeImage && !save) return textResult(text);
   const shot = await context.paused(tab, () => tab.page.screenshot());
   const saved = save ? context.saveScreenshot(shot.data, tab.page.url()) : null;
