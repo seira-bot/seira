@@ -19,7 +19,6 @@ supportedArchitectures:
 minimumReleaseAge: 10080
 trustPolicy: no-downgrade
 minimumReleaseAgeExclude:
-  - tar@8.0.2
   - cross-spawn@7.1.0 || 7.1.1
   - glob@14.0.6
 # semver@6.3.1 (Babel, through @vitejs/plugin-react) is the last 6.x release, published in July 2023 without
@@ -60,7 +59,7 @@ overrides:
   # PDF.js draws in the browser only; its native canvas is for Node.
   "pdfjs-dist>@napi-rs/canvas": "-"
   source-map-js@1: 1.2.4
-  tar@7: 8.0.2
+  tar@7: 8.1.6
   terser@5: 5.51.3
   undici@6: 6.29.1
   undici@7: 7.30.2
