@@ -20,12 +20,13 @@ import type { Backend, OpenedBrowser } from "./backends.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { isUnanswered } from "./cdp/errors.ts";
+import { humanChecksIn, type HumanCheck } from "./cdp/health.ts";
 import type { CdpPage } from "./cdp/page.ts";
 import { browserRoot, profileDir, profileHash, profileKind, removeProfile, workspaceId } from "./chrome/profile.ts";
 import { BROWSER_CONTROL_REFUSAL, ProfileControl, type TakeResult } from "./control.ts";
 import { executeTool, personUrl, toolFailure, type ToolContext } from "./dispatch.ts";
 import { installedExtensions } from "./extensions.ts";
-import { HealthShown, pageHealthLine } from "./health.ts";
+import { HealthShown, humanCheckIsNew, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
 import { errorResult, shapeResult, textResult, withParts, type ToolResult } from "./shape.ts";
 import { TabRegistry, type Tab } from "./tabs.ts";
@@ -43,6 +44,10 @@ export const BROWSER_STUCK = `The browser engine is stuck. Press Restart in the 
 const RESTART_COST = "a restart closes every tab and loses page state such as form input";
 const PROBE_MS = 5_000;
 const CAPACITY_WAIT_MS = 30_000;
+/** Turnstile usually passes or asks for a click within this. */
+const HUMAN_CHECK_WAIT_MS = 5_000;
+/** Kept from a call's time for the answer itself. */
+const ANSWER_MS = 1_000;
 const SERVER_TAB_LIMIT = 32;
 const PROFILE_TAB_LIMIT = 8;
 
@@ -98,6 +103,7 @@ export class ProfileState {
   readonly hub: ViewerHub;
   readonly downloadDir: string;
   readonly shown = new WeakMap<Tab, HealthShown>();
+  readonly humanChecks = new WeakMap<Tab, HumanCheck[]>();
   run: Running | null = null;
   starting: Promise<Running> | null = null;
   /** The Chrome the pending start is opening; a stop waits for it. */
@@ -592,6 +598,7 @@ export class BrowserService {
       closeBrowser: () => this.#stop(profile, null),
       pointer: (tab) => profile.hub.pointer(tab),
       paused: (tab, work) => profile.hub.paused(tab, work),
+      settleHumanChecks: (tab) => this.#settleHumanChecks(profile, tab, deadline),
       health: (tab) => this.#health(profile, tab),
       secretOnPage: (tab) => this.#holds.refuses(profile.session, async () => tab.page.url(), tab.page.targetId),
       saveScreenshot: (data, pageUrl) => this.#saveScreenshot(profile, data, pageUrl),
@@ -599,10 +606,35 @@ export class BrowserService {
     };
   }
 
-  #health(profile: ProfileState, tab: Tab): string | null {
+  #shown(profile: ProfileState, tab: Tab): HealthShown {
     let shown = profile.shown.get(tab);
     if (!shown) profile.shown.set(tab, shown = new HealthShown());
-    const line = pageHealthLine(tab.page.takeHealth(), { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown });
+    return shown;
+  }
+
+  async #settleHumanChecks(profile: ProfileState, tab: Tab, deadline: number): Promise<void> {
+    const { page } = tab;
+    const until = Math.min(Date.now() + HUMAN_CHECK_WAIT_MS, deadline - ANSWER_MS);
+    const left = () => Math.max(0, until - Date.now());
+    for (;;) {
+      profile.humanChecks.set(tab, []);
+      const { loaderId } = page.lifecycle;
+      if (!humanCheckIsNew(humanChecksIn(page.frames.all()), { pageUrl: page.url(), loaderId, shown: this.#shown(profile, tab) })) return;
+      const mark = page.navigations.mark();
+      const open = await page.openHumanChecks(left(), () => profile.control.owner !== null);
+      if (open === null) return;
+      await page.navigations.follow(mark, Math.max(ANSWER_MS, left()));
+      if (page.lifecycle.loaderId === loaderId) {
+        profile.humanChecks.set(tab, open);
+        return;
+      }
+      if (left() === 0) return;
+    }
+  }
+
+  #health(profile: ProfileState, tab: Tab): string | null {
+    const report = { ...tab.page.takeHealth(), humanChecks: profile.humanChecks.get(tab) ?? [] };
+    const line = pageHealthLine(report, { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown: this.#shown(profile, tab) });
     const gate = this.#options.egressNotice?.(profile.key) ?? null;
     return [line, gate].filter(Boolean).join(" ") || null;
   }
