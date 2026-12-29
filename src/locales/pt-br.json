@@ -601,6 +601,8 @@
   "releaseNotes.allChanges": "Ver todas as mudanças",
   "releaseNotes.continue": "Continuar",
   "releaseNotes.close": "Fechar",
+  "releaseNotes.items.humanCheckPassed.title": "Bots param menos em verificações humanas da Cloudflare",
+  "releaseNotes.items.humanCheckPassed.body": "Com Novo navegador ativado (o padrão), um bot podia pedir ajuda em uma verificação Cloudflare Turnstile que já tinha passado ou que ninguém vê. Agora ele espera até 5 segundos e só pede ajuda se uma visível ainda aguardar. Isso não muda quais verificações a Cloudflare deixa passar.",
   "releaseNotes.items.optionSecrets.title": "Mais senhas ficam ocultas em Exportar diagnóstico",
   "releaseNotes.items.optionSecrets.body": "No arquivo de Exportar diagnóstico, uma senha podia ficar legível em algumas linhas com uma opção como --token. Agora o Seira oculta mais dessas linhas, mas não encontra todas as senhas. Revise cada arquivo antes de compartilhar e troque as senhas que já compartilhou.",
   "releaseNotes.items.ownReports.title": "Relatórios de automações ganham conversa própria",

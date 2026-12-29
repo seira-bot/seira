@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.247 and the secrets after an option", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.247");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["optionSecrets", "ownReports"]);
+  it("starts with 0.1.248 and the human check that already passed", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.248");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["humanCheckPassed"]);
+  });
+  it("keeps the secrets after an option for 0.1.247", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.247")!.items.map(item => item.id)).toEqual(["optionSecrets", "ownReports"]);
   });
   it("keeps the MCP server that one bot turned off for 0.1.246", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.246")!.items.map(item => item.id)).toEqual(["mcpOneBotOff", "failedWorkContinued"]);
