@@ -49,9 +49,9 @@ interface PageVisit { pageUrl: string; loaderId: string | null; shown: HealthSho
 const checkSignature = (kind: HumanCheck["kind"]) => `h\u0000${kind}`;
 
 /** Whether the page has a human check this visit has not been told about. */
-export function humanCheckIsNew(report: HealthReport, { pageUrl, loaderId, shown }: PageVisit): boolean {
+export function humanCheckIsNew(checks: readonly HumanCheck[], { pageUrl, loaderId, shown }: PageVisit): boolean {
   const visit = visitOf(pageUrl, loaderId);
-  return report.humanChecks.some((check) => !shown.has(visit, checkSignature(check.kind)));
+  return checks.some((check) => !shown.has(visit, checkSignature(check.kind)));
 }
 
 /** Null when there is nothing new to say. Every part is page output: sanitized, capped and quoted. */

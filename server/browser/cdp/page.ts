@@ -421,9 +421,9 @@ export class CdpPage implements ActionContext, WaitContext {
     return this.health.take(this.frames.all());
   }
 
-  /** The human checks a person still has to answer; none while a dialog holds the page's scripts. */
-  async openHumanChecks(waitMs: number): Promise<HumanCheck[]> {
-    return this.dialogs.pending ? [] : openHumanChecks(this.frames, waitMs);
+  /** The human checks a person still has to answer; null when a dialog, which holds the page's scripts, or `stopped` left it unknown. */
+  async openHumanChecks(waitMs: number, stopped: () => boolean): Promise<HumanCheck[] | null> {
+    return openHumanChecks(this.frames, waitMs, () => this.dialogs.pending !== null || stopped());
   }
 
   /** What a copy or cut key press just put on the page's clipboard, from any frame. */

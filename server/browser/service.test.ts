@@ -228,6 +228,53 @@ describe("a person and the bot sharing one browser", () => {
     expect((await call("agent_browser_status")).isError).toBeUndefined();
   });
 
+  const HUMAN_CHECK = "human check (Cloudflare Turnstile)";
+
+  it("reads the page after a Turnstile widget passed on its own, and does not name it", async () => {
+    const { call, text, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const page = [...backend.chrome.pages.values()][0]!;
+    let waiting = true;
+    backend.chrome.turnstile(page, () => waiting);
+    await sleep(10);
+    setTimeout(() => { waiting = false; page.text += "\nWelcome"; page.elements = [...page.elements, { role: "button", name: "Enter", box: [10, 200, 80, 30] }]; }, 300);
+    const snapshot = text(await call("agent_browser_snapshot"));
+    expect(snapshot).toContain(`button "Enter"`);
+    expect(snapshot).not.toContain(HUMAN_CHECK);
+    waiting = true;
+    setTimeout(() => { waiting = false; page.text += "\nGranted"; }, 300);
+    const clicked = text(await call("agent_browser_click", { selector: "#go" }));
+    expect(clicked).toContain("Granted");
+    expect(clicked).not.toContain(HUMAN_CHECK);
+  });
+
+  it("names a Turnstile widget that keeps waiting, once, and waits for it once", async () => {
+    const { call, text, backend } = setup({ callBudgetMs: 2_500 });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chrome.turnstile([...backend.chrome.pages.values()][0]!, () => true);
+    await sleep(10);
+    expect(text(await call("agent_browser_snapshot"))).toContain(HUMAN_CHECK);
+    const from = Date.now();
+    expect(text(await call("agent_browser_snapshot"))).not.toContain(HUMAN_CHECK);
+    expect(Date.now() - from).toBeLessThan(500);
+  });
+
+  it("stops waiting for a widget when a person takes over, and names it to the bot afterwards", async () => {
+    const { service, call, text, target, backend } = setup({ takeoverMs: 4_000 });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chrome.turnstile([...backend.chrome.pages.values()][0]!, () => true);
+    await sleep(10);
+    const snapshot = call("agent_browser_snapshot").catch((error: unknown) => error);
+    await sleep(50);
+    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 2560, maxHeight: 1600 }, () => {});
+    const from = Date.now();
+    await viewer.input({ type: "takeControl" });
+    expect(Date.now() - from).toBeLessThan(2_000);
+    expect(String(await snapshot)).toContain(BROWSER_CONTROL_REFUSAL);
+    await viewer.input({ type: "releaseControl" });
+    expect(text(await call("agent_browser_snapshot"))).toContain(HUMAN_CHECK);
+  }, 15_000);
+
   it("waits for the bot's running action before the person's control starts, and turns that action's answer into the refusal", async () => {
     const { service, call, target, backend } = setup({ takeoverMs: 2_000 });
     await call("agent_browser_open", { url: "https://example.com/form" });

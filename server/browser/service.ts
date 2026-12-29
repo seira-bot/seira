@@ -20,6 +20,7 @@ import type { Backend, OpenedBrowser } from "./backends.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { isUnanswered } from "./cdp/errors.ts";
+import { humanChecksIn, type HumanCheck } from "./cdp/health.ts";
 import type { CdpPage } from "./cdp/page.ts";
 import { browserRoot, profileDir, profileHash, profileKind, removeProfile, workspaceId } from "./chrome/profile.ts";
 import { BROWSER_CONTROL_REFUSAL, ProfileControl, type TakeResult } from "./control.ts";
@@ -45,6 +46,8 @@ const PROBE_MS = 5_000;
 const CAPACITY_WAIT_MS = 30_000;
 /** Turnstile usually passes or asks for a click within this. */
 const HUMAN_CHECK_WAIT_MS = 5_000;
+/** Kept from a call's time for the answer itself. */
+const ANSWER_MS = 1_000;
 const SERVER_TAB_LIMIT = 32;
 const PROFILE_TAB_LIMIT = 8;
 
@@ -100,6 +103,7 @@ export class ProfileState {
   readonly hub: ViewerHub;
   readonly downloadDir: string;
   readonly shown = new WeakMap<Tab, HealthShown>();
+  readonly humanChecks = new WeakMap<Tab, HumanCheck[]>();
   run: Running | null = null;
   starting: Promise<Running> | null = null;
   /** The Chrome the pending start is opening; a stop waits for it. */
@@ -594,22 +598,37 @@ export class BrowserService {
       closeBrowser: () => this.#stop(profile, null),
       pointer: (tab) => profile.hub.pointer(tab),
       paused: (tab, work) => profile.hub.paused(tab, work),
-      health: (tab) => this.#health(profile, tab, deadline),
+      settleHumanChecks: (tab) => this.#settleHumanChecks(profile, tab, deadline),
+      health: (tab) => this.#health(profile, tab),
       secretOnPage: (tab) => this.#holds.refuses(profile.session, async () => tab.page.url(), tab.page.targetId),
       saveScreenshot: (data, pageUrl) => this.#saveScreenshot(profile, data, pageUrl),
       downloads: () => run.browser.downloads?.list() ?? [],
     };
   }
 
-  async #health(profile: ProfileState, tab: Tab, deadline: number): Promise<string | null> {
+  #shown(profile: ProfileState, tab: Tab): HealthShown {
     let shown = profile.shown.get(tab);
     if (!shown) profile.shown.set(tab, shown = new HealthShown());
-    const report = tab.page.takeHealth();
-    const visit = { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown };
-    if (humanCheckIsNew(report, visit)) {
-      report.humanChecks = await tab.page.openHumanChecks(Math.max(0, Math.min(HUMAN_CHECK_WAIT_MS, deadline - Date.now() - 1_000)));
+    return shown;
+  }
+
+  async #settleHumanChecks(profile: ProfileState, tab: Tab, deadline: number): Promise<void> {
+    const { page } = tab;
+    const found = humanChecksIn(page.frames.all());
+    if (!humanCheckIsNew(found, { pageUrl: page.url(), loaderId: page.lifecycle.loaderId, shown: this.#shown(profile, tab) })) {
+      profile.humanChecks.set(tab, []);
+      return;
     }
-    const line = pageHealthLine(report, visit);
+    const left = () => Math.max(0, deadline - Date.now() - ANSWER_MS);
+    const mark = page.navigations.mark();
+    const open = await page.openHumanChecks(Math.min(HUMAN_CHECK_WAIT_MS, left()), () => profile.control.owner !== null);
+    profile.humanChecks.set(tab, open ?? []);
+    if (open !== null) await page.navigations.follow(mark, Math.min(HUMAN_CHECK_WAIT_MS, left()));
+  }
+
+  #health(profile: ProfileState, tab: Tab): string | null {
+    const report = { ...tab.page.takeHealth(), humanChecks: profile.humanChecks.get(tab) ?? [] };
+    const line = pageHealthLine(report, { pageUrl: tab.page.url(), loaderId: tab.page.lifecycle.loaderId, shown: this.#shown(profile, tab) });
     const gate = this.#options.egressNotice?.(profile.key) ?? null;
     return [line, gate].filter(Boolean).join(" ") || null;
   }
