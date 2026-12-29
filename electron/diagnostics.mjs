@@ -99,6 +99,12 @@ const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|
 // from the mark: a look back over the blanks would be read again at every blank of a long run.
 const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
 
+// `<token>--token name=value`, `<token>--token name: value`: masking the name as the flag's value would leave
+// the value with no name for a later masker, and a line can carry a second such pair, so the rest is masked.
+// A name or flag that ends the line stays: its value is on the next one.
+const NAMED_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/-]+["']?[ \t]*[:=]+[ \t]*[^ \t=:])(.+)/gi;
+const NAME_AT_LINE_END = /(?:--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie)["']?[ \t]*[:=])[ \t]*$/i;
+
 // Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
 const TRAILING_SECRET_NAME = new RegExp(
   `(?:(?:--)?(?:${CREDENTIAL_ENV_NAMES.join("|")}|api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?["']?[:=]?|bearer)$`,
@@ -161,6 +167,10 @@ export function redactSecretsInLine(line) {
   }
   out = out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
   out = out.replace(ADDRESS_PASSWORD, (_match, user, password) => `${user}${mask(password)}@`);
+  out = out.replace(NAMED_AFTER_MARK, (_match, flag, rest) => {
+    const name = NAME_AT_LINE_END.exec(rest.slice(-40))?.[0] ?? "";
+    return `${flag}${mask(rest.slice(0, rest.length - name.length))}${name}`;
+  });
   return out.replace(FLAG_AFTER_MARK, (found, flag) => `${flag}${mask(found.slice(flag.length))}`);
 }
 

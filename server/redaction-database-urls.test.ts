@@ -98,3 +98,44 @@ describe("a long run of blanks", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+describe("a name after a flag that stands against a masked token", () => {
+  const chain = (line: string) => redactReportText(redactSecretsInLine(line));
+
+  it.each([
+    ["ya29", `${GOOGLE}--token SMTP_PASS="${SECRET}"`],
+    ["sk-ant", `${ANTHROPIC}--token pwd: ${SECRET}`],
+  ])("keeps the value hidden after a %s token", (_token, line) => {
+    expect(chain(line)).not.toContain(SECRET);
+  });
+
+  it.each(["SMTP_PASS", "pwd", "password", "token"])("keeps the value of %s hidden", (name) => {
+    for (const join of ["=", " =", " = ", ": ", " : "]) {
+      for (const value of [SECRET, `"${SECRET}"`, `'${SECRET}'`]) {
+        const line = `${GOOGLE}--token ${name}${join}${value}`;
+        expect(chain(line), line).not.toContain(SECRET);
+      }
+    }
+  });
+
+  it("keeps both values hidden when a second name follows", () => {
+    for (const line of [`${GOOGLE}--token pwd ='${SECRET},authorization ='Other7value`, `${GOOGLE}--token A/authorization=${SECRET}`]) {
+      expect(chain(line), line).not.toContain(SECRET);
+      expect(chain(line), line).not.toContain("Other7value");
+    }
+  });
+
+  it.each(["--token", "password:", "api_key ="])("keeps a %s at the end of the line, for the value on the next one", (name) => {
+    expect(chain(`${GOOGLE}--token pwd: x ${name}\n${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it("keeps the flag, and reads long runs after it in linear time", () => {
+    expect(redactSecretsInLine(`${GOOGLE}--token pwd: ${SECRET}`)).toContain("»--token ");
+    const run = 256 * 1024;
+    for (const tail of [" ".repeat(run), "a".repeat(run), `a${" ".repeat(run)}`, `a${"=".repeat(run)}`, `a:${" ".repeat(run)}`]) {
+      const started = performance.now();
+      redactSecretsInLine(`${GOOGLE}--token ${tail}`);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+});
