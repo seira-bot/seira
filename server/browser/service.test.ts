@@ -259,6 +259,47 @@ describe("a person and the bot sharing one browser", () => {
     expect(Date.now() - from).toBeLessThan(500);
   });
 
+  it.each(["agent_browser_read", "agent_browser_screenshot"])("answers %s with the page after a Turnstile widget passed", async (tool) => {
+    const { call, text, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/challenge" });
+    const page = [...backend.chrome.pages.values()][0]!;
+    let waiting = true;
+    backend.chrome.turnstile(page, () => waiting);
+    await sleep(10);
+    setTimeout(() => { waiting = false; backend.chrome.redirect(page, "https://example.com/welcome"); }, 300);
+    const answer = text(await call(tool));
+    expect(answer).toContain("https://example.com/welcome");
+    expect(answer).not.toContain(HUMAN_CHECK);
+  });
+
+  it("does not name a check of the page before on the page it went to", async () => {
+    const { call, text, backend } = setup({ callBudgetMs: 4_000 });
+    await call("agent_browser_open", { url: "https://example.com/challenge" });
+    const page = [...backend.chrome.pages.values()][0]!;
+    backend.chrome.turnstile(page, () => true);
+    await sleep(10);
+    const session = backend.chrome.sent.find((sent) => sent.method === "Page.enable" && sent.sessionId)!.sessionId!;
+    setTimeout(() => backend.chrome.event("Page.frameRequestedNavigation", { frameId: page.targetId, disposition: "currentTab", url: "https://example.com/welcome" }, session), 1_000);
+    setTimeout(() => backend.chrome.redirect(page, "https://example.com/welcome"), 3_200);
+    const answer = text(await call("agent_browser_snapshot"));
+    expect(answer).toContain("https://example.com/welcome");
+    expect(answer).not.toContain(HUMAN_CHECK);
+  });
+
+  it("stops waiting for a widget when the page opens a dialog", async () => {
+    const { call, text, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const page = [...backend.chrome.pages.values()][0]!;
+    backend.chrome.turnstile(page, () => true);
+    await sleep(10);
+    setTimeout(() => backend.chrome.alert(page, "Hi"), 300);
+    const from = Date.now();
+    const clicked = text(await call("agent_browser_click", { selector: "#go" }));
+    expect(Date.now() - from).toBeLessThan(3_000);
+    expect(clicked).toContain("The page opened a alert dialog");
+    expect(clicked).not.toContain(HUMAN_CHECK);
+  });
+
   it("stops waiting for a widget when a person takes over, and names it to the bot afterwards", async () => {
     const { service, call, text, target, backend } = setup({ takeoverMs: 4_000 });
     await call("agent_browser_open", { url: "https://example.com/form" });

@@ -5,6 +5,8 @@ import type { FrameRecord, FrameTree } from "./frames.ts";
 import { type HumanCheck, humanChecksIn } from "./health.ts";
 
 const POLL_MS = 250;
+/** How long one look at the widgets may take on a slow page. */
+const PROBE_MS = 1_000;
 const TURNSTILE: HumanCheck["kind"] = "Cloudflare Turnstile";
 
 /**
@@ -48,7 +50,7 @@ export async function openHumanChecks(frames: FrameTree, waitMs: number, stopped
     let timer: NodeJS.Timeout | undefined;
     const waiting = await Promise.race([
       Promise.all(widgets.map((widget) => waits(frames, widget))).then((answers) => answers.some(Boolean)),
-      new Promise<true>((resolve) => { timer = setTimeout(resolve, POLL_MS, true); }),
+      new Promise<true>((resolve) => { timer = setTimeout(resolve, Math.max(POLL_MS, Math.min(PROBE_MS, deadline - Date.now())), true); }),
     ]).finally(() => clearTimeout(timer));
     if (!waiting) return checks.filter((check) => check.kind !== TURNSTILE);
     if (Date.now() + POLL_MS > deadline) return stopped() ? null : checks;

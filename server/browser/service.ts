@@ -614,16 +614,22 @@ export class BrowserService {
 
   async #settleHumanChecks(profile: ProfileState, tab: Tab, deadline: number): Promise<void> {
     const { page } = tab;
-    const found = humanChecksIn(page.frames.all());
-    if (!humanCheckIsNew(found, { pageUrl: page.url(), loaderId: page.lifecycle.loaderId, shown: this.#shown(profile, tab) })) {
+    const until = Math.min(Date.now() + HUMAN_CHECK_WAIT_MS, deadline - ANSWER_MS);
+    const left = () => Math.max(0, until - Date.now());
+    for (;;) {
       profile.humanChecks.set(tab, []);
-      return;
+      const { loaderId } = page.lifecycle;
+      if (!humanCheckIsNew(humanChecksIn(page.frames.all()), { pageUrl: page.url(), loaderId, shown: this.#shown(profile, tab) })) return;
+      const mark = page.navigations.mark();
+      const open = await page.openHumanChecks(left(), () => profile.control.owner !== null);
+      if (open === null) return;
+      await page.navigations.follow(mark, Math.max(ANSWER_MS, left()));
+      if (page.lifecycle.loaderId === loaderId) {
+        profile.humanChecks.set(tab, open);
+        return;
+      }
+      if (left() === 0) return;
     }
-    const left = () => Math.max(0, deadline - Date.now() - ANSWER_MS);
-    const mark = page.navigations.mark();
-    const open = await page.openHumanChecks(Math.min(HUMAN_CHECK_WAIT_MS, left()), () => profile.control.owner !== null);
-    profile.humanChecks.set(tab, open ?? []);
-    if (open !== null) await page.navigations.follow(mark, Math.min(HUMAN_CHECK_WAIT_MS, left()));
   }
 
   #health(profile: ProfileState, tab: Tab): string | null {

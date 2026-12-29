@@ -182,6 +182,16 @@ export class FakeChrome implements CdpTransport {
     this.event("Page.frameNavigated", { frame: { id, parentId: page.targetId, url: "https://challenges.cloudflare.com/turnstile", loaderId: "LF" } }, session);
   }
 
+  /** The page goes to another address by itself. */
+  redirect(page: FakePage, url: string): void {
+    this.#load(page, url);
+  }
+
+  /** The page opens an alert. */
+  alert(page: FakePage, message: string): void {
+    this.event("Page.javascriptDialogOpening", { type: "alert", message, url: page.url, hasBrowserHandler: false }, this.#mainSession(page));
+  }
+
   /** A page opening another tab, as window.open or a target=_blank link does. */
   popup(opener: FakePage, url: string): FakePage {
     const page = this.#createPage(url, opener.targetId);

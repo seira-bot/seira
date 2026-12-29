@@ -168,8 +168,9 @@ async function openedNote(context: ToolContext, tab: Tab, known: ReadonlySet<str
   return opened.map((candidate) => `The page opened a new tab ${candidate.id} at ${sanitizeUrl(candidate.page.url()) || candidate.page.url()}${candidate === front ? ", now in front" : ""}; take a snapshot to act on it.`).join(" ");
 }
 
-/** Runs `run` as bot work on `tab` (or the whole browser), with what the page did and reported after it. */
-async function act(context: ToolContext, tab: Tab | null, run: () => Promise<ToolResult>, { observeChange = false } = {}): Promise<ToolResult> {
+/** Runs `run` as bot work on `tab` (or the whole browser), with what the page did and reported after it. A `run` that
+ * `readsPage` for its answer settles the human checks itself, before it reads. */
+async function act(context: ToolContext, tab: Tab | null, run: () => Promise<ToolResult>, { observeChange = false, readsPage = false } = {}): Promise<ToolResult> {
   return context.control.agent(tab, async () => {
     const known = new Set(context.tabs.list().map((candidate) => candidate.id));
     const before = observeChange && tab ? await observe(tab) : null;
@@ -178,7 +179,7 @@ async function act(context: ToolContext, tab: Tab | null, run: () => Promise<Too
     if (!tab || result.isError) return result;
     // An open dialog blocks the page's scripts, so the page is read again only once it is answered.
     if (mark && !tab.page.dialogs.pending) await tab.page.navigations.follow(mark, Math.min(NAVIGATION_FOLLOW_MS, remaining(context)));
-    await context.settleHumanChecks(tab);
+    if (!readsPage) await context.settleHumanChecks(tab);
     const after = before && !tab.page.dialogs.pending ? await observe(tab) : null;
     const opened = observeChange ? await openedNote(context, tab, known) : null;
     return withParts(result, before && after ? describePageChange(before, after) : null, opened, dialogNote(tab), context.health(tab));
@@ -286,18 +287,20 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
       return act(context, tab, async () => {
         await tab.page.bringToFront();
         if (call.input.url !== undefined && call.input.url.trim() !== "") await tab.page.navigate(agentUrl(call.input.url), { readiness: "load", timeoutMs: remaining(context) });
+        await context.settleHumanChecks(tab);
         return textResult(`${pageLabel(describe(tab))}\n${await readText(tab, call.input)}`);
-      });
+      }, { readsPage: true });
     }
     case "agent_browser_screenshot": {
       const tab = tabOf(context, call.input.tab);
       const target = call.input.ref !== undefined || call.input.selector !== undefined ? element(call.input, false) : undefined;
       return act(context, tab, async () => {
         await tab.page.bringToFront();
+        await context.settleHumanChecks(tab);
         const shot = await context.paused(tab, () => tab.page.screenshot({ fullPage: call.input.fullPage === true, ...(target && !("x" in target) ? { target } : {}) }));
         const note = pictureNote(shot, target ? "element" : call.input.fullPage === true ? "page" : "viewport");
         return { content: [{ type: "text", text: `Screenshot of ${pageLabel(describe(tab))}, ${note}` }, { type: "image", data: shot.data.toString("base64"), mimeType: "image/png" }] };
-      });
+      }, { readsPage: true });
     }
     case "agent_browser_click": {
       const tab = tabOf(context, call.input.tab);
