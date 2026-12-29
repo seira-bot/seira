@@ -625,6 +625,8 @@
   "releaseNotes.allChanges": "See all changes",
   "releaseNotes.continue": "Continue",
   "releaseNotes.close": "Close",
+  "releaseNotes.items.humanCheckPassed.title": "Bots stop less often at a Cloudflare human check",
+  "releaseNotes.items.humanCheckPassed.body": "With New browser on (the default), a bot could ask you to help with a Cloudflare Turnstile check that had already passed or that nobody can see. It now gives a check up to 5 seconds to pass, and asks only if a visible one still waits. This does not change which checks Cloudflare lets pass.",
   "releaseNotes.items.optionSecrets.title": "More passwords are hidden in Export diagnostics",
   "releaseNotes.items.optionSecrets.body": "In the file from Export diagnostics, a password could stay readable in some lines with an option such as --token. Seira now hides more of those lines, but it cannot find every password. Read each file before you share it, and change any password you shared.",
   "releaseNotes.items.ownReports.title": "Automation reports get a thread of their own",
