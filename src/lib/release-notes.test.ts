@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.248 and the human check that already passed", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.248");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["humanCheckPassed"]);
+  it("starts with 0.1.249 and the chats of users without skills", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.249");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["userChatSkills", "skillsByAsk", "slashSkills", "readDraftAi"]);
+  });
+  it("keeps the human check that already passed for 0.1.248", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.248")!.items.map(item => item.id)).toEqual(["humanCheckPassed"]);
   });
   it("keeps the secrets after an option for 0.1.247", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.247")!.items.map(item => item.id)).toEqual(["optionSecrets", "ownReports"]);
