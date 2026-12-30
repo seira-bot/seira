@@ -1,5 +1,8 @@
 import { GUEST_EDITING } from "./document-guests.ts";
 import { GITHUB_APP_TOOL_NAMES } from "./github-app.ts";
+import type { SettingsPlaceId } from "./settings-places.ts";
+import type { UiPlaceId } from "./ui-places.ts";
+import { WHATSAPP_FEATURES } from "./whatsapp-features.ts";
 
 /** One thing the app offers, in the words the person sees. A bot reads this catalog (app_settings action=features)
  * to answer where something is and what it does, so a page, tab, agent tool, slash command or release note with
@@ -10,6 +13,8 @@ export interface AppFeature {
   name: string;
   /** Where the person finds it; never a menu path that does not exist. */
   place: string;
+  /** Candidate for navigation. Only the viewer's authorized place lookup can supply directions. */
+  placeId?: SettingsPlaceId | UiPlaceId;
   /** What it is and how it differs from the feature next to it, in at most 240 characters. */
   does: string;
   /** Agent tools a bot calls for this feature. */
@@ -32,6 +37,7 @@ export const INTERNAL_AGENT_TOOLS: ReadonlySet<string> = new Set(["tool_result_r
 export const APP_FEATURES: readonly AppFeature[] = [
   {
     id: "chat-preview",
+    placeId: "advanced-mode",
     name: "Chat preview",
     place: "Settings → Appearance → View",
     does: "Compare Simple, Advanced and Panel. Try sample conversations with Iris, Milo or Kiri without sending messages. Undo restores your previous view.",
@@ -39,13 +45,15 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "suggested-next-message",
+    placeId: "composer.field",
     name: "Suggested next message",
     place: "The chat box of a bot's own chat, in grey while the box is empty, after the bot answers",
-    does: "A guess at what you might say next, from the bot or Claude Code. Tab or → puts it in the box, Tab again shows the next. On the phone apps, Space puts it in and other suggestions are rows to tap. Never sent for you.",
+    does: "A guess at what you might say next, from the bot or Claude Code. Tab or the right arrow puts it in the box, Tab again shows the next. On the phone apps, Space puts it in and other suggestions are rows to tap. Never sent for you.",
     releaseNotes: ["nextMessage"],
   },
   {
     id: "panel-mode",
+    placeId: "advanced-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show side by side in a window at least 768 px wide; narrower, the bot list, the thread list and the chat show one at a time, and Back moves one level up. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
@@ -53,6 +61,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "panel-activity",
+    placeId: "advanced-mode",
     name: "Activity in Panel",
     place: "Panel mode: Activity at the top of pane 1",
     does: "Pane 2 lists the threads waiting on you or failed in every bot and room, newest first, then Recently opened. A row, or a thread picked with Ctrl or Cmd + K, selects its bot or room in pane 1, lists its threads in pane 2 and opens it.",
@@ -60,6 +69,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "panel-side-pane",
+    placeId: "advanced-mode",
     name: "Side pane",
     place: "Panel mode: the Screen, Files, Details and Run log buttons at the right of the chat header (a group chat has Details only). Details is the bot's or group chat's panel. On a phone, one Side pane button in the chat header opens a sheet with those buttons at its top",
     does: "One view at a time, the Inbox too. Docked from 1280 px, over the chat from 1024 px, a step after the chat below that; on a phone a half-height sheet the handle makes full. Esc closes it; on a phone also Back, ×, swipe down or a tap above.",
@@ -67,12 +77,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "panel-chat",
+    placeId: "advanced-mode",
     name: "Panel chat",
     place: "Panel mode: the chat right of the thread list. The turn's receipt is in the side pane under Details, Last turn, and under Run log, with View trace",
     does: "Flat rows with a head per run of messages; one closed tools line per turn; amber Needs-you cards for a question, an approval or a failed turn, on a phone above the message box. Simple's message box with the model picker.",
   },
   {
     id: "panel-thread-actions",
+    placeId: "advanced-mode",
     name: "Thread actions in Panel",
     place: "Panel view, the thread list next to the sidebar: a thread's ••• button or right-click, its pin and archive buttons, and Sort and Select under Search threads. On a phone: tap ••• or touch and hold a thread, a bot or a group chat, and its actions open as a sheet from the bottom",
     does: "Rename, pin, mark read or unread, snooze, archive, move to a folder (bots) or delete a thread; sort or select several. Delete asks first and offers Archive instead. Archive and snooze offer Undo (Ctrl/Cmd + Z).",
@@ -80,6 +92,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "track-thread",
+    placeId: "chat.more",
     name: "Track this",
     place: "The ••• menu of a thread, the chat's own ••• menu, and in Simple mode the Details tab of the bot's panel. For a group chat, its ••• menu",
     does: "Marks a thread as work, with a line in the chat; a bot's thread gets a card on the Board. Don't track, there or in the menu, takes the mark away; Rename names the work. When a bot closed the thread, the line says Done, with Open result.",
@@ -87,6 +100,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "panel-thread-keys",
+    placeId: "advanced-mode",
     name: "Thread list keys in Panel",
     place: "Panel view, the thread list next to the sidebar. The switch is in Keyboard Shortcuts (Ctrl or Cmd + /), under Single-key shortcuts",
     does: "One Tab stop, in Activity too: ↑/↓, Home and End move between threads, Enter opens. In a thread list, N starts a thread while the list has focus and / jumps to Search threads. The switch turns N, / and ? off.",
@@ -101,6 +115,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "thread-trash",
+    placeId: "trash",
     name: "Trash",
     place: "Settings → Data → Trash, or Trash in the + menu of the sidebar; Undo shows for 8 seconds after a delete",
     does: "A deleted thread stays in the Trash for 30 days. Restore brings it back with its messages and files. Delete now removes it for good. Only people can empty it; bots cannot see it.",
@@ -108,6 +123,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "storage-report",
+    placeId: "storage-report",
     name: "Space used by bots",
     place: "Settings → Data → Space used by bots; one bot's size is also under Usage in its advanced settings",
     does: "Disk space per bot, biggest first: folder (memory, skills), thread files and engine sessions. Free up deletes old update downloads (desktop app) and unused temporary files. Only the owner or an admin sees it.",
@@ -115,6 +131,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "clear-chat-history",
+    placeId: "storage-report",
     name: "Clear chat history",
     place: "Settings → Data → Space used by bots, or Usage in a bot's advanced settings",
     does: "Removes conversations for good, of one bot or all, any age or not used in 7, 30 or 90 days, with messages, work folders and attachments. Running ones and the bot's memory, routines and settings stay. Shows the space first.",
@@ -122,12 +139,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "clear-bot",
+    placeId: "panel.settings",
     name: "Clear everything for a bot",
     place: "Usage in a bot's advanced settings, then Clear everything…",
     does: "Removes one bot's conversations, memory and own skills for good, after the person types its name. The bot stays with its instructions, routines, keys and settings. Only someone who may delete the bot can do it; bots have no tool for it.",
   },
   {
     id: "chat-cleanup",
+    placeId: "storage-report",
     name: "Clear old conversations automatically",
     place: "Settings → Data → Space used by bots",
     does: "Off by default. Once a person turns it on, conversations not used for 30, 90, 180 or 365 days are removed for good. Pinned, unread, snoozed, running and trashed ones stay, and on a Team Cloud each person's private ones.",
@@ -169,6 +188,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "hide-this-computer",
+    placeId: "your-computers",
     name: "Hide This computer",
     place: "Settings → Updates & help → Your computers (desktop app, Advanced or Panel)",
     does: "A switch, Use this app only for my servers, hides This computer everywhere in the app. From the next launch only the saved server opens. Show This computer again undoes it. The welcome screen offers it on the first launch.",
@@ -176,6 +196,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "bring-bots-back",
+    placeId: "your-computers",
     name: "Bring bots back to this computer",
     place: "The server menu at the top of the sidebar, or next to This computer in Settings → Updates & help → Your computers (desktop app)",
     does: "After Make <server> my home, this computer's copy is stopped, so there is no plain switch to it. This opens it again with every routine off. The bots also stay on the server.",
@@ -183,6 +204,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "memory-for-bots",
+    placeId: "limits",
     name: "Memory for bots",
     place: "Settings → You and your bots → Limits (Advanced or Panel)",
     does: "All bot work on this computer shares one memory limit, so a heavy task cannot use the memory your other apps need. Set the number of GB, or leave it empty for Auto.",
@@ -197,6 +219,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "automations",
+    placeId: "automations.page",
     name: "Automations",
     place: "Automations in the sidebar: the List and Calendar views of routines",
     does: "Routines decide when a bot works: on a schedule, an app event, or a webhook call. They can run a workflow. The Calendar shows runs; drag to move one. When a bot has several threads, reports get their own; pick another in the editor or ask.",
@@ -206,6 +229,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "workflows",
+    placeId: "automations.workflows",
     name: "Workflows",
     place: "Automations → Workflows",
     does: "Build steps on the canvas or select Draw as workflow on a reply. Start workflows from routines, webhooks or app events. Use rules without AI or add bot steps. Review agent proposals and compare sample results before you save.",
@@ -215,6 +239,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "whiteboard",
+    placeId: "composer.whiteboard",
     name: "Whiteboard",
     place: "The + button of the message box, then Whiteboard, or /whiteboard; a Whiteboard card in the chat; the Library tab of a bot's panel; Open whiteboard in the search box (Ctrl or Cmd + K)",
     does: "A shared board of one chat: notes, shapes, arrows, text, drawings, sections, pictures and tables. Select an item to change its color or size, copy or delete it. The person and the bot draw together; each bot change is a card with Undo.",
@@ -223,6 +248,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "documents",
+    placeId: "composer.document",
     name: "Documents",
     place: "The + button of the message box, then Document, or /document; New document on the Library tab of a bot's panel; a Document card in the chat",
     does: "A chat's document that person and bot edit together beside it. Format with the tools or /. Opens .docx; downloads .docx, PDF, Markdown. Share puts a read-only copy at a link. Bot changes have Undo. Your words stay when another edit wins.",
@@ -231,6 +257,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "sheets",
+    placeId: "composer.sheet",
     name: "Sheets",
     place: "The + button of the message box, then Sheet, or /sheet; New sheet on the Library tab of a bot's panel; a Sheet card in the chat",
     does: "A chat's spreadsheet that the person and the bot fill in: tabs, formulas with help, formats, sort, filter, Undo. Opens an Excel or CSV file. Bot changes are cards with Undo. Downloads as .xlsx or .csv. Share puts a read-only copy at a link.",
@@ -239,6 +266,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "page-beside-chat",
+    placeId: "page.menu",
     name: "Page beside the chat",
     place: "opens with a document, sheet or whiteboard; its name at the top of the page opens a menu",
     does: "The chat stays usable next to an open page. The page's name lists the chat's other pages, Rename and Delete. Full window hides the chat; drag the edge to resize. A narrow window has Chat and Page tabs.",
@@ -260,6 +288,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "slash-menu",
+    placeId: "composer.commands",
     name: "The / list",
     place: "the chat box: type /",
     does: "Lists the skills of the bot and the app's commands with what each does: /goal, /learn, /burst, /todo, /setup, /document, /sheet and /whiteboard. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
@@ -269,6 +298,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "message-modes",
+    placeId: "composer.attach",
     name: "The + menu of the message box",
     place: "the + button at the left end of the message box",
     does: "Attach files, make a document, sheet or whiteboard with the bot, or pick Work until done or Teach a task. A choice shows as a chip and holds for the next message; its x turns it off. Open a blank one skips the bot.",
@@ -276,6 +306,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "chat-setup",
+    placeId: "composer.setup",
     name: "How a bot works in one chat",
     place: "the button right of + in the message box, or the + menu on a phone",
     does: "One panel sets where the bot works and when it asks first, for this chat only. Also shows how full the chat is, with Summarize and Start fresh, and Use its defaults. The place can't change while the bot works.",
@@ -283,12 +314,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "todo-from-message",
+    placeId: "message.todo-message",
     name: "Todo from a message",
     place: "the Message actions menu of a message, or /todo in the chat box",
     does: "Make a todo from selection and Make a todo from message put a todo on the Board, with the message as its source. A chip under the message shows its place. /todo adds one without a message.",
   },
   {
     id: "mention-menu",
+    placeId: "composer.mention",
     name: "The @ list",
     place: "the chat box: type @",
     does: "Lists bots, apps and MCP servers this bot can use, teammates, and @devs. In a room, @room tags every bot, @Operations a department, a named group its bots; over five, it asks first. A notice names skipped bots. In a direct chat, tag an app.",
@@ -297,6 +330,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "mention-groups",
+    placeId: "sidebar.group",
     name: "Named @ groups",
     place: "@ groups in a group chat's settings",
     does: "A person names some of the chat's bots, such as Reviewers, and @Reviewers then reaches them. A group belongs to one chat. It can't take the name of a bot there, a department or a built-in tag.",
@@ -304,12 +338,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "emoji-menu",
+    placeId: "composer.emoji",
     name: "The : list",
     place: "the chat box: a colon and two letters of an emoji name, such as :fi",
     does: "Suggests emoji by name, such as 🔥 for :fi. Enter or a click puts one in, and a full :fire: turns into its emoji. The emoji used most on this device come first.",
   },
   {
     id: "while-a-bot-works",
+    placeId: "composer.when",
     name: "Add now, Send after and Start over with this",
     place: "the message box while a bot works: the button left of Stop; a waiting message has its own Add now above the box",
     does: "Add now puts a message into the work in progress. Send after waits until the bot is done. Start over with this stops the work and begins again. The next messages keep the choice until the bot is done. In a group chat every message waits.",
@@ -317,6 +353,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "format-toolbar",
+    placeId: "composer.format",
     name: "Formatting",
     place: "a small toolbar over the words selected in the message box; on a phone, a row under the message box",
     does: "Bold, italic, link, list, quote, code and code block for the selected words. Each writes Markdown, and a second press removes it. Ctrl or Cmd with B, I or E works too. Your own message shows the format, not the marks.",
@@ -324,6 +361,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "bots",
+    placeId: "sidebar.bots",
     name: "Bots and teams",
     place: "the Bots list in the sidebar; New bot",
     does: "Each bot has its own name, instructions, model and folder. A Chief of Staff adds specialists and sets up teams. A department groups bots, and a Chief can remove an empty one.",
@@ -346,9 +384,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "trusted-users",
+    placeId: "members",
     name: "Always allow a trusted user",
     place: "Settings → People, on a self-hosted server that users sign in to",
-    does: "A user's conversations run in Ask without a shell. An admin chooses Always allow beside a listed user so theirs run at the bot's own level, as an admin's do; Ask first again takes it back.",
+    does: "A user's chats run in Ask without a shell, but some AIs can still show them the server's skills. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
     releaseNotes: ["trustedUsers"],
   },
   {
@@ -375,17 +414,19 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "linked-servers",
+    placeId: "linked-servers",
     name: "Linked servers",
     place: "Settings → People → Linked servers and Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
-    does: "Admins link Seira servers with a one-time invite, pick the bots each link reaches, set its approval limit, or remove it. Same for A2A agents. Bots hand off work up to the link's approval limit. Settings → Data → Activity lists each one.",
+    does: "Admins link Seira servers with a one-time invite, pick the bots each link reaches, set its approval limit, or remove it. Same for A2A agents. Bots hand off work up to the link's approval limit. The Activity record lists each one.",
     tools: ["coordinate_bots"],
     releaseNotes: ["linkedRestart", "linkedServersManage", "linkedAgentEdit", "linkedAgents", "linkedServersList", "linkedServerWork"],
   },
   {
     id: "a2a-agents",
+    placeId: "linked-agents",
     name: "Links to A2A agents",
-    place: "Settings → People → Linked agents, for an admin of a self-hosted server (docs/linked-servers.md)",
-    does: "Links an outside A2A agent by token. It calls only the exposed bots, at no more than the cap; a person here answers each approval. Bots hand it work with coordinate_bots. Limited and recorded like a linked server.",
+    place: "Settings → People → Linked agents, for admins on a self-hosted server or on this computer while sharing is on",
+    does: "An admin can add an outside A2A agent, issue a new token shown once or remove the link. Only exposed bots can receive work, within the link's approval cap. Bots can hand work to an agent set up to receive it.",
     tools: ["coordinate_bots"],
     releaseNotes: ["linkedAgentEdit"],
   },
@@ -412,6 +453,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "room-message-replies",
+    placeId: "message.reply-in-thread",
     name: "Replies to a group chat message",
     place: "A group chat: the replies pill under a message, or Reply in thread beside any message (point at it or right-click it)",
     does: "Opens a pane with the message, its replies and a reply box. Replies stay out of the group chat unless Also send to group chat is ticked; that copy links back. The only reply action in a group chat. New replies notify the thread.",
@@ -433,14 +475,16 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "skills",
+    placeId: "skills",
     name: "Skills",
     place: "Bot settings → Skills for one bot. In Advanced or Panel, open Settings → You and your bots → Skills library if the library is enabled.",
-    does: "A SKILL.md file tells a bot how to do one kind of work. A bot can write a skill or import one from GitHub. Built-in skills load by keyword. The library can share a skill with several bots.",
-    tools: ["skills_list", "skill_manage"],
+    does: "A skill tells a bot how to do one kind of work. Ask in your own words or use / followed by the skill name. The library can share a skill with several bots. Reading a skill does not grant its tools.",
+    tools: ["skills_list", "skill_manage", "seira_read"],
     releaseNotes: ["creativeSkills", "skillDrafts"],
   },
   {
     id: "mcp-servers",
+    placeId: "apps.mcp",
     name: "MCP servers",
     place: "Apps → MCP servers",
     does: "Tool servers the person adds to give bots more abilities. They are separate from Connected apps such as Gmail, which the person signs in to. Tag one with @ in a direct chat.",
@@ -449,6 +493,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "connected-apps",
+    placeId: "apps.connected",
     name: "Connected apps",
     place: "Connect apps in the sidebar, labelled Apps after you connect an account. Set permissions in Bot settings → Access → Connected apps.",
     does: "Accounts such as Gmail, Calendar, Slack or Notion that the person connects so bots can use them. Select Connect on an app, then sign in with the link Seira gives. Tag one with @ in a direct chat.",
@@ -463,6 +508,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "settings",
+    placeId: "sidebar.settings",
     name: "Settings",
     place: "The profile menu at the bottom of the sidebar → Settings. In the desktop app, press Cmd+, on macOS or Ctrl+, on Windows and Linux.",
     does: "Manage appearance, language, bot defaults, AI providers, approval history, memory and keys. Ask a bot to change a setting. Some changes offer Undo and others need Apply. You control keys and owner-only settings.",
@@ -471,9 +517,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "theme-gallery",
+    placeId: "theme",
     name: "Theme gallery",
     place: "Settings → Appearance → Theme, the Popular, Seira and Your themes cards",
-    does: "Ten popular themes (Catppuccin, Tokyo Night, Dracula, One Dark, Nord, Gruvbox, Rosé Pine, Solarized, Ayu, Night Owl) and Seira's own skins, as cards. One tap wears it in every window. A bot wears one with set_theme.",
+    does: "Ten popular themes (Catppuccin, Tokyo Night, Dracula, One Dark, Nord, Gruvbox, Rosé Pine, Solarized, Ayu, Night Owl) and Seira's own skins, as cards. One tap wears it in every window.",
     tools: ["app_settings"],
     releaseNotes: ["themeGallery"],
   },
@@ -481,7 +528,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "theme-card",
     name: "Theme card",
     place: "in the conversation, below a bot's message",
-    does: "A theme a bot makes can show as a card with a light and a dark picture. Wear it puts it on in every window with Undo, Save keeps it in Your themes, Try another asks for a new one. A bot offers it with show_theme.",
+    does: "A theme a bot makes can show as a card with a light and a dark picture. Wear it puts it on in every window with Undo, Save keeps it in Your themes, Try another asks for a new one.",
     releaseNotes: ["themeCard"],
     tools: ["app_settings"],
   },
@@ -494,6 +541,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "text-size",
+    placeId: "text-size",
     name: "Text size",
     place: "Settings → Appearance → Text size (desktop app); the View menu; Ctrl or Cmd with plus, minus or 0",
     does: "Makes the whole app larger or smaller, from 90 % to 200 %, on this device. A bot can read and set it as appearance.textSize, with a number such as 1.25.",
@@ -508,6 +556,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "desk-strip",
+    placeId: "desk-strip",
     name: "Pinned bots above other apps",
     place: "Settings → Appearance → Look, the Pinned bots above other apps switch (desktop app; not on Linux Wayland)",
     does: "Off by default. While Seira is in the background, a small strip at the right edge of the screen shows your pinned bots, with a mark for work, waiting or unread. A click opens the chat. It shows no messages and never takes the keyboard.",
@@ -529,6 +578,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "ai-engines",
+    placeId: "providers",
     name: "AI engines",
     place: "Settings → AI → Providers. To add a key, search Settings for its name, such as Mistral API key.",
     does: "The AIs that bots use, by plan or by key. Each Claude, ChatGPT or Command Code account is its own AI and keeps its own approvals. To share work across several of them, use the AI pool.",
@@ -536,6 +586,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "glm-coding-plan",
+    placeId: "providers",
     name: "Z.ai GLM Coding Plan",
     place: "Settings → AI → Providers",
     does: "Select Add provider. Choose Z.ai GLM Coding Plan. Use a plan key in a separate Claude Code account. Choose a GLM model for each bot. A Standard API key can incur separate charges.",
@@ -543,6 +594,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "ai-pool",
+    placeId: "ai-pool",
     name: "AI pool",
     place: "Settings → AI → AI pool",
     does: "Shares work across two to ten AIs, such as Claude and Codex, so one plan's limit lasts longer: balance usage (what resets soonest goes first), take turns, or go in order. A bot sets it when you ask; only you add a pay-per-use AI.",
@@ -550,6 +602,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "continue-after-limit",
+    placeId: "limit-reached",
     name: "Continue after a limit resets",
     place: "Settings → AI → When a limit is reached; the stopped message in the chat",
     does: "Work cut off by an AI's usage limit carries on by itself in the same chat once the limit resets, when no other AI takes over. The chat says when, with Don't continue. On by default; it asks no AI while it waits.",
@@ -557,6 +610,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "account-rotation",
+    placeId: "account-rotation",
     name: "Rotate accounts (Experimental)",
     place: "Settings → AI → Rotate accounts at the usage limit",
     does: "At a usage limit, moves a conversation to the person's other account of the same service. Off by default. It can break the provider's terms and get accounts closed, so only the person turns it on, after a warning.",
@@ -564,6 +618,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "saved-codex-resets",
+    placeId: "saved-resets",
     name: "Use a saved Codex reset",
     place: "the usage card of a bot on Codex; the stopped message in the chat; Settings → AI → When a limit is reached",
     does: "At a Codex limit, the owner uses a reset saved for the account and the stopped chat carries on. Bots do it by themselves only if the owner allows it in Settings, off by default; a bot can't turn that on. Claude resets stay on claude.ai.",
@@ -571,6 +626,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "models",
+    placeId: "chat.model",
     name: "Models and usage",
     place: "the model choice of a bot; Settings → AI; the usage ring at the bottom of the sidebar",
     does: "A bot runs on one engine and model. A bot can read the models and each account's usage limits, spend and credits, and can ask to switch its model. A sidebar ring shows how much of the plan is left; its card shows saved Codex resets.",
@@ -579,6 +635,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "spending",
+    placeId: "spending",
     name: "Spending",
     place: "Settings → Spending, in Advanced mode, for admins; its Overview and Details tabs",
     does: "Overview: plan limits and past weeks, totals against the days before, runs that need a look, tokens per day, who started it, caps, budget. Details: where it went, top chats, the owner's annoyed messages (with an AI check), every run, CSV.",
@@ -586,6 +643,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "run-review",
+    placeId: "run-review",
     name: "Review wasteful runs",
     place: "Settings → You and your bots → Run reviews, for the owner in Advanced mode; then Review & improve in the sheet of a run in Spending's Needs a look",
     does: "Off by default. On, a run that needs a look offers Review & improve: a message you can change, sent only when you press Send, to a new chat in Ask. Bots write causes by themselves adds each run's cause through a built-in workflow.",
@@ -601,6 +659,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "helper-models",
+    placeId: "helper-models",
     name: "Models for helper tasks",
     place: "Settings → You and your bots → Models for helper tasks (Advanced or Panel)",
     does: "The AI providers and models that helper tasks may use, chosen by each person for the tasks they approve. Nothing is allowed at first. Their spending counts for who approved. Taking a model back ends tasks that run on it.",
@@ -608,6 +667,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "machine-budget",
+    placeId: "limits",
     name: "Heavy work and team size on this computer",
     place: "a bot's own work; Settings → You and your bots → Limits (Advanced or Panel); the new bot dialog; the team suggestion card",
     does: "Before heavy work or a big new team, Seira checks this computer. When it is too big, the bot tells you first. Settings shows what this computer can carry; a short note appears when many bots would wait.",
@@ -616,6 +676,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "rhythm-for-bots",
+    placeId: "your-rhythm",
     name: "Your rhythm for bots",
     place: "A bot's answers after about 5 days of use. See Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces).",
     does: "A bot can tell when you usually start and stop, reply fast or have meetings, learned from when you use Seira. It keeps times only, never your words, and tells only the bots in your own chats. Bots get nothing while Learn my rhythm is off.",
@@ -623,6 +684,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "routing",
+    placeId: "routing",
     name: "Routing and extraction",
     place: "Settings → AI → Routing and extraction (Advanced or Panel)",
     does: "Small, fast models that pick which bot answers in an Auto room, read values out of emails and notice chats that hold work. One provider is picked: Cloudflare Workers AI, TypeSafe Jev, OpenRouter, a custom endpoint, or the Cloud plan's.",
@@ -630,6 +692,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "profile",
+    placeId: "about-you",
     name: "Your profile",
     place: "Settings → You and your bots → About you (Advanced or Panel)",
     does: "The person's name, photo and look. A new person gets a random look, and Shuffle gives another.",
@@ -643,7 +706,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     releaseNotes: ["passkeySignIn"],
   },
   {
+    id: "android-usb",
+    name: "Android phone over USB",
+    place: "In a bot chat with the USB phone integration enabled on a supported engine",
+    does: "Control a physical Android phone connected to the computer with authorized USB debugging. This is separate from pairing the Seira phone app. A supported engine and an enabled phone integration are required.",
+  },
+  {
     id: "phone-push",
+    placeId: "phone-push",
     name: "Alerts when the phone app is closed",
     place: "Settings → Phone & devices → Alerts when the phone app is closed",
     does: "Wakes the closed phone app for approvals, questions, sign-ins and finished replies. Off until the person turns it on. The alert holds names and the kind of alert, never the message.",
@@ -651,6 +721,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "paired-devices",
+    placeId: "paired",
     name: "Paired devices",
     place: "Settings → Phone & devices → Paired",
     does: "The phones and computers paired with this server. Rename gives a device its own name, so two of the same model are easy to tell apart. Revoke ends its access.",
@@ -658,6 +729,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "computers",
+    placeId: "panel.tab-computer",
     name: "Computers",
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM. Signed-in sites there shows an owner or admin where its browser is signed in, with Sign out.",
@@ -666,6 +738,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "pages-apps",
+    placeId: "sidebar.published-apps",
     name: "Estates (pages and apps)",
     place: "Estates under Tools in the sidebar (in Simple mode, in the menu under the person's name); it was called Published apps before",
     does: "What is online: pages, apps and shared copies of documents and sheets, each with its link, who can open it, a preview and Delete. Drafts lists chat whiteboards, documents, sheets and show_html pages. Bots publish only on request.",
@@ -674,12 +747,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "owner-handoff",
+    placeId: "dashboard",
     name: "Opening a self-hosted server from a dashboard",
     place: "Settings → Overview → Open from a dashboard in Advanced mode, for an admin of a self-hosted server that holds a dashboard's key",
     does: "Shows for whom and at which address a dashboard can open this server with one click, or why not. The owner turns it on or off and can sign out the browsers it opened. The key is placed on the server with seira handoff.",
   },
   {
     id: "clone-server",
+    placeId: "clone",
     name: "Clone to another server",
     place: "Settings → Import & export → Clone to another server in Advanced mode, for an admin of a self-hosted server who signed in with a browser",
     does: "Copies a self-hosted server to a new, empty one, which then works in its place; AI accounts and apps are signed in again there. Only one of the two works at a time, and it can be undone. Both need the person's passkey, so a bot can't do it.",
@@ -687,6 +762,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "estates-connection",
+    placeId: "estates",
     name: "Estates settings of a self-hosted server",
     place: "Settings → Overview → Estates in Advanced mode, for an admin of a self-hosted server",
     does: "An admin sees where new Estates go and who can open them, and chooses when there is more than one way. They connect the server to the Estates service with a code, or disconnect it. The connection publishes nothing yet.",
@@ -714,6 +790,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "mention-group-chips",
+    placeId: "composer.mention",
     name: "Group mention count chips",
     place: "Group chat composer and sent messages when tagging @room, @all, @everyone, @<Department>, or a named group",
     does: "Shows a chip with the number of members a group mention reaches. Hovering or focusing the chip lists each member.",
@@ -721,6 +798,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "files",
+    placeId: "files.page",
     name: "Files",
     place: "Files in the sidebar",
     does: "A bot attaches a finished file to the chat so the person can preview and download it. Its name opens text, Markdown, HTML and PDF files.",
@@ -729,6 +807,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "team-files",
+    placeId: "files.page",
     name: "Team files",
     place: "Team files in the sidebar, on a Team Cloud only",
     does: "One folder, up to 5 GB, for the whole team and its bots, such as records and templates. Every bot can read it. A bot changes files there only when an admin turns on Can edit team files for it.",
@@ -744,6 +823,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "memory",
+    placeId: "panel.memory",
     name: "Memory",
     place: "the Memory section of the bot's own settings (click the bot's name at the top of its chat)",
     does: "What a bot remembers between tasks: a long-term memory file, a daily log, and search of its earlier chats.",
@@ -773,6 +853,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "live-calls",
+    placeId: "composer.call",
     name: "Live calls",
     place: "a Live call in a chat",
     does: "A spoken call with a bot. A spoken yes approves a command only after the bot says all of it, flags included. A Claude Code bot also gets the rest of what was said on the call as background.",
@@ -799,6 +880,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "board",
+    placeId: "board.page",
     name: "Board",
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
@@ -807,6 +889,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "inbox",
+    placeId: "sidebar.inbox",
     name: "Inbox",
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
@@ -815,6 +898,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "app-tour",
+    placeId: "tour",
     name: "App tour",
     place: "Settings → Updates & help → Help → Replay app tour",
     does: "Short cards that point at the main buttons of the app, one after the other. It starts by itself for a new person, and can be replayed at any time.",
@@ -830,6 +914,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "ai-import",
+    placeId: "ai-import",
     name: "Move from another AI",
     place: "Settings → Import & export → Bring things in → Move from another AI",
     does: "Brings the persona, memories, skills, tools, routines and chats of ChatGPT, Claude.ai, Claude Code, Hermes or OpenClaw into Seira. Hermes on another computer makes one file from copied steps. The person reviews it first.",
@@ -837,6 +922,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "backups",
+    placeId: "backup-export",
     name: "Backups",
     place: "Settings → Import & export → Take things out → Export full backup",
     does: "A full backup of chats, bots and settings, saved as a .seirabackup file. Older backup files still open. On a server with an https address, the export can make a move code instead, and a new server pulls the backup with it.",
@@ -865,6 +951,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "glance",
+    placeId: "glance",
     name: "Glance",
     place: "At the top centre of the desktop or in the Linux tray. Use Settings → Appearance → Look → Glance, View → Glance or Show Glance in the tray menu where available.",
     does: "Shows which bots work, need you, failed or just finished, outside the Seira window. Click it to see the card and answer an approval or a question without opening the window. Desktop notifications are separate.",
@@ -880,6 +967,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "delete-everything",
+    placeId: "start-over",
     name: "Delete everything on this computer",
     place: "Settings → Updates & help, in the Start over card at the bottom (desktop app only)",
     does: "Moves all Seira data on this computer to the Trash, then starts again with no bots, chats or sign-ins, or quits. Seira Cloud accounts and the files bots made in Documents stay. It asks first and cannot be started by a bot.",
@@ -893,91 +981,13 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "your-rhythm",
+    placeId: "your-rhythm",
     name: "Your rhythm",
     place: "Settings → You and your bots → Your rhythm (Advanced or Panel, personal workspaces)",
     does: "Shows when the person is around: first and last active, busy hours, the brief time, a heat map and today's strip. Learn my rhythm turns learning off: Seira then records and uses nothing. Forget my rhythm erases it, with Undo.",
     releaseNotes: ["yourRhythm"],
   },
-  {
-    id: "whatsapp-agents",
-    name: "WhatsApp Agents",
-    place: "Bot settings → WhatsApp Agents. In Advanced, open Bot settings → Access.",
-    does: "Shows the bot's WhatsApp connection status when the WhatsApp Agents preview is available. The owner can paste a key to connect, replace it, check the connection, send a test message, and remove the key with Undo.",
-  },
-  {
-    id: "whatsapp-app",
-    name: "WhatsApp",
-    place: "Apps → All apps, the WhatsApp card, then Install, then Link a number (shown only while the WhatsApp preview is on and this computer can have WhatsApp)",
-    does: "Lets an owner or admin install WhatsApp on This computer, with progress. If it fails, Try again shows, and Advanced adds Install from a file. Once installed, Link a number shows a QR code to scan or a code to type on the phone.",
-  },
-  {
-    id: "whatsapp-link",
-    name: "Link a WhatsApp number",
-    place: "Apps → All apps, the WhatsApp card, then Link a number (shown only while the WhatsApp preview is on)",
-    does: "The phone scans a QR code or takes an 8-character code. A second step asks for the name, who handles the number and Which chats. Cancel, or a code that runs out, leaves no number behind. A card then counts the older messages that come in.",
-  },
-  {
-    id: "whatsapp-numbers",
-    name: "WhatsApp numbers",
-    place: "Apps → All apps, the WhatsApp card, then Numbers (shown only while the WhatsApp preview is on)",
-    does: "Lists the linked numbers with their status. One number shows who handles it, In groups, Keep private and the daily limit for new chats. The ⋯ menu has Rename… and Remove number, with Undo. A signed out number has Link again.",
-    releaseNotes: ["whatsappKeepsAssignments"],
-  },
-  {
-    id: "whatsapp-holders",
-    name: "Who handles a WhatsApp number",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
-    does: "Adds, changes or removes a bot or a department: the role (Answers chats, Can send, Can read), which chats, and for a department Whoever is free or Take turns. In groups and the daily limit for new chats are here too.",
-  },
-  {
-    id: "whatsapp-rules",
-    name: "Who answers first on WhatsApp, and the connection",
-    place: "In Advanced: Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Who handles it tab (shown only while the WhatsApp preview is on)",
-    does: "Who answers first is a list of rules by chat or by a name in the message, to add, change, move or remove. The last rule also gets the rest. Connection shows Linked as, Last seen, Storage and Downloaded files with Clear.",
-  },
-  {
-    id: "whatsapp-keep-private",
-    name: "Keep a WhatsApp chat private",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "Keep private deletes what Seira saved of the chat, and bots can't open it. What a bot already read or wrote in its own chats stays, and so do backups. Turn off Keep private saves only the messages that come from then on.",
-  },
-  {
-    id: "whatsapp-bot-number",
-    name: "WhatsApp number of a bot",
-    place: "Bot settings → the row with the name of the number (shown only while the WhatsApp preview is on). In Advanced, open Bot settings → Access.",
-    does: "Each linked number that the bot handles has a row that says WhatsApp number and the bot's role: Answers chats, Can send or Can read. It also names the department that gives the number. The row opens the page of that number.",
-  },
-  {
-    id: "whatsapp-activity",
-    name: "WhatsApp activity",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Activity tab (shown only while the WhatsApp preview is on)",
-    does: "Lists what bots did with one number, the newest first: a message sent, a message unsent, or a chat that a bot or you handed over, each with its time. It shows no words and no names of chats.",
-  },
-  {
-    id: "whatsapp-chats",
-    name: "WhatsApp chats",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then the Chats tab (shown only while the WhatsApp preview is on)",
-    does: "Lists chats of one number, with chips All, Waiting for you, Groups and Channels. A row shows who handles it, what is unread, and a lock when private. A file opens on demand; says while downloading, if gone, or if WhatsApp is not connected.",
-  },
-  {
-    id: "whatsapp-older-messages",
-    name: "Older messages of a WhatsApp chat",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then the top of one chat (Advanced, and only while the WhatsApp preview is on)",
-    does: "Load older messages asks the phone for up to 50 messages from before the oldest one in Seira. The phone must be on and have internet. They start no bot and don't count as unread. A channel or a chat in Keep private has no button.",
-  },
-  {
-    id: "whatsapp-chat-actions",
-    name: "Answer, hand over or unsend in a WhatsApp chat",
-    place: "Apps → All apps, the WhatsApp card, then Numbers, then a number, then Chats, then one chat (shown only while the WhatsApp preview is on)",
-    does: "After you write from the phone, bots stay quiet in that chat for 30 minutes. A banner says until when, with Let bots answer now and Hand to… for another bot or department. Unsend deletes a bot message for everyone, for about two days.",
-  },
-  {
-    id: "whatsapp-bot-tools",
-    name: "Bots in WhatsApp",
-    place: "Ask a bot that handles a WhatsApp number, in its own chat (only while the WhatsApp preview is on)",
-    does: "A bot answers in the WhatsApp chats it handles, and there it reaches only that chat. When you ask in its own chat, it can also list, read and search its chats, send one message and hand a chat to another bot. New chats have a daily limit.",
-    tools: ["whatsapp_reply", "whatsapp_send", "whatsapp_read", "whatsapp_handoff"],
-  },
+  ...WHATSAPP_FEATURES,
   ...(GUEST_EDITING ? [{
     id: "document-guests",
     name: "Let people edit a document",

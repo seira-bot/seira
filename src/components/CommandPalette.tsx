@@ -192,7 +192,7 @@ function PaletteDialog({ close }: { close: () => void }) {
   const onScreen = visibleNotificationThread(state);
   const boards = useThreadWhiteboards(onScreen ?? undefined, true);
   const offersSkills = Boolean(chatBot && chatWrite && chatBot.yourAccess !== "view");
-  const skills = useSlashSkills(chatBot?.id, chatBot?.threadId ?? "", prefix === "/" && offersSkills);
+  const skills = useSlashSkills(chatBot, prefix === "/" && offersSkills);
   const pickPrefix = (next: PalettePrefix) => {
     const rest = splitPalettePrefix(query).text;
     setQuery(prefix === next ? rest : `${next}${rest}`);

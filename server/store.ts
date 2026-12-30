@@ -10,7 +10,7 @@ import { ensureSections, readSections, changeEmptySection } from "./section-cont
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts";
 import type { BotCreateOptions, BotCreateProfile } from "./store-bot-create.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
-import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
+import { DATA_DIR, THREAD_LOG_DIRS, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
@@ -83,7 +83,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   handedMessages?: Record<string, HandedState>;
   appliedCompactionId?: string;
   contextFloor?: number;
-  lastContextModel?: string;
+  lastContextModel?: string; /** Up to this many turns (`usage.turns`), every engine session in `resumeCursors` read no skill. An older version keeps the number and counts the turns it runs in them. */ skillsFenced?: number;
   /** Absent (legacy) may be a person's choice: only an "auto" pin yields to a Works on change. */
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
@@ -102,7 +102,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   keptSince?: number;
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "handedLevel" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles" | "keptSince";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "skillsFenced" | "surfaceSource" | "askedAt" | "handedLevel" | "imported" | "purgingAt" | "purgeUploads" | "purgeSessions" | "purgeFiles" | "keptSince";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -113,7 +113,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
-    appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
+    appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel, skillsFenced: _skillsFenced,
     surfaceSource, askedAt: _askedAt, handedLevel: _handedLevel, imported: _imported, purgingAt: _purgingAt, purgeUploads: _purgeUploads, purgeSessions: _purgeSessions, purgeFiles: _purgeFiles, keptSince: _keptSince, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
@@ -124,7 +124,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 const TASK_PATCH_FIELDS = [
   "title", "projectId", "modelSelection", "aiPool", "approvalMode", "handedLevel", "autoApprove", "alwaysAllow",
   "unread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "whatsapp", "outside", "tracked", "untrackedAt",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "skillsFenced", "usage", "setupRequest", "botApi", "botApiAsOwner", "whatsapp", "outside", "tracked", "untrackedAt",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 
@@ -868,7 +868,7 @@ export class Store {
     this.threads.delete(threadId); discardNativeLog(threadId);
     if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
     let gone = true;
-    for (const file of [messagesFile(threadId), `${messagesFile(threadId)}.imported`, join(EVENTS_DIR, `${threadId}.ndjson`), join(NATIVE_DIR, `${threadId}.ndjson`)]) {
+    for (const file of [messagesFile(threadId), `${messagesFile(threadId)}.imported`, ...THREAD_LOG_DIRS.map((dir) => join(dir, `${threadId}.ndjson`))]) {
       try {
         unlinkSync(file);
       } catch (error) {
@@ -1856,7 +1856,7 @@ export class Store {
         ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow } : {}) } }
         : prev.context ? { context: prev.context } : {}),
     };
-    saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
+    if (task.skillsFenced === prev.turns) task.skillsFenced = task.usage.turns; saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
     this.emit({ type: "bot", botId, threadId });
     return task.usage;
   }

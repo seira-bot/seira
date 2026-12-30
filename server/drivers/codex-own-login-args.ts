@@ -19,12 +19,12 @@ export function codexOwnLoginArgs(
  * switched off. */
 export function codexLiveAppServerArgs(
   env: Record<string, string | undefined>,
-  input: { botId: string; model: string | null; toolScoped?: boolean; guestConfined?: boolean },
+  input: { botId: string; model: string | null; cwd?: string; toolScoped?: boolean; guestConfined?: boolean; skillsConfined?: boolean },
 ): string[] {
   const args = codexOwnLoginArgs(
     env,
     input.model,
-    codexTurnConfigArgs({ botId: input.botId, guestConfined: input.guestConfined }, env),
+    codexTurnConfigArgs(input, env),
     input.toolScoped ? ["-c", "features.shell_snapshot=false"] : [],
   );
   if (input.toolScoped || input.guestConfined) args.push(...codexMcpDisableArgs(codexConfigMcp(env).names));

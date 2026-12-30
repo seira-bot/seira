@@ -610,6 +610,34 @@ describe("rotating accounts of one service", () => {
   });
 });
 
+describe("where a turn can end up", () => {
+  const plan = { access: "subscription" } as const, effort = (...effortLevels: string[]) => ({ capabilities: { ...TOOLS, effortLevels } }) as Partial<TakeoverEngine>;
+  const MAIN = { ...CLAUDE, ...plan, ...effort("high", "max") }, TWO = engine("claude-two", "claudeAgent", ["claude-opus-5-5"], { ...plan, ...effort("high", "max") });
+  const DEEP = engine("codex", "codex", ["gpt-6"], effort("high")), PLAIN = engine("opencode", "opencode", ["go-default"], effort("high", "max"));
+  const own: ModelSelection = { ...on("claude", "claude-opus-5-5"), effort: "max" };
+  const chosen = () => [on("codex", "gpt-6"), on("opencode", "go-default")];
+
+  it("names every AI that each takeover in a row can pick, with the effort it gets there, also one that is limited now", () => {
+    const { instance } = takeover({ engines: () => [MAIN, TWO, DEEP, PLAIN], chosen, rotates: () => true });
+    const reached = instance.destinations("kai", own);
+    expect(reached).toContainEqual({ ...own, instanceId: "claude-two" });
+    let left = [own];
+    for (let step = 0; step < 4; step += 1) {
+      left = left.flatMap((from) => (["engine", "model", "credits", "signed-out", "outage"] as const).flatMap((scope) => instance.backups("kai", from, scope)));
+      for (const next of left) expect(reached).toContainEqual(next);
+      left = left.filter((one, at) => left.findIndex((other) => JSON.stringify(other) === JSON.stringify(one)) === at);
+    }
+    const blocked = takeover({ engines: () => [MAIN, TWO, DEEP, PLAIN], chosen, rotates: () => true, blockedUntil: () => NOW + HOUR }).instance;
+    expect(blocked.backups("kai", own)).toEqual([]);
+    expect(blocked.destinations("kai", own)).toEqual(reached);
+  });
+
+  it("leaves out another account of the service until the person agreed to rotate", () => {
+    const { instance } = takeover({ engines: () => [MAIN, TWO, DEEP], chosen });
+    expect(instance.destinations("kai", own).map((one) => one.instanceId)).not.toContain("claude-two");
+  });
+});
+
 describe("rotating accounts keeps to the person's own plans", () => {
   const plan = { access: "subscription" } as const, MAIN = { ...CLAUDE, ...plan };
   it.each([

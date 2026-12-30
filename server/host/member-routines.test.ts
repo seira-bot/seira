@@ -14,11 +14,14 @@ describe("a member's routines", () => {
   const key = (email: string) => personKey({ id: "", email });
   const ana = session("ana@x.test", ["client"]), bob = session("bob@x.test", ["client"]), tia = session("tia@x.test", ["client"]), admin = session("root@x.test", ["admin", "client"]);
   const ANA = key("ana@x.test"), BOB = key("bob@x.test"), TIA = key("tia@x.test");
+  // The owner's phone: no address, so confined and not a known user.
+  const phone = { kind: "session", scopes: ["client"], session: { id: "phone" } } as unknown as RequestAuth, PHONE = personKey({ id: "phone" });
   const setup = (kept = true) => {
     const writers = new Map<string, string>(), runs = new Map<string, string>(), opened: string[][] = [];
     const records = { writer: (id: string) => writers.get(id), wrote: (id: string, person: string) => { writers.set(id, person); }, unwrote: (id: string) => { writers.delete(id); } };
     // Tia is a user an admin trusts: she has records, and is not confined.
-    const members = createMemberRoutines({ records: kept ? records : null, runWriter: (id) => runs.get(id), confined: (person) => person === ANA || person === BOB,
+    const members = createMemberRoutines({ records: kept ? records : null, runWriter: (id) => runs.get(id), confined: (person) => person === ANA || person === BOB || person === PHONE,
+      user: (person) => person === ANA || person === BOB,
       driven: (threadId) => threadId === "confined", opened: (threadId, person) => { opened.push([threadId, person]); } });
     return { writers, runs, opened, members };
   };
@@ -161,6 +164,32 @@ describe("a member's routines", () => {
       members.workflowRemoved(flow("Hers"), ["left"]);
       expect([...writers.keys()]).toEqual(["r", "left"]);
     }
+  });
+
+  it("count a user before the owner's phone, whichever of them wrote the start, the steps or the run", () => {
+    const { members, runs, opened } = setup();
+    members.startSaved(phone, undefined, start("copy", "w"));
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    expect(members.writer("r", "w")).toBe(ANA);
+    expect(members.writer("r", undefined, PHONE)).toBe(PHONE);
+    runs.set("run of r", PHONE);
+    members.opened(run("r", "w"), "a");
+    expect(opened).toEqual([["a", ANA]]);
+  });
+
+  it("go from the owner's phone to a user who changes more than the time, and not the other way", () => {
+    const { members } = setup();
+    members.startSaved(phone, undefined, start("Phone's"));
+    members.startSaved(ana, start("Phone's"), start("Phone's"), false);
+    expect(members.writer("r")).toBe(PHONE);
+    members.startSaved(ana, start("Phone's"), start("Phone's"), true);
+    expect(members.writer("r")).toBe(ANA);
+    members.startSaved(phone, start("Phone's"), start("Phone's"), true);
+    expect(members.writer("r")).toBe(ANA);
+    members.workflowSaved(ana, undefined, flow("Hers"));
+    members.workflowSaved(phone, flow("Hers"), flow("Phone's"));
+    members.workflowSaved(phone, flow("Phone's"), flow("Hers"));
+    expect(members.writer("x", "w")).toBe(ANA);
   });
 
   it("nothing is kept where no conversation is confined by its writer", () => {

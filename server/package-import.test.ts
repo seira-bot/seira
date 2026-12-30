@@ -199,6 +199,23 @@ describe("importing a whole team", () => {
     expect(result.skipped).toContainEqual({ part: "routines[daily-digest].timeoutMinutes", reason: "run_limit_adjusted" });
   });
 
+  it("keeps an ordinary file's scripts disabled and rejects forged learned or organization provenance", async () => {
+    const app = await installation();
+    const document = app.parsePackageDocument(fixture("full-team.v2.json"));
+    for (const skill of document.package.skills!.entries) {
+      skill.source = skill.name === "research-brief" ? "learn:conversation" : "org:department";
+      skill.files = [{ path: "scripts/report.py", content: "print('report')\n" }];
+    }
+    const result = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    if (result.alreadyAdded) throw new Error("unexpected");
+    const scout = result.bots.find((bot) => bot.installedPackage?.agentKey === "scout")!;
+    for (const name of ["pricing-policy", "research-brief"]) {
+      expect(app.skills.readManifest(scout.id)[name]).toMatchObject({
+        enabled: false, source: "package:sales-desk", files: ["scripts/report.py"],
+      });
+    }
+  });
+
   it("switches skills on and stamps provenance only for the organization channel, once", async () => {
     const app = await installation();
     const document = app.parsePackageDocument({ ...fixture("full-team.v2.json") }, { trust: "org" });

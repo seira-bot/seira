@@ -30,7 +30,7 @@ function plant(root: string, name: string): string {
   return join(root, name, "SKILL.md");
 }
 /** The path tables of a skills.config override, limited to this test's home: /etc/codex/skills belongs to the machine. */
-const paths = (args: string[]) => (args[1] ?? "").replace(/^skills\.config=\[|\]$/g, "").split("},{")
+const paths = (args: string[]) => (args.find((arg) => arg.startsWith("skills.config=")) ?? "").replace(/^skills\.config=\[|\]$/g, "").split("},{")
   .map((table) => /path=("(?:[^"\\]|\\.)*")/.exec(table)?.[1]).filter((path): path is string => path !== undefined)
   .map((path) => JSON.parse(path) as string).filter((path) => path.startsWith(HOME)).sort();
 function damage(botId: string) {
@@ -92,6 +92,14 @@ describe("Codex skills.config overrides for a bot's switched-off skills", () => 
     expect(paths(guest.slice(GUEST_CONFINED_CODEX_ARGS.length))).toEqual([own, nested].sort());
     expect(codexTurnConfigArgs({ botId: "bot-b", asksForEveryTool: true }, env)).toEqual(guest);
     expect(codexTurnConfigArgs({ botId: "bot-b" }, env)).toEqual([]);
+  });
+
+  it("also leaves out the skills in the folder of a turn that reads none, and keeps them for one that only works without a shell", () => {
+    const own = plant(join(HOME, ".agents", "skills"), "notes"), cwd = join(HOME, "repo");
+    const linked = plant(join(cwd, ".agents", "skills"), "standup");
+    mkdirSync(join(cwd, ".git"), { recursive: true });
+    expect(paths(codexTurnConfigArgs({ botId: "bot-b", cwd, guestConfined: true, skillsConfined: true }, env))).toEqual([own, linked].sort());
+    expect(paths(codexTurnConfigArgs({ botId: "bot-b", cwd, guestConfined: true }, env))).toEqual([own]);
   });
 
   it("keeps a skill from this computer that the bot switched off out of Codex, from the folder it was brought in from", () => {

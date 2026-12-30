@@ -194,7 +194,10 @@ export function createTaskRunner({ registry, current, bind, folder, workspaces, 
       if (answer === "steered") return "taken";
       return answer === "indeterminate" ? "unsure" : over || signal.aborted ? "ended" : "not_taken";
     };
-    const kept: Partial<SendTurnInput> = writes ? { heldBox: { holds: (plan) => (held = workspaces.holds(groupId, workspace, plan)) } } : { guestConfined: true };
+    // Security invariant: a task gets the approved instructions only, so a driver that can keep the engine's own skills out does.
+    const kept: Partial<SendTurnInput> = writes
+      ? { heldBox: { holds: (plan) => (held = workspaces.holds(groupId, workspace, plan)) }, ...(adapter.capabilities.hidesOwnSkills ? { skillsConfined: true } : {}) }
+      : { guestConfined: true };
     try {
       await send(adapter, {
         threadId, botId: chat.botId, text: promptFor(run), system: systemFor(task), model, ...(effort ? { effort } : {}), ...(variant ? { variant } : {}),

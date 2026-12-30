@@ -17,6 +17,8 @@ import { useActivityScope } from "@/lib/activity-scope";
 import { useBotActivity } from "@/lib/use-bot-activity";
 import { ActivityScopeToggle } from "@/components/bot-panel/ActivityScope";
 import { useActivityFocus } from "@/lib/activity-focus";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { ContextInspector } from "./ContextInspector";
 import { t } from "@/lib/i18n";
 import { SidePaneRoot } from "@/components/panel/side-pane-root";
 
@@ -30,17 +32,28 @@ const TONE_CLASS: Record<ChipTone, string> = {
 };
 
 export function ActivityPanel({ bot }: { bot: Bot }) {
-  const { dispatch } = useStore();
+  const { dispatch, state } = useStore();
+  const inspect = useAdvancedMode() && state.connected;
   const { dragProps } = useCaptionChrome();
   const { scope, setScope, threadId } = useActivityScope(bot);
-  const { rows, error, adminOnly, reload, threadIds } = useBotActivity(bot, LIMIT, threadId);
+  const { rows, context, revalidate, error, adminOnly, reload, threadIds } = useBotActivity(bot, LIMIT, threadId, inspect);
 
-  const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
+  const days = useMemo(() => {
+    if (!rows) return [];
+    const entries = context.length ? [...rows, ...context].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0) : rows;
+    return groupActivityByDay(entries, new Date());
+  }, [rows, context]);
+  const threadTitles = useMemo(() => scope === "all" && context.length
+    ? new Map(bot.tasks?.map((task) => [task.threadId, task.title]))
+    : undefined, [bot.tasks, scope, context.length]);
   const focus = useActivityFocus(bot.id);
   const list = useRef<HTMLDivElement>(null);
-  const focused = (row: ActivityRow) => Boolean(focus?.turnId && row.turnId === focus.turnId && row.threadId === focus.threadId);
+  const focused = (row: Pick<ActivityRow, "threadId" | "turnId">) => Boolean(focus?.turnId && row.turnId === focus.turnId && row.threadId === focus.threadId);
   useEffect(() => {
-    list.current?.querySelector("[data-activity-focused]")?.scrollIntoView({ block: "nearest" });
+    const panel = list.current;
+    if (!panel || panel.contains(document.activeElement)) return;
+    const target = panel.querySelector("[data-context-turn][data-activity-focused]") ?? panel.querySelector("[data-activity-focused]");
+    target?.scrollIntoView({ block: "nearest" });
   }, [rows, focus]);
 
   const jump = (row: ActivityRow) => {
@@ -50,7 +63,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   };
 
   return (
-    <SidePaneRoot aria-label={t("activity.panel.aria", { name: bot.name })} className="animate-panel-in flex h-full w-[400px] max-w-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30">
+    <SidePaneRoot aria-label={t("activity.panel.aria", { name: bot.name })} className="animate-panel-in flex h-full w-[400px] max-w-full shrink-0 flex-col border-s border-hairline/40 bg-panel motion-reduce:animate-none max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-30">
       <div {...dragProps} className="flex items-center justify-between px-4 py-3">
         <span className="flex items-center gap-2 text-[15px] font-semibold text-ink">
           <ListChecks size={16} className="text-ink-secondary" /> {t("activity.panel.title")}
@@ -83,7 +96,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
         <div role="status">{adminOnly && <p className="px-4 py-3 text-[13px] text-ink-secondary">{t("activity.panel.adminOnly")}</p>}</div>
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
-        {rows && rows.length === 0 && !error && (
+        {rows && days.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">
             {t(scope === "thread" ? "activity.panel.emptyThread" : "activity.panel.empty", { name: bot.name })}
           </div>
@@ -91,11 +104,19 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
         {!rows && !error && !adminOnly && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
         {days.map((day) => (
           <section key={day.key}>
-            <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-ink-secondary uppercase">
+            <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[12px] font-medium text-ink-secondary">
               {day.label}
             </h3>
-            {day.rows.map((row) => (
-              <ActivityLine key={`${row.threadId}:${row.at}:${row.tool}:${row.requestId ?? ""}`} row={row} current={row.threadId === bot.threadId} focused={focused(row)} onJump={() => jump(row)} />
+            {day.rows.map((row) => "skills" in row ? (
+              <ContextInspector
+                key={`context:${row.threadId}:${row.turnId}`}
+                turn={row}
+                threadTitle={threadTitles?.get(row.threadId)}
+                focused={focused(row)}
+                onOpen={revalidate}
+              />
+            ) : (
+              <ActivityLine key={`${row.threadId}:${row.turnId ?? ""}:${row.at}:${row.tool}:${row.requestId ?? ""}`} row={row} current={row.threadId === bot.threadId} focused={focused(row)} onJump={() => jump(row)} />
             ))}
           </section>
         ))}
@@ -112,10 +133,10 @@ function ActivityLine({ row, current, focused, onJump }: { row: ActivityRow; cur
       onClick={onJump}
       aria-current={focused || undefined}
       data-activity-focused={focused ? "" : undefined}
-      className={cn("flex w-full items-start gap-3 border-b border-hairline/20 px-4 py-2 text-left hover:bg-raised/60", focused && "bg-raised/60")}
+      className={cn("flex min-h-9 w-full items-start gap-3 border-b border-hairline/20 px-4 py-2 text-start hover:bg-ink/[0.06] active:bg-ink/[0.08] touch:min-h-11", focused && "bg-raised")}
       title={current ? row.tool : t("activity.panel.openOtherTask", { tool: row.tool })}
     >
-      <span className="mt-[2px] shrink-0 tabular-nums text-[11px] text-ink-secondary">{formatActivityTime(row.at)}</span>
+      <time dateTime={row.at} className="shrink-0 text-[12px] text-ink-tertiary tabular-nums">{formatActivityTime(row.at)}</time>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-[13px] text-ink">
           {row.app && <span className="font-medium">{activityApp(row)}</span>}

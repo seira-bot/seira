@@ -59,6 +59,22 @@ describe("saving a workflow", () => {
     expect(codes(input([{ ...bot("a"), access: "write" }]))).toEqual(["workflow_shape"]);
   });
 
+  it("refuses a step that only reads and drafts on an AI that can't leave its own skills out, and says so", () => {
+    const grok = { instanceId: "grok", model: "grok-5" }, claude = { instanceId: "claude", model: "opus" };
+    const hidesOwnSkills = (botId: string, own?: { instanceId: string }) => botId === "later" && !own ? undefined : (own?.instanceId ?? (botId === "ben" ? "claude" : "grok")) !== "grok";
+    const found = (step: object) => {
+      const result = validateWorkflowInput(input([step]), { botName: (id) => ({ ana: "Ana", ben: "Ben", later: "Later" } as Record<string, string>)[id], hidesOwnSkills });
+      return result.ok ? [] : result.problems.map(({ code, message }) => [code, message]);
+    };
+    const refused = [["workflow_reads_only", "Ana: this step only reads and drafts, and its AI can't leave its own skills out. Choose Claude Code, Codex, pi or an API model for it."]];
+    expect(found({ ...bot("a"), access: "read-and-draft" })).toEqual(refused);
+    expect(found({ ...bot("a", "ben"), access: "read-and-draft", modelSelection: grok })).toEqual([["workflow_reads_only", refused[0]![1]!.replace("Ana", "Ben")]]);
+    for (const step of [bot("a"), { ...bot("a"), access: "read-and-draft", modelSelection: claude }, { ...bot("a", "ben"), access: "read-and-draft" }, { ...bot("a", "later"), access: "read-and-draft" }]) {
+      expect(found(step)).toEqual([]);
+    }
+    expect(found({ ...bot("a", "hidden"), access: "read-and-draft" }).map(([code]) => code), "nothing about a bot the person can't see").toEqual(["workflow_bot_missing"]);
+  });
+
   it("keeps ifUpdatedAt and drops fields it does not know", () => {
     const result = validateWorkflowInput({ ...input([bot("a")]), ifUpdatedAt: 7, extra: 1 }, facts);
     expect(result.ok && result.value).toEqual({ name: "Morning", steps: [bot("a")], connections: [], ifUpdatedAt: 7 });

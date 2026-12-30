@@ -7,10 +7,10 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR, type AppConfig } from "./config.ts";
-import { githubSkillOriginSchema, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
-import { entryExistsWithoutFollowing } from "./skill-storage.ts";
+import { githubSkillOriginSchema, skillFilesDigest, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
+import { directoryEntryState, entryExistsWithoutFollowing, readRegularFile } from "./skill-storage.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
-import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { isSkillName, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 
 export function skillsLibraryEnabled(cfg: AppConfig): boolean {
@@ -123,7 +123,15 @@ export function selectBundledSkills(
   return skills.filter(({ manifest }) =>
     manifest.defaultEnabled &&
     manifest.requiredCapabilities.every((capability) => available.has(capability)) &&
-    manifest.triggerTerms.some((term) => haystack.includes(term.toLowerCase())),
+    manifest.triggerTerms.some((term) => {
+      const needle = term.toLowerCase();
+      let at = haystack.indexOf(needle);
+      while (at !== -1) {
+        if (!at || !/[\p{L}\p{N}]/u.test(needle[0]!) || !/[\p{L}\p{N}]/u.test(haystack[at - 1]!)) return true;
+        at = haystack.indexOf(needle, at + 1);
+      }
+      return false;
+    }),
   );
 }
 
@@ -171,7 +179,21 @@ export function libraryDescriptionsAt(startedAt: number | undefined, root: strin
   return (name, current) => index[name]?.descriptionHistory?.find((change) => change.until > startedAt)?.description ?? current;
 }
 
-export interface LibrarySkillListing {
+export interface SkillInvocation {
+  /** The person must explicitly request the skill before the model may use it. */
+  manualOnly?: true;
+  /** The model may use it, but it is not a slash command. */
+  modelOnly?: true;
+}
+
+export function skillInvocation(fields: Record<string, string> | undefined): SkillInvocation {
+  const invocation: SkillInvocation = {};
+  if (/^(?:true|yes|on|1)$/i.test(fields?.["disable-model-invocation"] ?? "")) invocation.manualOnly = true;
+  if (/^(?:false|no|off|0)$/i.test(fields?.["user-invocable"] ?? "")) invocation.modelOnly = true;
+  return invocation;
+}
+
+export interface LibrarySkillListing extends SkillInvocation {
   name: string;
   description: string;
   enabled: boolean;
@@ -270,22 +292,30 @@ function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-function libraryContentMatches(root: string, entry: SkillLibraryEntry): boolean {
-  try {
-    const file = join(librarySkillDirectory(root, entry.name), "SKILL.md");
-    if (!existsSync(file) || sha256Hex(readFileSync(file, "utf8")) !== entry.sha256) return false;
-    return !entry.filesSha256 || skillFolderDigest(librarySkillDirectory(root, entry.name), entry.files ?? []) === entry.filesSha256;
-  } catch {
-    return false;
+function reviewedLibraryText(root: string, entry: SkillLibraryEntry): string | null {
+  if (!isSkillName(entry.name) || directoryEntryState(root) !== "directory" ||
+      directoryEntryState(join(root, "skills")) !== "directory") return null;
+  const dir = librarySkillDirectory(root, entry.name);
+  if (directoryEntryState(dir) !== "directory") return null;
+  const text = readRegularFile(join(dir, "SKILL.md"), SKILL_FILE_MAX_BYTES);
+  if (text === null || sha256Hex(text) !== entry.sha256) return null;
+  if (entry.files?.length || entry.filesSha256) {
+    if (!entry.files?.length || !entry.filesSha256 || skillFolderDigest(dir, entry.files) !== entry.filesSha256) return null;
   }
+  return text;
+}
+
+function libraryContentMatches(root: string, entry: SkillLibraryEntry): boolean {
+  return reviewedLibraryText(root, entry) !== null;
 }
 
 function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySkillListing {
-  const intact = libraryContentMatches(root, entry);
+  const text = reviewedLibraryText(root, entry);
   return {
     name: entry.name,
     description: entry.description,
-    enabled: entry.reviewState === "approved" && intact,
+    enabled: entry.reviewState === "approved" && text !== null,
+    ...(text !== null && skillInvocation(readSkillFrontmatter(text)?.fields)),
     everyBot: entry.everyBot === true,
     editable: false,
     source: entry.source,
@@ -294,7 +324,7 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
     ...(entry.license ? { license: entry.license } : {}),
     ...(entry.compatibility ? { compatibility: entry.compatibility } : {}),
     tags: entry.tags ?? [],
-    warnings: intact
+    warnings: text !== null
       ? entry.warnings
       : [...entry.warnings, "stored skill files changed after review — enablement is blocked"],
     skippedFiles: entry.skippedFiles,
@@ -436,7 +466,9 @@ export function installLibrarySkill(input: {
   const index = indexRead.index;
   const existing = index[input.name];
   if (existing) {
-    if (existing.sha256 === sha256) return librarySkillListing(root, existing);
+    const filesSha256 = input.files?.length ? skillFilesDigest(input.files) : undefined;
+    if (existing.name === input.name && existing.sha256 === sha256 && existing.filesSha256 === filesSha256 &&
+        libraryContentMatches(root, existing)) return librarySkillListing(root, existing);
     return { error: `a skill named "${input.name}" is already in the library — choose a different name` };
   }
   const tags = input.tags?.length ? input.tags : parsed.tags;
@@ -456,14 +488,14 @@ export function installLibrarySkill(input: {
     ...(input.github ? { github: input.github } : {}),
   };
   // Bytes first, index second: the index is the commit point, so a crash leaves unreferenced bytes, never a dangling entry.
+  if (directoryEntryState(root) === "unsafe" || directoryEntryState(join(root, "skills")) === "unsafe") {
+    return { error: "the library needs a real skill folder" };
+  }
+  const stored = storeLibraryFolder(root, input.name, input.instructions, input.files ?? []);
+  if ("error" in stored) return stored;
   if (input.files?.length) {
-    const stored = storeLibraryFolder(root, input.name, input.instructions, input.files);
-    if ("error" in stored) return stored;
     entry.files = input.files.map((file) => file.path);
     entry.filesSha256 = stored.filesSha256;
-  } else {
-    mkdirSync(librarySkillDirectory(root, input.name), { recursive: true, mode: 0o700 });
-    writeFileAtomic(join(librarySkillDirectory(root, input.name), "SKILL.md"), input.instructions, { mode: 0o600 });
   }
   index[input.name] = entry;
   writeSkillLibraryIndex(root, index);
@@ -500,13 +532,7 @@ function storeLibraryFolder(
 export function readLibrarySkillFile(name: string, root: string = skillsLibraryRoot()): string | null {
   if (!isSkillName(name)) return null;
   const entry = readSkillLibraryIndex(root)[name];
-  if (!entry) return null;
-  try {
-    const text = readFileSync(join(librarySkillDirectory(root, name), "SKILL.md"), "utf8");
-    return sha256Hex(text) === entry.sha256 ? text : null;
-  } catch {
-    return null;
-  }
+  return entry?.name === name ? reviewedLibraryText(root, entry) : null;
 }
 
 export function setLibrarySkillReviewState(

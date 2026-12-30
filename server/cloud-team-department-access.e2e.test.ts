@@ -607,6 +607,43 @@ describe("a limited member's turns, files and keys", () => {
     }
   }, hostTimeout(240_000));
 
+  it("finds and reads no skill while the grant file cannot be read, also not by an address found before", async () => {
+    await grantAda();
+    const name = "harbor-prices", description = "Answer harbor price questions.";
+    const added = await as("olive", "POST", `/api/bots/${otter.id}/skill-template`, { name, description, source: "template", enabled: true,
+      text: `---\nname: ${name}\ndescription: ${description}\n---\n\nQuote list SKILL-4417.\n` });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    const chat = await oliveChat();
+    const file = join(team.home, ".seira", "department-access.json");
+    const turn = async (key: string, steps: Array<Record<string, unknown>>) => {
+      extend(otter.id, [call(key, key, steps)]);
+      await say("olive", otter, key, chat);
+      await ran(key);
+    };
+    const find = { tool: "skills_list", arguments: { query: "harbor price" } };
+    await turn("O-SKILL-FIND", [find]);
+    const uri = /skill:\/\/harbor-prices\/[\w-]+/.exec(answer("O-SKILL-FIND", "skills_list").text)?.[0];
+    expect(uri).toBeDefined();
+    const open = { tool: "seira_read", arguments: { uri } };
+    try {
+      writeFileSync(file, "{ not json");
+      await team.relaunch();
+      await turn("O-SKILL-LOCKED", [{ ...find, expectError: true }, { ...open, expectError: true }]);
+      for (const tool of ["skills_list", "seira_read"]) {
+        const { text, refused } = answer("O-SKILL-LOCKED", tool);
+        expect(refused, `${tool}: ${text}`).toBe(true);
+        expect(text).toContain("Resource unavailable.");
+      }
+    } finally {
+      rmSync(file, { force: true });
+      await team.relaunch();
+      await grantAda();
+    }
+    await turn("O-SKILL-AGAIN", [open]);
+    expect(answer("O-SKILL-AGAIN", "seira_read").text).toContain("Quote list SKILL-4417.");
+    await as("olive", "DELETE", `/api/bots/${otter.id}/skills/${name}`);
+  }, hostTimeout(240_000));
+
   // Last: Bob leaves the team here.
   it("AC-35: stops a Bot API key once the person who made it leaves the team", async () => {
     expect((await as("olive", "PUT", `/api/bots/${heron.id}/access`, { everyone: "none", people: { [ADA.email]: "chat", [BOB.email]: "edit" } })).status).toBe(200);

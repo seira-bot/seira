@@ -121,6 +121,19 @@ it("refuses a restricted Grok prompt when its selected model cannot be confirmed
   expect(f.recorder.events.some(event => event.type === "runtime.error" && /confirm.*selected model/.test(event.message))).toBe(true);
 });
 
+it.each([
+  // Beside skills_list, seira_read only reads, which this selection excludes.
+  ["seira_read,skills_list", false],
+  ["seira_read", true],
+])("prompts Grok only when each tool it loaded may do something under the selection: %s", async (tools, ok) => {
+  const f = await fixture(GrokAgentDriver, { FAKE_ACP_GROK_VERSION: "1.0.41", FAKE_ACP_SESSION_MODELS: "fake-acp-model", FAKE_ACP_GROK_MCP_TOOLS: tools });
+  await f.instance.adapter.sendTurn({ threadId: "loaded-tools", text: "Find a skill", model: "fake-acp-model",
+    integrations: { agents: { command: "node", args: [], env: {} } },
+    toolScope: { allow: ["native:search_tool", "native:use_tool", "mcp:agents:*"], deny: ["mcp:agents:seira_read"] } });
+  expect(await f.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok });
+  expect(f.recorder.events.some(event => event.type === "runtime.error" && /could not enforce the selected MCP catalog/.test(event.message))).toBe(!ok);
+});
+
 it("refreshes a pooled Grok session when its inherited profile narrows without a bot selection change", async () => {
   const f = await fixture(GrokAgentDriver, { FAKE_ACP_GROK_VERSION: "1.0.41" });
   const home = dirname(f.dump), path = join(home, "profile.md");
@@ -159,6 +172,16 @@ it("gates eligible ACP servers and retires a pooled process when selection chang
   await f.instance.adapter.sendTurn({ ...turn, toolScope: { allow: ["native:*", "mcp:notes:write"] } });
   await f.recorder.until((event) => event.type === "turn.completed");
   expect(Number(readFileSync(f.launches, "utf8"))).toBe(before + 1);
+});
+
+it("refuses a turn that must keep the engine's own skills out before it starts the engine, and runs any other", async () => {
+  const f = await fixture(GeminiAgentDriver);
+  await expect(f.instance.adapter.sendTurn({ threadId: "isolated", text: "Must not run", guestConfined: true, skillsConfined: true })).rejects.toThrow(/can't leave its own skills out of this turn, so nothing was sent/);
+  expect(existsSync(f.dump)).toBe(false);
+  for (const turn of [{ threadId: "owner" }, { threadId: "owners-phone", guestConfined: true }]) {
+    await f.instance.adapter.sendTurn({ text: "Fixture", ...turn });
+    expect(await f.recorder.until((event) => event.type === "turn.completed" && event.threadId === turn.threadId)).toMatchObject({ ok: true });
+  }
 });
 
 it("refuses unsupported ACP native restrictions before a prompt even in Full access", async () => {

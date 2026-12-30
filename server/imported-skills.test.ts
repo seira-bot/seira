@@ -200,6 +200,41 @@ describe("skills brought in from this computer", () => {
     expect(both.endsWith(`Request: ${typed}`)).toBe(true);
   });
 
+  it("keeps command and automatic access distinct when a verified copy is replaced or tampered with", () => {
+    const manual = input("manual");
+    manual.skillMd = manual.skillMd.replace("name:", "disable-model-invocation: true\nname:");
+    const automatic = input("automatic");
+    automatic.skillMd = automatic.skillMd.replace("name:", "user-invocable: false\nname:");
+    store([manual, automatic]);
+    const bot = newBot();
+    const listings = () => importedSkillListings(bot, new Set());
+    expect(listings()).toMatchObject([
+      { name: "automatic", modelOnly: true, enabled: true, listed: true },
+      { name: "manual", manualOnly: true, enabled: true, listed: false },
+    ]);
+    const available = importedSkillsFor(bot, new Set());
+    expect(importedSkillsPrompt(available)).not.toContain("manual");
+    expect(names(listedImportedSkills(bot, available, "manual"))).toEqual(["automatic"]);
+    const record = { id: bot, name: "Reader", threadId: "thread" } as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => record, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: {} as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    expect(host.skillsIndex(record, "thread")).toBe(importedSkillsPrompt(available));
+    expect(host.expandSkillCommand(record, "thread", "/automatic go", undefined, [], true)).toBe("/automatic go");
+    expect(host.expandSkillCommand(record, "thread", "/manual go", undefined, [], true)).toContain(JSON.stringify(join(IMPORTED_SKILLS_DIR, "manual", "SKILL.md")));
+    expect(importedSkillListings(bot, new Set(["manual"])).map((skill) => skill.name)).toEqual(["automatic"]);
+    store([input("manual")]);
+    expect(listings().find((one) => one.name === "manual")).toMatchObject({ enabled: true, listed: true });
+    const file = join(IMPORTED_SKILLS_DIR, "manual", "SKILL.md");
+    chmodSync(file, 0o600);
+    writeFileSync(file, manual.skillMd);
+    const changed = listings().find((one) => one.name === "manual");
+    expect(changed).toMatchObject({ enabled: false, listed: false });
+    expect(changed).not.toHaveProperty("manualOnly");
+  });
+
   it("past a short list, a bot's prompt and task folder hold only the skills that fit it, and it finds the rest by search", () => {
     const filler = Array.from({ length: 40 }, (_, i) => input(`tool-${String(i).padStart(2, "0")}`, { files: [] }));
     store([...filler,
@@ -210,9 +245,10 @@ describe("skills brought in from this computer", () => {
     const sales = { id: newBot(), name: "Sales", description: "", soul: "Run our sales pipeline: qualify leads and chase invoicing." } as BotRecord;
     const quiet = { id: newBot(), name: "Helper", description: "" } as BotRecord;
     const records = new Map([sales, quiet].map((bot) => [bot.id, bot]));
+    const cfg = {} as AppConfig;
     const host = createSkillsLibraryHost({
       store: { bot: (id: string) => records.get(id), messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
-      cfg: {} as AppConfig,
+      cfg,
       appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
     });
     const index = host.skillsIndex(sales, undefined);
@@ -220,6 +256,8 @@ describe("skills brought in from this computer", () => {
     expect(index).not.toContain("- deploy-preview:");
     expect(index).not.toContain("- tool-00:");
     expect(index).toContain("41 more skills from this computer are not listed here. When a task might need one, call skills_list");
+    cfg.features = { skillAuthoring: false };
+    expect(host.skillsIndex(sales, undefined)).toBe(index.replace("call skills_list", "call seira_read (query)"));
     expect(names(host.turnImports(sales, "thread-fit"))).toEqual(["invoice-reminders", "lead-qualify", "sales-pipeline"]);
     // Still this bot's: run by /name, and found by a search with the path to read.
     expect(host.expandSkillCommand(sales, "thread-fit", "/deploy-preview now", undefined, [], true)).toContain(JSON.stringify(join(IMPORTED_SKILLS_DIR, "deploy-preview", "SKILL.md")));

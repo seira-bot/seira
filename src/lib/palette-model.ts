@@ -1,7 +1,8 @@
 import { paletteThreads, recentThreads, type PaletteThread } from "@/components/palette-threads";
 import type { PaletteActionItem } from "@/lib/palette-actions";
 import type { GoToItem } from "@/lib/palette-places";
-import { skillSlashCommands, type ComposerSlashCommand, type SlashSkill } from "@/lib/composer-commands";
+import { skillSlashCommands, type ComposerSlashCommand } from "@/lib/composer-commands";
+import type { SlashSkill } from "../../shared/skill-command";
 import { rankPalette, type PaletteCandidate } from "@/lib/palette-rank";
 import type { SearchHit } from "@/lib/search-hit";
 import type { LocaleKey } from "@/locales";
@@ -71,7 +72,7 @@ export interface PaletteInput {
   /** Ids of the rows picked lately, newest first. */
   recent: readonly string[];
   onScreenThread: string | null;
-  /** The enabled skills of the open bot, for the `/` prefix. */
+  /** The open thread's manual skill commands, for the `/` prefix. */
   skills?: readonly SlashSkill[];
 }
 

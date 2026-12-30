@@ -65,7 +65,7 @@ function fixture(over: { workflows?: Workflow[]; runs?: WorkflowRun[]; routines?
     runAgain: over.again ?? ((runId: string, stepId: string) => { calls.push(`again ${runId} ${stepId}`); return { id: "run-new" } as RoutineRun; }),
   } as unknown as WorkflowHost;
   const visible = new VisibleSet(bots, [], over.viewer ?? BOB);
-  const routes = createWorkflowRoutes({ visible: () => visible, botName: (id) => names[id], workflows: () => host, routines: () => ({ listRoutines: () => routines, update: () => null }), starts: () => (over.starts ? { list: () => over.starts } as unknown as WorkflowStarts : null),
+  const routes = createWorkflowRoutes({ visible: () => visible, botName: (id) => names[id], hidesOwnSkills: () => undefined, workflows: () => host, routines: () => ({ listRoutines: () => routines, update: () => null }), starts: () => (over.starts ? { list: () => over.starts } as unknown as WorkflowStarts : null),
     routineEdits: over.edits ?? { writer: () => "me", refusal: () => null, edit: (_auth, _routines, change) => change() },
     botsRefusal: (_auth, ids, needed) => (ids.some((id) => !atLeast(over.levels?.[id] ?? "edit", needed)) ? "You can't change this bot." : null),
     routineNeeds: (_auth, id) => (id === undefined || over.own?.includes(id) ? "chat" : "edit"), isOwner: () => over.owner === true, ...(over.writers ? { writers: over.writers } : {}) });

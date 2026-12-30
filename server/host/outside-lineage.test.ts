@@ -173,6 +173,20 @@ describe("a member's turns on a shared desktop", () => {
     expect(w.lineage.mayReach("results", "chat")).toBe(true);
   });
 
+  it("answers someone else where a member drives, and on a self-hosted server only where a known user does", () => {
+    const nodes = (w: ReturnType<typeof world>) => {
+      w.nodes.set("root", { id: "root", rootId: "root", threadId: "chat", botId: "bot", status: "waiting" } as HandoffView);
+      w.nodes.set("kid", { id: "kid", rootId: "root", parentId: "root", threadId: "teammate", botId: "bot", status: "queued" } as HandoffView);
+      return w.lineage;
+    };
+    const desktop = nodes(shared());
+    expect([desktop.answersOthers("chat"), desktop.answersOthers("results"), desktop.answersOthers("results", "kid")]).toEqual([true, false, true]);
+    // Bob's conversation is confined, but nobody can say that he is a user; Alice, whose work he does, is one.
+    const server = nodes(shared({ member: { driven: (id) => members.has(id), reads: () => true, answersUser: (id) => members.get(id) === "p_alice" } }));
+    expect(server.cloudGuestDriven("teammate")).toBe(true);
+    expect([server.answersOthers("chat"), server.answersOthers("teammate"), server.answersOthers("teammate", "kid")]).toEqual([true, false, true]);
+  });
+
   it("says why the bot asks, also when the engine cannot run that way", () => {
     const w = shared();
     const why = serverLine(undefined, "server.sharedDesktop.confinedWhy");

@@ -720,8 +720,13 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
       routine.updatedAt = Math.max(Date.now(), (typeof routine.updatedAt === "number" ? routine.updatedAt : 0) + 1);
       if (typeof routine.prompt === "string") routine.prompt = paths.text(routine.prompt);
     }
+    // Security invariant: two servers never run the same routine command. A run that waits to send one is saved as
+    // failed, with the state to go on from named beside the list.
+    const open = record(value.openCommandRuns) ? value.openCommandRuns : {};
+    delete value.openCommandRuns;
     if (Array.isArray(value.runs)) for (const run of value.runs) {
-      if (record(run) && ["queued", "running", "waiting"].includes(String(run.status))) {
+      if (!record(run)) continue;
+      if (Object.hasOwn(open, String(run.id)) || ["queued", "running", "waiting"].includes(String(run.status))) {
         run.status = "failed";
         run.error = "This queued or active run was not resumed after workspace restore.";
         run.finishedAt = Date.now();

@@ -83,6 +83,7 @@ describe("describeTool", () => {
 
   it.each([
     ["decide", "Decide", "activity.tool.team.decide"],
+    ["seira_read", "Read guidance", "activity.tool.team.seiraRead"],
     ["extract", "Extract", "activity.tool.team.extract"],
     ["message_person", "Message person", "activity.tool.team.messagePerson"],
     ["report_bug", "Report bug", "activity.tool.team.reportBug"],
@@ -169,6 +170,27 @@ describe("readBotActivity", () => {
     expect(read()).toEqual([expect.objectContaining({ tool, app: "Email", appKey: "activity.app.email", label, outcome: "ran" })]);
     expect(describeTool(tool)).toEqual({ app: "Email", label });
     expect(englishCatalog["activity.app.email"]).toBe("Email");
+  });
+
+  it.each(["seira_read", "agents_seira_read", "agents__seira_read", "mcp__agents__seira_read", "mcp__agents__skills_list"])(
+    "keeps skill names and handles out of %s summaries, including matched and denied approvals", (tool) => {
+      const at = "2026-09-07T09:00:00.000Z";
+      const summary = "skill://private-marker";
+      event("t1", at, { type: "item.started", itemType: "tool", title: tool, step: { activity: "read", target: summary } });
+      decision({ at, tool, summary, requestId: "allowed", summaryParams: { tool: summary } });
+      decision({ at, tool, summary, requestId: "denied", decision: "user-denied" });
+      const rows = read();
+      expect(rows.map((row) => row.outcome)).toEqual(["running", "denied"]);
+      expect(JSON.stringify(rows)).not.toContain("private-marker");
+    },
+  );
+
+  it("does not let a shortened bridge preview expose a private resource", () => {
+    const at = "2026-09-07T09:00:00.000Z";
+    const summary = '{"name":"seira_read","arguments":{"uri":"skill://private-marker/';
+    decision({ at, summary, tool: "mcp__agents__use_tool", decision: "user-denied" });
+    expect(read()[0]).toMatchObject({ outcome: "denied" });
+    expect(JSON.stringify(read())).not.toContain("private-marker");
   });
 
   it("keeps only one thread's runs and approvals when asked", () => {

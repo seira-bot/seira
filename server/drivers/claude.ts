@@ -40,7 +40,7 @@ import { appMountFor, customServerGate, gateQueryTools, gateServer, limitUngated
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { keepsOwnSetupOut, newEventId, newId } from "../contracts.ts";
-import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import { contextOverflow } from "./engine-errors.ts"; import { classifyError, computeBackoff, interruptibleDelay, mayResendTurn, USAGE_LIMIT } from "./retry.ts";
 import { claudeApiError, claudeApiErrorMessage, claudeLimitError, claudeLimitFacts, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld, type ClaudeLimit } from "./claude-limits.ts";
 import { createOrgModelBlocks, modelSwapNotice, withOrgBlocks } from "./claude-model-access.ts";
@@ -64,14 +64,9 @@ import { ownNode, SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_
 import { makeOwnedTempFolder, removeOwnedTempFolder, sweepOrphanedTempFoldersOnce } from "../temp-folders.ts";
 import { claudeRootRefusal, refuseRootFullAccess, ROOT_FULL_ACCESS_TEXT } from "../run-as-root.ts"; import { extractMcpImages } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { claudeTodoPlan } from "./turn-plan.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { engineExitMessage } from "./engine-exit-text.ts";
 import {
-  ASK_USER_QUESTION_TOOL,
-  ASK_USER_TOOL,
-  askQuestionSummary,
-  parseAskQuestions,
-  parseChoices,
-  questionChoices,
-  type AskQuestion,
-} from "../../shared/ask-question.ts";
+  askQuestions, askSummary, DENY_TIMEOUT_NOTE, DUPLICATE_ASK_ID_NOTE, systemEndedReply, type Ask, type AskBehavior, type AskResolutionSource,
+} from "./claude-asks.ts";
+import { parseChoices, questionChoices } from "../../shared/ask-question.ts";
 
 /** Parent-session credentials/routing a named account must not inherit. */
 export const CLAUDE_ACCOUNT_ENV_KEYS = [
@@ -333,36 +328,6 @@ function makeLaunchFolder(prefix: string, name: string): string {
 
 function removePrivateTempDir(filePath: string | null | undefined): boolean {
   return !filePath || removeOwnedTempFolder(dirname(filePath));
-}
-
-interface Ask {
-  id: string;
-  kind: "permission" | "question";
-  tool: string;
-  input: Record<string, unknown>;
-  at: number;
-}
-type AskBehavior = "allow" | "deny" | "answer";
-type AskResolutionSource = "user" | "timeout" | "system";
-
-const DENY_TIMEOUT_NOTE =
-  "Seira: nobody answered this permission request in time. Skip this action and finish what you can without it.";
-const DUPLICATE_ASK_ID_NOTE = "Seira: duplicate ask id — skipping this request.";
-
-function systemEndedReply(kind: Ask["kind"]): { behavior: AskBehavior; message: string } {
-  return kind === "question"
-    ? { behavior: "answer", message: "Seira: the turn is ending — wrap up." }
-    : { behavior: "deny", message: "Seira: the turn ended" };
-}
-
-function askQuestions(ask: Ask): AskQuestion[] | null {
-  return ask.tool === ASK_USER_QUESTION_TOOL || ask.tool === ASK_USER_TOOL ? parseAskQuestions(ask.input) : null;
-}
-
-function askSummary(ask: Ask): string {
-  const questions = askQuestions(ask);
-  if (questions) return askQuestionSummary(questions);
-  return askInputSummary(ask.input) ?? ask.tool ?? "tool";
 }
 
 /** One native `result` frame. A steer sent after the turn's last model call runs as the CLI's next
@@ -973,6 +938,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
     const sendTurn = async (turn: SendTurnInput, logicalTurnId?: string) => {
       if (startupModelRefresh) await startupModelRefresh;
+      turn.assertRoute?.();
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope), ...(turn.heldBox ? { folders: FOLDERS_HELD_BY_BOX } : {}) };
       if (config.managedModels && (!turn.model || !config.managedModels.includes(turn.model))) throw new Error("This model is not assigned to this workspace.");
       if (config.requireApiKey && !input.environment.ANTHROPIC_API_KEY) throw new Error(NO_ANTHROPIC_KEY);
@@ -1040,7 +1006,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const ownConfig = claudeOwnConfigPlan({ guest: keepsOwnSetupOut(turn), inherits: inheritsUserConfig(turnEnvironment), mcpFromUserConfig: turn.mcpFromUserConfig, userSkillsDir: turn.userSkillsDir }, (flag) => claudeCliSupports(turnCliVersion, flag));
       if (ownConfig.refused) throw new Error(withWhy("This Claude Code is too old to run this turn without this computer's own settings. Update Claude Code.", turn.confinedWhy));
       const isolated = ownConfig.isolated; const projectSettingsOnly = ownConfig.args.includes("--setting-sources");
-      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: Boolean(turn.guestConfined) }), ...claudeDisabledNativeSkillRules(botId)];
+      if (turn.skillsConfined) args.push("--disable-slash-commands");
+      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: Boolean(turn.guestConfined) }), ...(turn.skillsConfined ? ["Skill"] : claudeDisabledNativeSkillRules(botId))];
       if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
       if (turn.toolScope !== undefined && (!isolated || turn.mcpFromUserConfig || turnCliVersion === null || !claudeCliSupports(turnCliVersion, "--strict-mcp-config"))) {
         throw new Error("Claude cannot confirm a restricted MCP configuration for this account. Disable inherited Claude MCP servers and use a current, identifiable Claude CLI before using tool selection.");
@@ -1204,6 +1171,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
       const live = sessions.get(threadId);
       if (!turn.sessionReset && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (!sessionId || sessionId === live.sessionId)) {
+        try { turn.assertRoute?.(); } catch (error) {
+          removePrivateTempDir(mcpConfigPath);
+          throw error;
+        }
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => {
@@ -1329,12 +1300,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const accountHome = instanceHome(instanceId, env.CLAUDE_CONFIG_DIR);
       let child: ReturnType<typeof spawnCli>;
       try {
+        turn.assertRoute?.();
         child = spawnCli(cliToLaunch(config.cli, launchCli), args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { ...(accountHome ? { instanceHome: accountHome } : {}), ...(broker ? { rw: [broker.socketPath] } : {}), ...(hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {}) } }, "bot");
       } catch (error) {
         cleanupUnownedLaunch();
         throw error;
       }
-      if (turn.guestConfined) warmContracts.delete(threadId);
+      if (turn.guestConfined || turn.skillsConfined) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
           args: [...args], env: { ...env }, cwd, ...(accountHome ? { instanceHome: accountHome } : {}), system: launchSystem ?? null,
@@ -2003,7 +1975,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         provider: DRIVER_KIND,
         capabilities: {
           sessionModelSwitch: "in-session",
-          guestTurns: "confined", exactToolNames: true,
+          guestTurns: "confined", hidesOwnSkills: true, exactToolNames: true,
           agentsMcp: true,
         customMcp: true,
           computerMcp: true,

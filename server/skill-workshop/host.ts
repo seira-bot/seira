@@ -11,7 +11,7 @@ import { LEARN_SOURCE_PREFIX, learnSource } from "../skill-learn.ts";
 import { readLibrarySkillFile, readSkillLibraryIndex } from "../skill-library.ts";
 import type { ReviewChange, ReviewSkill } from "../skill-review.ts";
 import { skillReferencesSha256 } from "../skill-storage.ts";
-import { prepareLearnedSkillMd, SHARED_REVISION_CHARS } from "../skill-share.ts";
+import { prepareLearnedSkillMd, SHARED_REVISION_CHARS, teammatesOf } from "../skill-share.ts";
 import {
   listSkills, orphanSkillFolder, readSkillFile, readSkillReferences, removeSkill, setSkillEnabled,
   stageSkillWrite, type StagedSkillWrite,
@@ -19,7 +19,7 @@ import {
 import type { BotRecord, Store } from "../store.ts";
 import { createBook, digest, publicDraft, type Book, type Pending, type Proposal } from "./book.ts";
 import { evaluate } from "./evaluation.ts";
-import { createLedger, type Snapshot } from "./ledger.ts";
+import { createLedger, ratingClaim, type Snapshot, version } from "./ledger.ts";
 import { compact, merge } from "./maintenance.ts";
 
 interface WorkshopDeps {
@@ -36,7 +36,7 @@ interface WorkshopDeps {
 const conflict = "The skill or its audience changed. Review the latest version.";
 const denied = "This conversation cannot change the skill.";
 const lockError = "Unlock this skill before changing it.";
-const version = (s?: Snapshot) => s ? digest(JSON.stringify([s.sha256, s.references, s.enabled, s.shared])) : "";
+export type WorkshopCall = { name: string; sha256: string; revision: string; context: string };
 type Failure = { error: string };
 type Result = { ok: true; draft?: boolean } | Failure;
 
@@ -53,9 +53,15 @@ export function createWorkshop(deps: WorkshopDeps) {
     return group.dm ? group.threadId === threadId : Boolean(store.groupTaskByThread(group.id, threadId));
   }
 
-  function pendingCall(book: Book, bot: BotRecord, name: string, sha256: string) {
-    return book.calls.find((call) => call.name === name && call.sha256 === sha256 && !call.rated
-      && liveSource(bot, call.threadId) && deps.direct(bot.id, call.threadId));
+  function matches(call: Book["calls"][number], bot: BotRecord, skill: Snapshot) {
+    return call.name === skill.name && call.sha256 === skill.sha256 && call.revision === version(skill)
+      && liveSource(bot, call.threadId) && deps.direct(bot.id, call.threadId)
+      && call.context === callContext(bot, call.threadId, skill);
+  }
+
+  function pendingCall(book: Book, bot: BotRecord, skill?: Snapshot, pending?: string) {
+    return skill?.enabled && book.calls.find((call) => !call.rated && call.revision && call.context && matches(call, bot, skill)
+      && (!pending || pending === ratingClaim(call.id, call.revision, call.context)));
   }
 
   const project = (botId: string, threadId: string) => {
@@ -68,32 +74,32 @@ export function createWorkshop(deps: WorkshopDeps) {
       && sharedWith(name).some((other) => ledger.locked(other.id, name)));
   }
 
-  function snapshots(botId: string): Snapshot[] {
+  function snapshots(botId: string, names?: readonly string[]): Snapshot[] {
     const own = listSkills(botId);
     const result: Snapshot[] = [];
     for (const item of own) {
-      if (!item.editable || !item.source.startsWith(LEARN_SOURCE_PREFIX)) continue;
+      if ((names && !names.includes(item.name)) || !item.editable || !item.source.startsWith(LEARN_SOURCE_PREFIX)) continue;
       const skillMd = readSkillFile(botId, item.name);
       const references = readSkillReferences(botId, item.name);
       if (skillMd && references) result.push({ name: item.name, sha256: item.sha256, enabled: item.enabled, shared: false, skillMd, references });
     }
     for (const name of store.bot(botId)?.assignedSkills ?? []) {
-      if (!library.editable(botId, name)) continue;
+      if ((names && !names.includes(name)) || !library.editable(botId, name)) continue;
       const skillMd = readLibrarySkillFile(name);
       if (skillMd) result.push({ name, sha256: digest(skillMd), shared: true, enabled: true, skillMd, references: [] });
     }
     return result;
   }
 
-  function entries(botId: string, skills: Snapshot[]) {
+  function entries(botId: string, skills: Snapshot[], rateable?: (skill: Snapshot, pending: string) => boolean) {
     const jobs = JSON.stringify(deps.schedules())?.toLowerCase();
     const protectedNames = skills.filter((s) => !jobs || jobs.includes(s.name.toLowerCase())).map((s) => s.name);
-    return ledger.entries(botId, skills, new Set(protectedNames));
+    return ledger.entries(botId, skills, new Set(protectedNames), rateable);
   }
 
   function reviewSkills(botId: string, threadId?: string): ReviewSkill[] {
     const book = books.read(botId);
-    const used = (s: ReviewSkill) => book.calls.some((c) => c.name === s.name && c.sha256 === s.sha256 && c.threadId === threadId);
+    const calls = book.calls.filter((c) => c.threadId === threadId && c.revision);
     const skills: ReviewSkill[] = library.reviewSkills(botId, listSkills(botId).map((s) => ({
       name: s.name, description: s.description, editable: s.editable, enabled: s.enabled, sha256: s.sha256,
       ...(s.editable ? { body: readSkillFile(botId, s.name) } : {}),
@@ -120,7 +126,16 @@ export function createWorkshop(deps: WorkshopDeps) {
       const locks = ledger.lockedNames(bot.id);
       for (const name of bot.assignedSkills) if (locks.has(name) && library.editable(botId, name)) names.add(name);
     }
-    return skills.map((s) => ({ ...s, editable: s.editable && s.enabled && !names.has(s.name), used: used(s) }));
+    const used = new Set<string>();
+    if (bot && calls.length) {
+      for (const skill of snapshots(botId, calls.map((call) => call.name))) {
+        if (calls.some((call) => matches(call, bot, skill))) used.add(skill.name);
+      }
+    }
+    return skills.map((s) => ({
+      ...s, editable: s.editable && s.enabled && !names.has(s.name),
+      used: used.has(s.name) && calls.some((call) => call.name === s.name && call.sha256 === s.sha256),
+    }));
   }
 
   function projectText(botId: string, threadId?: string) {
@@ -130,22 +145,6 @@ export function createWorkshop(deps: WorkshopDeps) {
     return rules.length ? "\n\nLearned instructions for this project only:\n" + rules.map((r) => r.skillMd).join("\n\n") : "";
   }
 
-  function recordCalls(botId: string, threadId: string, names: readonly string[], event?: string) {
-    if (!names.length || !skillReviewEnabled(cfg)) return;
-    const bot = store.bot(botId);
-    if (!bot || !liveSource(bot, threadId)) return;
-    const book = books.read(botId);
-    for (const item of snapshots(botId)) {
-      if (!item.enabled || !names.includes(item.name)) continue;
-      const id = event ? digest(JSON.stringify([threadId, event, item.name])) : randomUUID();
-      if (book.calls.some((call) => call.id === id)) continue;
-      if (!ledger.record(botId, item.name, item.sha256, "call", id)) continue;
-      book.calls = [{ name: item.name, threadId, sha256: item.sha256, id, rated: false },
-        ...book.calls.filter((c) => c.name !== item.name || c.threadId !== threadId).map((c) => c.name === item.name ? { ...c, rated: true } : c)].slice(0, 128);
-    }
-    books.save(botId, book);
-  }
-
   function audience(bot: BotRecord, threadId: string, team: boolean, name: string) {
     const bots = team ? sharedWith(name) : [bot];
     const identities = bots.map((b) => [b.id, b.name, b.visibility, b.section]).sort();
@@ -153,6 +152,56 @@ export function createWorkshop(deps: WorkshopDeps) {
       recipients: bots.map((b) => b.name).sort(),
       audience: digest(JSON.stringify([identities, library.sourceAudience(bot, threadId)])),
     };
+  }
+
+  function callContext(bot: BotRecord, threadId: string, skill: Snapshot) {
+    const recipients = skill.shared ? null : teammatesOf(bot, store.bots).map((mate) =>
+      [mate.id, mate.visibility, Boolean(mate.assignedSkills?.includes(skill.name))]).sort();
+    return digest(JSON.stringify([audience(bot, threadId, skill.shared, skill.name).audience, recipients, project(bot.id, threadId)?.id]));
+  }
+
+  /** The receipt this text of a skill was learned by. One written before receipts named a revision (v0.1.242) is taken up
+   * for the skill as it is while its audience is still the same; sharing then asks for a confirmed use, as for any other. */
+  function originOf(book: Book, bot: BotRecord, skill: Snapshot) {
+    const origin = book.origins.find((o) => o.name === skill.name && o.sha256 === skill.sha256);
+    if (origin && "threadId" in origin && origin.revision === undefined && origin.audience === audience(bot, origin.threadId, skill.shared, skill.name).audience) {
+      Object.assign(origin, { revision: version(skill), audience: callContext(bot, origin.threadId, skill) });
+    }
+    return origin;
+  }
+
+  function prepareCalls(botId: string, threadId: string, names: readonly string[]): WorkshopCall[] {
+    if (!names.length || !skillReviewEnabled(cfg)) return [];
+    const bot = store.bot(botId);
+    if (!bot || !liveSource(bot, threadId)) return [];
+    return snapshots(botId, names).filter((item) => item.enabled).map((item) => ({
+      name: item.name, sha256: item.sha256, revision: version(item), context: callContext(bot, threadId, item),
+    }));
+  }
+
+  function recordCalls(botId: string, threadId: string, calls: readonly WorkshopCall[], event: string) {
+    if (!calls.length || !event.trim()) return;
+    const bot = store.bot(botId);
+    if (!bot || !liveSource(bot, threadId)) return;
+    const book = books.read(botId);
+    const current = snapshots(botId, calls.map((call) => call.name));
+    let changed = false;
+    for (const call of calls) {
+      const id = digest(JSON.stringify([threadId, event, call.name]));
+      if (book.calls.some((entry) => entry.id === id)) continue;
+      const skill = current.find((item) => item.name === call.name);
+      if (!skill?.enabled || call.revision !== version(skill) || call.context !== callContext(bot, threadId, skill)) {
+        ledger.record(botId, call.name, call.revision, "call", id, null);
+        continue;
+      }
+      // A crash after the ledger commit can leave only the rating card to recover.
+      if (!ledger.record(botId, call.name, call.revision, "call", id, call.context) &&
+          !ledger.pending(botId, call.name, id, call.revision, call.context)) continue;
+      book.calls = [{ ...call, threadId, id, rated: false },
+        ...book.calls.filter((c) => c.name !== call.name || c.threadId !== threadId).map((c) => c.name === call.name ? { ...c, rated: true } : c)].slice(0, 128);
+      changed = true;
+    }
+    if (changed) books.save(botId, book);
   }
 
   function unavailable(bot: BotRecord, threadId: string, name: string, automatic: boolean) {
@@ -184,6 +233,20 @@ export function createWorkshop(deps: WorkshopDeps) {
       ...audience(bot, threadId, team, change.name),
       ...(files ? { files, references: files.map((file) => file.path) } : {}),
     };
+  }
+
+  function rememberOrigin(botId: string, threadId: string, stagedId: string, name: string, manual = true) {
+    const bot = store.bot(botId);
+    const skill = snapshots(botId, [name]).find((item) => !item.shared);
+    if (!bot || !skill) return;
+    const receipt = store.messagesFor(threadId).findLast((m) => m.card?.skillRequest?.stagedId === stagedId)?.card?.skillRequest;
+    const book = books.read(botId);
+    const revision = { name, sha256: skill.sha256 };
+    const origin = receipt ? {
+      ...revision, threadId, requestId: receipt.requestId, audience: callContext(bot, threadId, skill), revision: version(skill), manual,
+    } : revision;
+    book.origins = [origin, ...book.origins.filter((o) => o.name !== name)];
+    books.save(botId, book);
   }
 
   function write(bot: BotRecord, item: Proposal): Result {
@@ -225,12 +288,7 @@ export function createWorkshop(deps: WorkshopDeps) {
     const result = deps.applyOwn(bot, item.threadId, staged, direct, true);
     if ("error" in result) return result;
     ledger.clearArchive(bot.id, item.name);
-    const receipt = store.messagesFor(item.threadId).findLast((m) => m.card?.skillRequest?.stagedId === staged.id)?.card?.skillRequest;
-    const book = books.read(bot.id);
-    const revision = { name: item.name, sha256: staged.sha256 };
-    const origin = receipt ? { ...revision, threadId: item.threadId, requestId: receipt.requestId, audience: item.audience } : revision;
-    book.origins = [origin, ...book.origins.filter((o) => o.name !== item.name)];
-    books.save(bot.id, book);
+    rememberOrigin(bot.id, item.threadId, staged.id, item.name, false);
     return { ok: true };
   }
 
@@ -272,33 +330,44 @@ export function createWorkshop(deps: WorkshopDeps) {
         const room = store.project(bot.id, row.projectId);
         return room ? [{ id: row.id, name: row.name, project: room.name, skillMd: row.skillMd }] : [];
       }),
-      skills: entries(bot.id, skills).map((s) => ({
+      skills: entries(bot.id, skills, (skill, pending) => Boolean(pendingCall(book, bot, skill, pending))).map((s) => ({
         ...s, revision: s.archived ? undefined : version(skills.find((row) => row.name === s.name)),
-        canRate: !s.archived && Boolean(pendingCall(book, bot, s.name, s.sha256)),
       })),
     };
+  }
+
+  function manualReceipt(botId: string, name: string) {
+    const origin = books.read(botId).origins.find((item) => item.name === name);
+    if (!origin || !("threadId" in origin) || !origin.manual) return;
+    const message = store.activePath(origin.threadId).find((m) => m.card?.requestId === origin.requestId);
+    const card = message?.card;
+    if (!message || !card?.autoApplied || card.answered !== "allow" || card.undone || card.skillRequest?.shared) return;
+    return { threadId: origin.threadId, messageId: message.id, expectSha256: origin.sha256 };
   }
 
   function shareRefusal(botId: string, name: string, threadId?: string): string | undefined {
     if (locked(botId, name)) return lockError;
     const bot = store.bot(botId);
     if (!bot) return denied;
-    const current = snapshots(botId).find((s) => s.name === name && !s.shared);
+    const current = snapshots(botId, [name]).find((s) => !s.shared);
     if (!current) return;
-    const origin = books.read(botId).origins.find((o) => o.name === name && o.sha256 === current.sha256);
+    const origin = originOf(books.read(botId), bot, current);
     if (!origin) return;
     if (!("threadId" in origin) || !liveSource(bot, origin.threadId)) return denied;
     if (!threadId || origin.threadId !== threadId) return "Share this revision from the Skills review panel.";
-    if (!deps.direct(bot.id, threadId) || origin.audience !== audience(bot, threadId, false, name).audience) return conflict;
+    if (!deps.direct(bot.id, threadId) || origin.revision !== version(current) ||
+        origin.audience !== callContext(bot, threadId, current)) return conflict;
+    if (origin.manual && library.mode() === "ask") return;
     const entry = entries(botId, [current])[0];
-    if (!entry?.passed || entry.failed) return "Confirm a successful use of this version first.";
+    if (!origin.confirmed || !entry?.passed || entry.failed) return "Confirm a successful use of this version first.";
   }
 
   function promote(bot: BotRecord, current: Snapshot): Result {
     if (current.shared || library.mode() === "off" || !current.enabled || locked(bot.id, current.name)) return { error: denied };
-    const origin = books.read(bot.id).origins.find((o) => o.name === current.name && o.sha256 === current.sha256);
+    const origin = originOf(books.read(bot.id), bot, current);
     if (!origin || !("threadId" in origin) || !liveSource(bot, origin.threadId)) return { error: conflict };
-    if (!deps.direct(bot.id, origin.threadId) || origin.audience !== audience(bot, origin.threadId, false, current.name).audience) return { error: conflict };
+    if (!deps.direct(bot.id, origin.threadId) || origin.revision !== version(current) ||
+        origin.audience !== callContext(bot, origin.threadId, current)) return { error: conflict };
     const result = library.shareFromReceipt(origin.threadId, origin.requestId);
     return result.ok ? { ok: true } : { error: result.error };
   }
@@ -344,13 +413,16 @@ export function createWorkshop(deps: WorkshopDeps) {
       return view(bot);
     }
     if (action.action === "outcome") {
-      const call = pendingCall(book, bot, name, sha256);
+      const call = pendingCall(book, bot, current);
       if (!current || !call) return { error: conflict };
-      ledger.record(id, name, sha256, action.passed ? "passed" : "failed", call.id);
+      if (!ledger.record(id, name, version(current), action.passed ? "passed" : "failed", call.id, call.context)) return { error: conflict };
       call.rated = true;
+      const origin = originOf(book, bot, current);
+      const confirmed = origin && "threadId" in origin && origin.revision === call.revision && origin.audience === call.context
+        && liveSource(bot, origin.threadId) && action.passed && !entry.failed && !current.shared;
+      if (confirmed) origin.confirmed = true;
       books.save(id, book);
-      if (action.passed && !current.shared && library.mode() === "auto" && !entry.failed && !locked(id, name)
-          && book.origins.some((o) => o.name === name && o.sha256 === sha256 && "threadId" in o && liveSource(bot, o.threadId))) {
+      if (confirmed && library.mode() === "auto" && !locked(id, name)) {
         const result = promote(bot, current);
         if ("error" in result) return result;
       }
@@ -420,7 +492,7 @@ export function createWorkshop(deps: WorkshopDeps) {
   }
 
   return {
-    act, view, offer, locked, remember, shareRefusal, projectText, recordCalls, reviewSkills, suggestShared,
+    act, view, offer, locked, remember, rememberOrigin, manualReceipt, shareRefusal, projectText, prepareCalls, recordCalls, reviewSkills, suggestShared,
     currentSha: (botId: string, name: string, threadId?: string) => reviewSkills(botId, threadId).find((s) => s.name === name && s.editable)?.sha256 ?? null,
     dropThread(threadId: string) {
       for (const bot of store.bots) books.dropThread(bot.id, threadId);

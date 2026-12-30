@@ -5515,6 +5515,7 @@
   "runReview.causes": "Bot tự viết nguyên nhân",
   "runReview.causesHint": "Khi Chi tiêu đánh dấu một lượt chạy, bot của lượt đó viết nguyên nhân có khả năng bên cạnh. Quy trình \"Review bot work\" quyết định khi nào.",
   "runReview.footnoteCauses": "\"Đánh giá và cải thiện\" vẫn không gửi gì cho đến khi bạn nhấn Gửi. Nguyên nhân đến từ quy trình \"Review bot work\": bot của nó không thay đổi gì, không truy cập ứng dụng đã kết nối nào và chạy tối đa 20 lần mỗi ngày.",
+  "runReview.footnoteEngines": "Để làm việc này, bot cần Claude Code, Codex, pi hoặc một mô hình dùng khóa API.",
   "runReview.saveFailed": "Không lưu được. Hãy thử lại.",
   "rhythm.page.privacy": "Seira học điều này từ thời điểm bạn dùng nó. Dữ liệu ở lại trong Seira của bạn, và các bot chỉ thấy bản tóm tắt một dòng.",
   "rhythm.page.privacyModel": "Mỗi tin nhắn, bot nhận một bản tóm tắt một dòng về các khung giờ này, nên dịch vụ AI mà bot dùng cũng nhận được. Các gợi ý bạn đã từ chối vẫn được giữ là đã từ chối sau khi Quên.",

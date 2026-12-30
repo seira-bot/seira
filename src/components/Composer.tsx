@@ -197,6 +197,7 @@ export function Composer({
   const multiline = card && (tall || text.includes("\n"));
   const [highlight, setHighlight] = useState(0);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
+  useEffect(() => setDismissedSlashAt(null), [draftId]);
   const inputRef = useRef<HTMLTextAreaElement>(null), groupTag = useGroupTagConfirm(group);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
@@ -242,7 +243,7 @@ export function Composer({
 
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
-  const slashSkills = useSlashSkills(group ? undefined : bot?.id, threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
+  const slashSkills = useSlashSkills(group ? undefined : bot, !locked && Boolean(slash) && slash?.start !== dismissedSlashAt);
   const agents = group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot);
   const canLearn = skillAuthoringEnabled(state.config) && agents, canMake = agents && !group?.dm, chatName = group ? group.name : (bot?.name ?? "");
   const commandCandidates = useMemo(() => {
@@ -272,7 +273,7 @@ export function Composer({
 
   useEffect(
     () => setHighlight(0),
-    [slash?.start, slash?.query],
+    [draftId, slash?.start, slash?.query],
   );
 
   useEffect(() => {

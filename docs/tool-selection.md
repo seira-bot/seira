@@ -84,6 +84,7 @@ means what the table lists for it:
 | `delete_trigger` | `manage_trigger` (its delete) |
 | `manage_room` | `create_room` (`action: "create"`), `manage_room` (every other action) |
 | `session_search` | `session_read` (with `thread_id` and `message_id`), `session_search` |
+| `seira_read` | `skills_list` (without `uri`: lists or searches skills), `seira_read` (reads a `uri`) |
 | `show_widget` | `update_widget` (with `widget_id`), `show_widget` |
 | `show_html` | `update_html` (with `app_id`), `show_html` |
 | `x_search` | `x_user_posts`, `x_post`, `x_profile` (by `action`), `x_search` |
@@ -93,6 +94,9 @@ deleting, which `mcp:agents:delete_trigger` removes; `mcp:agents:create_trigger`
 only stops creating one, and `mcp:agents:manage_trigger` still stops every other
 change, deleting included. A tool is listed when the selection allows any of what it does; each call is
 checked against what it does.
+
+While **Bots may write their own skills** is on, `skills_list` is a tool of its own and `seira_read` only
+reads. The same selectors work with the setting on or off.
 
 ## Engine support
 

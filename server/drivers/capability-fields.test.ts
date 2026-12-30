@@ -81,4 +81,17 @@ describe("typed capability fields for the cloud computer", () => {
       expect(instance.adapter.capabilities, driver.driverKind).not.toHaveProperty("remoteAgent");
     }
   });
+
+  it("names the engines that keep their own skills out of a turn, and has every other one refuse such a turn unsent", async () => {
+    const hides: string[] = [];
+    for (const driver of BUILT_IN_DRIVERS) {
+      const { adapter } = await keep(driver.create({
+        instanceId: `caps-skills-${driver.driverKind}`, displayName: "Caps Skills", environment: {}, enabled: true,
+        config: driver.driverKind === "customAcp" ? { cli: "echo" } : {},
+      }));
+      if (adapter.capabilities.hidesOwnSkills) hides.push(driver.driverKind);
+      else await expect(adapter.sendTurn({ threadId: "skills", text: "Must not run", skillsConfined: true }), driver.driverKind).rejects.toThrow(/can't leave its own skills out of this turn, so nothing was sent\. Choose Claude Code, Codex, pi or an API model for it\.$/);
+    }
+    expect(hides.sort()).toEqual(["cerebras", "claudeAgent", "codex", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo", "openai-compat", "piAgent"]);
+  });
 });

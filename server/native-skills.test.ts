@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_DIR, type AppConfig } from "./config.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts";
 import { setNativeSkillEnabled } from "./native-skill-choices.ts";
+import { nativeSkills } from "./native-skills.ts";
 import { skillExport } from "./skill-export.ts";
 import { installSkill, setSkillEnabled } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
@@ -68,7 +69,10 @@ describe("skills the engine loads by itself", () => {
       writeFileSync(join(SHARED, name, "SKILL.md"), `---\ndescription: Only for the model.\nuser-invocable: ${value}\n---\n\nSteps.\n`);
     }
 
-    expect(listed(host.listBotSkills(bot))).toEqual(["mine:own", "bot-notes:native", "growth-data-expert:native", "no-frontmatter:native"]);
+    const all = host.listBotSkills(bot);
+    expect(listed(all.filter((skill) => !skill.modelOnly))).toEqual(["mine:own", "bot-notes:native", "growth-data-expert:native", "no-frontmatter:native"]);
+    expect(all.filter((skill) => skill.modelOnly).map((skill) => skill.name)).toEqual(["model-only", "model-only-no", "model-only-off", "model-only-zero"]);
+    expect(host.expandSkillCommand(bot, "main", "/model-only go", undefined, [], true)).toBe("/model-only go");
     expect(host.listBotSkills(bot).find((skill) => skill.name === "no-frontmatter")?.description).toBe("Just do the thing.");
     expect(host.listBotSkills(bot).find((skill) => skill.name === "bot-notes")).toMatchObject({ enabled: true, editable: false });
     expect(host.readBotSkillFile(bot, "growth-data-expert")).toBe(skillMd("growth-data-expert"));
@@ -135,6 +139,35 @@ describe("skills the engine loads by itself", () => {
     expect(pinned.host.expandSkillCommand(pinned.bot, "main", "/repo-skill", undefined, [], true)).toBe("/repo-skill");
     const none = hostFor("claudeAgent", { threadCwd: null });
     expect(none.host.expandSkillCommand(none.bot, "pinned", "/task-folder-skill", undefined, [], true)).toBe("/task-folder-skill");
+  });
+
+  it.skipIf(process.platform === "win32")("keeps non-repository grants inside the working folder, even through links", () => {
+    const external = mkdtempSync(join(tmpdir(), "loose-project-"));
+    const cwd = join(external, "loose");
+    const outside = join(external, ".claude", "skills");
+    const inside = join(cwd, ".claude", "skills");
+    plant(outside, "parent");
+    plant(inside, "local");
+    symlinkSync(join(outside, "parent"), join(inside, "linked-out"), "dir");
+    symlinkSync(join(inside, "local"), join(inside, "linked-in"), "dir");
+    const skills = nativeSkills({ driverKind: "claudeAgent", environment: { SEIRA_CLAUDE_INHERIT_USER_CONFIG: "0" } }, { home: tmpdir(), cwd, claudeUserSkills: false });
+    expect(skills.map((skill) => skill.name)).toEqual(["linked-in", "local"]);
+  });
+
+  it.skipIf(process.platform === "win32")("never treats another bot's task folder as a shared skill", () => {
+    const { host, bot } = hostFor("claudeAgent");
+    plant(join(TASK_WORKSPACES_DIR, "other", "thread"), "private");
+    mkdirSync(SHARED, { recursive: true });
+    symlinkSync(join(TASK_WORKSPACES_DIR, "other", "thread", "private"), join(SHARED, "borrowed"), "dir");
+    expect(host.readBotSkillFile(bot, "borrowed")).toBeNull();
+  });
+
+  it("keeps manual native skills available to explicit commands", () => {
+    const { host, bot } = hostFor("claudeAgent");
+    const file = plant(SHARED, "manual");
+    writeFileSync(file, "---\ndisable-model-invocation: true\n---\n\nExplicit requests only.\n");
+    expect(host.listBotSkills(bot)).toContainEqual(expect.objectContaining({ name: "manual", manualOnly: true }));
+    expect(host.expandSkillCommand(bot, "main", "/manual go", undefined, [], true)).toContain(JSON.stringify(file));
   });
 
   it.skipIf(process.platform === "win32")("never read a SKILL.md that is itself a link", () => {
@@ -256,6 +289,15 @@ describe("skills a project ships for any agent", () => {
     expect(index).toContain(JSON.stringify(paths.claude));
     expect(index).not.toContain("dot-agents-skill");
     expect(index).not.toContain("- agents-skill:");
+  });
+
+  it("keeps a manual-only project skill out of the automatic prompt without disabling its command", () => {
+    const file = plant(join(repo, "agents", "skills"), "manual");
+    writeFileSync(file, "---\ndescription: Explicit requests only.\ndisable-model-invocation: true\n---\n\nUse it.\n");
+    const { host, bot } = hostFor("geminiAgent", { cwd: repo });
+    expect(host.listBotSkills(bot)).toContainEqual(expect.objectContaining({ name: "manual", manualOnly: true }));
+    expect(host.skillsIndex(bot, "main")).toBe("");
+    expect(host.expandSkillCommand(bot, "main", "/manual go", undefined, [], true)).toContain(JSON.stringify(file));
   });
 
   it("list a model-only skill for the model, but never run it with /name", () => {

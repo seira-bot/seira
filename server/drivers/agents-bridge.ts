@@ -3,7 +3,7 @@
 // use_tool hands the name back to the proxy's one unknown-tool check and callTool path, and a tool judged
 // by its name (an outbound tool, a tool selection, an engine's own rules) never runs through it.
 import { isOutboundTool } from "../../shared/outbound.ts";
-import { READ_ONLY_ANNOTATIONS } from "../agent-tool-policy.ts";
+import { isReadOnlyAgentTool, READ_ONLY_ANNOTATIONS } from "../agent-tool-policy.ts";
 import { bm25Ranker } from "../mcp-directory.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import type { Json } from "./agents-client.ts";
@@ -187,10 +187,11 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
     if (!query || query.length > QUERY_CHARS) return { text: FIND_USAGE, isError: true };
     const named = Object.hasOwn(AGENTS_TOOL_ALIASES, query) ? AGENTS_TOOL_ALIASES[query]!.tools[0]! : query;
     if (listedNames.has(named)) return { text: `${named} is in your tool list: call it directly.` };
-    const ranked = await bm25Ranker(named, hidden, FIND_MATCHES_MAX);
+    const ranked = (await bm25Ranker(named, hidden, FIND_MATCHES_MAX)).slice(0, FIND_MATCHES_MAX);
+    if (/^read\s/i.test(named)) ranked.sort((a, b) => Number(isReadOnlyAgentTool(b.name)) - Number(isReadOnlyAgentTool(a.name)));
     const matches: Array<Pick<BridgeTool, "name" | "description" | "inputSchema">> = [];
     let chars = 0;
-    for (const candidate of ranked.slice(0, FIND_MATCHES_MAX)) {
+    for (const candidate of ranked) {
       // Security: only ever a tool of this turn's profile, whatever the ranker returns.
       const tool = hidden.find((entry) => entry.name === candidate.name);
       if (!tool) continue;

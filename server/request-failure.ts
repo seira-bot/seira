@@ -7,7 +7,7 @@ import { userErrorFields } from "./user-errors.ts";
 
 const CLIENT_CODES: ReadonlySet<string> = new Set([
   "guarded_busy", "guarded_branch", "guarded_permissions", "guarded_request_changed", "guarded_request_untracked",
-  "outside_workspace", "file_too_large", "no_ai", BOT_PAUSED_CODE, BOT_HELD_CODE,
+  "outside_workspace", "file_too_large", "no_ai", "guest_engine", BOT_PAUSED_CODE, BOT_HELD_CODE,
 ]);
 
 /** Calls that only write. */

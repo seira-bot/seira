@@ -104,6 +104,8 @@ let sessionSearchResponse: unknown = {
   ],
 };
 let lastSkillQuery = "";
+let lastReadBody: unknown;
+const LEARNED_URI = "skill://learned-expense/Gr4nt";
 let lastSkillStageBody: any = null;
 let skillsResponse: unknown = {
   skills: [
@@ -116,6 +118,7 @@ let skillsResponse: unknown = {
     },
     {
       name: "learned-expense",
+      uri: LEARNED_URI,
       description: "PRIVATE LEARNED INSTRUCTIONS",
       enabled: true,
       source: "learn:conversation",
@@ -458,6 +461,20 @@ beforeAll(async () => {
             ? { threadId: "thread-old", messageId: "m-late", at: Date.UTC(2026, 8, 16, 20, 30), role: "bot", text: "Filed the report.", task: "Site audit" }
             : { error: "no such message in your conversations" }));
     }
+    if (req.method === "POST" && req.url === "/api/internal/knowledge") {
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        const body = JSON.parse(data);
+        lastReadBody = body;
+        const known = [LEARNED_URI, `${LEARNED_URI}/Ref`, "seira://features", "help://topics"].includes(body.uri);
+        const allowed = known && (!body.cursor || body.cursor === "page-two");
+        res.writeHead(allowed ? 200 : 404, { "content-type": "application/json" });
+        res.end(JSON.stringify(!allowed ? { error: "Resource unavailable." }
+          : body.cursor ? { text: "Last section." } : { text: "First section.", nextCursor: "page-two" }));
+      });
+      return;
+    }
     if (req.method === "GET" && req.url?.startsWith("/api/internal/skills?")) {
       lastSkillQuery = req.url;
       res.writeHead(200, { "content-type": "application/json" });
@@ -718,6 +735,7 @@ describe("agents-proxy MCP surface", () => {
       "propose_model",
       "propose_team_memory",
       "skills_list",
+      "seira_read",
       "skill_manage",
       "mcp_server",
       "app_settings",
@@ -805,7 +823,7 @@ describe("agents-proxy MCP surface", () => {
       "list_shared_computers",
       "assignment_status", "list_bots", "usage_limits", "machine_budget", "person_rhythm", "list_rooms", "list_threads",
       "list_models", "list_team_setup",
-      "session_search", "trigger_info", "list_waits", "skills_list",
+      "session_search", "trigger_info", "list_waits", "skills_list", "seira_read",
     ];
     expect(list.result.tools.filter((tool: any) => tool.annotations?.readOnlyHint)
       .map((tool: any) => tool.name)).toEqual(readNames);
@@ -2178,20 +2196,21 @@ describe("agents-proxy MCP surface", () => {
 
   it("finds the enabled skills that fit a task, with where to read each, and never a disabled one", async () => {
     const before = skillsResponse;
-    const invoiceFile = "/data/imported-skills/invoice-reminders/SKILL.md";
+    const invoiceUri = "skill://invoice-reminders/Entry";
     skillsResponse = {
       skills: [
         ...(before as { skills: unknown[] }).skills,
-        { name: "invoice-reminders", description: "Chases unpaid invoices.", enabled: true, listed: false, editable: false, file: invoiceFile, origin: "imported" },
+        { name: "invoice-reminders", description: "Chases unpaid invoices.", enabled: true, listed: false, editable: false, file: "private/SKILL.md", uri: invoiceUri, origin: "imported" },
         { name: "expense-audit", description: "UNREVIEWED expense audit.", enabled: false, editable: false, origin: "imported" },
       ],
       staged: [],
     };
     try {
       const listed = await callTool("skills_list", {});
-      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported, not in your prompt: search to read it)");
+      expect(listed.result.content[0].text).toContain(`invoice-reminders (enabled, imported) ${invoiceUri}`);
       const found = (await callTool("skills_list", { query: "chase unpaid invoices and expenses" })).result.content[0].text as string;
-      expect(found).toContain(`- invoice-reminders: Chases unpaid invoices. Read ${JSON.stringify(invoiceFile)}.`);
+      expect(found).toContain(`- invoice-reminders: Chases unpaid invoices. ${invoiceUri}`);
+      expect(found).not.toContain("private/SKILL.md");
       expect(found).toContain("- learned-expense: PRIVATE LEARNED INSTRUCTIONS");
       expect(found).not.toContain("UNREVIEWED");
       expect(found).not.toContain("file-expense");
@@ -2685,13 +2704,58 @@ describe("tool bridge", () => {
 
   it("find_tool never returns a tool outside this turn's profile", async () => {
     const profile = new Set((await listed(off)).map((tool) => tool.name).filter((name) => !CHIEF_ONLY.includes(name) && !["skills_list", "skill_manage", "list_shared_computers", "shared_computer"].includes(name)));
-    for (const query of ["create a new specialist bot", "delete a teammate", "set up the team", "save a reusable skill", "use the desktop the user shared", ...CHIEF_ONLY, "skill_manage", "shared_computer"]) {
+    for (const query of ["create a new specialist bot", "delete a teammate", "set up the team", "save a reusable skill", "list my skills", "use the desktop the user shared", ...CHIEF_ONLY, "skills_list", "skill_manage", "shared_computer"]) {
       const matches = matchesOf(await find(plain, query));
       for (const match of matches) {
         expect(profile.has(match.name), `${query} → ${match.name}`).toBe(true);
         expect(HOT.includes(match.name), `${query} → ${match.name}`).toBe(false);
       }
     }
+  });
+
+  it("finds and reads skills with seira_read alone where they may not be written, directly and bridged, and refuses writes", async () => {
+    for (const query of ["seira_read", "skills_list", "my skills"]) expect(matchesOf(await find(plain, query))[0]!.name).toBe("seira_read");
+    const direct = await plain("tools/call", { name: "seira_read", arguments: { query: "", cursor: "" } });
+    const listing = direct.result.content[0].text;
+    expect(listing).toContain(LEARNED_URI);
+    expect(listing).not.toMatch(/skills_list|skill_manage|editable/);
+    expect((await use(plain, "seira_read", {})).result).toEqual(direct.result);
+    const found = (await use(plain, "seira_read", { uri: "", query: "private learned instructions" })).result.content[0].text;
+    expect(found).toContain(`- learned-expense: PRIVATE LEARNED INSTRUCTIONS ${LEARNED_URI}`);
+    expect(found).not.toContain("UNREVIEWED");
+    expect(lastSkillQuery).toContain("fromThreadId=thread-asker-routine");
+    for (const [name, args] of [["skills_list", {}], ["skill_manage", { action: "disable", skill_name: "learned-expense" }]] as const) {
+      expect(refusalOf(await use(plain, name, args))).toBe(`Unknown tool: ${name}`);
+      expect((await plain("tools/call", { name, arguments: args })).error).toEqual({ code: -32602, message: `Unknown tool: ${name}` });
+    }
+  });
+
+  it.each([LEARNED_URI, `${LEARNED_URI}/Ref`, "seira://features", "help://topics"])("reads %s through either route without selecting a target or action", async (uri) => {
+    const first = await callTool("seira_read", { uri });
+    expect(lastReadBody).toEqual({ uri });
+    expect(first.result.content[0].text).toContain("First section.");
+    expect(first.result.content[0].text).toContain("cursor=page-two");
+    expect((await use(plain, "seira_read", { uri, cursor: "" })).result).toEqual(first.result);
+    expect(lastReadBody).toEqual({ uri });
+    const second = await use(plain, "seira_read", { uri, cursor: "page-two" });
+    expect(lastReadBody).toEqual({ uri, cursor: "page-two" });
+    expect(second.result.content[0].text).toBe("Last section.");
+  });
+
+  it("does not distinguish an escape, a stale read, or a settings write from an unknown resource", async () => {
+    const unknown = refusalOf(await use(plain, "seira_read", { uri: "skill://unknown/missing" }));
+    expect(unknown).toBe("Resource unavailable.");
+    expect(refusalOf(await use(plain, "seira_read", { uri: LEARNED_URI, cursor: "stale" }))).toBe(unknown);
+    lastReadBody = undefined;
+    for (const args of [
+      { uri: "https://example.com" }, { uri: "file:///outside" }, { uri: "help://%2e%2e%2fsecret" },
+      { uri: `${LEARNED_URI}/../outside` }, { uri: LEARNED_URI, bot_id: "other" }, { uri: LEARNED_URI, cursor: 1 },
+      { uri: "seira://features", action: "set", value: true }, { uri: LEARNED_URI, path: "another" },
+    ]) {
+      expect(refusalOf(await use(plain, "seira_read", args))).toBe(unknown);
+      expect(refusalOf(await callTool("seira_read", args))).toBe(unknown);
+    }
+    expect(lastReadBody).toBeUndefined();
   });
 
   it("use_tool runs a hidden tool end to end, with the request and the result a direct call gives", async () => {
@@ -2718,7 +2782,7 @@ describe("tool bridge", () => {
   });
 
   it("use_tool refuses a name outside the profile in the words a direct call to it is refused with, as a failed call the model can read", async () => {
-    for (const name of ["made_up", "skill_manage", "shared_computer", "send_voice_note", "find_tool", "use_tool"]) {
+    for (const name of ["made_up", "skills_list", "skill_manage", "shared_computer", "send_voice_note", "find_tool", "use_tool"]) {
       // find_tool and use_tool are this proxy's own, so only the bridged form is unknown
       if (name !== "find_tool" && name !== "use_tool") {
         const direct = await plain("tools/call", { name, arguments: {} });

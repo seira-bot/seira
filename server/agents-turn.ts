@@ -98,7 +98,10 @@ export function computerPickRefusal(kind: TurnKind | undefined): string {
   return `Picking a computer works only on a person's own message. ${THIS_TURN[kind]}, so carry on with the computer already in use.`;
 }
 
-/** skills_list or skill_manage on a room turn that is not the first answer to a person's message. */
+/** Finding skills in a turn that reads none: a guest's or a member's. It may still write one, which waits on a card. */
+export const UNSEEN_SKILLS_REFUSAL = "This conversation can't see this bot's skills. Carry on without that list.";
+
+/** Writing skills on a room turn that is not the first answer to a person's message. */
 export function roomSkillsRefusal(handoff: boolean): string {
-  return `In a room, only the first bot answering a person's message can list or write skills. ${handoff ? THIS_TURN.handoff : "This turn is a follow-up"}, so carry on without changing skills.`;
+  return `In a room, only the first bot answering a person's message can write skills. ${handoff ? THIS_TURN.handoff : "This turn is a follow-up"}, so carry on without changing skills.`;
 }

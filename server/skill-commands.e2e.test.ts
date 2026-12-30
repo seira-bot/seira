@@ -96,6 +96,19 @@ it("calls a skill mid-message from what a person typed, never from a webhook, an
     await reached("start-marker");
     expect(prompt()).toMatch(/The user ran your standup skill with \/standup/);
     await quiet();
+    await say("/document /standup inside-marker", person);
+    await reached("inside-marker");
+    expect(prompt()).toContain("The person used /document for this request: The user ran your standup skill with /standup.");
+    expect(prompt()).toContain("Create one document");
+    await quiet();
+
+    // What the server says about the page beside the chat goes in front of the words the person typed.
+    const document = await api("POST", "/api/documents", { threadId: scout.threadId, title: "Plan" });
+    await say("/standup page-marker", person, { openPage: { document: { documentId: document.id, seq: document.seq } } });
+    await reached("page-marker");
+    expect(prompt()).toContain(`Document id "${document.id}"`);
+    expect(prompt()).toMatch(/The user ran your standup skill with \/standup/);
+    await quiet();
     for (const [marker, text] of [
       ["fence-marker", "fence-marker\n```\n/standup\n```"],
       ["inline-marker", "inline-marker `a /standup b`"],
@@ -116,6 +129,20 @@ it("calls a skill mid-message from what a person typed, never from a webhook, an
     await reached("queued-marker");
     expect(prompt()).toMatch(CALLED);
     await quiet();
+
+    // And when they reach a running turn, with the page open.
+    rmSync(gate);
+    await say("running-marker", person);
+    await reached("running-marker");
+    expect((await say("/standup steer-marker", person, { openPage: { document: { documentId: document.id, seq: document.seq } } })).steered).toBe(true);
+    expect((await say("/sheet /review table-marker", person)).steered).toBe(true);
+    writeFileSync(gate, "finish");
+    await quiet();
+    const { messages } = await api("GET", `/api/threads/${scout.threadId}/messages?limit=20`);
+    const reply = messages.findLast((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text").text;
+    expect(reply).toContain("steer-marker");
+    expect(reply.split("steered:")[1]).toMatch(CALLED);
+    expect(reply).toContain("The person used /sheet for this request: The user ran your review skill with /review.");
   } finally {
     await fixture.close();
     await removeTempDir(gates);

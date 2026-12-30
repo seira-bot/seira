@@ -1,4 +1,5 @@
-import { composeExecutionPrompt, continuityCarry } from "./routine-execution.ts";
+import { commandProblem } from "./routine-command.ts";
+import { continuityCarry, executionTurn } from "./routine-execution.ts";
 import { startPrompt, type RoutineFailureFacts } from "./routine-recovery.ts";
 import type { Routine, RoutineManagerOptions, RoutineRun } from "./routines.ts";
 import type { WorkflowCopyLookup } from "./workflows/routine-link.ts";
@@ -12,7 +13,7 @@ export interface WorkflowRoutineOptions {
 
 export interface RoutineDispatchDeps {
   options: Pick<RoutineManagerOptions, "startGoal" | "startTurn" | "promptSaid" | "startWorkflow" | "reportReader">;
-  routines: readonly Routine[];
+  routines: readonly Pick<Routine, "id" | "prompt" | "continuity">[];
   runs: readonly RoutineRun[];
   failThread: (threadId: string, message: string, facts?: RoutineFailureFacts) => void;
 }
@@ -43,13 +44,15 @@ export async function startRoutineWork(deps: RoutineDispatchDeps, run: RoutineRu
       (message) => failThread(threadId, message, { cause: "refused" }),
     );
   } else {
+    const blocked = commandProblem(run);
+    if (blocked) return failThread(threadId, blocked, { cause: "refused" });
+    const runOn = run.runOn ?? "seira";
+    const turn = executionTurn({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn },
+      prompt, run.command?.source, run.attachments, continuityCarry(run, deps.routines, deps.runs, options.reportReader?.(run.botId, threadId)));
+    const text = startPrompt(run, turn.automationCommand?.instruction ?? "", turn.prompt, (first) => options.promptSaid?.(threadId, first) === true);
     await options.startTurn(
-      run.botId,
-      threadId,
-      startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "seira" }, prompt, run.attachments, continuityCarry(run, deps.routines, deps.runs, options.reportReader?.(run.botId, threadId))), (first) => options.promptSaid?.(threadId, first) === true),
-      run.runOn ?? "seira",
-      triggerSource,
-      (message) => failThread(threadId, message, { cause: "refused" }), run.id,
+      run.botId, threadId, text, runOn, triggerSource,
+      (message) => failThread(threadId, message, { cause: "refused" }), run.id, turn.automationCommand,
     );
   }
 }

@@ -13,11 +13,11 @@ const OWN_FILES = new Set([
   "always-allow-recovered", "asked-at-filled", "characters-given", "thread-model-copies-cleared",
   "bots.json", "default-bot.json", "owner-routines.json", "starter-awake.json", "first-hour.json", "app-suggestions.json", "helper-suggestion.json", "setting-nudges.json", "no-ai-notices.json",
   "announcements.json", "claude-cost-history.json", "connection-health.json", "mcp-health.json", "perf-timings.json", "plan-usage-history.json",
-  "memory-upkeep.json", "skill-review.json", "rhythm.json", "room-reads.json", "person-names.json", "person-languages.json", "time-zone.json",
+  "memory-upkeep.json", "skill-review.json", "rhythm.json", "room-reads.json", "server-users.json", "person-names.json", "person-languages.json", "time-zone.json",
   "push-devices.json", "push-activity.json", "server-update.json", "server-restart-request.json", "update-hold-notice.json", "app-settings-undo.json",
 ]);
-/** `events`, `native` and `memory-journal` are logs of chats and memories, which are looked for themselves. */
-const OWN_FOLDERS = new Set(["admin-activity", "doctor-backups", "events", "hook-tokens", "logs", "memory-journal", "native", "tmp", ".tmp", "usage"]);
+/** `events`, `native`, `knowledge-activity` and `memory-journal` are logs of chats and memories, which are looked for themselves. */
+const OWN_FOLDERS = new Set(["admin-activity", "doctor-backups", "events", "hook-tokens", "knowledge-activity", "logs", "memory-journal", "native", "tmp", ".tmp", "usage"]);
 const SPARE_CONFIG = /^config\.json\.bak\./u;
 /** The tables that hold what a person made or asked for. */
 const WORK_TABLES: Readonly<Record<string, readonly string[]>> = {

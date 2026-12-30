@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, beforeEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AppConfig } from "./config.ts";
@@ -55,6 +55,31 @@ describe("skills library store", () => {
     const clash = library.installLibrarySkill({ name: "deploy", instructions: SKILL("deploy", "Different body."), source: "c", root });
     expect(clash).toEqual({ error: 'a skill named "deploy" is already in the library — choose a different name' });
     expect(Object.keys(library.readSkillLibraryIndex(root))).toEqual(["deploy"]);
+  });
+
+  it("deduplicates only the reviewed instructions and exact set of supporting files", () => {
+    const root = mkdtempSync(join(tmpdir(), "seira-skills-library-"));
+    const name = "review-assets";
+    const input = { name, instructions: SKILL(name), source: "a", reviewState: "approved" as const, root };
+    const files = [{ path: "scripts/check.py", content: "print(1)\n" }, { path: "references/help.md", content: "Guide" }];
+    expect(library.installLibrarySkill({ ...input, files })).toMatchObject({ name });
+    expect(library.installLibrarySkill({ ...input, files: [...files].reverse() })).toMatchObject({ name });
+    expect(library.installLibrarySkill(input)).toHaveProperty("error");
+    expect(library.installLibrarySkill({ ...input, files: [{ ...files[0]!, content: "print(2)\n" }, files[1]!] })).toHaveProperty("error");
+    expect(readFileSync(join(root, "skills", name, "scripts", "check.py"), "utf8")).toBe("print(1)\n");
+    const main = library.librarySkillFilePath(name, root);
+    const other = join(root, "outside.md");
+    writeFileSync(other, input.instructions);
+    unlinkSync(main);
+    try {
+      symlinkSync(other, main);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return;
+      throw error;
+    }
+    expect(library.readLibrarySkillFile(name, root)).toBeNull();
+    expect(library.listLibrarySkills(root)[0]?.enabled).toBe(false);
+    expect(library.installLibrarySkill({ ...input, files })).toHaveProperty("error");
   });
 
   it("refuses to install over an unreadable or invalid index instead of resetting it", () => {
@@ -244,6 +269,21 @@ describe("assignment resolution", () => {
     library.installLibrarySkill({ name: "library-only", instructions: SKILL("library-only"), source: "lib", reviewState: "approved" });
     expect(skills.resolveBotSkills(bot, undefined)).toEqual(skills.listSkills(bot));
     expect(skills.resolveBotSkills(bot, [])).toEqual(skills.listSkills(bot));
+  });
+
+  it("keeps manual library skills available by name but out of automatic prompts, respecting disabled private overrides", () => {
+    const name = "invocation-policy";
+    const manual = SKILL(name).replace("description:", 'disable-model-invocation: "On"\ndescription:');
+    const installed = library.installLibrarySkill({ name, instructions: manual, source: "lib", reviewState: "approved" });
+    expect(installed).toMatchObject({ enabled: true, manualOnly: true });
+    expect(skills.enabledSkillFile(bot, name, [name])).toBe(library.librarySkillFilePath(name));
+    expect(skills.skillsSystemPrompt(bot, [name])).not.toContain(name);
+    const model = SKILL(name, "disable-model-invocation: true").replace("description:", "user-invocable: no\ndescription:");
+    expect(library.updateLibrarySkill({ name, instructions: model, expectSha256: sha256(manual) })).toMatchObject({ enabled: true, modelOnly: true });
+    expect(skills.skillsSystemPrompt(bot, [name])).toContain(name);
+    expect(skills.installSkill(bot, "private:test", [{ path: "SKILL.md", content: manual }])).toMatchObject({ enabled: false });
+    expect(skills.skillsSystemPrompt(bot, [name])).not.toContain(name);
+    expect(skills.enabledSkillFile(bot, name, [name])).toBeNull();
   });
 
   it("renders assigned library skills into the prompt index with the library path", () => {

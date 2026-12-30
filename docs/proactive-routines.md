@@ -96,6 +96,15 @@ there is no brief at all. Its row says
    The model work needs an engine whose every tool use reaches Seira's
    answerer (Claude today). On any other engine the watch prepares no meeting,
    says so in the brief, and still does what needs no AI.
+
+   A routine without checks and a workflow step can read and draft only too.
+   Skills stay out of such a run, so its AI must be able to leave its own out:
+   Claude Code, Codex, pi and API models can. Grok, Gemini, OpenCode, Cursor,
+   Muse Code and every other engine over ACP can't. For these, saving the
+   routine or the step is refused with what to choose. If the bot moves to such
+   an AI later, the run ends with the same words before anything is sent.
+   **Bots write causes by themselves** (Settings › You and your bots › Run
+   reviews) works this way too, so it leaves out a bot on such an AI.
 5. **Helper models sort the inbox** (`server/host/inbox-triage.ts`). With a
    decision model set up (Settings › AI › Routing and extraction: the person's own
    Cloudflare Workers AI or Jev key, or Cloud's included one), new mail is

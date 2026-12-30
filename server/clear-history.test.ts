@@ -76,10 +76,11 @@ describe("clear chat history", () => {
     const { store, history, chat, ask } = fixture();
     const scout = bot(store, "Scout");
     const thread = chat(scout, "Old", { session: S1, uploads: [upload(1)] });
+    const skillsRead = put(join(DATA_DIR, "knowledge-activity", `${thread}.ndjson`), 50);
 
     const preview = await history.preview(ask([scout.id]));
     expect(preview).toMatchObject({ threads: 1, running: 0 });
-    expect(preview.bytes).toBeGreaterThanOrEqual(1000 + 40 + 300 + 20 + 400 + 2000);
+    expect(preview.bytes).toBeGreaterThanOrEqual(1000 + 40 + 300 + 20 + 400 + 2000 + 50);
     expect(existsSync(work(scout.id, thread, "report.pdf"))).toBe(true);
 
     expect(await history.clear(ask([scout.id]))).toEqual({ cleared: 1, running: 0, filesLeft: 0, pending: 0, freedBytes: preview.bytes });
@@ -87,7 +88,7 @@ describe("clear chat history", () => {
     expect(store.trashedThreads()).toEqual([]);
     expect(threadsReferencing("Old")).toEqual([]);
     for (const path of [work(scout.id, thread), dirname(checkpoint(scout.id, join(realpathSync(DATA_DIR), "task-workspaces", scout.id, thread))), join(DATA_DIR, "tool-results", thread),
-      join(DATA_DIR, "box-uploads", scout.id, thread), join(DATA_DIR, "attachments", upload(1)), join(claude, "projects", "-p", `${S1}.jsonl`)]) expect(existsSync(path), path).toBe(false);
+      join(DATA_DIR, "box-uploads", scout.id, thread), join(DATA_DIR, "attachments", upload(1)), join(claude, "projects", "-p", `${S1}.jsonl`), skillsRead]) expect(existsSync(path), path).toBe(false);
     expect(new Store(selection).bot(scout.id)!.tasks!.map((task) => task.threadId)).not.toContain(thread);
   });
 

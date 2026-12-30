@@ -7,6 +7,7 @@ import { ROOM_VIEW_ONLY } from "../../shared/app.ts";
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { normalizeReaction, reactionAnswer } from "../../shared/reactions.ts";
+import { skillMentions } from "../../shared/skill-command.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
@@ -452,9 +453,14 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
         engineCanSteer,
       });
-      if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
+      // A folded steer has no per-message skill admission. Keep the original rows for the turn planner.
+      if (steerAdmission.action === "queue" || held.items.some((item) =>
+        !item.via && !item.fromApp && !item.peerAsk && !item.relay && !item.unattended &&
+        item.text.includes("/") && skillMentions(item.text.trimStart()).length > 0)) {
         restoreHeldSteeredQueue(held);
-        return json(res, 200, { ok: true, queued: true, threadId: bot.threadId, blockedBy: steerAdmission.blockedBy });
+        if (currentAtStart && !currentAtStart.busy) drainQueuedSends();
+        return json(res, 200, { ok: true, queued: true, threadId: bot.threadId,
+          ...(steerAdmission.action === "queue" && steerAdmission.blockedBy ? { blockedBy: steerAdmission.blockedBy } : {}) });
       }
       const prompt = (steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n");
       const images = steerInput?.images ?? [];

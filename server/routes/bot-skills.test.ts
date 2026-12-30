@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import { json, readBody } from "../harness/http.ts";
+import { isNativeSkillEnabled } from "../native-skill-choices.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { installLibrarySkill, readLibrarySkillFile, setLibrarySkillEveryBot } from "../skill-library.ts";
 import type { Store } from "../store.ts";
 import { installSkill, listSkills, resolveBotSkills } from "../skills.ts";
 import { fakeGitHub } from "../testing/fake-github.ts";
 import { workspaceDir } from "../workspace.ts";
-import { createBotSkillsRoutes } from "./bot-skills.ts";
+import { createBotSkillsRoutes, type BotSkillsRouteDeps } from "./bot-skills.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const SKILL = "---\nname: pdf-forms\ndescription: Fills PDF forms.\n---\n\n# PDF forms\nRead references/fields.md, then run scripts/fill.py.\n";
@@ -23,18 +24,30 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(botId: string) {
-  const store = { bot: (id: string) => (id === botId ? { id } : undefined), bots: [] } as unknown as Store;
+async function serve(
+  botId: string,
+  {
+    listManualSkillCommands = () => [],
+    onSkillsChanged,
+    auth = { kind: "loopback", scopes: ["admin"] },
+  }: Partial<Pick<BotSkillsRouteDeps, "listManualSkillCommands" | "onSkillsChanged">> & { auth?: RequestAuth } = {},
+) {
+  const store = {
+    bot: (id: string) => (id === botId ? { id, threadId: "main" } : undefined),
+    taskByThread: (id: string, threadId: string) => id === botId && threadId === "project" ? { threadId } : undefined,
+    bots: [],
+  } as unknown as Store;
   const routes = [createBotSkillsRoutes({
     store,
     cfg: {} as AppConfig,
     listBotSkills: () => [],
+    listManualSkillCommands,
+    onSkillsChanged,
     readBotSkillFile: () => null,
     stagedSkillListing: (staged) => staged,
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const auth = { kind: "loopback", scopes: ["admin"] } as unknown as RequestAuth;
     if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, {});
   });
   servers.push(server);
@@ -42,10 +55,48 @@ async function serve(botId: string) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+describe("manual skill commands", () => {
+  it("projects only the requested thread's command metadata, never reserved names or source files", async () => {
+    const base = await serve("writer", { listManualSkillCommands: (_bot, threadId) => [
+      { name: "summarize", description: threadId === "main" ? "A short summary" : "Project brief", file: "SKILL.md" },
+      { name: "goal", description: "Reserved" },
+      { name: "bad/name", description: "Not a command" },
+    ] });
+    const url = `${base}/api/bots/writer/skills?view=commands`;
+    const main = await fetch(`${url}&threadId=main`);
+    expect(await main.json()).toEqual({ commands: [{ name: "summarize", description: "A short summary" }] });
+    const project = await fetch(`${url}&threadId=project&instanceId=other&mode=model&cwd=elsewhere`);
+    expect(project.headers.get("cache-control")).toContain("no-store");
+    expect(await project.json()).toEqual({ commands: [{ name: "summarize", description: "Project brief" }] });
+  });
+
+  it("does not substitute the main project for an absent, foreign or removed thread", async () => {
+    const base = await serve("writer", { listManualSkillCommands: () => [{ name: "private", description: "Private notes" }] });
+    for (const query of ["", "&threadId=", "&threadId=unknown"]) {
+      const response = await fetch(`${base}/api/bots/writer/skills?view=commands${query}`);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "no such conversation" });
+    }
+  });
+
+  it.each([
+    { kind: "loopback", trust: "service", scopes: ["client"] },
+    { kind: "session", scopes: ["client"] },
+  ])("withholds commands from a non-owner $kind caller", async (auth) => {
+    const base = await serve("writer", { auth: auth as RequestAuth, listManualSkillCommands: () => [{ name: "private", description: "Private notes" }] });
+    const response = await fetch(`${base}/api/bots/writer/skills?view=commands&threadId=main`);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "forbidden" });
+  });
+});
+
 describe("importing a skill from GitHub into a bot", () => {
   it("stores the whole folder with its origin and says what arrived and what was left out", async () => {
     const botId = `route-bot-${Math.random().toString(36).slice(2, 10)}`;
-    const base = await serve(botId);
+    const changes: boolean[] = [];
+    const base = await serve(botId, { onSkillsChanged(id) {
+      changes.push(...listSkills(id).map((skill) => skill.enabled));
+    } });
     const github = fakeGitHub({ "acme/skills": {
       "skills/pdf-forms/SKILL.md": SKILL,
       "skills/pdf-forms/references/fields.md": "# Fields\n",
@@ -76,6 +127,15 @@ describe("importing a skill from GitHub into a bot", () => {
     expect(readFileSync(join(folder, "references", "fields.md"), "utf8")).toBe("# Fields\n");
     expect(readFileSync(join(folder, "assets", "form.pdf"))).toEqual(Buffer.from("%PDF-1.7\n\u0000ÿ"));
     expect(existsSync(join(folder, "shortcut.md"))).toBe(false);
+    expect(changes).toEqual([false]);
+
+    const patch = (name: string) => fetch(`${base}/api/bots/${botId}/skills/${name}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect((await patch("missing")).status).toBe(404);
+    expect((await patch("pdf-forms")).status).toBe(200);
+    expect(changes).toEqual([false, true]);
   });
 });
 
@@ -108,13 +168,19 @@ describe("removing a skill from one bot", () => {
         return bot;
       },
     } as unknown as Store;
+    const changes: { id: string; owned: boolean; shared: boolean; native: boolean }[] = [];
     const routes = [createBotSkillsRoutes({
       store,
       cfg: { features: { skillsLibrary: true } } as AppConfig,
+      onSkillsChanged(id) {
+        const visible = resolveBotSkills(id, store.bot(id)?.assignedSkills ?? []).map((skill) => skill.name);
+        changes.push({ id, owned: visible.includes(owned), shared: visible.includes(shared), native: isNativeSkillEnabled(id, "engine-notes") });
+      },
       listBotSkills: () => [
         { name: brought, origin: "imported" },
         { name: "engine-notes", origin: "native" },
       ] as never,
+      listManualSkillCommands: () => [],
       readBotSkillFile: () => null,
       stagedSkillListing: (staged) => staged,
     })];
@@ -164,6 +230,18 @@ describe("removing a skill from one bot", () => {
     });
     expect(cleared.status).toBe(200);
     expect(resolveBotSkills(first, []).map((skill) => skill.name)).toContain(shared);
+    const disable = await fetch(`${base}/api/bots/${first}/skills/engine-notes`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disable.status).toBe(200);
+    expect(changes).toEqual([
+      { id: first, owned: false, shared: true, native: true },
+      { id: first, owned: false, shared: false, native: true },
+      { id: first, owned: false, shared: true, native: true },
+      { id: first, owned: false, shared: true, native: true },
+      { id: first, owned: false, shared: true, native: false },
+    ]);
   });
 
   async function twinFixture(botId: string, name: string) {
@@ -179,6 +257,7 @@ describe("removing a skill from one bot", () => {
       store,
       cfg: { features: { skillsLibrary: true } } as AppConfig,
       listBotSkills: () => [],
+      listManualSkillCommands: () => [],
       readBotSkillFile: () => null,
       stagedSkillListing: (staged) => staged,
     })];

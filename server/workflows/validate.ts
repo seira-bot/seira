@@ -9,12 +9,18 @@ import {
   type WorkflowInput,
   type WorkflowProblem,
 } from "../../shared/workflows.ts";
+import type { ModelSelection } from "../../shared/wire.ts";
 import { loadModelSelection } from "../routine-load.ts";
 import { runnableProblem as checkStart, saveProblems, type ClientProblem } from "../../shared/workflow-validation.ts";
 import { stepById, stepLabel } from "./graph.ts";
 
-/** `builtIn`: the workflow being saved is one Seira keeps for a setting. */
-export interface WorkflowFacts { botName(botId: string): string | undefined; builtIn?: Workflow["builtIn"] }
+export interface WorkflowFacts {
+  botName(botId: string): string | undefined;
+  /** The workflow being saved is one Seira keeps for a setting. */
+  builtIn?: Workflow["builtIn"];
+  /** Whether the AI of a step, its own model or else its bot's, can leave its own skills out of a turn; undefined when not known. */
+  hidesOwnSkills?(botId: string, own?: ModelSelection): boolean | undefined;
+}
 export type WorkflowCheck = { ok: true; value: WorkflowInput } | { ok: false; problems: WorkflowProblem[] };
 
 const MAX_PROBLEMS = 20;
@@ -60,6 +66,10 @@ export function validateWorkflowInput(body: unknown, facts: WorkflowFacts): Work
     }
     if (own.access === null || own.access === undefined) delete own.access;
     else if (own.access !== "read-and-draft") addShapeError(step.id);
+    // A bot this person can't see is only said to be missing.
+    else if ((own.modelSelection || facts.botName(step.botId)) && facts.hidesOwnSkills?.(step.botId, loadModelSelection(own.modelSelection)) === false) {
+      problems.push(describe({ code: "workflow_reads_only", stepId: step.id }, value, facts));
+    }
   }
   return problems.length ? { ok: false, problems } : { ok: true, value };
 }
@@ -89,6 +99,7 @@ function describe(problem: ClientProblem, graph: WorkflowGraph & { name?: string
       case "workflow_many_starts": return "A workflow starts at one step. Connect the other first steps after it.";
       case "workflow_start_not_bot": return "A workflow starts with an input or a bot step.";
       case "workflow_destination": return "Post results: only the run review workflow posts to Spending, and it posts nowhere else.";
+      case "workflow_reads_only": return `${label}: this step only reads and drafts, and its AI can't leave its own skills out. Choose Claude Code, Codex, pi or an API model for it.`;
       default: return SHAPE_MESSAGE;
     }
   };

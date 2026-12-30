@@ -8,7 +8,7 @@ import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
 import { isPublicError, publicErrorBody } from "../public-error.ts";
 import { workflowCopy } from "../workflows/routine-link.ts";
-import { problemBody, validateWorkflowInput } from "../workflows/validate.ts";
+import { problemBody, validateWorkflowInput, type WorkflowFacts } from "../workflows/validate.ts";
 import { workflowWithWords } from "../workflows/words.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { PlaceLostError } from "../place-lost.ts";
@@ -16,6 +16,7 @@ import { PlaceLostError } from "../place-lost.ts";
 export interface WorkflowRoutesDeps {
   visible(auth: RequestAuth): VisibleSet;
   botName(botId: string): string | undefined;
+  hidesOwnSkills: NonNullable<WorkflowFacts["hidesOwnSkills"]>;
   workflows(): WorkflowHost | null;
   routines(): Pick<RoutineManager, "listRoutines" | "update"> | null;
   starts(): WorkflowStarts | null;
@@ -120,7 +121,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     const routineBots = (linked: readonly Routine[], workflowId = "") =>
       [...linked.flatMap((routine) => [routine.botId, ...(routine.workflowBotIds ?? [])]), ...eventsOf(workflowId).map((start) => start.botId)];
     const save = (body: unknown, current: Workflow | null, write: (input: WorkflowInput) => Workflow | null, status: number, linked: readonly Routine[] = []) => {
-      const checked = validateWorkflowInput(body, { botName: shownName, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) });
+      const checked = validateWorkflowInput(body, { botName: shownName, hidesOwnSkills: deps.hidesOwnSkills, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) });
       if (!checked.ok) return json(res, 400, problemBody(checked.problems));
       if (hiddenBot(checked.value.steps, visible, deps.botName)) return json(res, 404, { error: "no such bot" });
       if (usesBoard(checked.value) && !ownerOrAdmin(auth)) return json(res, 403, { error: BOARD_ADMIN });

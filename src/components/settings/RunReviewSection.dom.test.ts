@@ -71,6 +71,7 @@ describe("Run reviews", () => {
     expect(puts()).toEqual([{ causes: true }]);
     expect(causes().getAttribute("aria-checked")).toBe("true");
     expect(host.textContent).toContain("Causes come from the workflow \"Review bot work\"");
+    expect(host.textContent).toContain("For this, the bot needs Claude Code, Codex, pi or an API model.");
     expect(host.textContent).not.toContain("Nothing runs by itself.");
     await act(async () => { switchOf().click(); });
     expect(host.querySelector("[data-run-review-causes]"), "hidden while reviews are off").toBeNull();

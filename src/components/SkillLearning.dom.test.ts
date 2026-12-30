@@ -114,6 +114,27 @@ describe("skill learning", () => {
     ] });
   });
 
+  it("keeps earlier calls in History, apart from the version that can be rated or shared", async () => {
+    fixture.features = { skillReview: true, skillsLibrary: true, shareLearnedSkills: "ask" };
+    const skills: WorkshopView["skills"] = [{
+      name: "report", sha256: "abc", calls: 0, passed: 0, failed: 0, canRate: false,
+      locked: false, pinned: false, shared: false, archived: false, history: [], findings: ["unknown"],
+      legacyUsage: { calls: 7, passed: 3, failed: 0, lastUsed: 1700000000000 },
+    }];
+    fixture.api.mockResolvedValueOnce({ projects: [], skills, drafts: [] });
+    workshop();
+    click("Drafts and skill history");
+    await vi.waitFor(() => expect(find("report")).toBeDefined());
+    click("report");
+    expect(host.textContent).toContain("Calls 0 · Passed 0 · Failed 0");
+    expect(host.textContent).not.toContain("Calls 7");
+    click("History");
+    expect(host.textContent).toContain("Counted before an update of SeiraCalls 7 · Passed 3 · Failed 0");
+    expect(host.textContent).toContain("Last use ·");
+    expect(find("Last use worked")).toBeUndefined();
+    expect(find("Share")).toBeUndefined();
+  });
+
   it("protects scheduled work and rates only an observed call", async () => {
     const skills: WorkshopView["skills"] = [{
       name: "report", sha256: "abc", calls: 1, passed: 0, failed: 0, canRate: true, lastUsed: 1,

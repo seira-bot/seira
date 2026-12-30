@@ -3654,6 +3654,7 @@
   "runReview.causes": "Bots schreiben Ursachen selbst",
   "runReview.causesHint": "Wenn Ausgaben einen Lauf als auffällig markiert, schreibt sein Bot die wahrscheinliche Ursache daneben. Der Workflow „Review bot work“ entscheidet, wann.",
   "runReview.footnoteCauses": "„Prüfen und verbessern“ sendet weiterhin nichts, bis du auf Senden drückst. Ursachen kommen aus dem Workflow „Review bot work“: Sein Bot ändert nichts, erreicht keine verbundene App und läuft höchstens 20-mal am Tag.",
+  "runReview.footnoteEngines": "Dafür braucht der Bot Claude Code, Codex, pi oder ein API-Modell.",
   "runReview.saveFailed": "Konnte das nicht speichern. Versuche es erneut.",
   "rhythm.page.privacy": "Seira lernt das daraus, wann du es nutzt. Es bleibt bei deinem Seira, und Bots sehen eine einzeilige Zusammenfassung.",
   "rhythm.page.privacyModel": "Bots erhalten mit jeder Nachricht eine einzeilige Zusammenfassung dieser Zeiten, daher bekommt auch der KI-Anbieter, den ein Bot nutzt, sie. Vorschläge, die du abgelehnt hast, bleiben auch nach Vergessen abgelehnt.",

@@ -87,6 +87,7 @@ export const ERROR_CODE_BY_KEY = {
   "serverError.routine.checks": "SEI-CHAT-114",
   "serverError.routine.checksRepeat": "SEI-CHAT-115",
   "serverError.routine.access": "SEI-CHAT-116",
+  "serverError.routine.readsOnly": "SEI-CHAT-138",
   "serverError.routine.deliver": "SEI-CHAT-117",
   "serverError.team.noSuchPhone": "SEI-PHONE-101",
   "serverError.team.sessionEnded": "SEI-AUTH-118",

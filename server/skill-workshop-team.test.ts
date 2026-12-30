@@ -8,6 +8,7 @@ import type { AppConfig } from "./config.ts";
 import type { SkillsLibraryHostDeps } from "./host/skills-library.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
+// Config and skill storage resolve the data directory when their modules load.
 const root = mkdtempSync(join(tmpdir(), "seira-workshop-team-"));
 vi.stubEnv("SEIRA_DATA_DIR", root);
 vi.resetModules();
@@ -18,10 +19,12 @@ const { createSkillsLibraryHost } = await import("./host/skills-library.ts");
 const { learnSource } = await import("./skill-learn.ts");
 const { installLibrarySkill, readLibrarySkillFile } = await import("./skill-library.ts");
 const { createWorkshop } = await import("./skill-workshop/host.ts");
+const { previousSkillVersion } = await import("./skill-request-card.ts");
+const { skillExport } = await import("./skill-export.ts");
 const { createBook } = await import("./skill-workshop/book.ts");
 const {
   applySkillWriteWithReceipt, applyStagedSkillWrite, installSkill, listStagedSkillWrites, readManifest,
-  setSkillEnabled, skillDirectory, stageSkillWrite,
+  readSkillFile, readSkillReferences, setSkillEnabled, skillDirectory, stageSkillWrite, undoSkillWrite,
 } = await import("./skills.ts");
 
 afterAll(async () => {
@@ -42,10 +45,12 @@ function team(mode: "ask" | "auto") {
   const editor = bot("Editor");
   const bots = [author, editor];
   const messages: Message[] = [];
+  const task: { projectId?: string } = {};
   const find = (id: string) => bots.find((b) => b.id === id);
   const store = {
     bots, bot: find, botByThread: (id: string) => bots.find((b) => b.threadId === id),
-    groupByThread: () => undefined, taskByThread: () => undefined,
+    groupByThread: () => undefined, taskByThread: () => task,
+    project: (_bot: string, id: string) => ({ id, name: "Project" }),
     patchBot: (id: string, patch: Partial<BotRecord>) => Object.assign(find(id)!, patch),
     messagesFor: () => messages, activePath: () => messages,
     patchMessage: (_thread: string, id: string, patch: Partial<Message>) =>
@@ -55,7 +60,7 @@ function team(mode: "ask" | "auto") {
     skillAuthoring: true, skillReview: true, skillReviewScope: "bot", skillReviewSuggest: false,
     skillsLibrary: true, shareLearnedSkills: mode,
   } } as AppConfig;
-  const appendSkillRequestCard: SkillsLibraryHostDeps["appendSkillRequestCard"] = ({ botId, threadId, staged, shared }) => {
+  const appendSkillRequestCard: SkillsLibraryHostDeps["appendSkillRequestCard"] = ({ botId, threadId, staged, shared, previous }) => {
     const requestId = randomUUID();
     messages.push({
       id: randomUUID(), role: "bot", kind: "options", at: Date.now(),
@@ -63,7 +68,7 @@ function team(mode: "ask" | "auto") {
         title: "Skill", subtitle: staged.gist, options: [], requestId, autoApplied: true, answered: "allow",
         skillRequest: {
           version: 1, requestId, botId, threadId, stagedId: staged.id, action: staged.action, name: staged.name,
-          source: staged.source, gist: staged.gist, sha256: staged.sha256, warnings: staged.warnings, createdAt: Date.now(), shared,
+          source: staged.source, gist: staged.gist, sha256: staged.sha256, warnings: staged.warnings, createdAt: Date.now(), shared, previous,
         },
       },
     });
@@ -75,15 +80,16 @@ function team(mode: "ask" | "auto") {
       store, cfg, library, root: join(root, "skill-workshop"), direct: () => "level", busy: () => false, schedules: () => [],
       applyOwn(owner, threadId, staged, _direct, privateOnly) {
         expect(privateOnly).toBe(true);
+        const previous = previousSkillVersion(owner.id, staged);
         return applySkillWriteWithReceipt(owner.id, staged, () => {
-          appendSkillRequestCard({ botId: owner.id, threadId, staged, applied: true });
+          appendSkillRequestCard({ botId: owner.id, threadId, staged, applied: true, previous });
         });
       },
     });
     library.observeSkills(workshop);
     return workshop;
   };
-  return { author, editor, library, restart, workshop: restart() };
+  return { author, editor, library, restart, workshop: restart(), task, messages, appendSkillRequestCard };
 }
 
 function sharedDraft(name: string) {
@@ -147,12 +153,127 @@ function privateSkill(name: string, mode: "ask" | "auto") {
   const { sha256 } = entry();
   const call = (sendId: string) => {
     const text = "/" + name;
-    library.expandSkillCommand(author, author.threadId, text, undefined, [{ sendId, text }], true);
+    library.prepareSkillCommand(author, author.threadId, text, undefined, [{ sendId, text }], true).delivered(sendId);
   };
   const outcome = (passed: boolean) => workshop.act(author, { action: "outcome", name, sha256, passed });
   const share = () => workshop.act(author, { action: "share", name, sha256 });
   return { ...fixture, entry, call, outcome, share };
 }
+
+/** The audience as v0.1.242 stored it: who the skill is for and who can read the conversation it comes from. */
+const audienceBefore = (bots: BotRecord[], source: unknown) =>
+  createHash("sha256").update(JSON.stringify([bots.map((bot) => [bot.id, bot.name, bot.visibility, bot.section]).sort(), source])).digest("hex");
+
+/** A skill whose receipt was written by v0.1.242: it names no revision, and not who made it. */
+function learnedBefore(name: string, mode: "ask" | "auto") {
+  const fixture = privateSkill(name, mode), { author, library, restart } = fixture;
+  const books = createBook(join(root, "skill-workshop", "proposals")), book = books.read(author.id);
+  book.origins = book.origins.map((origin) => "threadId" in origin ? {
+    name, sha256: origin.sha256, threadId: origin.threadId, requestId: origin.requestId, audience: audienceBefore([author], library.sourceAudience(author, origin.threadId)),
+  } : origin);
+  books.save(author.id, book);
+  restart();
+  return fixture;
+}
+
+it.each(["ask", "auto"] as const)("shares a skill learned on v0.1.242 after one confirmed use on this version (%s)", (mode) => {
+  const name = `learned-before-${mode}`;
+  const { editor, call, outcome, share } = learnedBefore(name, mode);
+  expect(share()).toMatchObject({ error: "Confirm a successful use of this version first." });
+  call("after-the-update");
+  expect(outcome(true)).not.toHaveProperty("error");
+  if (mode === "ask") expect(share()).not.toHaveProperty("error");
+  expect(readLibrarySkillFile(name)).toBe(report(name, 5));
+  expect(editor.assignedSkills).toContain(name);
+});
+
+it("does not share a skill learned on v0.1.242 once other people can read its conversation", () => {
+  const name = "learned-before-for-admins";
+  const { author, call, outcome, share } = learnedBefore(name, "auto");
+  author.visibility = "admins";
+  call("after-the-change");
+  expect(outcome(true)).not.toHaveProperty("error");
+  expect(share()).toHaveProperty("error");
+  expect(readLibrarySkillFile(name)).toBeNull();
+});
+
+it("still approves a suggestion that has waited since v0.1.242", () => {
+  const name = "waiting-decisions";
+  const { author, editor, library, compare, approve, restart, after } = sharedDraft(name);
+  const books = createBook(join(root, "skill-workshop", "proposals")), book = books.read(author.id);
+  book.drafts[0]!.audience = audienceBefore([author, editor], library.sourceAudience(author, author.threadId));
+  books.save(author.id, book);
+  const resumed = restart();
+  expect(compare()).toMatchObject({ improved: true });
+  expect(resumed.act(author, approve)).not.toHaveProperty("error");
+  expect(readLibrarySkillFile(name)).toBe(after);
+});
+
+it("keeps old Workshop counts in history without letting old calls authorize a rating or promotion", () => {
+  const name = "historical-summary";
+  const { author, entry, restart, call, outcome, share } = privateSkill(name, "ask");
+  const { id, threadId } = author;
+  const { sha256 } = entry();
+  const directory = join(root, "skill-workshop");
+  const books = createBook(join(directory, "proposals"));
+  const book = books.read(id);
+  book.calls.push({ name, threadId, sha256, id: "earlier-use", rated: false });
+  books.save(id, book);
+  const legacyUsage = { calls: 7, passed: 3, failed: 1, lastUsed: 1700000000000 };
+  const file = join(directory, `skill-ledger-${createHash("sha256").update(id).digest("hex")}.json`);
+  writeFileSync(file, JSON.stringify({
+    format: 1, rows: [{
+      name, locked: false, pinned: false, history: [],
+      usage: [{ sha256, ...legacyUsage, recent: ["a".repeat(64)] }],
+    }],
+  }));
+  const resumed = restart();
+  const historical = resumed.view(author).skills[0];
+  expect(historical).toMatchObject({ calls: 0, passed: 0, failed: 0, canRate: false, legacyUsage });
+  expect(historical?.legacyUsage).not.toHaveProperty("recent");
+  expect(outcome(true)).toHaveProperty("error");
+  expect(share()).toHaveProperty("error");
+  expect(readLibrarySkillFile(name)).toBeNull();
+  call("observed");
+  expect(outcome(true)).not.toHaveProperty("error");
+  expect(restart().view(author).skills[0]).toMatchObject({ calls: 1, passed: 1, failed: 0, canRate: false, legacyUsage });
+  expect(share()).not.toHaveProperty("error");
+});
+
+it("leaves a preview or abandoned dispatch unrated and projects an accepted retry only once after restart", () => {
+  const name = "dispatch-report";
+  const { author, workshop, library, restart, entry, outcome } = privateSkill(name, "ask");
+  const { id, threadId } = author;
+  library.prepareSkillCommand(author, threadId, "/" + name, undefined, [], true);
+  const calls = workshop.prepareCalls(id, threadId, [name]);
+  expect(entry()).toMatchObject({ calls: 0, canRate: false });
+  expect(outcome(true)).toHaveProperty("error");
+  const books = createBook(join(root, "skill-workshop", "proposals"));
+  const before = books.read(id);
+  restart().recordCalls(id, threadId, calls, "accepted");
+  // Simulate a restart after the usage commit but before the rating was saved.
+  books.save(id, before);
+  const recovered = restart();
+  recovered.recordCalls(id, threadId, calls, "accepted");
+  expect(entry()).toMatchObject({ calls: 1, canRate: true });
+  expect(outcome(false)).not.toHaveProperty("error");
+  for (let i = 0; i < 129; i++) recovered.recordCalls(id, threadId, calls, `later-${i}`);
+  expect(outcome(true)).not.toHaveProperty("error");
+  restart().recordCalls(id, threadId, calls, "accepted");
+  expect(entry()).toMatchObject({ calls: 130, passed: 1, failed: 1, canRate: false });
+});
+
+it.each(["project", "audience", "recipient"])("refuses a rating after the reviewed %s changes", (field) => {
+  const { author, editor, task, entry, outcome, call } = privateSkill("call-" + field, "auto");
+  call("before-change");
+  expect(entry().canRate).toBe(true);
+  if (field === "project") task.projectId = randomUUID();
+  if (field === "audience") author.visibility = "admins";
+  if (field === "recipient") editor.section = "Other";
+  expect(entry().canRate).toBe(false);
+  expect(outcome(true)).toHaveProperty("error");
+  expect(readLibrarySkillFile("call-" + field)).toBeNull();
+});
 
 it("requires a successful call and an explicit share in Ask mode", () => {
   const name = "vote-summary";
@@ -310,6 +431,115 @@ function existingSkill(name: string, imported = false) {
     save("update", files.map((file) => file.path === path ? { path, content } : file));
   return { ...fixture, name, capture, original, offer, propose, edit };
 }
+
+it("binds delivery, rating, and review evidence to the selected references even when the main file did not change", () => {
+  const { author, name, workshop, original, edit, restart } = existingSkill("review-references");
+  const { id, threadId } = author;
+  const calls = workshop.prepareCalls(id, threadId, [name]);
+  workshop.recordCalls(id, threadId, calls, "before");
+  expect(workshop.view(author).skills[0]).toMatchObject({ calls: 1, canRate: true });
+  expect(workshop.reviewSkills(id, threadId).find((s) => s.name === name)?.used).toBe(true);
+  edit("references/decisions.md", "A revised example.");
+  const resumed = restart();
+  resumed.recordCalls(id, threadId, calls, "accepted-after-edit");
+  const sha256 = original.manifest.sha256;
+  expect(resumed.view(author).skills[0]).toMatchObject({ sha256, calls: 0, canRate: false });
+  expect(resumed.reviewSkills(id, threadId).find((s) => s.name === name)?.used).toBe(false);
+  expect(resumed.act(author, { action: "outcome", name, sha256, passed: true })).toHaveProperty("error");
+  resumed.recordCalls(id, threadId, resumed.prepareCalls(id, threadId, [name]), "accepted-after-edit");
+  expect(resumed.view(author).skills[0]).toMatchObject({ calls: 0, canRate: false });
+  resumed.recordCalls(id, threadId, resumed.prepareCalls(id, threadId, [name]), "new-selection");
+  resumed.recordCalls(id, threadId, calls, "late-old-selection");
+  expect(resumed.view(author).skills[0]).toMatchObject({ calls: 1, canRate: true });
+  expect(resumed.act(author, { action: "outcome", name, sha256, passed: true })).not.toHaveProperty("error");
+});
+
+function manualUpdate(mode: "ask" | "auto", scenario: "reversible" | "references" | "duplicate") {
+  const name = `undo-${mode}-${scenario}`;
+  const fixture = team(mode);
+  const { author, editor, library, appendSkillRequestCard } = fixture;
+  const { id, threadId } = author;
+  const source = learnSource("conversation");
+  const before = report(name, 8), after = report(name, 5);
+  const references = scenario === "references" ? [{ path: "references/guide.md", content: "Décision.  \r\n" }] : [];
+  const first = stageSkillWrite(id, { action: "create", files: [{ path: "SKILL.md", content: before }, ...references], source });
+  if ("error" in first) throw new Error(first.error);
+  expect(applyStagedSkillWrite(id, first.id, {
+    expectedSha256: first.sha256, expectedReferencesSha256: first.referencesSha256,
+  })).toMatchObject({ enabled: true });
+  if (scenario === "duplicate") {
+    expect(installLibrarySkill({ name, instructions: after, source, reviewState: "approved" })).toMatchObject({ name });
+    editor.assignedSkills = [name];
+  }
+  const staged = stageSkillWrite(id, {
+    action: "update", targetName: name, files: [{ path: "SKILL.md", content: after }], keepReferences: false, source,
+  });
+  if ("error" in staged) throw new Error(staged.error);
+  const previous = previousSkillVersion(id, staged)!;
+  const applied = applySkillWriteWithReceipt(id, staged, () => {
+    appendSkillRequestCard({ botId: id, threadId, staged, previous, applied: true });
+  });
+  if ("error" in applied) throw new Error(applied.error);
+  library.afterOwnApply(id, threadId, staged, applied);
+  const rate = () => {
+    const { workshop } = fixture;
+    workshop.recordCalls(id, threadId, workshop.prepareCalls(id, threadId, [name]), "accepted");
+    return workshop.act(author, { action: "outcome", name, sha256: staged.sha256, passed: true });
+  };
+  return { ...fixture, name, id, threadId, before, after, references, previous, staged, rate };
+}
+
+it.each(["ask", "auto"] as const)("keeps a reversible manual update shareable in %s mode", (mode) => {
+  const { name, author, editor, library, messages, id, threadId, before, after, rate } = manualUpdate(mode, "reversible");
+  expect(readLibrarySkillFile(name)).toBeNull();
+  if (mode === "auto") expect(rate()).not.toHaveProperty("error");
+  else expect(library.shareFromBot(id, name)).toMatchObject({ library: "installed" });
+  expect(readLibrarySkillFile(name)).toBe(after);
+  expect(editor.assignedSkills).toContain(name);
+  const message = messages.at(-1)!;
+  const request = message.card!.skillRequest!;
+  expect(library.undoReceipt(id, threadId, message, { ...request, action: "update", shared: request.shared! })).toMatchObject({ state: "undone" });
+  expect(library.readBotSkillFile(author, name)).toBe(before);
+  expect(editor.assignedSkills).not.toContain(name);
+});
+
+it.each(["ask", "auto"] as const)("preserves private Undo in %s mode when the library cannot represent the previous version", (mode) => {
+  for (const scenario of ["references", "duplicate"] as const) {
+    const { name, author, editor, library, messages, id, threadId, before, after, references, previous, staged, rate } = manualUpdate(mode, scenario);
+    if (mode === "auto") expect(rate()).toHaveProperty("error");
+    const request = messages.at(-1)!.card!.skillRequest!;
+    expect(library.shareFromReceipt(threadId, request.requestId)).toMatchObject({ ok: false });
+    expect(library.shareFromBot(id, name)).toHaveProperty("error");
+    expect(request.shared).toBeUndefined();
+    expect(author.assignedSkills).toEqual([]);
+    expect(editor.assignedSkills).toEqual(scenario === "duplicate" ? [name] : []);
+    expect(readLibrarySkillFile(name)).toBe(scenario === "duplicate" ? after : null);
+    expect(readSkillFile(id, name)).toBe(after);
+    expect(undoSkillWrite(id, {
+      name, action: "update", stagedId: staged.id, previous: { skillMd: previous.preview, source: previous.source, references: previous.references },
+    })).toEqual({ undone: true });
+    expect(readSkillFile(id, name)).toBe(before);
+    expect(readSkillReferences(id, name)).toEqual(references);
+  }
+});
+
+it("exports only reviewed script bytes and never carries the local source or unlisted files", () => {
+  const { author, library } = team("ask");
+  const name = "script-report";
+  const main = report(name, 5);
+  const script = { path: "scripts/report.py", content: "print('reviewed')" };
+  expect(installSkill(author.id, join(root, "private-source"), [{ path: "SKILL.md", content: main }, script])).toMatchObject({ name });
+  const folder = skillDirectory(author.id, name, readManifest(author.id)[name]!)!;
+  writeFileSync(join(folder, "notes.txt"), "not reviewed");
+  const collected = skillExport(library).collectExportSkills([author], [name]);
+  expect(collected.get(author.id)?.[0]).not.toHaveProperty("source");
+  const reviewed = library.readBotSkillFiles(author, name);
+  expect(reviewed?.map((file) => ({
+    path: file.path, content: typeof file.content === "string" ? file.content : Buffer.from(file.content).toString(),
+  }))).toEqual([script]);
+  writeFileSync(join(folder, script.path), "print('changed')");
+  expect(library.readBotSkillFiles(author, name)).toBeNull();
+});
 
 it("keeps a learned skill intact in Automatic mode and preserves all reference bytes on approval", () => {
   const { author, name, capture, original, offer, propose, restart } = existingSkill("weekly-findings");

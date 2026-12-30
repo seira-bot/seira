@@ -268,6 +268,9 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     backup AI of the bot's own (or an app-wide one while Automatic recovery is
     on): the run starts again on that AI after a short wait (see "When an engine runs out" and "When an engine is signed
     out" in self-hosting.md), and the owner hears once that the bot is using it.
+    A `/` command that a run sends has no backup AI: it goes only to the AI it
+    was first sent to. A restart that would send it to another fails and says
+    the command or its destination changed.
   - Signed out, out of credit, payment required, a usage limit nothing can carry
     on from, or an engine that needs setting up: no retry. The owner gets one
     notification per bot and cause saying what to do, and no more until one of

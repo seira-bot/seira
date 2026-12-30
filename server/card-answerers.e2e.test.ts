@@ -1,7 +1,7 @@
-// The fake ACP CLI in "permission" mode (every turn asks to run `echo hi`), and an email sign-in list naming one admin and
-// two members whose sessions are issued before boot.
+// Fake CLIs whose every turn asks to run a command, and an email sign-in list naming one admin and two members whose
+// sessions are issued before boot. A member's conversation runs on Codex or Pi here; the ACP one (Grok) keeps its shell.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,7 +14,8 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const FAKE_CLI = join(SERVER_DIR, "testing", "fake-acp-cli.ts");
+const fake = (name: string) => join(SERVER_DIR, "testing", name);
+const FAKE_CLI = fake("fake-acp-cli.ts"), FAKE_CODEX = fake("fake-codex-app-server.ts"), FAKE_PI = fake("fake-pi-cli.ts");
 // Below 32768, where Linux starts handing out ephemeral ports (net.ipv4.ip_local_port_range), so an outgoing
 // connection elsewhere on the runner never holds this port or the one above it.
 const PORT = workerPort(28800, 3_900);
@@ -94,14 +95,27 @@ const decision = (requestId: string, kind: DecisionRow["decision"]) => waitFor(a
 const unreadAsks = async (threadId: string): Promise<any[]> =>
   (await api("GET", "/api/notifications", undefined, BOSS)).body.notifications.filter((entry: any) => entry.threadId === threadId && entry.kind === "approval" && !entry.read);
 
-async function makeBot(name: string) {
+type Engine = "grok" | "codex" | "pi";
+/** Each engine on its catalog's first model. */
+const on = {} as Record<Engine, { instanceId: string; model: string }>;
+
+async function makeBot(name: string, engine: Engine = "codex") {
   const created = await api("POST", "/api/bots", { name }, BOSS);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   // On Ask, so the fake engine's permission request becomes a card.
-  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: { instanceId: "grok", model: "fake-model" }, approvalMode: "ask" }, BOSS);
-  expect(patched.status).toBe(200);
+  const patched = await api("PATCH", `/api/bots/${created.body.bot.id}`, { modelSelection: on[engine], approvalMode: "ask" }, BOSS);
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
   return created.body.bot as { id: string; threadId: string };
 }
+
+async function openThread(bot: { id: string }, title: string, as: string) {
+  const task = await api("POST", `/api/bots/${bot.id}/tasks`, { title }, as);
+  expect(task.status, JSON.stringify(task.body)).toBe(201);
+  return task.body.task.threadId as string;
+}
+
+/** How many prompts the engine that can't hide skills was sent so far. */
+const grokPrompts = () => { const file = join(home, "grok-requests.jsonl"); return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line.includes('"session/prompt"')).length : 0; };
 
 async function cardFrom(bot: { id: string }, threadId: string, sender?: string) {
   const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: "run it", threadId }, sender);
@@ -115,13 +129,19 @@ const refusal = /Only the person who started this conversation or sent this requ
 
 posixOnly("who may answer a card on a shared workspace", () => {
   beforeAll(async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    for (const cli of [FAKE_CLI, FAKE_CODEX, FAKE_PI]) chmodSync(cli, 0o755);
     home = mkdtempSync(join(tmpdir(), "seira-card-answerers-"));
     const data = join(home, ".seira");
     mkdirSync(data, { recursive: true });
+    mkdirSync(join(home, ".grok"));
+    writeFileSync(join(home, ".grok", "auth.json"), "{}");
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
-      instances: { grok: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "permission" }, config: { cli: FAKE_CLI, fullAuto: false } } },
+      instances: {
+        grok: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "permission", FAKE_ACP_RPC_APPEND_FILE: join(home, "grok-requests.jsonl") }, config: { cli: FAKE_CLI, fullAuto: false } },
+        codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "approval" }, config: { cli: FAKE_CODEX } },
+        pi: { driver: "piAgent", environment: { FAKE_PI_MODE: "permission", FAKE_PI_DUMP: join(home, "pi-turns.jsonl") }, config: { cli: FAKE_PI, fullAuto: false } },
+      },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
     const registry = new SessionRegistry({ file: join(data, "sessions.json"), emailScopes: (email) => [...role(email)] });
@@ -132,7 +152,12 @@ posixOnly("who may answer a card on a shared workspace", () => {
     }
     registry.close(); // a clean close keeps account sessions across the server's boot
     await start();
-  }, 40_000);
+    expect(await waitFor(async () => {
+      const { instances } = (await api("GET", "/api/instances", undefined, BOSS)).body as { instances: Array<{ instanceId: string; models: { default: string } }> };
+      for (const { instanceId, models } of instances) on[instanceId as Engine] = { instanceId, model: models.default };
+      return [on.grok, on.codex, on.pi].every((one) => one?.model);
+    }, 15_000), "an engine lists no model").toBe(true);
+  }, 60_000);
 
   afterAll(async () => {
     await waitForExit(child, { signal: "SIGTERM" });
@@ -295,6 +320,46 @@ posixOnly("who may answer a card on a shared workspace", () => {
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((candidate: { id: string }) => candidate.id === bot.id).title).toBe("");
   }, 90_000);
 
+  it("answers a member on an engine that can't hide this server's skills, in a chat and in a group chat", async () => {
+    const bot = await makeBot("Grok desk", "grok");
+    const prompts = grokPrompts();
+    await cardFrom(bot, await openThread(bot, "Ada's thread", ADA), ADA);
+    expect(grokPrompts()).toBe(prompts + 1);
+
+    // Another bot for the room: the first one still waits on its card.
+    const other = await makeBot("Grok room desk", "grok");
+    const room = (await api("POST", "/api/groups", { memberIds: [other.id], name: "Ada's room" }, ADA)).body.group as { id: string; threadId: string };
+    expect((await api("PATCH", `/api/groups/${room.id}/setup`, { action: "skip" }, BOSS)).status).toBe(200);
+    expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "run it" }, ADA)).status).toBe(202);
+    await expect.poll(grokPrompts, { timeout: 30_000 }).toBe(prompts + 2);
+  }, 90_000);
+
+  it("runs work a member's conversation hands to such an engine", async () => {
+    const opener = await makeBot("Asking"), helper = await makeBot("Grok helper", "grok");
+    const source = await cardFrom(opener, opener.threadId, ADA), prompts = grokPrompts();
+    const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
+      method: "POST", headers: { "content-type": "application/json", "x-seira-test-capability": CAPABILITY_KEY },
+      body: JSON.stringify({ botId: opener.id, threadId: opener.threadId }),
+    });
+    const { token } = await minted.json() as { token: string };
+    const opened = await fetch(`${BASE}/api/internal/threads`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ toBotId: helper.id, title: "Helper job", message: "run it" }),
+    });
+    expect(opened.status).toBe(200);
+    expect((await api("POST", `/api/threads/${opener.threadId}/respond`, { requestId: source, behavior: "allow" }, ADA)).status).toBe(200);
+    await expect.poll(grokPrompts, { timeout: 30_000 }).toBe(prompts + 1);
+  }, 90_000);
+
+  it("runs a member's turn on an engine that hides those skills but keeps its shell", async () => {
+    const bot = await makeBot("Pi desk", "pi");
+    await cardFrom(bot, await openThread(bot, "Bob's thread", BOB), BOB);
+    await cardFrom(bot, await openThread(bot, "Boss's thread", BOSS), BOSS);
+    // A turn's launch carries Seira's own extension; a look at the model list carries none.
+    const turns = readFileSync(join(home, "pi-turns.jsonl"), "utf8").split("\n").filter((line) => line.includes('"-e"'));
+    expect(turns.map((line) => line.includes('"--no-skills"'))).toEqual([true, false]);
+  }, 90_000);
+
   it("lets only an admin allow a change of a bot's own words or skills that a member's conversation proposes", async () => {
     const bot = await makeBot("Proposed");
     const threadId = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Ada's thread" }, ADA)).body.task.threadId as string;
@@ -331,7 +396,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
   }, 60_000);
 
   it("names to an admin each bot whose engine keeps a shell in a member's conversation", async () => {
-    await makeBot("Shell desk");
+    await makeBot("Shell desk", "grok");
     const plan = await api("GET", "/api/people/plan", undefined, BOSS);
     expect(plan.status).toBe(200);
     expect(plan.body.shellBots).toContain("Shell desk");

@@ -78,7 +78,7 @@ function rig(over: { levels?: Record<string, BotAccessLevel>; appRefusal?: strin
   const botsRefusal = (_auth: RequestAuth, ids: readonly string[], needed: "chat" | "edit") =>
     (ids.some((id) => !atLeast(over.levels?.[id] ?? "edit", needed)) ? "You can't change this bot." : null);
   const deps = {
-    visible: () => visible, botName: (id: string) => names[id], workflows: () => host, routines: () => routines, starts: () => starts,
+    visible: () => visible, botName: (id: string) => names[id], hidesOwnSkills: () => undefined, workflows: () => host, routines: () => routines, starts: () => starts,
     routineEdits: { writer: () => "me", refusal: () => null, edit: <T>(_auth: RequestAuth, _routines: unknown, change: () => T) => change() },
     botsRefusal, routineNeeds: () => "chat" as const,
   };

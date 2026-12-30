@@ -3,7 +3,9 @@
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
+import { skillsLibraryEnabled } from "../skill-library.ts";
 import { reviewPatch, reviewSetting } from "../skill-review-settings.ts";
+import { shareLearnedSkillsMode } from "../skill-share.ts";
 
 import { IMAGE_COMPLEXITIES, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, type ImageProvider } from "../../shared/image-generation.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
@@ -11,7 +13,10 @@ import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { browserEngineChoice } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
-import { CONFIG_PATCH_FIELDS as F, DEFAULT_CAPTURE_QUIET_MS, DEFAULT_TIDY_HOUR, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
+import {
+  CONFIG_PATCH_FIELDS as F, DEFAULT_CAPTURE_QUIET_MS, DEFAULT_TIDY_HOUR, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES,
+  skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps,
+} from "../config.ts";
 import { MAX_RECOVERY_BACKUPS } from "../model-selection-schema.ts";
 import { decisionRetentionDays, decisionRetentionPinned } from "../decision-log.ts";
 import { isLoopbackHost } from "../request-auth.ts";
@@ -58,24 +63,44 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
   /** A setting saved with PUT /api/config; `says` is the applied card's line, else it shows before → after. */
   const section = <V,>(spec: { id: string; label: string; help: string; where: Where; synonyms: string[]; value: z.ZodType<V>; allowed: string;
     current(): unknown; patch(value: V): Record<string, unknown>; says?(value: V): string; read?(): string; confirm?(value: V): Consequence | null;
-    refuse?(value: V): string | null; more?(): Record<string, unknown>; review?(value: V): { before: string; after: string } }) => writable({
+    refuse?(value: V): string | null; status?: SettingEntry["status"]; more?(): Record<string, unknown>; review?(value: V): { before: string; after: string } }) => writable({
     id: spec.id, label: spec.label, help: spec.help, where: spec.where, synonyms: spec.synonyms, value: spec.value, allowed: spec.allowed,
     // Security: Undo writes back what `current` gives and keeps it on disk; a section saves merged, so its keys stay as they are.
     current: () => visible(spec.current()), read: spec.read ?? (() => display(visible(spec.current()))), write: (value: V) => deps.saveConfig(spec.patch(value)),
     ...(spec.says ? { describe: (value: V) => { const refusal = spec.refuse?.(value); return refusal ? { refusal } : { change: spec.says!(value) }; } } : {}),
+    ...(spec.status ? { status: spec.status } : {}),
     ...(spec.more ? { more: spec.more } : {}),
     ...(spec.confirm ? { confirm: spec.confirm } : {}),
     ...(spec.review ? { review: spec.review } : {}),
   });
   /** `onConfirm`: turning it on waits for the owner's tap, naming this. */
-  const feature = (id: string, label: string, help: string, where: Where, synonyms: string[], field: string, onUnlessFalse: boolean, yes: string, no: string, onConfirm?: ConsequenceCode) => {
-    const isOn = () => { const set = (cfg().features as Record<string, unknown> | undefined)?.[field]; return onUnlessFalse ? set !== false : set === true; };
+  const feature = (id: string, label: string, help: string, where: Where, synonyms: string[], field: "skillAuthoring" | "browser" | "savedSteps" | "sharedComputers", onUnlessFalse: boolean, yes: string, no: string, onConfirm?: ConsequenceCode) => {
+    const configured = () => cfg().features?.[field] ?? null;
+    const isOn = () => field === "skillAuthoring" ? skillAuthoringEnabled(cfg()) : configured() ?? onUnlessFalse;
     return section({
       id, label, help, where, synonyms, value: z.boolean(), allowed: "true or false",
-      current: isOn,
+      current: configured, read: () => display(isOn()),
+      ...(field === "skillAuthoring" ? { status: () => ({ configured: configured(), effective: isOn() }) } : {}),
       patch: (on: boolean) => ({ features: { [field]: on } }), says: (on: boolean) => (on ? yes : no),
       ...(onConfirm ? { confirm: (on: boolean) => (on && !isOn() ? { code: onConfirm } : null) } : {}),
     });
+  };
+  const configuredReview = () => {
+    const options = cfg().features;
+    return {
+      enabled: options?.skillReview ?? null, steps: options?.skillReviewSteps ?? null,
+      suggest: options?.skillReviewSuggest ?? null, corrections: options?.skillReviewCorrections ?? null,
+      dailyLimit: options?.skillReviewDailyLimit ?? null, scope: options?.skillReviewScope ?? null,
+    };
+  };
+  const effectiveReview = () => {
+    const config = cfg();
+    const options = config.features;
+    return {
+      enabled: skillReviewEnabled(config), steps: skillReviewSteps(config),
+      suggest: options?.skillReviewSuggest ?? false, corrections: options?.skillReviewCorrections ?? true,
+      dailyLimit: options?.skillReviewDailyLimit ?? 0, scope: options?.skillReviewScope ?? "bot",
+    };
   };
   /** A provider other than the one in use now sends conversation text to a new place. */
   const newProvider = (now: string | undefined, next: string | undefined): Consequence | null =>
@@ -183,21 +208,25 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       id: "bots.skillReview", label: "Skill review", help: "Review work after tool steps or corrections. Suggest changes or apply them automatically.", where: "early",
       synonyms: ["skill review", "learned skills", "early"], value: reviewSetting,
       allowed: '{"enabled":true|false,"steps"?:3-100,"suggest"?:boolean,"corrections"?:boolean,"dailyLimit"?:0-100,"scope"?:"bot"|"project"}',
-      current: () => {
-        const options = cfg().features;
-        return {
-          enabled: options?.skillReview === true, steps: options?.skillReviewSteps ?? 10,
-          suggest: options?.skillReviewSuggest ?? false, corrections: options?.skillReviewCorrections ?? true,
-          dailyLimit: options?.skillReviewDailyLimit ?? 0, scope: options?.skillReviewScope ?? "bot",
-        };
-      },
+      current: configuredReview, read: () => display(effectiveReview()),
+      status: () => ({
+        configured: configuredReview(), effective: effectiveReview(),
+        ...(!skillAuthoringEnabled(cfg()) ? { reason: "Skill authoring is off." } : {}),
+      }),
       patch: reviewPatch,
-      says: (options) => `Skill review · ${fields(options)}`,
+      says: (options) => `Skill review · ${fields(options)}${options.enabled && !skillAuthoringEnabled(cfg()) ? " (inactive while skill authoring is off)" : ""}`,
     }),
     section({
       id: "bots.shareLearnedSkills", label: "Share learned skills", help: "Whether a skill one bot learns goes to the shared library: off, ask you first, or automatically.", where: "early",
       synonyms: ["share skills", "skills library", "learned skills"], value: z.enum(["off", "ask", "auto"]), allowed: "off, ask or auto",
-      current: () => cfg().features?.shareLearnedSkills ?? "off", patch: (shareLearnedSkills) => ({ features: { shareLearnedSkills } }),
+      current: () => cfg().features?.shareLearnedSkills ?? null, read: () => shareLearnedSkillsMode(cfg()),
+      status: () => ({
+        configured: cfg().features?.shareLearnedSkills ?? null, effective: shareLearnedSkillsMode(cfg()),
+        ...(!skillsLibraryEnabled(cfg()) ? { reason: "The skills library is off." }
+          : cfg().features?.shareLearnedSkills === undefined ? { reason: "With the skills library on, the default is ask." } : {}),
+      }),
+      patch: (shareLearnedSkills) => ({ features: { shareLearnedSkills } }),
+      says: (mode) => `Save ${mode} for learned skills${!skillsLibraryEnabled(cfg()) ? " (sharing stays off while the skills library is off)" : ""}`,
     }),
     section({
       id: "threads.eventLogMaxBytes", label: "Thread log size limit", help: "The most bytes each conversation's event log keeps; null keeps up to 256 MiB, the default ceiling.", where: "cleanup",

@@ -1,6 +1,6 @@
 // A skill folder brought in from outside: SKILL.md and every file beside it, written once into a fresh folder and
 // checked by hash whenever it is used, never read or written through a link.
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -191,11 +191,12 @@ export function writeSkillFolder(
   }
 }
 
-export function readNoFollow(path: string): Buffer | null {
+export function readNoFollow(path: string, maxBytes = Infinity): Buffer | null {
   let fd: number | null = null;
   try {
-    fd = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW));
-    return fstatSync(fd).isFile() ? readFileSync(fd) : null;
+    fd = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
+    const info = fstatSync(fd);
+    return info.isFile() && info.size <= maxBytes ? readFileSync(fd) : null;
   } catch {
     return null;
   } finally {
@@ -209,15 +210,31 @@ export function readNoFollow(path: string): Buffer | null {
 
 const digests = new Map<string, { key: string; sha256: string }>();
 
+function addFile(hash: Hash, path: string, executable: boolean, bytes: string | Uint8Array) {
+  hash.update(`${path}\0${executable ? "x" : "-"}\0${createHash("sha256").update(bytes).digest("hex")}\n`);
+}
+
+export function skillFilesDigest(files: readonly SkillFolderFile[]): string {
+  const hash = createHash("sha256");
+  for (const file of [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
+    addFile(hash, file.path, process.platform !== "win32" && Boolean(file.executable), file.content);
+  }
+  return hash.digest("hex");
+}
+
 /** One hash over `paths` (the files beside SKILL.md that came in), each with its path, executable bit and bytes; null
  * when one is missing, is not a plain file, or is reached through a link at any level. SKILL.md keeps a hash of its own.
  * Security: only the files that came in are checked, so what a run adds beside them (a cache, a lockfile) leaves the
  * skill usable; a bot can add a file there, which a script may then load, but cannot change one that came in. */
-export function skillFolderDigest(dir: string, paths: readonly string[], options: { remember?: boolean } = {}): string | null {
+export function skillFolderDigest(dir: string, paths: readonly string[], options: {
+  remember?: boolean;
+  collect?: Array<{ path: string; content: Uint8Array }>;
+} = {}): string | null {
   if (directoryEntryState(dir) !== "directory") return null;
   const folders = new Set<string>();
   const files: Array<{ path: string; full: string; executable: boolean }> = [];
   const stats: string[] = [];
+  let total = 0;
   for (const path of [...paths].sort()) {
     if (skillFilePathProblem(path)) return null;
     const parts = path.split("/");
@@ -234,18 +251,20 @@ export function skillFolderDigest(dir: string, paths: readonly string[], options
     } catch {
       return null;
     }
-    if (!info.isFile()) return null;
+    total += info.size;
+    if (!info.isFile() || info.size > SKILL_FOLDER_LIMITS.fileBytes || total > SKILL_FOLDER_LIMITS.bytes) return null;
     stats.push(`${path}\0${info.ino}\0${info.size}\0${info.mtimeMs}\0${info.ctimeMs}\0${info.mode}`);
     files.push({ path, full, executable: (info.mode & 0o100) !== 0 });
   }
   const key = createHash("sha256").update(stats.join("\n")).digest("hex");
   const known = digests.get(dir);
-  if (known?.key === key) return known.sha256;
+  if (!options.collect && known?.key === key) return known.sha256;
   const hash = createHash("sha256");
   for (const file of files) {
-    const bytes = readNoFollow(file.full);
+    const bytes = readNoFollow(file.full, SKILL_FOLDER_LIMITS.fileBytes);
     if (bytes === null) return null;
-    hash.update(`${file.path}\0${file.executable ? "x" : "-"}\0${createHash("sha256").update(bytes).digest("hex")}\n`);
+    options.collect?.push({ path: file.path, content: bytes });
+    addFile(hash, file.path, file.executable, bytes);
   }
   const sha256 = hash.digest("hex");
   if (options.remember !== false) digests.set(dir, { key, sha256 });

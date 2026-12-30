@@ -151,6 +151,11 @@ export interface SendTurnInput {
   toolScope?: ToolScope;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;
+  /** Keep the engine's own skills out even when the turn's other tools are available. An engine that cannot refuses the turn. */
+  skillsConfined?: boolean;
+  /** Throws once the engine, address or account this turn was approved for is another one. Called before a native resume, the
+   * first prompt and each retry. The model isn't asked: a driver may go on with another one of that same account. */
+  assertRoute?: () => void;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
   /** A member of a shared computer, mostly with `guestConfined`: every MCP tool but the team tools asks a person first,
@@ -279,10 +284,14 @@ export type McpServerSpec = StdioMcpSpec | RemoteMcpSpec;
 
 export interface TurnStartResult {
   turnId: TurnId;
+  /** Required when the adapter returns an ID before the engine accepts input. False means delivery is unconfirmed, not safe to retry. */
+  admission?: Promise<boolean>;
 }
 
 export interface ProviderAdapter {
   readonly provider: DriverKind;
+  /** Whether the selected model can use this driver's tools, if it varies by model. */
+  supportsTools?(model: string): boolean;
   readonly capabilities: {
     sessionModelSwitch: "in-session" | "unsupported";
     /** The driver mounts integrations.agents. Every *Mcp flag guards one rule: never tell a bot about tools its driver cannot mount. */
@@ -331,6 +340,8 @@ export interface ProviderAdapter {
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */
     guestTurns?: "confined";
+    /** sendTurn honours `skillsConfined`: none of the engine's own skills load. Absent, a turn that needs it is refused. */
+    hidesOwnSkills?: boolean;
     /** Security: every tool call is reported with the exact name of its tool. The tools that read private chats need it, because their
      * words are taken out of the records by that name. */
     exactToolNames?: boolean;
@@ -648,6 +659,8 @@ export interface EngineLiveVoiceStart {
   toolScoped?: boolean;
   /** A guest or bot API caller drives the call: the engine runs with its shell off. */
   guestConfined?: boolean;
+  /** None of the engine's own skills load for the call. */
+  skillsConfined?: boolean;
   /** Aborts the start when the call ends before the answer. Engines may ignore it. */
   signal?: AbortSignal;
   /** Persona and rules for the voice model. */

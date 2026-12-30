@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createLedger, type Snapshot } from "./ledger.ts";
+import { createLedger, type Snapshot, version } from "./ledger.ts";
 
 let root: string;
 const bot = "reporter";
@@ -88,15 +88,17 @@ describe("the skill ledger", () => {
     const ledger = createLedger(root, () => now);
     const status = () => ledger.entries(bot, [report], scheduled)[0]!;
     expect(status().findings).toEqual(["unknown"]);
-    ledger.record(bot, report.name, report.sha256, "call", "invocation-a");
+    ledger.record(bot, report.name, version(report), "call", "invocation-a");
     expect(status()).toMatchObject({ calls: 1, passed: 0, failed: 0, lastUsed: now });
-    ledger.record(bot, report.name, report.sha256, "passed", "invocation-a");
-    ledger.record(bot, report.name, report.sha256, "failed", "invocation-b");
+    ledger.record(bot, report.name, version(report), "passed", "invocation-a");
+    expect(ledger.record(bot, report.name, version(report), "failed", "invocation-b")).toBe(false);
+    ledger.record(bot, report.name, version(report), "call", "invocation-b");
+    ledger.record(bot, report.name, version(report), "failed", "invocation-b");
     now += 31 * day;
     const restart = createLedger(root, () => now);
-    restart.record(bot, report.name, report.sha256, "call", "invocation-a");
-    restart.record(bot, report.name, report.sha256, "passed", "invocation-a");
-    expect(status()).toMatchObject({ calls: 1, passed: 1, failed: 1, findings: ["unused"], lastUsed: day });
+    restart.record(bot, report.name, version(report), "call", "invocation-a");
+    restart.record(bot, report.name, version(report), "passed", "invocation-a");
+    expect(status()).toMatchObject({ calls: 2, passed: 1, failed: 1, findings: ["unused"], lastUsed: day });
     const file = join(root, readdirSync(root)[0]!);
     expect(readFileSync(file, "utf8")).not.toContain("invocation-a");
     expect(restart.entries(bot, [report], new Set(["report"]))[0]?.findings).toEqual(["scheduled"]);

@@ -4,6 +4,7 @@ import { type ServerToolText } from "../../shared/server-text.ts";
 // for that stretch. What is held (an engine's limit on the reset clock, one model's own limit, a sign-in that expired)
 // is saved, so every new turn and thread of every bot starts on the AI that carries on, a restart included.
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { crossesZaiPlan, zaiPlanModel } from "../../shared/opencode-model-id.ts";
@@ -216,6 +217,31 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return engine.models.default === selection.model || engine.models.options.some((model) => model.id === selection.model);
   };
 
+  /** What `backups` picks from, in order, whether or not each can run now. */
+  function candidates(botId: string, from: ModelSelection, scope: TakeoverScope, engines: TakeoverEngine[], current: TakeoverEngine): ModelSelection[] {
+    const out: ModelSelection[] = [];
+    if ((scope === "model" || scope === "credits") && !crossesZaiPlan(from.model, current.models.default)) {
+      out.push({ instanceId: current.instanceId, model: current.models.default });
+    }
+    if (scope !== "signed-out" && scope !== "outage") {
+      for (const engine of engines) {
+        if (!takeTurns(current, engine)) continue;
+        const same = engine.models.options.some((model) => model.id === from.model);
+        out.push({ ...from, instanceId: engine.instanceId, model: same ? from.model : engine.models.default });
+      }
+    }
+    const chosen = scope === "signed-out" ? deps.signedOutChosen?.(botId) : scope === "outage" ? deps.outageChosen?.(botId, from) : undefined;
+    out.push(...(chosen ?? deps.chosen(botId, from)));
+    return out;
+  }
+
+  /** `selection` as it runs on `engine` when it takes over from `from`. */
+  const takenOver = (selection: ModelSelection, from: ModelSelection, { capabilities: { effortLevels, modelVariants } }: TakeoverEngine): ModelSelection => withNewBotEffort({
+    instanceId: selection.instanceId, model: selection.model,
+    ...(selection.effort && effortLevels?.includes(selection.effort) ? { effort: selection.effort } : {}),
+    ...(selection.variant && modelVariants ? { variant: selection.variant } : {}),
+  }, from.effort, effortLevels);
+
   /** The AIs that may carry on while `from` is limited, signed out or down, best first: for one model's limit the same AI's own
    * default model, then, when the person agreed to it, the other accounts of the same service, then the backups the person chose. No other AI is picked for them: with none of those usable the bot
    * waits for the reset or a sign-in. A backup with no effort of its own runs at `from`'s when it has that level.
@@ -225,29 +251,30 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     const current = engines.find((engine) => engine.instanceId === from.instanceId);
     if (!current) return [];
     const out: ModelSelection[] = [];
-    const add = (selection: ModelSelection) => {
-      if (selection.instanceId === from.instanceId && (scope === "engine" || scope === "signed-out" || scope === "outage" || modelKey(selection) === modelKey(from))) return;
-      if (out.some((known) => known.instanceId === selection.instanceId && known.model === selection.model)) return;
-      if (!usable(engines, current, selection, scope, approval)) return;
-      const { effortLevels, modelVariants } = engines.find((engine) => engine.instanceId === selection.instanceId)!.capabilities;
-      out.push(withNewBotEffort({
-        instanceId: selection.instanceId, model: selection.model,
-        ...(selection.effort && effortLevels?.includes(selection.effort) ? { effort: selection.effort } : {}),
-        ...(selection.variant && modelVariants ? { variant: selection.variant } : {}),
-      }, from.effort, effortLevels));
-    };
-    if ((scope === "model" || scope === "credits") && !crossesZaiPlan(from.model, current.models.default)) {
-      add({ instanceId: current.instanceId, model: current.models.default });
+    for (const selection of candidates(botId, from, scope, engines, current)) {
+      if (selection.instanceId === from.instanceId && (scope === "engine" || scope === "signed-out" || scope === "outage" || modelKey(selection) === modelKey(from))) continue;
+      if (out.some((known) => known.instanceId === selection.instanceId && known.model === selection.model)) continue;
+      if (usable(engines, current, selection, scope, approval)) out.push(takenOver(selection, from, engines.find((engine) => engine.instanceId === selection.instanceId)!));
     }
-    if (scope !== "signed-out" && scope !== "outage") {
-      for (const engine of engines) {
-        if (!takeTurns(current, engine)) continue;
-        const same = engine.models.options.some((model) => model.id === from.model);
-        add({ ...from, instanceId: engine.instanceId, model: same ? from.model : engine.models.default });
+    return out;
+  }
+
+  /** Every AI that `backups` can name for a turn on `from`, through any number of takeovers, also one that cannot run now. */
+  function destinations(botId: string, from: ModelSelection): ModelSelection[] {
+    const engines = deps.engines(), out: ModelSelection[] = [], waiting = [from];
+    for (const left of waiting) {
+      const current = engines.find((engine) => engine.instanceId === left.instanceId);
+      if (!current) continue;
+      for (const scope of ["model", "signed-out", "outage"] as const) {
+        for (const selection of candidates(botId, left, scope, engines, current)) {
+          const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
+          const next = engine && takenOver(selection, left, engine);
+          if (!next || out.some((known) => isDeepStrictEqual(known, next))) continue;
+          out.push(next);
+          waiting.push(next);
+        }
       }
     }
-    const chosen = scope === "signed-out" ? deps.signedOutChosen?.(botId) : scope === "outage" ? deps.outageChosen?.(botId, from) : undefined;
-    for (const selection of chosen ?? deps.chosen(botId, from)) add(selection);
     return out;
   }
 
@@ -292,6 +319,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   return {
     backups,
+    destinations,
     /** Every backup the person chose for a limit or an outage, also one that cannot run now: it may by the time one comes. */
     chosenBackups: (botId: string, from: ModelSelection): ModelSelection[] => deps.enabled?.() === false ? [] : deps.chosen(botId, from),
     /** Whether `to` may take over a turn `from`'s usage limit refused, with account rotation as the person set it. */

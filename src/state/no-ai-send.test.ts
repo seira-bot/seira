@@ -47,6 +47,22 @@ it("keeps the news of a Send with no AI until the person acts, and hands the mes
   } finally { actEnvironment(false); vi.useRealTimers(); }
 });
 
+it("keeps the words of a Send this bot's AI may not take for longer than an error stays, and hands the message back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const line = "This bot's AI can't answer here. An admin can choose another AI for this bot.";
+    answering(409, { error: line, code: "guest_engine" });
+    const onError = vi.fn();
+    store.dispatch({ type: "send", botId: "seira", threadId: "t", text: "Hello", onError });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(store.state.notice).toEqual({ kind: "note", botName: null, text: line }));
+    expect(store.state.error).toBeNull();
+    actEnvironment(true);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(store.state.notice).toMatchObject({ text: line });
+  } finally { actEnvironment(false); vi.useRealTimers(); }
+});
+
 it("lets an old notice's timer leave a newer notice alone", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   actEnvironment(true);

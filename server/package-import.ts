@@ -10,6 +10,7 @@ import {
 import type { NewBotApproval } from "./new-bot-defaults.ts";
 import type { PresetRegistry } from "./presets.ts";
 import type { Routine, RoutineInput, RoutineManager } from "./routines.ts";
+import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import type { SkillListing, SkillPackageStamp } from "./skills.ts";
 import type { BotRecord, GroupRecord, InstalledPackageMetadata, Store } from "./store.ts";
 import { importedMemberProfile, type ParsedTeamManifest, type TeamManifestMember } from "./team-manifest.ts";
@@ -357,11 +358,14 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         const skill = skillByName.get(skillName);
         if (!skill) throw new Error(`Package skill "${skillName}" is unavailable`);
         // The organization channel names its own source, so ownership can never be forged.
+        const origin = skill.source && !skill.source.startsWith(LEARN_SOURCE_PREFIX) && !skill.source.startsWith("org:")
+          ? skill.source : `package:${pkg!.id}`;
         const added = org
           ? deps.skills.installOrg!(created.id, `org:${org.ref}@${pkg!.release}`, skill.instructions,
               { installId: org.installId, key: skill.name, release: pkg!.release, ...pair(skill.instructions, skill.instructions) })
-          : deps.skills.install(created.id, skill.source ?? `package:${pkg!.id}`, [{ path: "SKILL.md", content: skill.instructions }, ...(skill.files ?? [])]);
+          : deps.skills.install(created.id, origin, [{ path: "SKILL.md", content: skill.instructions }, ...(skill.files ?? [])]);
         if ("error" in added) throw new Error(`Package skill "${skillName}" could not be imported: ${added.error}`);
+        if (!org && added.enabled) throw new Error(`Package skill "${skillName}" must be added switched off.`);
       }
       for (const [path, text] of Object.entries(agent?.seed?.memory ?? {})) {
         if (path === "MEMORY.md") deps.memory.writeIndex(created.id, text);

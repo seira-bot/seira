@@ -1,10 +1,12 @@
 import { z } from "zod";
 
+import { offersSkillCommand, type ManualSkillCommands, type SlashSkill } from "../../shared/skill-command.ts";
 import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { setImportedSkillEnabled } from "../imported-skills.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
+import { ownerOrAdmin } from "../request-auth.ts";
 import { fetchSkillFromSource } from "../skill-fetch.ts";
 import { skillImportSummary } from "../skill-folder.ts";
 import { installLibrarySkill, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, skillsLibraryEnabled, unassignLibrarySkill } from "../skill-library.ts";
@@ -19,13 +21,15 @@ export interface BotSkillsRouteDeps {
   store: Store;
   cfg: AppConfig;
   listBotSkills(bot: BotRecord, threadId?: string): SkillListing[];
+  listManualSkillCommands(bot: BotRecord, threadId: string): readonly SlashSkill[];
+  onSkillsChanged?(botId: string): void;
   readBotSkillFile(bot: BotRecord, name: string): string | null;
   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
 }
 
 export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
-  const { store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing } = deps;
-  return async ({ req, res, url, path, method, json, readBody }) => {
+  const { store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing, onSkillsChanged } = deps;
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     let m: RegExpMatchArray | null = null;
     // Imports land DISABLED: a person enables one after reading SKILL.md and its scan warnings.
     m = path.match(/^\/api\/bots\/([\w-]+)\/skill-template$/);
@@ -38,18 +42,30 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if ("error" in parsed || parsed.name !== input.name) return json(res, 400, { error: "Skill name does not match its contents" });
       const installed = installSkill(m[1], input.source, [{ path: "SKILL.md", content: input.text }]);
       if ("error" in installed) return json(res, 422, { error: installed.error });
-      if (input.enabled) {
-        const enabled = setSkillEnabled(m[1], input.name, true);
-        if ("error" in enabled) return json(res, 422, { error: enabled.error });
-      }
+      const enabled = input.enabled ? setSkillEnabled(m[1], input.name, true) : installed;
+      onSkillsChanged?.(m[1]);
+      if ("error" in enabled) return json(res, 422, { error: enabled.error });
       return json(res, 201, { installed });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/skills$/);
     if (m && method === "GET") {
+      const manual = url.searchParams.get("view") === "commands";
+      if (manual && (!auth.scopes.includes("admin") || !ownerOrAdmin(auth))) return json(res, 403, { error: "forbidden" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       // The thread names a folder on disk: only one of this bot's own threads may pick it.
       const asked = url.searchParams.get("threadId");
+      if (manual) {
+        if (!asked || (asked !== bot.threadId && !store.taskByThread(bot.id, asked))) {
+          return json(res, 404, { error: "no such conversation" });
+        }
+        res.setHeader("Cache-Control", "no-store");
+        const commands: SlashSkill[] = [];
+        for (const { name, description } of deps.listManualSkillCommands(bot, asked)) {
+          if (offersSkillCommand(name)) commands.push({ name, description });
+        }
+        return json(res, 200, { commands } satisfies ManualSkillCommands);
+      }
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;
       if (skillsLibraryEnabled(cfg)) {
         const { skills, library } = listBotSkillsWithOrigin(m[1]!, store.bot(m[1])!.assignedSkills);
@@ -76,6 +92,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const errors = results.flatMap(({ result }) => ("error" in result ? [result.error] : []));
       const done = results.flatMap(({ skill, result }) => ("error" in result ? [] : [{ skill, installed: result }]));
       if (!done.length) return json(res, 422, { error: errors.join("; ") || "nothing importable found" });
+      onSkillsChanged?.(m[1]);
       const imported = done.map(({ skill, installed }) => skillImportSummary(installed.name, skill.files, skill.skipped));
       return json(res, 201, { installed: done.map(({ installed }) => installed), imported, errors });
     }
@@ -94,17 +111,20 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (bot && listBotSkills(bot).some((skill) => skill.name === m![2] && (skill as { origin?: string }).origin === "imported")) {
         const result = setImportedSkillEnabled(bot.id, m[2]!, parsed.data.enabled);
         if ("error" in result) return json(res, 409, { error: result.error });
+        onSkillsChanged?.(bot.id);
         return json(res, 200, { skill: result });
       }
       if (bot && listBotSkills(bot).some((skill) => skill.name === m![2] && "origin" in skill && skill.origin === "native")) {
         const result = setNativeSkillEnabled(bot.id, m[2]!, parsed.data.enabled);
         if ("error" in result) return json(res, 409, { error: result.error });
+        onSkillsChanged?.(bot.id);
         const skill = listBotSkills(bot).find((entry) => entry.name === m![2]);
         if (!skill) return json(res, 404, { error: "no such skill" });
         return json(res, 200, { skill });
       }
       const result = setSkillEnabled(m[1]!, m[2]!, parsed.data.enabled);
       if ("error" in result) return json(res, 404, { error: result.error });
+      onSkillsChanged?.(m[1]);
       return json(res, 200, { skill: result });
     }
     if (m && method === "DELETE") {
@@ -112,12 +132,16 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!bot) return json(res, 404, { error: "no such bot" });
       const name = m[2]!;
       const removed = removeSkill(bot.id, name);
-      if (!("error" in removed)) return json(res, 200, { ok: true });
+      if (!("error" in removed)) {
+        onSkillsChanged?.(bot.id);
+        return json(res, 200, { ok: true });
+      }
       if (listSkills(bot.id).some((skill) => skill.name === name)) return json(res, 409, { error: removed.error });
       if (skillsLibraryEnabled(cfg)) {
         const unassigned = unassignLibrarySkill(bot.id, name, bot.assignedSkills);
         if ("unassigned" in unassigned) {
           if ("assignedSkills" in unassigned) store.patchBot(bot.id, { assignedSkills: unassigned.assignedSkills });
+          onSkillsChanged?.(bot.id);
           return json(res, 200, { ok: true });
         }
       }
@@ -200,6 +224,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (unknown.length) return json(res, 422, { error: "not in the library: " + unknown.join(", ") });
       for (const name of names) setLibrarySkillOptOut(m[1]!, name, false);
       store.patchBot(m[1]!, { assignedSkills: names });
+      onSkillsChanged?.(m[1]);
       return json(res, 200, { assignedSkills: names });
     }
     return PASS;

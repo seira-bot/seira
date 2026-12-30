@@ -9,11 +9,13 @@ import { isEffortLevel, type ModelSelection } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
 import { loadAttachments, loadTimeoutMinutes } from "./routine-attachments.ts";
+import { restoreCommand } from "./routine-command.ts";
 import { isRoutineHoldCause } from "./routine-holds.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
 import { loadSkips } from "./routine-skips.ts";
-import type { Routine, RoutineGoalStatus, RoutinePackageStamp, RoutineRequestCommit, RoutineRequestReceipt, RoutineRun, RoutineTarget } from "./routines.ts";
+import type { RoutineRequestCommit, RoutineRequestReceipt } from "./routine-request-records.ts";
+import type { Routine, RoutineGoalStatus, RoutinePackageStamp, RoutineRun, RoutineTarget } from "./routines.ts";
 
 const persistedSourceThreadId = z.string().trim().min(1).optional().catch(undefined);
 
@@ -158,6 +160,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     skipped: loadSkips(run.skipped),
     ...loadWorkflowLink(run),
   };
+  restoreCommand(loaded);
   return withoutUndefined(loaded, ["timeoutMinutes", "access", "deliver", "checkKey", "busyMs", "workedMs", "skipped", "workflowId", "workflowBotIds"]);
 }
 

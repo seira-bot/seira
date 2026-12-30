@@ -11,7 +11,7 @@ import {
 } from "../contracts.ts";
 import { createLiveCodexApproval, fileChangeOf, type LiveCodexFileChange } from "../live-codex-approval.ts";
 import { decodeCodexSelection } from "./codex-catalog.ts";
-import { codexGuestConfigClosed, codexHomeHasInstructions } from "./codex-guest.ts";
+import { assertCodexSkillsOff, codexGuestConfigClosed, codexHomeHasInstructions } from "./codex-guest.ts";
 import { codexLiveAppServerArgs } from "./codex-own-login-args.ts";
 
 /** `thread/realtime/start` with `version: "v3"` and WebRTC exists from Codex 0.170.0. */
@@ -126,8 +126,8 @@ export function codexLiveVoice(deps: CodexLiveDeps): CodexLiveVoice {
     const tooOld = async () => codexVersionTooOld(await versionRead);
 
     let child: LiveCodexChild;
+    const env = deps.env();
     try {
-      const env = deps.env();
       if (input.guestConfined && codexHomeHasInstructions(env)) return refuse("failed");
       child = deps.spawn(["app-server", ...codexLiveAppServerArgs(env, input)], { cwd: input.cwd, env });
     } catch (error) {
@@ -358,6 +358,7 @@ export function codexLiveVoice(deps: CodexLiveDeps): CodexLiveVoice {
         }
       }
       if (input.guestConfined && !codexGuestConfigClosed(effectiveConfig, new Set())) throw new EngineLiveVoiceError("failed");
+      await assertCodexSkillsOff(input, () => request("skills/list", { cwds: [input.cwd] }));
       endPhase("thread");
       let params = deps.approvalParams(input.approvalMode, effectiveConfig, child);
       const selection = decodeCodexSelection(input.model);

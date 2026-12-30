@@ -1,4 +1,5 @@
 import { readBotActivity } from "../activity.ts";
+import type { KnowledgeTurn } from "../../shared/knowledge-activity.ts";
 import { activityCsv, activityEntries, activityPeers, ADMIN_ACTIVITY_CATEGORIES, flushAdminActivity, parseActivityWhat, readAdminActivityRange } from "../admin-activity.ts";
 import { loadBrand } from "../brand.ts";
 import { browserEngineStatus, ensureChrome, installAgentBrowserBinary, resolveAgentBrowserBinary } from "../browser-engine.ts";
@@ -38,6 +39,7 @@ export interface StatusRouteDeps {
   browserEngineInstallError: { set(error: string | null): void };
   /** On a Team Cloud: false for someone else's private chat, whose words never reach this session's lists. */
   threadShown?(auth: RequestAuth): (threadId: string) => boolean;
+  knowledgeActivity?(auth: RequestAuth, botId: string, threadIds: string[], limit: number): KnowledgeTurn[];
   /** On a Team Cloud: the decision and admin rows as this reader may see them (host/private-records.ts). */
   records?: Pick<PrivateRecords, "decisionRow" | "adminActionShown" | "adminActionRow">;
   /** Whether bots run in the bot box: the Seira connector reads it on a server its owner runs, on or off and nothing more. */
@@ -265,9 +267,13 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       }
       const threadIds = [...new Set([bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)])].filter(shown);
       const onlyThread = url.searchParams.get("threadId");
-      if (onlyThread && !threadIds.includes(onlyThread)) return json(res, 200, { rows: [] });
+      const scope = onlyThread ? threadIds.filter((id) => id === onlyThread) : threadIds;
+      const limit = parsedLimit ?? 300;
+      const inspect = url.searchParams.get("context") === "1";
+      res.setHeader("cache-control", "no-store");
       return json(res, 200, {
-        rows: readBotActivity({ dataDir: DATA_DIR, eventsDir: EVENTS_DIR, botId: bot.id, threadIds, limit: parsedLimit ?? 300, ...(onlyThread ? { onlyThreadId: onlyThread } : {}) }),
+        rows: scope.length ? readBotActivity({ dataDir: DATA_DIR, eventsDir: EVENTS_DIR, botId: bot.id, threadIds: scope, limit }) : [],
+        ...(inspect ? { context: scope.length ? deps.knowledgeActivity?.(auth, bot.id, scope, limit) ?? [] : [] } : {}),
       });
     }
     return PASS;

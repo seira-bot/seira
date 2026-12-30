@@ -7507,7 +7507,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("mounts the verification skill into a real turn when its trigger appears", async () => {
+  it("provides the verification skill through the real turn's reader without injecting the body", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
@@ -7519,7 +7519,8 @@ describe("harness HTTP API", () => {
       })).status).toBe(202);
       const seen = await readJsonFileWhenReady<{ systemPrompt?: string }>(fakeClaudeDump, 15_000);
       const system = seen.systemPrompt ?? "";
-      expect(system).toContain('<seira-skill id="create-verification-skill"');
+      expect(system).toContain("skill://create-verification-skill/");
+      expect(system).not.toContain('<seira-skill id="create-verification-skill"');
       expect(system).toContain("skill_manage");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
@@ -7603,7 +7604,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("mounts the data-dashboards skill, with the folder that holds its template, when the person asks for a dashboard", async () => {
+  it("reads data-dashboards and stages the reviewed template only on demand", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
@@ -7613,13 +7614,19 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/messages`, {
         text: "Build me a sales dashboard from orders.csv",
       })).status).toBe(202);
-      const seen = await readJsonFileWhenReady<{ systemPrompt?: string }>(fakeClaudeDump, 15_000);
-      const system = seen.systemPrompt ?? "";
-      const root = /<seira-skill id="data-dashboards" version="[^"]+" root="([^"]+)">/.exec(system)?.[1];
+      const seen = await readJsonFileWhenReady<{ systemPrompt: string; mcpConfig: { mcpServers: { agents: { env: { SEIRA_COMMS_TOKEN: string } } } } }>(fakeClaudeDump, 15_000);
+      expect(seen.systemPrompt).not.toContain("<seira-skill id=");
+      const uri = /skill:\/\/data-dashboards\/[\w-]+/.exec(seen.systemPrompt)?.[0];
+      expect(uri).toBeTruthy();
+      const response = await fetch(`${BASE}/api/internal/knowledge`, {
+        method: "POST", headers: { authorization: `Bearer ${seen.mcpConfig.mcpServers.agents.env.SEIRA_COMMS_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ uri }),
+      });
+      expect(response.status).toBe(200);
+      const { text } = await response.json() as { text: string };
+      const root = /<seira-skill id="data-dashboards" version="[^"]+" root="([^"]+)">/.exec(text)?.[1];
       expect(root).toBeTruthy();
       expect(existsSync(join(root!, "dashboard.html"))).toBe(true);
-      expect(system).toContain("publish_page");
-      expect(system).not.toContain('<seira-skill id="create-verification-skill"');
+      expect(text).toContain("publish_page");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -7759,16 +7766,17 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("mounts the USB phone server on every turn, whatever its words: they pick only the phone skill's instructions", async () => {
+  it("mounts the USB phone server on every eligible turn independently of reading the skill", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Phone words" })).body.bot;
     try {
       expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
-      for (const [text, instructed] of [["hello", false], ["open the Uber app on my Android", true], ["thanks", false]] as const) {
+      for (const text of ["hello", "open the Uber app on my Android", "thanks"]) {
         rmSync(fakeClaudeDump, { force: true });
         expect((await api("POST", `/api/bots/${bot.id}/messages`, { text })).status).toBe(202);
         const seen = await readJsonFileWhenReady<{ systemPrompt: string; mcpConfig: { mcpServers: Record<string, unknown> } }>(fakeClaudeDump, 15_000);
         expect(seen.mcpConfig.mcpServers.phone, text).toBeDefined();
-        expect(seen.systemPrompt.includes('<seira-skill id="phone-harness"'), text).toBe(instructed);
+        expect(seen.systemPrompt, text).toContain("skill://phone-harness/");
+        expect(seen.systemPrompt, text).not.toContain('<seira-skill id="phone-harness"');
         expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
         await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots
           .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
@@ -8043,7 +8051,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("mounts the verification skill only for the latest channel request", async () => {
+  it("offers the verification skill in a room without replaying earlier invocations", async () => {
     const bot = (await api("POST", "/api/bots", {
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
       requireAvailableModel: true,
@@ -8062,8 +8070,9 @@ describe("harness HTTP API", () => {
       })).status).toBe(202);
       let seen = await readJsonFileWhenReady<{ systemPrompt?: string }>(fakeClaudeDump);
       let system = seen.systemPrompt ?? "";
-      expect(system).toContain('<seira-skill id="create-verification-skill"');
-      expect(system).toContain('<seira-skill id="phone-harness"');
+      expect(system).toContain("skill://create-verification-skill/");
+      expect(system).toContain("skill://phone-harness/");
+      expect(system).not.toContain("<seira-skill id=");
       expect((await api("POST", `/api/groups/${room.id}/interrupt`, {})).status).toBe(200);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body;
@@ -8076,8 +8085,8 @@ describe("harness HTTP API", () => {
       })).status).toBe(202);
       seen = await readJsonFileWhenReady<{ systemPrompt?: string }>(fakeClaudeDump);
       system = seen.systemPrompt ?? "";
-      expect(system).not.toContain('<seira-skill id="create-verification-skill"');
-      expect(system).toContain('<seira-skill id="phone-harness"');
+      expect(system).not.toContain("<seira-skill id=");
+      expect(system).toContain("skill://phone-harness/");
     } finally {
       if (room) {
         expect((await api("POST", `/api/groups/${room.id}/interrupt`, {})).status).toBe(200);
@@ -8127,8 +8136,8 @@ describe("harness HTTP API", () => {
         `${BASE}/api/internal/skills?fromBotId=${encodeURIComponent(bot.id)}&fromThreadId=${encodeURIComponent(bot.threadId)}`,
         { headers: { authorization: `Bearer ${token}` } },
       );
-      expect(listing.status).toBe(403);
-      expect((await listing.json() as { error: string }).error).toBe("skill authoring is not enabled in Settings");
+      expect(listing.status).toBe(200);
+      expect(await listing.json()).toMatchObject({ staged: [] });
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }

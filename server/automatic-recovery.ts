@@ -1,8 +1,70 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { ModelCatalog, ProviderAdapter } from "./contracts.ts";
+import type { InstanceConfig, InstanceConfigMap, ModelCatalog, ProviderAdapter, ProviderInstance, ProviderSnapshot } from "./contracts.ts";
+import type { ProviderRegistry } from "./harness/registry.ts";
 import { MAX_RECOVERY_BACKUPS, selectionKey, uniqueSelections } from "./model-selection-schema.ts";
 import { supportsWorkspaceFiles } from "./workspace.ts";
 import type { ModelSelection } from "../shared/wire.ts";
+
+type RouteRegistry = Pick<ProviderRegistry, "get"> & Partial<Pick<ProviderRegistry, "knownSnapshot">>;
+
+export interface ApprovedTurnRoutes {
+  assert(selection: ModelSelection): void;
+  stamp(selection: ModelSelection): string;
+}
+
+const routeKey = ({ instanceId, model, effort, variant }: ModelSelection) =>
+  JSON.stringify([instanceId, model, effort, variant]);
+
+function endpoint(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const url = URL.parse(value);
+  return url ? url.origin + url.pathname : undefined;
+}
+
+interface Destination { route: string; account?: string }
+
+function destinationOf(key: string, driver: string, entry?: InstanceConfig, snapshot?: ProviderSnapshot): Destination {
+  const config = entry?.config as { url?: string; baseUrl?: string; endpoint?: string | { url?: string }; managed?: { url?: string };
+    accountId?: string; configDir?: string; chatgptPlan?: boolean } | undefined;
+  const env = entry?.environment;
+  const { method, organization, email } = snapshot?.account ?? {};
+  // Only routing fields: the config and environment also hold credentials.
+  const route = JSON.stringify([
+    key, driver, config?.accountId, config?.chatgptPlan, config?.configDir, env?.CODEX_HOME, env?.CLAUDE_CONFIG_DIR,
+    endpoint(config?.url), endpoint(config?.baseUrl), endpoint(config?.managed?.url),
+    endpoint(typeof config?.endpoint === "string" ? config.endpoint : config?.endpoint?.url),
+    endpoint(env?.ANTHROPIC_BASE_URL), endpoint(env?.OPENAI_BASE_URL), endpoint(env?.OPENAI_API_BASE),
+  ]);
+  return method || organization || email ? { route, account: JSON.stringify([method, organization, email]) } : { route };
+}
+
+export function approveTurnRoutes(
+  selections: readonly ModelSelection[], registry: RouteRegistry, configs: () => InstanceConfigMap = () => ({}),
+): ApprovedTurnRoutes {
+  const approved = new Map<string, { instance: ProviderInstance; destination: Destination }>();
+  const saved = configs();
+  for (const selection of selections) {
+    const key = routeKey(selection);
+    if (approved.has(key)) continue;
+    const id = selection.instanceId;
+    const instance = registry.get(id);
+    if (instance?.enabled) approved.set(key, { instance, destination: destinationOf(key, instance.driverKind, saved[id], registry.knownSnapshot?.(id)) });
+  }
+  const stamp = (selection: ModelSelection) => {
+    const key = routeKey(selection), id = selection.instanceId;
+    const held = approved.get(key);
+    const instance = registry.get(id);
+    const now = instance?.enabled && instance === held?.instance ? destinationOf(key, instance.driverKind, configs()[id], registry.knownSnapshot?.(id)) : undefined;
+    // An engine whose status is unread, or whose read failed, names no account: that alone is no change of account.
+    if (!held || held.destination.route !== now?.route || (now.account && held.destination.account && now.account !== held.destination.account)) {
+      throw new Error("The AI destination changed. Review the account and model, then send again.");
+    }
+    held.destination.account ??= now.account;
+    return createHash("sha256").update(JSON.stringify([held.destination.route, held.destination.account])).digest("hex");
+  };
+  return { stamp, assert(selection) { stamp(selection); } };
+}
 
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
 type Backup = Pick<ModelSelection, "instanceId" | "model">;

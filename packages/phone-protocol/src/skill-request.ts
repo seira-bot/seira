@@ -23,6 +23,8 @@ export interface SkillShareRecord {
   library: "installed" | "deduplicated" | "assigned" | "updated";
   sha256: string;
   sharedAt: number;
+  /** Undo guard over the recipients and their visibility, without listing the audience. */
+  audienceSha256?: string;
   assigned: Array<{ botId: string; name: string }>;
   skipped: Array<{ botId: string; name: string; reason: string }>;
 }

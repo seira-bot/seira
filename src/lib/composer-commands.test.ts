@@ -7,7 +7,6 @@ import {
   skillSlashCommands,
   slashCommandMatches,
   type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
-import { enabledSlashSkills } from "./use-slash-skills";
 
 describe("composer slash commands", () => {
   it("opens command search for the unfinished slash token at the caret", () => {
@@ -85,7 +84,7 @@ describe("composer slash commands", () => {
     expect(composerSlashTrigger("/weekly-2", 9)).toEqual({ query: "weekly-2", start: 0, end: 9 });
   });
 
-  it("lists enabled skills as rows after the built-ins, never shadowing one", () => {
+  it("lists manual skills as rows after the built-ins, never shadowing one", () => {
     const rows = skillSlashCommands([
       { name: "standup", description: "Writes the weekly standup note." },
       { name: "goal", description: "A skill that happens to be called goal." },
@@ -101,19 +100,6 @@ describe("composer slash commands", () => {
     expect(
       replaceComposerSlashTrigger("/sta", { query: "sta", start: 0, end: 4 }, `${rows[1]!.label} `),
     ).toEqual({ text: "/standup ", caret: 9 });
-  });
-
-  it("reads only enabled, named skills from the skills listing", () => {
-    expect(enabledSlashSkills({ skills: [
-      { name: "standup", description: "Writes the note.", enabled: true },
-      { name: "draft", description: "Off for now.", enabled: false },
-      { name: 7, description: "broken", enabled: true },
-      { name: "bare", enabled: true },
-    ] })).toEqual([
-      { name: "standup", description: "Writes the note." },
-      { name: "bare", description: "" },
-    ]);
-    expect(enabledSlashSkills(null)).toEqual([]);
   });
 });
 

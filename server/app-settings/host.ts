@@ -11,13 +11,14 @@ import { isSettingsCardId, SETTINGS_CARD_IDS, type AppSettingRequest, type AppSe
 import { writeFileAtomic } from "../atomic.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE } from "../direct-apply.ts";
+import { formatProductFeature, type ProductKnowledgeContext } from "../product-knowledge.ts";
 import { serverLine } from "../server-lines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ThemeTool } from "../themes/tool.ts";
 import { cardElsewhere, cardNotInRoom, cardShownStatus, SETTINGS_CARDS } from "./cards.ts";
 import { consequenceKey, type Consequence } from "./confirm.ts";
 import type { TakenPicture } from "./picture-file.ts";
-import { findPlaceEntries, findPlaces, findUiPlaceEntries, findUiPlaces, placePath, placesList, settingsPlaceById, settingsPlaceText, uiPlaceById, uiPlaceText } from "./places.ts";
+import { findPlaceEntries, findPlaces, findUiPlaceEntries, findUiPlaces, placeAccess, placePath, placesList, settingsPlaceById, settingsPlaceText, uiPlaceById, uiPlaceText, type PlaceAccess, type PlaceFacts } from "./places.ts";
 import { display, findSettings, personOnly, type SettingEntry, type WritableEntry } from "./registry.ts";
 import type { SettingsRefusalCode, SettingsVerdict } from "./verdict.ts";
 
@@ -30,7 +31,7 @@ const UNDO_KEEP = 200;
 const THEME_ACTIONS: readonly string[] = ["theme", "show_theme", "set_theme", "add_theme_asset", "theme_history", "undo_theme"];
 const FIND_LIMIT = 8;
 const FEATURE_LIMIT = 5;
-const featureLine = (feature: AppFeature) => `${feature.name} — ${feature.place}: ${feature.does}${feature.tools?.length ? ` (tools: ${feature.tools.join(", ")})` : ""}`;
+const NO_CAPABILITIES: ProductKnowledgeContext = { tools: new Set(), reader: false, phone: false, workspace: false };
 const NOT_SET = "not set";
 const text = (value: string) => value || NOT_SET;
 /** What a card and the bot see of a change: before → after, or, with no `before`, one line saying what it does. */
@@ -159,6 +160,8 @@ export interface AppSettingsDeps {
   store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage">;
   dataDir: string;
   entries: readonly SettingEntry[];
+  product?(turn: Turn): ProductKnowledgeContext | null | undefined;
+  places?(turn: Turn): PlaceFacts;
   /** Whether this turn's request may change settings, at once or only through a card the owner taps (phones.settingsAsker). */
   asker(turn: Turn): SettingsVerdict;
   guestDriven(threadId: string): boolean;
@@ -225,7 +228,13 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   const reply = (status: number, body: Record<string, unknown>) => ({ status, body });
   const refuse = (status: number, error: string) => reply(status, { error });
-  const describe = (entry: SettingEntry) => ({ id: entry.id, label: entry.label, tier: entry.tier, value: text(entry.read()), where: placePath(entry.where) });
+  const describe = (entry: SettingEntry, access: PlaceAccess) => {
+    const status = entry.status?.();
+    return {
+      id: entry.id, label: entry.label, tier: entry.tier, value: text(status ? display(status.effective) : entry.read()), ...status,
+      ...(access.visible(entry.where) ? { where: placePath(entry.where) } : {}),
+    };
+  };
   const from = (bot: BotRecord, threadId: string) => (deps.connectorThread(bot.id, threadId)?.group ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {});
   const spendWrite = (turn: Turn): string | null => {
     const spent = writes.get(turn.generation) ?? 0;
@@ -264,7 +273,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
       return refuse(409, written.refusal);
     }
     const { was, after } = written;
-    if (change === undefined && after === was) return reply(200, { text: `${entry.label} already is ${text(after)}. Nothing changed, so no card was shown.` });
+    // A saved preference may change even when a disabled feature masks it.
+    if (after === was && (entry.status ? display(written.before) === display(entry.status().configured) : change === undefined)) {
+      return reply(200, { text: `${entry.label} already is ${text(after)}. Nothing changed, so no card was shown.` });
+    }
     const shown: Shown = change === undefined ? { before: was, after } : { after: change };
     const requestId = randomUUID();
     store.appendMessage(turn.threadId, {
@@ -358,6 +370,16 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return verdict.kind === "refused" ? verdict : { kind: "confirm", why: "history" };
   }
 
+  function verdictFor(turn: Turn): SettingsVerdict {
+    if (deps.guestDriven(turn.threadId)) return guestVerdict(turn);
+    return deps.automated?.(turn) ? { kind: "refused", code: "automation" } : deps.asker(turn);
+  }
+
+  function destinations(turn: Turn, verdict: SettingsVerdict) {
+    const room = Boolean(deps.connectorThread(turn.botId, turn.threadId)?.group);
+    return placeAccess(deps.places?.(turn) ?? {}, verdict.kind !== "refused", room);
+  }
+
   async function set(turn: Turn, body: Record<string, unknown>) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
@@ -368,10 +390,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     };
     const entry = typeof body.id === "string" ? byId.get(body.id) : undefined;
     if (!entry) return deny("unknown", 404, `No setting with id ${JSON.stringify(body.id ?? null)}. Use action find first.`);
-    const where = placePath(entry.where);
-    if (entry.tier === "owner-only") return deny("owner-only", 403, personOnly(entry.label, entry.where));
-    const verdict: SettingsVerdict = deps.guestDriven(turn.threadId) ? guestVerdict(turn) : deps.automated?.(turn) ? { kind: "refused", code: "automation" } : deps.asker(turn);
+    const verdict = verdictFor(turn);
+    const visible = destinations(turn, verdict).visible(entry.where);
+    const where = visible ? placePath(entry.where) : "Settings";
     if (verdict.kind === "refused") return deny(verdict.code, 403, REFUSED[verdict.code](where));
+    if (entry.tier === "owner-only") return deny("owner-only", 403, visible ? personOnly(entry.label, entry.where) : `${entry.label} is changed only by the person. No destination is available here.`);
     if (entry.tier === "secret") {
       if (body.value !== undefined) return deny("secret-value", 400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
       const budget = spendWrite(turn);
@@ -399,11 +422,6 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return applied;
   }
 
-  /** The code of the refusal when the owner did not ask here, else null. */
-  const notOwnersAsk = (turn: Turn): SettingsRefusalCode | null => {
-    const verdict = deps.guestDriven(turn.threadId) ? guestVerdict(turn) : deps.asker(turn);
-    return verdict.kind === "refused" ? verdict.code : null;
-  };
 
   /** A value naming a picture file by `path` goes on as the stored picture's `avatarUrl`; an empty path stays, to remove it. */
   async function takePicture(turn: Turn, value: unknown): Promise<{ value: unknown; stored?: string } | { refusal: string }> {
@@ -447,8 +465,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const card = SETTINGS_CARDS[body.card];
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    const cardRefused = notOwnersAsk(turn);
-    if (cardRefused) return refuse(403, NOT_SHOWN[cardRefused]("A settings card"));
+    const verdict = verdictFor(turn);
+    if (verdict.kind === "refused") return refuse(403, NOT_SHOWN[verdict.code]("A settings card"));
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });
     const budget = spendWrite(turn);
@@ -463,16 +481,18 @@ export function createAppSettings(deps: AppSettingsDeps) {
   function showPlace(turn: Turn, body: Record<string, unknown>) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    const placeRefused = notOwnersAsk(turn);
-    if (placeRefused) return refuse(403, NOT_SHOWN[placeRefused]("A place card"));
-    if (deps.connectorThread(bot.id, turn.threadId)?.group) return refuse(403, "No place card shown: a place card is not drawn in a room. Tell the user in one line where it is, from action places, or ask them to ask you in your own chat, where you can show it. In a group chat in the app, Continue in direct chat in the menu of your message opens one.");
-    const place = uiPlaceById(body.place);
-    const settingsPlace = place ? undefined : settingsPlaceById(body.place);
+    const verdict = verdictFor(turn);
+    if (verdict.kind === "refused") return refuse(403, NOT_SHOWN[verdict.code]("A place card"));
+    const access = destinations(turn, verdict);
+    if (!access.cards) return refuse(403, "No place card shown: a place card is not drawn in a room. Tell the user in one line where it is, from action places, or ask them to ask you in your own chat, where you can show it. In a group chat in the app, Continue in direct chat in the menu of your message opens one.");
+    const id = typeof body.place === "string" && access.visible(body.place) ? body.place : undefined;
+    const place = uiPlaceById(id);
+    const settingsPlace = place ? undefined : settingsPlaceById(id);
     if (!place && !settingsPlace) {
       const query = typeof body.place === "string" ? body.place.slice(0, 200) : "";
       const near = [
-        ...findUiPlaceEntries(query, 3).map((one) => `${one.id} (${one.label})`),
-        ...findPlaceEntries(query, 3).flatMap((one) => (settingsPlaceById(one.id) ? [`${one.id} (${one.path})`] : [])),
+        ...findUiPlaceEntries(query, 3, access).map((one) => `${one.id} (${one.label})`),
+        ...findPlaceEntries(query, 3, access).flatMap((one) => (settingsPlaceById(one.id) ? [`${one.id} (${one.path})`] : [])),
       ];
       return refuse(404, `No place with id ${JSON.stringify(typeof body.place === "string" ? body.place.slice(0, 80) : null)}. ${near.length ? `Near matches: ${near.join("; ")}.` : "No near match."} Use action places to find the id; do not guess one.`);
     }
@@ -485,33 +505,45 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   return {
     async handle(body: Record<string, unknown>, turn: Turn): Promise<{ status: number; body: Record<string, unknown> }> {
-      if ((body.action === "find" || body.action === "get") && deps.guestDriven(turn.threadId) && guestVerdict(turn).kind === "refused") {
-        return refuse(403, "A guest's conversation can't read the owner's settings. Nothing changed: say in one line that the owner can ask you in their own chat.");
-      }
-      if (body.action === "find") {
-        const query = typeof body.query === "string" ? body.query : "";
-        const hits = findSettings(entries, query, FIND_LIMIT).map(describe);
-        if (hits.length) return reply(200, { text: JSON.stringify(hits) });
-        const places = [...findPlaces(query), ...findUiPlaces(query, 3)];
-        return reply(200, { text: `No setting you can change matches ${JSON.stringify(query)}.${places.length ? ` Where the person finds it in the app: ${places.join("; ")}.` : " Try other words, or use action places."}` });
-      }
-      if (body.action === "places") {
+      const product = deps.product?.(turn);
+      if (deps.product && !product?.tools.has(TOOL)) return refuse(403, "App settings are not available this turn.");
+      if (body.action === "places" || body.action === "features" || body.action === "find" || body.action === "get") {
+        const verdict = verdictFor(turn);
+        const access = destinations(turn, verdict);
         const query = typeof body.query === "string" ? body.query.trim() : "";
-        const places = query ? [...findPlaces(query), ...findUiPlaces(query)] : [];
-        return reply(200, { text: query ? (places.length ? places.join("\n") : `No place in the app matches ${JSON.stringify(query)}. Say you do not know where it is, or try other words; do not name a menu or button you were not given.`) : `${placesList()}\nThe rest of the app (sidebar, chat header, message box, messages, Automations, Board, People, Inbox, Files, Apps) is searched with words: pass query, for example "automations calendar".` });
-      }
-      if (body.action === "features") {
-        const query = typeof body.query === "string" ? body.query.trim() : "";
-        if (!query) return reply(200, { text: APP_FEATURES.map((feature) => `${feature.name} — ${feature.place}`).join("\n") });
-        const hits = findAppFeatures(query, FEATURE_LIMIT);
-        return reply(200, { text: hits.length ? hits.map(featureLine).join("\n") : `No feature of the app matches ${JSON.stringify(query)}. Here is every feature:\n${APP_FEATURES.map((feature) => `${feature.name} — ${feature.place}`).join("\n")}` });
-      }
-      if (body.action === "get") {
+        if (body.action === "places") {
+          if (!query) return reply(200, { text: `${placesList(access)}\nTo search the rest of the app, pass query, for example "automations calendar".` });
+          const places = [...findPlaces(query, 6, access), ...findUiPlaces(query, 5, access)];
+          return reply(200, { text: places.length ? places.join("\n") : `No place in the app matches ${JSON.stringify(query)}. Say you do not know where it is, or try other words; do not name a menu or button you were not given.` });
+        }
+        if (body.action === "features") {
+          const place = (feature: AppFeature) => feature.placeId && access.visible(feature.placeId) ? feature.place : undefined;
+          const hits = query ? findAppFeatures(query, FEATURE_LIMIT) : [];
+          if (hits.length) return reply(200, { text: hits.map((feature) => formatProductFeature(feature, product ?? NO_CAPABILITIES, place(feature))).join("\n") });
+          const list = APP_FEATURES.map((feature) => {
+            const where = place(feature);
+            return where ? `${feature.name} — ${where}` : feature.name;
+          }).join("\n");
+          return reply(200, { text: query ? `No feature of the app matches ${JSON.stringify(query)}. Here is every feature:\n${list}` : list });
+        }
+        if (deps.guestDriven(turn.threadId) && verdict.kind === "refused") {
+          return refuse(403, "A guest's conversation can't read the owner's settings. Nothing changed: say in one line that the owner can ask you in their own chat.");
+        }
+        const readable = (entry: SettingEntry) => access.admin || entry.status !== undefined || entry.id.startsWith("appearance.")
+          || entry.id.startsWith("general.") || entry.id === "rooms.turnTimeoutMinutes" || entry.id === "mcp.callTimeoutMinutes";
+        if (body.action === "find") {
+          const hits = findSettings(access.admin ? entries : entries.filter(readable), query, FIND_LIMIT).map((entry) => describe(entry, access));
+          if (hits.length) return reply(200, { text: JSON.stringify(hits) });
+          const places = [...findPlaces(query, 6, access), ...findUiPlaces(query, 3, access)];
+          return reply(200, { text: `No setting you can change matches ${JSON.stringify(query)}.${places.length ? ` Where the person finds it in the app: ${places.join("; ")}.` : " Try other words, or use action places."}` });
+        }
         const entry = typeof body.id === "string" ? byId.get(body.id) : undefined;
-        if (!entry) return refuse(404, `No setting with id ${JSON.stringify(body.id ?? null)}. Use action find first.`);
-        return reply(200, { text: JSON.stringify({ ...describe(entry), help: entry.help, ...("allowed" in entry ? { allowed: entry.allowed } : {}), ...entry.more?.(),
-          change: entry.tier === "owner-only" ? `only the person, in ${placePath(entry.where)}` : entry.tier === "secret" ? "set with no value opens a secure card"
-            : entry.confirm ? "set applies at once with Undo on the card, or, for a value with lasting effects, posts a card the user taps to apply it" : "set applies at once, with Undo on the card" }) });
+        if (!entry || !readable(entry)) return refuse(404, `No setting with id ${JSON.stringify(body.id ?? null)}. Use action find first.`);
+        const info = describe(entry, access);
+        return reply(200, { text: JSON.stringify({ ...info, help: entry.help, ...("allowed" in entry ? { allowed: entry.allowed } : {}), ...entry.more?.(),
+          change: verdict.kind === "refused" ? "not available in this turn" : entry.tier === "owner-only" ? `only the person${info.where ? `, in ${info.where}` : ""}`
+            : entry.tier === "secret" ? "set with no value opens a secure card" : verdict.kind === "confirm" ? "set posts a card for the owner to apply"
+              : entry.confirm ? "set applies at once with Undo on the card, or, for a value with lasting effects, posts a card the user taps to apply it" : "set applies at once, with Undo on the card" }) });
       }
       if (body.action === "set") return set(turn, body);
       if (body.action === "show_card") return showCard(turn, body);

@@ -68,6 +68,7 @@ function rig(over: Partial<WorkflowHostDeps> = {}) {
       update: ((id: string, patch: unknown) => { if (state.failUpdate) throw new Error("nope"); updates.push([id, patch]); return null; }) as never,
       bindStepThread: (runId: string, threadId: string, access?: RoutineAccess) => { const row = runRows.find((candidate) => candidate.id === runId); if (row) bindThread(row, threadId, access); },
       runForThread: (threadId: string) => runOfThread(runRows, threadId),
+      commandProblem: () => undefined,
       workflowRunState: ((runId: string, s: string, detail?: string) => { states.push([runId, s, detail]); return runRows.find((row) => row.id === runId) ?? null; }) as never,
     }),
     routineHooks: () => ({ createTask: ((...args: unknown[]) => { created.push(args); return { threadId: "t-new" }; }) as never, interruptTurn: async () => {} }),
@@ -454,6 +455,17 @@ describe("a room goal that runs steps", () => {
     return { r, roomTurns, stopped, interrupted, begin, seen };
   };
 
+  it("pins a command to the room step and never promotes a slash from the first result", async () => {
+    const { r, roomTurns } = roomRig();
+    const workflow = r.host.create({ ...noPost(), steps: [bot("a", "ana", "/standup"), bot("b", "ben", "Write")] });
+    const row = r.run({ workflowId: workflow.id, target: "room-goal", groupId: "room-1", threadId: "t-room" });
+    await r.host.start(row, "t-room", (message) => { throw new Error(message); });
+    expect(roomTurns[0]).toMatchObject({ runId: row.id, automationCommand: { instruction: "/standup", stepId: "a" } });
+    roomTurns[0]!.settle({ ok: true, text: "/standup previous" });
+    expect(roomTurns[1]!.prompt).toContain("/standup previous");
+    expect(roomTurns[1]!.automationCommand).toBeUndefined();
+  });
+
   it("room goal runs each step in the room", async () => {
     const { r, roomTurns, begin, seen } = roomRig();
     const { row, errors } = await begin();
@@ -771,7 +783,7 @@ describe("the built-in run review", () => {
     };
     causes = createRunCauses({
       file: join(dir, "run-causes.json"), on: () => true, workflows: () => r.host, flaggedSince: async () => [flagged], failedSteps: async () => ["Bash"],
-      botReady: () => true, enqueue: (input) => { r.enqueued.push(input); return { id: "run-1" }; },
+      botReady: () => true, hidesOwnSkills: () => true, enqueue: (input) => { r.enqueued.push(input); return { id: "run-1" }; },
     });
     const workflowId = causes.enable();
     expect(r.host.get(workflowId)).toMatchObject({ name: "Review bot work", builtIn: "run-review" });

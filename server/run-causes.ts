@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import type { TraceNode } from "../shared/usage-trace.ts";
 import type { FlaggedRun, UsageFlag } from "../shared/usage-flags.ts";
+import type { ModelSelection } from "../shared/wire.ts";
 import { WORKFLOW_RUN_BOT, type Workflow, type WorkflowBuiltIn, type WorkflowInput } from "../shared/workflows.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { PublicError } from "./public-error.ts";
@@ -46,6 +47,8 @@ export interface RunCausesDeps {
   failedSteps(run: FlaggedRun): Promise<string[]>;
   /** A bot a review can run on: it exists and is not hidden. */
   botReady(botId: string): boolean;
+  /** Whether the AI of a step, its own model or else its bot's, can be held to a review; undefined when not known. */
+  hidesOwnSkills(botId: string, own?: ModelSelection): boolean | undefined;
   enqueue(input: ReviewEnqueue): { id: string };
   log?(line: string): void;
 }
@@ -169,8 +172,11 @@ export function createRunCauses(deps: RunCausesDeps) {
     const fired = current.fired.filter((one) => one.at > at - 2 * DAY_MS);
     const seen = new Set(fired.map((one) => one.id));
     const runs = await deps.flaggedSince(Math.max(current.since, at - DAY_MS));
+    const steps = workflow.steps.filter((step) => step.kind === "bot");
     for (const run of runs) {
       if (seen.has(run.id) || run.routineId === RUN_REVIEW_START) continue;
+      // Every review would be refused, so it neither starts nor counts towards the day.
+      if (steps.some((step) => deps.hidesOwnSkills(step.botId === WORKFLOW_RUN_BOT ? run.botId : step.botId, step.modelSelection) === false)) continue;
       const lastDay = fired.filter((one) => one.at > at - DAY_MS).length;
       if (lastDay >= RUN_REVIEW_DAY_MAX) break;
       seen.add(run.id);

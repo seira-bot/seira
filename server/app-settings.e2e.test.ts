@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, verificationServerArgs, verificationServerEnvironment, type VerificationServer } from "../scripts/control-seira.ts";
 import { waitForExit } from "./testing/cleanup.ts";
@@ -83,17 +83,8 @@ beforeAll(async () => {
   setter.approvalMode = "full"; setter.autoApprove = false;
   for (const task of setter.tasks) { task.approvalMode = "full"; task.autoApprove = false; }
   writeRegistry(dataDir, { bots: saved });
-  const env = verificationServerEnvironment({}, dataDir, Number(new URL(url).port));
-  const log = openSync(fixture.info.logPath, "a", 0o600);
-  child = spawn(process.execPath, verificationServerArgs(env), { cwd: join(import.meta.dirname, ".."), env, stdio: ["ignore", log, log] });
-  closeSync(log);
-  for (const deadline = Date.now() + 20_000; ;) {
-    if (child.exitCode !== null) throw new Error(`restarted server exited; see ${fixture.info.logPath}`);
-    try { if ((await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) break; } catch {}
-    if (Date.now() > deadline) throw new Error(`restarted server did not start; see ${fixture.info.logPath}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  expect((await api("GET", "/api/bots")).bots.find((one: any) => one.id === bot.id).approvalMode).toBe("full");
+  await startServer();
+  expect((await api("GET", "/api/bots")).bots.find((one: { id: string }) => one.id === bot.id).approvalMode).toBe("full");
 
   // The owner's paired phone: an admin session, which saves a provider key as Settings does.
   const opened = await api("POST", "/api/auth/pairing", { label: "Owner phone", scopes: ["admin", "client"] });
@@ -101,6 +92,17 @@ beforeAll(async () => {
   const second = await api("POST", "/api/auth/pairing", { label: "Second device", scopes: ["client"] });
   clientDevice = (await api("POST", "/api/auth/pair", { code: second.code })).token;
 }, 90_000);
+
+async function startServer() {
+  const env = verificationServerEnvironment({ ENABLE_TOOL_SEARCH: "false" }, dataDir, Number(new URL(url).port));
+  const log = openSync(fixture.info.logPath, "a", 0o600);
+  child = spawn(process.execPath, verificationServerArgs(env), { cwd: join(import.meta.dirname, ".."), env, stdio: ["ignore", log, log] });
+  closeSync(log);
+  await vi.waitUntil(async () => {
+    if (child?.exitCode !== null) throw new Error(`restarted server exited; see ${fixture.info.logPath}`);
+    try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1000) })).ok; } catch { return false; }
+  }, { timeout: 20_000 });
+}
 
 afterAll(async () => {
   await waitForExit(child, { signal: "SIGTERM" });
@@ -215,6 +217,83 @@ it("an owner-only setting is refused with where to change it", async () => {
 
 const botNow = async () => (await api("GET", "/api/bots")).bots.find((one: any) => one.id === bot.id);
 const newest = async (settingId: string) => (await settingCards(bot.threadId)).filter((one) => one.card.appSettingRequest.settingId === settingId).at(-1).card;
+
+it("Undo restores an absent sharing override across restarts and refuses a newer change", async () => {
+  const id = "bots.shareLearnedSkills";
+  const undo = async (status = 200) => api("POST", `/api/threads/${bot.threadId}/undo`, { requestId: (await newest(id)).requestId }, status, ownerDevice);
+  await api("PATCH", "/api/config", { features: { skillsLibrary: true, shareLearnedSkills: null } }, 200, ownerDevice);
+  await start("LEARNED-DEFAULT", [
+    step({ action: "get", id }),
+    step({ action: "set", id, value: "auto" }),
+    step({ action: "get", id }),
+  ]);
+  const [initial, saved, updated] = results(await finished("LEARNED-DEFAULT"));
+  expect(JSON.parse(initial.text)).toMatchObject({ configured: null, effective: "ask", value: "ask" });
+  expect(saved.isError).toBe(false);
+  expect(JSON.parse(updated.text)).toMatchObject({ configured: "auto", effective: "auto", value: "auto" });
+  await waitForExit(child, { signal: "SIGTERM" });
+  await startServer();
+  expect(await undo()).toMatchObject({ undone: true });
+  expect(config().features).not.toHaveProperty("shareLearnedSkills");
+  await waitForExit(child, { signal: "SIGTERM" });
+  await startServer();
+  expect((await api("GET", "/api/config")).features.shareLearnedSkills).toBe("ask");
+  expect(config().features).not.toHaveProperty("shareLearnedSkills");
+  await start("LEARNED-CONFLICT", [step({ action: "set", id, value: "auto" })]);
+  await finished("LEARNED-CONFLICT");
+  await api("PATCH", "/api/config", { features: { shareLearnedSkills: "off" } }, 200, ownerDevice);
+  await undo(409);
+  expect(config().features.shareLearnedSkills).toBe("off");
+  await api("PATCH", "/api/config", { features: { skillsLibrary: false, shareLearnedSkills: null } }, 200, ownerDevice);
+}, 90_000);
+
+it("a disabled authoring switch masks review without changing its stored options or their Undo", async () => {
+  const review = "bots.skillReview";
+  const authoring = "bots.skillAuthoring";
+  const before = config().features;
+  await start("LEARNED-REVIEW", [
+    step({ action: "set", id: authoring, value: "false" }),
+    step({ action: "set", id: review, value: '{"enabled":true,"suggest":false,"dailyLimit":0}' }),
+    step({ action: "get", id: review }),
+  ]);
+  const [, , read] = results(await finished("LEARNED-REVIEW"));
+  expect(JSON.parse(read.text)).toMatchObject({ configured: { enabled: true, suggest: false, dailyLimit: 0 }, effective: { enabled: false } });
+  expect(config().features).toMatchObject({ skillReview: true, skillAuthoring: false, skillReviewDailyLimit: 0 });
+  for (const id of [review, authoring]) {
+    expect(await api("POST", `/api/threads/${bot.threadId}/undo`, { requestId: (await newest(id)).requestId })).toMatchObject({ undone: true });
+  }
+  expect(config().features).toEqual(before ?? {});
+}, 60_000);
+
+it("a bridged feature or place query reflects the current bot, its tool groups and this server without granting a write", async () => {
+  const throughBridge = (args: Record<string, unknown>, expectError = false) =>
+    ({ tool: "use_tool", arguments: { name: "app_settings", arguments: args }, expectError });
+  const before = (await settingCards(bot.threadId)).length;
+  await api("PATCH", `/api/bots/${bot.id}`, { toolsOff: ["pages"] });
+  try {
+    await api("PATCH", "/api/config", { features: { agentsToolBridge: true } }, 200, ownerDevice);
+    await start("BRIDGED-FEATURES", [
+      throughBridge({ action: "features", query: "Whiteboard" }),
+      throughBridge({ action: "features", query: "Bots and teams" }),
+      throughBridge({ action: "features", query: "Android" }),
+      throughBridge({ action: "places", query: "inbox" }),
+      throughBridge({ action: "places", query: "approval history" }),
+      throughBridge({ action: "set", id: "vault.logins", value: "on" }, true),
+    ]);
+    const [board, ordinary, phone, inbox, history, denied] = results(await finished("BRIDGED-FEATURES"));
+    expect(board.text).toMatch(/^Whiteboard .*\(tools: none available\)/m);
+    expect(ordinary.text).toContain("list_bots");
+    expect(ordinary.text).not.toContain("create_bot");
+    expect(phone.text).toContain("Device presence and USB authorization: unknown");
+    expect(inbox.text).toContain("Id for show_place: sidebar.inbox.");
+    expect(history.text).toContain("Id for show_place: approval-history.");
+    expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("only by the person") });
+    expect(await settingCards(bot.threadId)).toHaveLength(before);
+  } finally {
+    await api("PATCH", "/api/config", { features: { agentsToolBridge: false } }, 200, ownerDevice);
+    await api("PATCH", `/api/bots/${bot.id}`, { toolsOff: [] });
+  }
+}, 60_000);
 
 it("a bot's own name and a server setting change at once through the real routes, and Undo puts each back", async () => {
   await start("BOT-AND-CONFIG", [

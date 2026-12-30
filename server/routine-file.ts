@@ -5,11 +5,13 @@ import { readFileSync } from "node:fs";
 
 import type { RoutineHoldCause } from "../shared/routines.ts";
 import { attachmentsMalformed } from "./routine-attachments.ts";
+import { reopenCommandRuns } from "./routine-command.ts";
 import { loadEventReceipts, type EventRunReceipt } from "./routine-event-receipts.ts";
 import { holdCauses } from "./routine-holds.ts";
 import { loadRequestReceipts, loadRoutine, loadRun } from "./routine-load.ts";
 import { loadOwnerNotices, type RoutineOwnerNotice } from "./routine-recovery.ts";
-import type { Routine, RoutineRequestReceipt, RoutineRun } from "./routines.ts";
+import type { RoutineRequestReceipt } from "./routine-request-records.ts";
+import type { Routine, RoutineRun } from "./routines.ts";
 
 /** While routines.json cannot be read, the read is tried again this often. */
 export const UNREADABLE_RETRY_MS = 60_000;
@@ -49,6 +51,7 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       return [];
     });
     const runs = ((disk.runs ?? []) as RoutineRun[]).map(loadRun);
+    reopenCommandRuns(runs, disk.openCommandRuns);
     return {
       state: "ok", text, routines, unloadedRoutines, runs,
       malformedAttachments: attachmentsMalformed([...saved, ...((disk.runs ?? []) as RoutineRun[])]),

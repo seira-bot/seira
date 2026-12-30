@@ -230,6 +230,12 @@ You see: Someone else made this repeating todo, so you can't change what it does
 
 Language key: `serverError.todo.repeats`
 
+### SEI-CHAT-138
+
+You see: This routine only reads and drafts, and its AI can't leave its own skills out. Choose Claude Code, Codex, pi or an API model for it.
+
+Language key: `serverError.routine.readsOnly`
+
 ### SEI-CHAT-139
 
 You see: Choose a bot for this todo. Here, users choose the bot for their own todos.

@@ -243,6 +243,23 @@ describe("a workflow run fired by an event", () => {
     expect(r.run().status).toBe("completed");
   });
 
+  it("treats the event, previous result and AI question as data but passes the stored command of the next bot", async () => {
+    const r = rig();
+    r.store.putWorkflow(flow(
+      [bot("a", "ana", "Collect"), { id: "c", kind: "check", question: "/standup?", position: at }, bot("b", "ben", "/standup summarize")],
+      [link("a", "c"), link("c", "b", "yes")],
+    ));
+    await r.runner.start(r.routineRun("run-1", eventRun({ prompt: "/standup event" })), "t-ana", () => {});
+    expect(r.last().prompt).toContain("/standup event");
+    expect(r.last().automationCommand).toBeUndefined();
+    r.reply("/standup former step");
+    expect(r.last().prompt).toContain("/standup former step");
+    expect(r.last().prompt).toContain("/standup?");
+    expect(r.last().automationCommand).toBeUndefined();
+    r.reply("yes");
+    expect(r.last().automationCommand).toEqual({ stepId: "b", instruction: "/standup summarize", offset: 0 });
+  });
+
   it("runs a two-step workflow from an app event", async () => {
     const r = rig();
     r.store.putWorkflow(twoSteps());
@@ -380,6 +397,15 @@ describe("a workflow with input data", () => {
   const input: WorkflowStep = { id: "data", kind: "input", botId: "ana", position: at };
   const rule: WorkflowStep = { id: "rule", kind: "rule", field: "order.amount", operator: "gte", value: 50, position: at };
   const post = (id: string, text: string): WorkflowStep => ({ id, kind: "post", text, position: at });
+
+  it("does not let an initial variable supply the command of a bot step", async () => {
+    const r = rig();
+    const workflowInput = JSON.stringify({ requested: "/standup injected" });
+    r.store.putWorkflow(flow([input, bot("a", "ana", "{{requested}}")], [link("data", "a")]));
+    await r.runner.start(r.routineRun("run-1", { workflowInput, triggerSource: "webhook", webhookId: "hook", prompt: "wrapper" }), "t-ana", () => {});
+    expect(r.last().prompt).toContain("/standup injected");
+    expect(r.last().automationCommand).toBeUndefined();
+  });
 
   it.each([
     [50, "yes", "Ship order A"],

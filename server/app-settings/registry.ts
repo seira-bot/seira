@@ -40,6 +40,7 @@ interface Base {
   synonyms: string[];
   /** What a person or bot sees. Never a secret: a key reads as set or not set. */
   read(): string;
+  status?(): { configured: unknown; effective: unknown; reason?: string };
   /** More facts `get` returns, such as the choices a value takes. Never a key. */
   more?(): Record<string, unknown>;
 }
@@ -427,7 +428,14 @@ export function routeBackedRegistry(deps: {
   };
   return createSettingsRegistry({
     cfg: deps.cfg, bots: () => deps.store.bots, sections: () => deps.store.sections, credentials: deps.credentials, window: deps.window, paused: deps.paused, browserEngine: deps.browserEngine, imageReady: deps.imageReady, people: deps.people, threadModeRefusal: deps.threadModeRefusal,
-    saveConfig: (patch) => refusal(callRoute(deps.routes.config, { method: "PUT", path: "/api/config", body: patch, auth })),
+    saveConfig: (patch) => {
+      if (patch.features && typeof patch.features === "object") {
+        const stored: Record<string, unknown> | undefined = deps.cfg().features;
+        const expectedFeatures = Object.fromEntries(Object.keys(patch.features).map((key) => [key, stored?.[key] ?? null]));
+        patch = { ...patch, expectedFeatures };
+      }
+      return refusal(callRoute(deps.routes.config, { method: "PUT", path: "/api/config", body: patch, auth }));
+    },
     reorderBots: (botIds) => refusal(callRoute(deps.routes.botOrder, { method: "PUT", path: "/api/bots/order", body: { botIds }, auth })),
     pinBot: (botId, pinned) => refusal(callRoute(deps.routes.botPatch, { method: "PATCH", path: `/api/bots/${encodeURIComponent(botId)}`, body: { pinned }, auth })),
     patchBot: (botId, body) => refusal(callRoute(deps.routes.botPatch, { method: "PATCH", path: `/api/bots/${encodeURIComponent(botId)}`, body, auth })),

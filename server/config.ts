@@ -9,7 +9,7 @@ import { mergeSignInPatch, signInFromEnv } from "./sign-in-env.ts"; export { sig
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { skillReviewFields } from "./skill-review-settings.ts";
+import { featureConfigSchema, featurePatchSchema } from "./config-features.ts";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, tidyImageGenSave, type ImageGenCredentialPatch } from "./image-generation-config.ts";
 import { botAvatarUrlSchema } from "../shared/bot-avatar.ts"; import { personLookSchema, type PersonLook } from "../shared/person-look.ts";
@@ -223,34 +223,6 @@ const browserProfilesSchema = z.array(browserProfileSchema).max(20).superRefine(
     });
   });
 });
-// Not strict: a stale client's unknown flag must be dropped, not fail the whole config.
-const featureConfigSchema = z.object({
-  /** Bots may draft skills for your review. On unless false. */
-  skillAuthoring: z.boolean().optional(),
-  ...skillReviewFields,
-  /** Show each tool run in the transcript. Off unless explicitly enabled. */
-  showToolCalls: z.boolean().optional(),
-  /** Built-in browser. On unless false; each bot also has its own switch. */
-  browser: z.boolean().optional(),
-  /** Computer sharing. Off unless true, set by hand: there is no Settings toggle. */
-  sharedComputers: z.boolean().optional(),
-  claudeUserMcp: z.boolean().optional(), // Claude bots also load this machine's Claude Code MCP servers. Off unless true: tools cost tokens.
-  claudeUserSkills: z.boolean().optional(), // Claude bots also load the skills in ~/.claude/skills, in place. Off unless true.
-  /** Retired: generated thread titles are always on. Still accepted so older config files load. */
-  llmThreadTitles: z.boolean().optional(),
-  /** A new bot's setup card offers answers its engine writes for it, when there is something to go on. On unless false. */
-  smartSetupChoices: z.boolean().optional(),
-  /** Recall matching passages from the bot's memory into each turn. On unless false. */
-  autoRecall: z.boolean().optional(),
-  /** One shared skills store that bots read by assignment. Off unless true. */
-  skillsLibrary: z.boolean().optional(),
-  shareLearnedSkills: z.enum(["off", "ask", "auto"]).optional(),
-  /** Memory upkeep also reads a member bot's room turns. Off unless true. */
-  roomMemoryCapture: z.boolean().optional(),
-  /** Room jobs to several members run side by side, each in a thread of its own. On unless false. */
-  parallelRoomJobs: z.boolean().optional(),
-  acpPlanLines: z.boolean().optional(), // An ACP agent's plan as activity lines. Off unless true.
-}).extend({ agentsToolBridge: z.boolean().optional(), savedSteps: z.boolean().optional(), newAutomations: z.boolean().optional(), usbPhoneTakeover: z.boolean().optional(), cloudComputerAutoReplace: z.boolean().optional(), phonePush: z.boolean().optional(), githubApp: z.boolean().optional(), googleApp: z.boolean().optional() }); // googleApp: the built-in Google connection, off unless true; githubApp: the native GitHub connection, on unless false (SEIRA_GITHUB_APP wins); cloudComputerAutoReplace: set a dead or silent cloud computer aside (kept seven days with its files) and give its bot a new one by itself, on unless false (SEIRA_CLOUD_COMPUTER_AUTO_REPLACE wins); agentsToolBridge: the find_tool / use_tool bridge, off unless true; savedSteps: repeat a computer task from its saved steps, on unless false; usbPhoneTakeover: watch and take over the bots' USB phone, off unless true; phonePush: wake a paired phone whose app is closed through the hosted push relay, off unless true (SEIRA_PHONE_PUSH wins)
 const onboardingConfigSchema = z.object({
   completedAt: z.string().trim().max(40).optional(),
   version: z.number().int().min(0).max(1000).optional(),
@@ -420,8 +392,13 @@ const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
       .optional(),
   }).optional(),
 });
+const patchSections = {
+  threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(),
+  memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional(), features: featurePatchSchema.optional(),
+};
 const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, cliStartup: true, customDomain: true, box: true, shareComputer: true })
-  .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional() }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
+  .extend(patchSections);
+export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
 export interface AppConfig extends HelperConfig, AiSharingConfig {
@@ -688,6 +665,8 @@ export const DATA_DIR = process.env.SEIRA_DATA_DIR || join(dataHome(), ".seira")
 const LEGACY_DATA_DIR = join(dataHome(), ".opengrokbot");
 export const EVENTS_DIR = join(DATA_DIR, "events");
 export const NATIVE_DIR = join(DATA_DIR, "native");
+/** Each holds one `<threadId>.ndjson` per conversation, which goes with the conversation. */
+export const THREAD_LOG_DIRS: readonly string[] = [EVENTS_DIR, NATIVE_DIR, join(DATA_DIR, "knowledge-activity")];
 
 export function ensureDirs() {
   if (!existsSync(DATA_DIR) && existsSync(LEGACY_DATA_DIR)) {
@@ -779,7 +758,7 @@ export function cacheUntilConfigChanges<T>(derive: (config: AppConfig) => T): ()
 }
 
 /** Keeps process.env in step with a saved credential ("" drops the var), because loadConfig() prefers env. */
-export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "newBots" | "imageGen" | "memory" | "decisions">> & { imageGen?: ImageGenCredentialPatch }): void {
+export function syncCredentialEnv(patch: Partial<Omit<AppConfig, keyof typeof patchSections>> & { imageGen?: ImageGenCredentialPatch }): void {
   const secrets: Array<[value: string | undefined, name: string]> = [
     [patch.xai?.key, "XAI_API_KEY"],
     [patch.mistral?.key, "MISTRAL_API_KEY"],
@@ -888,13 +867,20 @@ export const saveConfig = (...args: Parameters<typeof saveConfigNow>): void => w
 
 /** Read, change and write happen under the lock that `seira access` and the people limit share: no other process writes between the read and the write. */
 function saveConfigNow(
-  patch: Partial<Omit<AppConfig, "threads" | "newBots" | "imageGen" | "memory" | "decisions">> & { threads?: z.output<typeof threadsPatchSchema>; newBots?: z.output<typeof newBotsPatchSchema>; imageGen?: z.output<typeof imageGenPatchSchema>; memory?: z.output<typeof memoryPatchSchema>; decisions?: z.output<typeof decisionsPatchSchema> },
-  options: { replaceInstances?: boolean } = {}): void {
+  patch: Partial<Omit<AppConfig, keyof typeof patchSections>> & Pick<ConfigPatch, keyof typeof patchSections>,
+  options: { replaceInstances?: boolean; expectedFeatures?: unknown } = {}): void {
   const p = join(DATA_DIR, "config.json");
   const read = readConfigFile(p);
   if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p);
   const disk: JsonObject = read.state === "ok" ? read.value : {};
-  const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), memory: memoryPatchSchema.optional(), decisions: decisionsPatchSchema.optional() }).parse(patch);
+  const checkedPatch = appConfigSchema.partial().extend(patchSections).parse(patch);
+  if (checkedPatch.features && options.expectedFeatures !== undefined) {
+    const expected = featurePatchSchema.strict().safeParse(options.expectedFeatures);
+    const stored = jsonObjectSchema.safeParse(disk.features).data;
+    if (!expected.success || Object.entries(expected.data).some(([key, value]) => (stored?.[key] ?? null) !== value)) {
+      throw new PublicError("These settings changed elsewhere. Check the current values before trying again.", 409);
+    }
+  }
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
   const tidyImageGen = tidyImageGenSave(disk, checkedPatch.imageGen);
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);

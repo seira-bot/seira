@@ -2,6 +2,8 @@ import { type ServerText } from "../shared/server-text.ts";
 // Security invariants: only an "answer" may name an engine (a decline, or typed words matching no option, is "Not now"),
 // so a bot's own shell with decline-only service trust can never switch the engine or resend the person's message.
 // A request the job runtime still holds is never sent again: the runtime reruns its root itself.
+import { setImmediate } from "node:timers/promises";
+
 import { approvalModeFor, modelSwitchNeedsAsk } from "../shared/approval-mode.ts";
 import type { QuotaSwitchCardData } from "../shared/wire.ts";
 import { recoveryCapabilityError, untriedRecoveryBackups, withTried } from "./automatic-recovery.ts";
@@ -259,6 +261,8 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const build = { threadId, stale: false };
       building.add(build);
       try {
+        // A provider can fail a turn before the start of that turn has returned, and the thread is busy until it has.
+        await setImmediate();
         for (const selection of backups) {
           if (await continueOn(bot.id, threadId, selection, request, build, resetsAt, scope)) {
             tell(selection);

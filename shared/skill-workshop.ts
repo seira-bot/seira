@@ -1,6 +1,13 @@
 export type SkillFinding = "oversized" | "duplicate" | "conflict" | "unused" | "scheduled" | "unknown";
 export type SkillVersion = { id: string; at: number; sha256: string; archived: boolean };
-export interface WorkshopEntry {
+export interface SkillUsage {
+  calls: number;
+  passed: number;
+  failed: number;
+  lastUsed?: number;
+}
+export interface WorkshopEntry extends SkillUsage {
+  legacyUsage?: SkillUsage;
   canRate?: boolean;
   revision?: string;
   name: string;
@@ -9,10 +16,6 @@ export interface WorkshopEntry {
   pinned: boolean;
   shared: boolean;
   archived: boolean;
-  calls: number;
-  passed: number;
-  failed: number;
-  lastUsed?: number;
   history: SkillVersion[];
   findings: SkillFinding[];
   related?: string[];

@@ -67,14 +67,17 @@ describe("one conversation's agents tools", () => {
     expect(botDrivenConversation(undefined)).toBe(false);
   });
 
-  it("lists a direct chat select_computer and the wait tools and a room none, and both the skill tools while authoring is on", async () => {
+  it("limits computer selection and waits to chat and keeps skill reads independent of authoring", async () => {
     const names = async (conversation: AgentsConversation) =>
       (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name);
     const chat = await names(CHAT), room = await names(ROOM);
     expect(chat).toEqual(expect.arrayContaining(["select_computer", "wait_until", "list_waits", "cancel_wait"]));
     for (const tool of ["select_computer", "wait_until", "list_waits", "cancel_wait"]) expect(room).not.toContain(tool);
-    for (const tools of [chat, room]) expect(tools).toEqual(expect.arrayContaining(["skills_list", "skill_manage", "usage_limits"]));
-    expect(await names({ ...CHAT, host: { ...HOST, skillAuthoring: false } })).not.toContain("skill_manage");
+    for (const tools of [chat, room]) expect(tools).toEqual(expect.arrayContaining(["skills_list", "seira_read", "skill_manage", "usage_limits"]));
+    for (const conversation of [CHAT, ROOM]) {
+      const readOnly = await names({ ...conversation, host: { ...HOST, skillAuthoring: false } });
+      expect(readOnly.filter((tool) => /skill|seira_read/.test(tool))).toEqual(["seira_read"]);
+    }
   });
 
   it("lists propose_helpers where the server has it on, in a chat with a person and nowhere else", async () => {
@@ -140,7 +143,7 @@ describe("what a turn that may not use a listed tool is told", () => {
   });
 
   it("says which room turn may change skills", () => {
-    expect(roomSkillsRefusal(false)).toBe("In a room, only the first bot answering a person's message can list or write skills. This turn is a follow-up, so carry on without changing skills.");
+    expect(roomSkillsRefusal(false)).toBe("In a room, only the first bot answering a person's message can write skills. This turn is a follow-up, so carry on without changing skills.");
     expect(roomSkillsRefusal(true)).toMatch(/This turn is a teammate's hand-off, so carry on without changing skills\.$/);
   });
 });

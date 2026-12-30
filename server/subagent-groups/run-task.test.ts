@@ -72,7 +72,7 @@ function played(play: (turn: SendTurnInput, say: (event: Said) => void) => unkno
     for (const listener of listeners) listener({ eventId: "e", provider: "claudeAgent", threadId, createdAt: "", ...event } as RuntimeEvent);
   };
   const adapter: ProviderAdapter = {
-    provider: "claudeAgent", capabilities: { sessionModelSwitch: "unsupported", guestTurns: "confined" },
+    provider: "claudeAgent", capabilities: { sessionModelSwitch: "unsupported", guestTurns: "confined", hidesOwnSkills: true },
     sendTurn: async (turn) => { turns.push(turn); running.add(turn.threadId); await play(turn, say(turn.threadId)); return { turnId: "t" }; },
     interruptTurn: async (threadId) => { calls.push("interrupt"); say(threadId)({ type: "turn.completed", ok: false, stopReason: "interrupted" }); },
     respondToRequest: async (_threadId, requestId, decision) => { answers.push([requestId, decision.behavior]); return "rejected"; },
@@ -207,6 +207,13 @@ describe("running a task that changes files", () => {
     for (const words of [".mcp.json", ".gitignore covers are left out"]) expect(one.turns[0]!.system).toContain(words);
     expect(one.turns[0]!.system).toContain("more than 1000 files or 100 MB are not kept");
     expect(one.turns[0]).not.toHaveProperty("guestConfined");
+    expect(one.turns[0], "a driver that refuses such a turn").not.toHaveProperty("skillsConfined");
+  });
+
+  it("keeps the engine's own skills out where the driver can", async () => {
+    const one = played(inBox(answers("Written.")), { endSession: async () => true });
+    expect(await runnerFor(one.adapter, { workspaces: kept().workspaces }, [writer]).run(taskRun(plan))).toMatchObject({ ok: true });
+    expect(one.turns[0]).toMatchObject({ skillsConfined: true, heldBox: expect.anything() });
   });
 
   it.each<[string, (turn: SendTurnInput, say: (event: Said) => void) => void, string]>([

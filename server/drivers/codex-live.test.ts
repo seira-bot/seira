@@ -647,6 +647,15 @@ describe("codexLiveVoice config checks", () => {
     expect(h.spawned[0]!.args).toContain("features.shell_tool=false");
   });
 
+  it("refuses a call in a conversation that reads no skill while Codex still has one on", async () => {
+    const h = harness({ fake: { FAKE_CODEX_SKILLS: JSON.stringify([join(scratch, "elsewhere", "SKILL.md")]) } });
+    expect(await refusalOf(h.live.start(h.input({ skillsConfined: true })))).toBe("failed");
+    expect(h.calls().map((call) => call.method)).not.toContain("thread/start");
+    const none = harness();
+    await none.start({ skillsConfined: true });
+    expect(none.spawned[0]!.args).toContain("skills.bundled.enabled=false");
+  });
+
   it("refuses a guest-driven call while this computer's own Codex keeps an MCP server on", async () => {
     const h = harness({ fake: mcpConfig({ docs: { command: "docs-server" } }) });
     expect(await refusalOf(h.live.start(h.input({ guestConfined: true })))).toBe("failed");

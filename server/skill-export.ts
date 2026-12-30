@@ -1,8 +1,21 @@
+import { createHash } from "node:crypto";
+import { maskHomePaths, redactSecretsInText } from "../shared/redact.ts";
 import { BOT_PACKAGE_MAX_SKILLS } from "./bot-package.ts";
+import { DATA_DIR } from "./config.ts";
 import type { SkillsLibraryHost } from "./host/skills-library.ts";
 import type { ExportablePackageSkill, TeamExportSkip } from "./package-export.ts";
-import { isSkillName } from "./skills.ts";
+import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
+import { isSkillName, type SkillListing } from "./skills.ts";
 import type { BotRecord } from "./store.ts";
+
+/** Seira's own folder as a path of its own, not as the end of a web address or the start of a longer name. */
+const namesOwnFolder = (text: string) =>
+  text.split(DATA_DIR).some((rest, index, parts) => index > 0 && !/[\w./\\-]$/.test(parts[index - 1]!) && !/^[\w.-]/.test(rest));
+
+/** Whether a skill names a place that is only this person's or this Seira's: a home folder, Seira's own folder, or the
+ * skill:// address a bot was given. `/tmp`, `/var/log` or `C:\Reports` are the same words on any computer. */
+export const namesPrivatePlace = (text: string): boolean =>
+  maskHomePaths(text) !== text || /\bskill:\/\//i.test(text) || namesOwnFolder(text);
 
 /** The skill side of bot and team package export: which names may be exported, and each bot's exportable copies. */
 export function skillExport(host: Pick<SkillsLibraryHost, "listBotSkills" | "readBotSkillFile">) {
@@ -10,8 +23,27 @@ export function skillExport(host: Pick<SkillsLibraryHost, "listBotSkills" | "rea
   // A skill that lives in a folder of the person's (their ~/.claude/skills, a project's) is never packed.
   const listBotSkills = (bot: BotRecord) => host.listBotSkills(bot).filter((skill) => {
     const origin = (skill as { origin?: string }).origin;
-    return origin !== "native" && origin !== "project";
+    return origin === undefined || origin === "private" || origin === "library" || origin === "imported";
   });
+  function exportedSkill(bot: BotRecord, listing: SkillListing): { skill: ExportablePackageSkill } | { refused: "skill_changed" | "skill_private_place"; why: string } {
+    const instructions = readBotSkillFile(bot, listing.name);
+    if (instructions === null || createHash("sha256").update(instructions).digest("hex") !== listing.sha256) {
+      return { refused: "skill_changed", why: `Skill "${listing.name}" changed or is unavailable.` };
+    }
+    if (namesPrivatePlace(instructions)) {
+      return { refused: "skill_private_place", why: `Skill "${listing.name}" names a folder of yours or a skill:// address. Take it out of the skill, then try again.` };
+    }
+    const source = listing.source;
+    return { skill: {
+      name: listing.name,
+      description: listing.description,
+      ...(source && !source.startsWith(LEARN_SOURCE_PREFIX) && !/^(?:[\\/]|file:)/i.test(source) &&
+        !namesPrivatePlace(source) && redactSecretsInText(source) === source ? { source } : {}),
+      ...(listing.license ? { license: listing.license } : {}),
+      ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
+      instructions,
+    } };
+  }
   function checkedExportSkillNames(
     value: unknown,
     bots: readonly BotRecord[],
@@ -40,19 +72,9 @@ export function skillExport(host: Pick<SkillsLibraryHost, "listBotSkills" | "rea
       const assigned: ExportablePackageSkill[] = [];
       for (const listing of listBotSkills(bot)) {
         if (!selected.has(listing.name)) continue;
-        const instructions = readBotSkillFile(bot, listing.name);
-        if (instructions === null) {
-          throw new Error(`Skill "${listing.name}" changed or is unavailable and cannot be exported safely`);
-        }
-        const skill: ExportablePackageSkill = {
-          name: listing.name,
-          description: listing.description,
-          ...(listing.source ? { source: listing.source } : {}),
-          ...(listing.license ? { license: listing.license } : {}),
-          ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
-          instructions,
-        };
-        assigned.push(skill);
+        const exported = exportedSkill(bot, listing);
+        if ("refused" in exported) throw new Error(exported.why);
+        assigned.push(exported.skill);
       }
       if (assigned.length) byBot.set(bot.id, assigned);
     }
@@ -77,22 +99,14 @@ export function skillExport(host: Pick<SkillsLibraryHost, "listBotSkills" | "rea
       const assigned: ExportablePackageSkill[] = [];
       for (const listing of listBotSkills(bot)) {
         if (!chosen.has(listing.name)) continue;
-        const instructions = readBotSkillFile(bot, listing.name);
-        if (instructions === null) {
-          if (!all) return { ok: false, error: `Skill "${listing.name}" changed or is unavailable and cannot be shared safely`, available };
+        const exported = exportedSkill(bot, listing);
+        if ("refused" in exported) {
+          if (!all) return { ok: false, error: exported.why, available };
           const part = `skills[${listing.name}]`;
-          if (!skipped.some((skip) => skip.part === part)) skipped.push({ part, reason: "skill_changed" });
+          if (!skipped.some((skip) => skip.part === part)) skipped.push({ part, reason: exported.refused });
           continue;
         }
-        assigned.push({
-          name: listing.name,
-          description: listing.description,
-          ...(listing.source ? { source: listing.source } : {}),
-          ...(listing.license ? { license: listing.license } : {}),
-          ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
-          instructions,
-          enabled: listing.enabled,
-        });
+        assigned.push({ ...exported.skill, enabled: listing.enabled });
       }
       if (assigned.length) skillsByBot.set(bot.id, assigned);
     }

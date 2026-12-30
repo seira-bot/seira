@@ -8,19 +8,21 @@ import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { PublicError } from "./public-error.ts";
 import { ROOM_GOAL_READS_AND_DRAFTS } from "./workflows/room-goal.ts";
-import { userErrorThrown, type UserErrorKey } from "./user-errors.ts";
+import { userError, userErrorThrown, type UserErrorKey } from "./user-errors.ts";
 import { currentRunOn } from "../electron/legacy-names.mjs";
 import { linkWorkflow, type WorkflowCopyLookup } from "./workflows/routine-link.ts";
 
 export { workflowLookupFor } from "./workflows/routine-link.ts";
 
-type Refusal = { status: number; error: string };
+type Refusal = { status: number; error: string; errorKey?: string };
 
 /** What a routine's model is held to: the checks a bot's own model change gets. */
 export interface RoutineModelChecks {
   check(raw: unknown): { ok: true; selection: ModelSelection } | ({ ok: false } & Refusal);
   bot(botId: string): (Parameters<typeof approvalModeFor>[0] & { modelSelection: ModelSelection }) | null | undefined;
   engineSwitchNeedsAsk(mode: ApprovalMode, from: ModelSelection, to: ModelSelection): boolean;
+  /** Whether the AI of a run, its own model or else its bot's, can leave its own skills out of a turn; undefined when not known. */
+  hidesOwnSkills(botId: string, own?: ModelSelection): boolean | undefined;
 }
 
 export const ROUTINE_MODEL_PERMISSIONS = "That model runs on another engine, which can't keep this bot's permission level. Choose a model on the bot's own engine, or change the bot's permissions first.";
@@ -33,10 +35,11 @@ function keepsPermissions(checks: Pick<RoutineModelChecks, "bot" | "engineSwitch
 }
 
 /** Checks a requested routine model the way a bot's is checked, and leaves the checked form in the body. A move to another bot
- * checks the model the routine already has against that bot. */
-export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, existing?: Pick<Routine, "botId" | "modelSelection">): Refusal | null {
-  const fields = body && typeof body === "object" ? body as { modelSelection?: unknown; botId?: unknown } : {};
-  if (fields.modelSelection == null && fields.botId === undefined) return null;
+ * checks the model the routine already has against that bot. A routine that only reads and drafts needs an AI that can be held
+ * to it, except where each step brings its own, or checks wait for one. */
+export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, existing?: Pick<Routine, "botId" | "modelSelection" | "access" | "checks" | "workflowId">): Refusal | null {
+  const fields = body && typeof body === "object" ? body as { modelSelection?: unknown; botId?: unknown; access?: unknown; checks?: unknown; workflowId?: unknown } : {};
+  if (fields.modelSelection === undefined && fields.botId === undefined && fields.access === undefined) return null;
   let selection = fields.modelSelection === null ? undefined : existing?.modelSelection;
   if (fields.modelSelection != null) {
     const checked = checks.check(fields.modelSelection);
@@ -44,7 +47,10 @@ export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, e
     selection = (body as { modelSelection: ModelSelection }).modelSelection = checked.selection;
   }
   const botId = typeof fields.botId === "string" ? fields.botId : existing?.botId;
-  return selection && botId && !keepsPermissions(checks, botId, selection) ? { status: 400, error: ROUTINE_MODEL_PERMISSIONS } : null;
+  if (selection && botId && !keepsPermissions(checks, botId, selection)) return { status: 400, error: ROUTINE_MODEL_PERMISSIONS };
+  const saved = { access: existing?.access, checks: existing?.checks, workflowId: existing?.workflowId, ...fields };
+  const readsOnly = saved.access === "read-and-draft" && !saved.workflowId && !(Array.isArray(saved.checks) && saved.checks.length > 0);
+  return readsOnly && botId && checks.hidesOwnSkills(botId, selection) === false ? { status: 400, ...userError("serverError.routine.readsOnly") } : null;
 }
 
 /** The model a run opens its thread on: the routine's own, unless its bot's permissions changed since so that it no longer may. */

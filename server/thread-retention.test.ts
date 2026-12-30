@@ -28,16 +28,18 @@ function candidate(overrides: Partial<ThreadLogRetentionCandidate> & { threadId:
 }
 
 async function writeLogs(threadId: string) {
-  const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
-  for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
+  const { THREAD_LOG_DIRS } = await import("./config.ts");
+  for (const dir of THREAD_LOG_DIRS) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${threadId}.ndjson`), "{}\n");
   }
 }
 
 async function logsExist(threadId: string) {
-  const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
-  return [EVENTS_DIR, NATIVE_DIR].every((dir) => existsSync(join(dir, `${threadId}.ndjson`)));
+  const { THREAD_LOG_DIRS } = await import("./config.ts");
+  const kept = THREAD_LOG_DIRS.filter((dir) => existsSync(join(dir, `${threadId}.ndjson`)));
+  expect([0, THREAD_LOG_DIRS.length], "all logs of a thread, or none").toContain(kept.length);
+  return kept.length > 0;
 }
 
 describe("thread event log retention", () => {
@@ -102,24 +104,24 @@ describe("thread event log retention", () => {
 
   it("warns on removal failures other than a missing file", async () => {
     const { sweepThreadEventLogs } = await freshSweep();
-    const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
+    const { EVENTS_DIR, NATIVE_DIR, THREAD_LOG_DIRS } = await import("./config.ts");
     const blocked = candidate({ threadId: "blocked", closedAt: now - 31 * DAY_MS });
     const halfBlocked = candidate({ threadId: "half-blocked", closedAt: now - 31 * DAY_MS });
     const missing = candidate({ threadId: "missing", closedAt: now - 31 * DAY_MS });
     await writeLogs("blocked");
     await writeLogs("half-blocked");
     // a directory where a log file belongs makes unlink fail without ENOENT
-    rmSync(join(EVENTS_DIR, "blocked.ndjson"));
-    rmSync(join(NATIVE_DIR, "blocked.ndjson"));
-    mkdirSync(join(EVENTS_DIR, "blocked.ndjson"));
-    mkdirSync(join(NATIVE_DIR, "blocked.ndjson"));
+    for (const dir of THREAD_LOG_DIRS) {
+      rmSync(join(dir, "blocked.ndjson"));
+      mkdirSync(join(dir, "blocked.ndjson"));
+    }
     rmSync(join(EVENTS_DIR, "half-blocked.ndjson"));
     mkdirSync(join(EVENTS_DIR, "half-blocked.ndjson"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     expect(sweepThreadEventLogs([blocked, halfBlocked, missing], 30, now)).toBe(1);
     expect(existsSync(join(NATIVE_DIR, "half-blocked.ndjson"))).toBe(false);
-    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(THREAD_LOG_DIRS.length + 1);
     const warned = warn.mock.calls[0]!.join(" ");
     expect(warned).toContain("[retention]");
     expect(warned).toContain("blocked.ndjson");

@@ -1,7 +1,7 @@
 // Removes only the event logs of long-idle closed or archived threads; never transcripts or records, nor a busy, unread or handed-off thread.
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { EVENTS_DIR, NATIVE_DIR } from "./config.ts";
+import { THREAD_LOG_DIRS } from "./config.ts";
 
 export interface ThreadLogRetentionCandidate {
   threadId: string;
@@ -31,7 +31,7 @@ export function sweepThreadEventLogs(
     const since = idleSince(candidate);
     if (since === null || since >= cutoff) continue;
     let removedAny = false;
-    for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
+    for (const dir of THREAD_LOG_DIRS) {
       const path = join(dir, `${candidate.threadId}.ndjson`);
       try {
         unlinkSync(path);

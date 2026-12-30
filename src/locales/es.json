@@ -6015,6 +6015,7 @@
   "runReview.causes": "Los bots escriben las causas solos",
   "runReview.causesHint": "Cuando Gastos marca una ejecución para revisar, su bot escribe al lado la causa probable. El flujo de trabajo «Review bot work» decide cuándo.",
   "runReview.footnoteCauses": "«Revisar y mejorar» sigue sin enviar nada hasta que pulsas Enviar. Las causas vienen del flujo de trabajo «Review bot work»: su bot no cambia nada, no llega a ninguna app conectada y se ejecuta como mucho 20 veces al día.",
+  "runReview.footnoteEngines": "Para esto, el bot necesita Claude Code, Codex, pi o un modelo con clave de API.",
   "runReview.saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
   "rhythm.page.privacy": "Seira lo aprende a partir de cuándo lo usas. Se queda en tu Seira, y los bots ven un resumen de una línea.",
   "rhythm.page.privacyModel": "Los bots reciben con cada mensaje un resumen de una línea de estos horarios, así que el servicio de IA que usa un bot también lo recibe. Las sugerencias que rechazaste siguen rechazadas después de Olvidar.",

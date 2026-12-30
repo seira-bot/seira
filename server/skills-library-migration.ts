@@ -5,9 +5,11 @@ import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { directoryIdentity, entryPresence, sameDirectoryIdentity } from "./skill-storage.ts";
+import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
+  readLibrarySkillFile,
   readSkillLibraryIndex,
   skillsLibraryRoot,
 } from "./skill-library.ts";
@@ -90,6 +92,10 @@ export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLi
   const outcomes: SkillMigrationOutcome[] = [];
   const assigned: string[] = [];
   for (const copy of listMigratableSkills(botId)) {
+    if (copy.source.startsWith(LEARN_SOURCE_PREFIX)) {
+      outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: "a learned skill stays private until shared from its receipt" });
+      continue;
+    }
     if (!copy.intact || !copy.directory) {
       outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: "stored SKILL.md is missing or changed after review" });
       continue;
@@ -115,7 +121,8 @@ export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLi
       continue;
     }
     const existing = readSkillLibraryIndex(root)[copy.name];
-    if (existing && existing.sha256 !== copy.sha256) {
+    if (existing && (existing.sha256 !== copy.sha256 || existing.filesSha256 || existing.files?.length ||
+        readLibrarySkillFile(copy.name, root) !== instructions)) {
       outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: `the library already has a different "${copy.name}" — rename one of them` });
       continue;
     }

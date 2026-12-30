@@ -1,7 +1,9 @@
 // Learned-skill files on disk: SKILL.md plus at most MAX_SKILL_REFERENCES references/<topic>.md files,
 // published as one immutable reviewed revision and never read through a symlink.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import {
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
@@ -248,4 +250,19 @@ export function publishReviewedRevision(
     throw new Error("the reviewed revision changed while it was being published");
   }
   return revision;
+}
+
+export function nativeLinkPointsToSkill(link: string, target: string): boolean {
+  try {
+    if (!lstatSync(link).isSymbolicLink()) return false;
+    try {
+      return comparablePath(realpathSync(link)) === comparablePath(realpathSync(target));
+    } catch {
+      const rawTarget = readlinkSync(link);
+      const resolvedTarget = resolve(dirname(link), rawTarget.replace(/^\\\\\?\\/, ""));
+      return comparablePath(resolvedTarget) === comparablePath(target);
+    }
+  } catch {
+    return false;
+  }
 }

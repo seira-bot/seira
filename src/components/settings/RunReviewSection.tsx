@@ -24,7 +24,7 @@ export function RunReviewSection() {
     saveRunReview(patch).then(setView, () => { setView(before); setFailed(true); });
   };
   return (
-    <SettingsGroup label={t("runReview.title")} block="run-review" footnote={t(view.on && view.causes ? "runReview.footnoteCauses" : "runReview.footnote")}>
+    <SettingsGroup label={t("runReview.title")} block="run-review" footnote={view.on && view.causes ? `${t("runReview.footnoteCauses")} ${t("runReview.footnoteEngines")}` : t("runReview.footnote")}>
       <SettingsRows selectWidth={200}>
         <SettingRow title={t("runReview.switch")} subtitle={t("runReview.switchHint")} message={failed ? <span role="alert">{t("runReview.saveFailed")}</span> : undefined}>
           <Switch checked={view.on} aria-label={t("runReview.switch")} data-run-review-switch="" onClick={() => save({ on: !view.on })} />

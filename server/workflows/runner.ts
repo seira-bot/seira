@@ -18,6 +18,7 @@ import { isPublicError, PublicError } from "../public-error.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { RoutineAccess } from "../../shared/routines.ts";
+import type { AutomationTurn } from "../routine-command.ts";
 import { continuityCarry, type ReportReader } from "../routine-execution.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import { botIdsOf, outgoing, reachable, runnable, startSteps, stepById, stepLabel, stepOrder } from "./graph.ts";
@@ -28,12 +29,11 @@ import { runnableProblem } from "./validate.ts";
 
 export type WorkflowRunState = "working" | "waiting" | "completed" | "failed";
 export type StepResult = { ok: true; text: string } | { ok: false; error: string; busy?: true; needsPerson?: true };
-export interface StepTurn {
+export interface StepTurn extends AutomationTurn {
   run: RoutineRun;
   stepId: string;
   botId: string;
   threadId: string;
-  prompt: string;
   /** Not the run's first turn: a usage cap does not refuse it. */
   continuesRun: boolean;
   /** What this step runs with: its own choice, else the routine's. */
@@ -60,6 +60,7 @@ export interface WorkflowRunnerDeps {
   threadFor(run: RoutineRun, botId: string, options: StepThreadOptions): string | null;
   /** The run owns this chat: its limits and its access apply there. */
   bindThread?(run: RoutineRun, threadId: string, access?: RoutineAccess): void;
+  commandProblem?(runId: string, stepId: string): string | undefined;
   startTurn(turn: StepTurn): void;
   stopTurn(botId: string, threadId: string, runId: string): Promise<void>;
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
@@ -355,7 +356,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     stepRun: WorkflowStepRun,
     botId: string,
     threadId: string,
-    prompt: string,
+    input: AutomationTurn,
     continuesRun: boolean,
     settings: { access?: RoutineAccess; modelSelection?: ModelSelection },
     onResult: (current: WorkflowRun, result: StepResult) => void,
@@ -369,7 +370,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
       if (current) onResult(current, result);
     };
     try {
-      deps.startTurn({ run: routineRun, stepId: stepRun.stepId, botId, threadId, prompt, continuesRun, ...(settings.access ? { access: settings.access } : {}), ...(settings.modelSelection ? { modelSelection: settings.modelSelection } : {}), settle });
+      deps.startTurn({ run: routineRun, stepId: stepRun.stepId, botId, threadId, ...input, continuesRun, ...(settings.access ? { access: settings.access } : {}), ...(settings.modelSelection ? { modelSelection: settings.modelSelection } : {}), settle });
     } catch (error) {
       settle({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }
@@ -428,6 +429,8 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
 
   function runBot(run: WorkflowRun, step: Extract<WorkflowStep, { kind: "bot" }>, from: string | undefined, restarted: boolean) {
     const stepRun = stepRunOf(run, step.id, from);
+    const blocked = deps.commandProblem?.(run.runId, step.id);
+    if (blocked) return fail(run, stepRun, step, "restart_cut", blocked);
     const name = deps.botName(step.botId) ?? "The bot";
     const state = deps.botState(step.botId);
     if (state === "missing") return fail(run, stepRun, step, "bot_missing", `${name} is no longer available.`);
@@ -438,7 +441,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     const carry = first ? continuityCarry(began.routineRun, deps.routines(), deps.runs(), deps.reportReader?.(step.botId, began.threadId)) : null;
     const previous = previousOf(run, stepRun);
     takePrevious(run, stepRun, began.threadId);
-    const prompt = botStepPrompt({ run: began.routineRun, instruction: step.instruction, first, carry, ...(previous ? { previous } : {}), restarted });
+    const prompt = botStepPrompt({ run: began.routineRun, stepId: step.id, instruction: step.instruction, first, carry, ...(previous ? { previous } : {}), restarted });
     launch(run, began.routineRun, stepRun, step.botId, began.threadId, prompt, !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
       const currentStep = stepRunOf(current, step.id, from);
       if (!holdsTurn(currentStep)) return;
@@ -483,7 +486,7 @@ export function createWorkflowRunner(deps: WorkflowRunnerDeps): WorkflowRunner {
     if (!began) return;
     const input = previousOutput(run, stepRun) ?? "";
     takePrevious(run, stepRun, began.threadId);
-    launch(run, began.routineRun, stepRun, botId, began.threadId, checkPrompt(run.workflowName, step.question, input), !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
+    launch(run, began.routineRun, stepRun, botId, began.threadId, { prompt: checkPrompt(run.workflowName, step.question, input) }, !first || (stepRun.attempts ?? 0) > 1, began, (current, result) => {
       const currentStep = stepRunOf(current, step.id, from);
       if (!holdsTurn(currentStep)) return;
       if (!result.ok) {

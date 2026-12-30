@@ -3,6 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { EVENTS_DIR } from "../config.ts";
+import { bridgedCallTitle, SERVER_PREFIXES } from "../drivers/agents-bridge.ts";
 import { flushNativeLog } from "../drivers/native.ts";
 import { redactSecrets } from "../redact.ts";
 import { batchSaves } from "../save-batch.ts";
@@ -19,6 +20,8 @@ const INCOMPLETE_LOG_MESSAGE =
 const DELTA_MERGE_MS = 50;
 
 const MAX_BATCH_LINES = 64;
+
+const discoveryTools = new Set(SERVER_PREFIXES.flatMap((prefix) => [`${prefix}seira_read`, `${prefix}skills_list`]));
 
 const MAX_QUEUED_EVENTS = 4096;
 const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
@@ -75,6 +78,7 @@ export class EventBus {
   /** Security: takes out what no record and no listener may get. It runs before everything else. */
   private readonly clean: (event: RuntimeEvent) => RuntimeEvent;
   private readonly textItems = new TextItems();
+  private readonly knowledgeReads = new Map<string, Set<string | undefined>>();
 
   /** `gate` sees each adapter event first; true means it took the event and publishes what it chooses. */
   constructor(appendLog: EventLogAppend = defaultAppend, gate?: (event: RuntimeEvent) => boolean, clean: (event: RuntimeEvent) => RuntimeEvent = (event) => event) {
@@ -102,8 +106,29 @@ export class EventBus {
 
   publish(unstamped: RuntimeEvent) {
     // Reply text is keyed by its message from here on: the delta merge below and every listener see the same id.
-    const raw = this.textItems.stamp(this.clean(unstamped));
+    let raw = this.textItems.stamp(this.clean(unstamped));
     if (!raw) return;
+    // Skill grants and results must not outlive authorization in chat, live events or replay logs.
+    if (raw.type === "item.started" && raw.itemType === "tool") {
+      const title = bridgedCallTitle(raw.title ?? "", raw.input, (name) => discoveryTools.has(name));
+      if (discoveryTools.has(title) || (title.endsWith("use_tool") && /skill:\/\/|skills_list|seira_read/.test(raw.input ?? raw.summary ?? ""))) {
+        const items = this.knowledgeReads.get(raw.threadId) ?? new Set();
+        items.add(raw.itemId);
+        this.knowledgeReads.set(raw.threadId, items);
+        raw = { ...raw, title, summary: undefined, input: undefined, step: undefined };
+      }
+    } else if (this.knowledgeReads.size) {
+      const items = this.knowledgeReads.get(raw.threadId);
+      if (isTerminalEvent(raw)) this.knowledgeReads.delete(raw.threadId);
+      else if (items?.has(raw.itemId)) {
+        if (raw.type === "item.output" || raw.type === "turn.progress") return;
+        if (raw.type === "item.completed" && raw.itemType === "tool") {
+          items.delete(raw.itemId);
+          if (!items.size) this.knowledgeReads.delete(raw.threadId);
+          raw = { ...raw, output: undefined };
+        }
+      }
+    }
     if (raw.type === "turn.progress") {
       this.progress.offer(this.steps.progress(raw));
       return;

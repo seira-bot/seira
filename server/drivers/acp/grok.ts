@@ -450,7 +450,7 @@ const support: AcpSupport = {
           if (server?.session?.enabled === false) continue;
           if (!available.has(server?.name)) throw new Error("Grok has an MCP connection outside the bot's selection. Remove the MCP servers from Grok's own settings, "
             + "or set Tool selection back to all tools in this bot's settings (Access). No prompt was sent.");
-          if (Array.isArray(server?.session?.tools) && server.session.tools.some((tool: { name?: unknown }) => typeof tool.name !== "string" || !allowsTool(turn.toolScope, { kind: "mcp", server: server.name, name: tool.name }))) {
+          if (Array.isArray(server?.session?.tools) && server.session.tools.some((tool: { name?: unknown }, _index: number, beside: unknown[]) => typeof tool.name !== "string" || !allowsTool(turn.toolScope, { kind: "mcp", server: server.name, name: tool.name }, undefined, beside))) {
             throw new Error("Grok could not enforce the selected MCP catalog. No prompt was sent.");
           }
         }

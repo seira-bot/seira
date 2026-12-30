@@ -1,5 +1,6 @@
 import { stopCause } from "./drivers/engine-errors.ts";
 import { redactSecretsInText } from "./redact.ts";
+import type { AutomationTurn, InstructionRange } from "./routine-command.ts";
 import type { Routine, RoutineContextAttachment, RoutineRun, RoutineRunOn, RoutineRunTrigger } from "./routines.ts";
 
 export interface RoutineContinuityCarry {
@@ -26,7 +27,6 @@ export function fenceCarriedReport(output: string): string {
 
 /** A bare instruction ("check the inbox") reads like something to acknowledge; the header says to do it now. */
 function routineHeader(name: string, trigger: RoutineRunTrigger): string {
-  if (trigger === "webhook") return "";
   const label = JSON.stringify(name.replace(/[[\]\s]+/g, " ").trim());
   return `[${trigger === "schedule" ? "Scheduled routine" : "Routine"} ${label} — do this now:]\n`;
 }
@@ -70,13 +70,37 @@ export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine
   };
 }
 
+type Execution = { id: string; name: string; trigger: RoutineRunTrigger; runOn: RoutineRunOn };
+
+function executionPrefix({ id, name, trigger }: Execution): string {
+  return trigger === "webhook" ? "" : `${routineHeader(name, trigger)}Trigger id: ${id}\n`;
+}
+
+export function executionTurn(
+  routine: Execution,
+  instruction: string,
+  source: InstructionRange | undefined,
+  attachments: readonly RoutineContextAttachment[] | undefined,
+  carry: RoutineContinuityCarry | null,
+  stepId?: string,
+): AutomationTurn {
+  const prefix = executionPrefix(routine);
+  const prompt = composeExecutionPrompt({ prefix, runOn: routine.runOn }, instruction, attachments, carry);
+  if (!source) return { prompt };
+  return { prompt, automationCommand: {
+    instruction: instruction.slice(source.offset, source.offset + source.length),
+    offset: prefix.length + source.offset,
+    ...(stepId === undefined ? {} : { stepId }),
+  } };
+}
+
 export function composeExecutionPrompt(
-  routine: { id: string; name: string; trigger: RoutineRunTrigger; runOn: RoutineRunOn },
+  routine: Execution | { prefix: string; runOn: RoutineRunOn },
   prompt: string,
   attachments: readonly RoutineContextAttachment[] | undefined,
   carry?: RoutineContinuityCarry | null,
 ): string {
-  const parts = [`${routineHeader(routine.name, routine.trigger)}${routine.trigger === "webhook" ? "" : `Trigger id: ${routine.id}\n`}${prompt}`];
+  const parts = [("prefix" in routine ? routine.prefix : executionPrefix(routine)) + prompt];
   const foreign = foreignPaths([prompt, ...(attachments ?? []).map((attachment) => attachment.path)], runHostPlatform(routine.runOn));
   if (foreign.length) {
     parts.push(`[Seira: this run is on a ${hostName(runHostPlatform(routine.runOn))} computer, where ${foreign.join(", ")} cannot exist. If the work needs ${foreign.length > 1 ? "them" : "it"}, say plainly what is missing instead of reporting success.]`);

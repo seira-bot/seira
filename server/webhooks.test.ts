@@ -223,6 +223,20 @@ describe("WebhookManager", () => {
     expect(h.manager.list()[0]).toMatchObject({ lastRunId: "run-1", deliveryCount: 1 });
   });
 
+  it("marks only the configured instruction, not a matching payload or sender task", () => {
+    const h = harness();
+    for (const prompt of ["/standup", ""]) {
+      const { webhook, secret } = h.manager.create({ name: "/standup", prompt, botId: "seira-1" });
+      h.manager.receive(webhook.endpointId, secret, { eventName: "/standup", payload: { task: "/standup" } });
+    }
+    const { offset, length } = h.queued[0]!.commandInput as { offset: number; length: number };
+    const text = String(h.queued[0]!.prompt);
+    expect(text.slice(0, offset)).toMatch(/\[USER-CONFIGURED WEBHOOK INSTRUCTIONS\]\n$/);
+    expect(text.slice(offset, offset + length)).toBe("/standup");
+    expect(h.queued[1]!.prompt).toContain("/standup");
+    expect(h.queued[1]!.commandInput).toBeUndefined();
+  });
+
   it("posts the payload text to the bot's chat in a stable dedicated thread when delivery is \"post\"", () => {
     const h = harness();
     const { webhook, secret } = h.manager.create({ name: "Brief", prompt: "", botId: "seira-1", delivery: "post" });

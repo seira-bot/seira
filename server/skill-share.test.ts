@@ -115,6 +115,52 @@ describe("sharing learned skills with the team", () => {
     expect(author.assignedSkills).toEqual(["rough-cut"]);
   });
 
+  it("rejects Undo after a new recipient gained access to the team revision", () => {
+    const name = "reviewed-team";
+    learn(author.id, name);
+    const first = share.shareLearnedSkill({ author, bots, name, patchAssigned, root });
+    if ("error" in first) throw new Error(first.error);
+    const updated = share.updateSharedLearnedSkill({
+      bot: author, bots, name, skillMd: SKILL(name, "new"), expectSha256: first.sha256, patchAssigned, root,
+    });
+    if ("error" in updated) throw new Error(updated.error);
+    other.assignedSkills = [name];
+    expect(share.undoSharedLearnedSkill({
+      authorId: author.id, name, action: "update", share: updated.share, previous: updated.previous, bots, patchAssigned, root,
+    })).toEqual({ stale: true });
+    expect(library.readLibrarySkillFile(name, root)).toBe(SKILL(name, "new"));
+    expect(other.assignedSkills).toEqual([name]);
+  });
+
+  it("never partially restores an old shared update with missing or private Undo data", () => {
+    const name = "legacy-update";
+    learn(author.id, name, "new");
+    const shared = share.shareLearnedSkill({ author, bots, name, patchAssigned, root });
+    if ("error" in shared) throw new Error(shared.error);
+    delete shared.audienceSha256;
+    const previous = { skillMd: SKILL(name, "old"), source: learnSource("conversation"),
+      references: [{ path: "references/example.md", content: "Keep this file." }] };
+    for (const prior of [undefined, previous]) {
+      expect(share.undoSharedLearnedSkill({
+        authorId: author.id, name, action: "update", share: shared, previous: prior, bots, patchAssigned, root,
+      })).toHaveProperty("error");
+      expect(library.readLibrarySkillFile(name, root)).toBe(SKILL(name, "new"));
+      expect(author.assignedSkills).toEqual([name]);
+      expect(mate.assignedSkills).toContain(name);
+    }
+  });
+
+  it("refuses to deduplicate a learned skill against identical instructions with extra scripts", () => {
+    const name = "with-script";
+    learn(author.id, name);
+    library.installLibrarySkill({ name, instructions: SKILL(name), source: "package:test", reviewState: "approved",
+      files: [{ path: "run.sh", content: "echo example" }], root });
+    expect(share.shareLearnedSkill({ author, bots, name, patchAssigned, root })).toHaveProperty("error");
+    expect(skills.readSkillFile(author.id, name)).toBe(SKILL(name));
+    expect(author.assignedSkills).toEqual([]);
+    expect(mate.assignedSkills).not.toContain(name);
+  });
+
   it("refuses the second of two writers that read the same version, so neither update is lost", () => {
     learn(author.id, "rough-cut");
     const first = share.shareLearnedSkill({ author, bots, name: "rough-cut", patchAssigned, root });

@@ -55,7 +55,7 @@ export function SlashCommandMenu({ listRef, motion, commands, highlight, onPick,
                 <Icon size={16} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] leading-5 text-ink">{command.title}</span>
-                  <span className="block truncate text-[12px] leading-4 text-ink-secondary">{command.description}</span>
+                  <span className="block truncate text-[12px] leading-4 text-ink-secondary" title={command.description}>{command.description}</span>
                 </span>
                 <kbd dir="ltr" data-command-name className={cn(MENU_KEYCAP, "mt-0.5 max-w-[45%] truncate")}>{command.label}</kbd>
               </button>

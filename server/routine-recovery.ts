@@ -11,6 +11,7 @@ import { contextOverflow, engineFailureKind, providerErrorCode } from "./drivers
 import { classifyError } from "./drivers/retry.ts";
 import { hostFaultOf, retryCannotFix } from "./host-fault.ts";
 import { memoryWaitGaveUp, outOfProcesses } from "./process-shortage.ts";
+import { commandProblem } from "./routine-command.ts";
 import { nextOccurrence } from "./routine-schedules.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import { codedLine, fittedLine, type RoutineLine, type RoutineLineKey } from "./routine-lines.ts";
@@ -165,7 +166,7 @@ function attend(run: RoutineRun, line: RoutineLine): void {
 /** Queues the run's one second start; false when it already had it or is not a bot's run. */
 export function requeueOnce(run: RoutineRun, cause: RoutineRetryCause, failure: string, now: number,
   at = now + (cause === "rate_limited" ? RATE_LIMIT_RETRY_MS : ROUTINE_RETRY_MS)): boolean {
-  if (run.target !== "bot" || run.retried !== undefined) return false;
+  if (run.target !== "bot" || run.retried !== undefined || commandProblem(run)) return false;
   run.status = "queued";
   run.retried = cause;
   run.retryAt = at;
@@ -203,7 +204,7 @@ export function sessionHolds(input: { resumes: boolean; messages: ReadonlyArray<
  * usage limit, or a routine that calls a /command, which is only expanded where it is sent. */
 const startsAfresh = (run: Pick<RoutineRun, "retried" | "attentionCode">, prompt: string): boolean =>
   run.retried === "usage_limit" || run.attentionCode === "routines.server.backupSignedOut" || run.attentionCode === "routines.server.backupAi"
-  || /(?:^|\s)\/[A-Za-z][\w:-]*/.test(prompt);
+  || prompt.trimStart().startsWith("/");
 
 /** What a run's start sends: `first`, what its first start sent, alone; for the one second start, the short note when the
  * engine resumes a session that already holds `first` (`said`), else `first` again with the note. */
@@ -220,6 +221,8 @@ function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: Routin
 
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
+  const blocked = commandProblem(run);
+  if (blocked) return { queued: false, error: blocked };
   const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
   const again = run.retried ? codedLine("error", "routines.server.failedAfterRetry", { failure }) : fittedLine("error", failure, facts.text);
   const failed = (line: RoutineLine, alert?: RoutineAlert | null): RoutineRecovery => {

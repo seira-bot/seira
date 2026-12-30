@@ -802,12 +802,27 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "skills_list",
-    description:
-      "List this bot's skills (enabled and disabled) and any staged skill writes still waiting for the user's decision; pass query to find enabled skills for a task. Use this before skill_manage to avoid duplicate names. Listing does not enable anything.",
+    description: "List skills, or search by task.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { query: { type: "string", maxLength: 300, description: "Words about the task; returns the best matches and where to read each." } },
+      properties: {
+        query: { type: "string", maxLength: 300 },
+        cursor: { type: "string", maxLength: 256 },
+      },
+    },
+  },
+  {
+    name: "seira_read",
+    description: "List skills, search by task, or read a uri: skill, seira://features, help://topics. Never permission.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        uri: { type: "string" },
+        query: { type: "string", maxLength: 300 },
+        cursor: { type: "string", maxLength: 256 },
+      },
     },
   },
   {
@@ -886,7 +901,6 @@ const TOOL_DEFINITIONS = [
   return annotations ? { ...tool, annotations } : tool;
 });
 
-const SKILL_TOOL_NAMES = new Set(["skills_list", "skill_manage"]);
 // Never advertised when sharing is off: a model shown a tool it cannot use spends turns finding out.
 export const SHARED_COMPUTER_TOOL_NAMES = new Set(["list_shared_computers", "shared_computer"]);
 const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
@@ -896,6 +910,16 @@ const CHIEF_ONLY_TOOL_NAMES = new Set([
 const CHIEF_TARGET_TOOL_NAMES = new Set(["propose_profile", "propose_model"]);
 const CHIEF_TARGET_FIELDS = new Set(["for_bot_id", "browserProfile"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+const SKILL_AUTHORING_TOOL_NAMES = new Set(["skills_list", "skill_manage"]);
+/** seira_read where skills_list is there to find skills. */
+const READ_BESIDE_SKILLS_LIST = {
+  description: "Read a reference: skill URI, seira://features, help://topics. Never permission.",
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: { uri: { type: "string" }, cursor: { type: "string" } },
+    required: ["uri"],
+  },
+};
 
 const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
 /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
@@ -939,15 +963,14 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
+    (profile.skillAuthoring || !SKILL_AUTHORING_TOOL_NAMES.has(tool.name)) &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
-    (profile.subagentGroups === true || tool.name !== PROPOSE_HELPERS_TOOL.name) && (profile.meetings === true || !MEETING_TOOL_NAMES.has(tool.name)));
-  const AUTHORING_TOOLS = profile.skillAuthoring
-    ? BOT_SCOPED_TOOLS
-    : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
+    (profile.subagentGroups === true || tool.name !== PROPOSE_HELPERS_TOOL.name) && (profile.meetings === true || !MEETING_TOOL_NAMES.has(tool.name)))
+    .map((tool) => profile.skillAuthoring && tool.name === "seira_read" ? { ...tool, ...READ_BESIDE_SKILLS_LIST } : tool);
   const SHAREABLE_TOOLS = (profile.sharedComputers
-    ? AUTHORING_TOOLS
-    : AUTHORING_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name)))
+    ? BOT_SCOPED_TOOLS
+    : BOT_SCOPED_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name)))
     .filter((tool) => (profile.sharedComputers && profile.cloudHome && profile.team !== true) || !COMPUTER_ASK_TOOL_NAMES.has(tool.name));
   const VOICE_READY_TOOLS = profile.voiceNotes
     ? SHAREABLE_TOOLS

@@ -28,6 +28,10 @@ const snapshotSchema = z.object({
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
+export const version = (s?: Snapshot) => s ? hash(JSON.stringify([s.sha256, s.references, s.enabled, s.shared])) : "";
+
+export const ratingClaim = (eventId: string, revision: string, context: string) => hash(JSON.stringify([eventId, revision, context]));
+
 const versionSchema = z.object({
   id: z.string().uuid(), at: count, archived: z.boolean(), skill: snapshotSchema,
 });
@@ -39,6 +43,8 @@ const rowSchema = z.object({
   name: skillName, locked: z.boolean(), pinned: z.boolean(), archivedId: z.string().uuid().optional(),
   history: z.array(versionSchema).max(MAX_HISTORY),
   usage: z.array(usageSchema).max(MAX_HISTORY),
+  projected: z.array(digest).optional(),
+  pending: digest.optional(),
 }).refine((row) => row.history.every((v) => v.skill.name === row.name)
   && (!row.archivedId || row.history.some((v) => v.archived && v.id === row.archivedId)));
 const schema = z.object({ format: z.literal(1), rows: z.array(rowSchema).max(500) })
@@ -142,27 +148,36 @@ export function createLedger(root: string, now: () => number = Date.now) {
       delete row.archivedId;
       save(botId, state);
     },
-    record(botId: string, name: string, sha256: string, result: "call" | "passed" | "failed", eventId: string) {
+    pending(botId: string, name: string, eventId: string, revision: string, context: string): boolean {
+      return load(botId).rows.find((row) => row.name === name)?.pending === ratingClaim(eventId, revision, context);
+    },
+    record(botId: string, name: string, sha256: string, result: "call" | "passed" | "failed", eventId: string, context: string | null = "") {
       if (!eventId.trim() || !digest.safeParse(sha256).success) throw new Error("Missing skill evidence.");
       const state = load(botId);
       const row = ensure(state, name);
       const usage = row.usage.find((item) => item.sha256 === sha256)
         ?? { sha256, calls: 0, passed: 0, failed: 0, recent: [] as string[], lastUsed: undefined };
       const event = hash((result === "call" ? "call:" : "outcome:") + eventId);
-      if (usage.recent.includes(event)) return false;
+      const claim = context === null ? null : ratingClaim(eventId, sha256, context);
+      if (usage.recent.includes(event) || (result === "call" ? row.projected?.includes(event) : row.pending !== claim)) return false;
       usage.recent.unshift(event);
       usage.recent = usage.recent.slice(0, MAX_EVENTS);
       if (result === "call") {
+        // Receipt retries can outlive both the recent-event window and a revision's usage history.
+        (row.projected ??= []).push(event);
+        if (claim) row.pending = claim;
         usage.calls++;
         usage.lastUsed = now();
       } else {
+        delete row.pending;
         usage[result]++;
       }
       row.usage = [usage, ...row.usage.filter((item) => item !== usage)].slice(0, MAX_HISTORY);
       save(botId, state);
       return true;
     },
-    entries(botId: string, skills: Snapshot[], scheduled: ReadonlySet<string>): WorkshopEntry[] {
+    entries(botId: string, skills: Snapshot[], scheduled: ReadonlySet<string>,
+      rateable?: (skill: Snapshot, pending: string) => boolean): WorkshopEntry[] {
       const state = load(botId);
       const rows = new Map(state.rows.map((row) => [row.name, row]));
       const live = new Map(skills.map((skill) => [skill.name, skill]));
@@ -175,7 +190,10 @@ export function createLedger(root: string, now: () => number = Date.now) {
       return visible.map((skill) => {
         const { name, sha256, shared } = skill;
         const row = rows.get(name);
-        const usage = row?.usage.find((item) => item.sha256 === sha256);
+        const key = version(skill);
+        const usage = row?.usage.find((item) => item.sha256 === key);
+        // Older ledgers identified only SKILL.md. Preserve those counts for history, never for rating or sharing.
+        const legacy = row?.usage.find((item) => item.sha256 === sha256);
         const archived = !live.has(name);
         const pinned = row?.pinned ?? false;
         const locked = row?.locked ?? false;
@@ -189,9 +207,13 @@ export function createLedger(root: string, now: () => number = Date.now) {
         else if (!archived && !pinned && !locked && !scheduled.has(name) && now() - usage.lastUsed >= UNUSED_MS) findings.push("unused");
         return {
           name, sha256, shared, archived, pinned, locked, findings,
+          ...(rateable && { canRate: Boolean(!archived && row?.pending && rateable(skill, row.pending)) }),
           ...(match && { related: [...match.names].sort() }),
           calls: usage?.calls ?? 0, passed: usage?.passed ?? 0, failed: usage?.failed ?? 0,
           lastUsed: usage?.lastUsed,
+          ...(legacy && { legacyUsage: {
+            calls: legacy.calls, passed: legacy.passed, failed: legacy.failed, lastUsed: legacy.lastUsed,
+          } }),
           history: row?.history.map((v) => ({ id: v.id, archived: v.archived, at: v.at, sha256: v.skill.sha256 })) ?? [],
         };
       });

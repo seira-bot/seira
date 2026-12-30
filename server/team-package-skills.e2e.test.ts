@@ -13,6 +13,7 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
   const command = (...args: string[]) => runControlSeira([...args, "--url", url]);
   const instructions = (name: string, body: string) => `---\nname: ${name}\ndescription: Fixture instructions.\n---\n${body}\n`;
   const sharedText = instructions("source-check", "SHARED_SKILL_FIXTURE_MARKER");
+  const script = "print('reviewed script')\n";
   const privateText = instructions("private-notes", "PRIVATE_SKILL_FIXTURE_MARKER");
   const document = {
     format: "seira.package", version: 1,
@@ -24,7 +25,8 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
       agents: [{ key: "reviewer", name: "Package skill probe", appearance: { color: "cyan" },
         skills: ["source-check", "private-notes"] }],
       skills: { version: 1, entries: [
-        { name: "source-check", description: "Fixture instructions.", source: "package:fixture", instructions: sharedText, enabled: true },
+        { name: "source-check", description: "Fixture instructions.", source: "package:fixture", instructions: sharedText, enabled: true,
+          files: [{ path: "scripts/check.py", content: script }] },
         { name: "private-notes", description: "Fixture instructions.", instructions: privateText },
       ] },
     },
@@ -58,12 +60,14 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
     try {
       const saved = await post(`/api/share/${card.id}/save`, { path: savedTo });
       expect(readFileSync(join(saved.path, "skills", "source-check", "SKILL.md"), "utf8")).toBe(sharedText);
+      expect(readFileSync(join(saved.path, "skills", "source-check", "scripts", "check.py"), "utf8")).toBe(script);
       copied = await post("/api/share/import", { path: saved.path });
     } finally {
       rmSync(savedTo, { recursive: true, force: true });
     }
     const target = copied.bots.find((bot: { name: string }) => bot.name === "Package skill probe 2");
     expect(target).toBeDefined();
+    expect(readFileSync(join(workspaces, target.id, "skills", "source-check", "scripts", "check.py"), "utf8")).toBe(script);
     expect((await request(`/api/bots/${target.id}/skills`, {}, url)).skills.map((skill: { name: string; enabled: boolean }) => [skill.name, skill.enabled]).sort())
       .toEqual([["private-notes", false], ["source-check", false]]);
     await command("send", "--bot", target.id, "--text", "Confirm this isolated copy is ready.");

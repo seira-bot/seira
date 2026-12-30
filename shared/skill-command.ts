@@ -19,6 +19,16 @@ export function builtInSlashCommands(agents: boolean): readonly string[] {
   return agents ? BUILT_IN_SLASH_COMMANDS : BUILT_IN_SLASH_COMMANDS.filter((name) => !MAKE_COMMANDS.includes(name));
 }
 
+/** A command the host permits a person to invoke in the requested thread. */
+export interface SlashSkill {
+  name: string;
+  description: string;
+}
+
+export interface ManualSkillCommands {
+  commands: readonly SlashSkill[];
+}
+
 export interface SkillCommand {
   name: string;
   /** What followed the command, trimmed. Empty when the skill ran bare. */

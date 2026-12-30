@@ -527,15 +527,17 @@ describe("security: a person's todo reaches only bots that person may chat with"
 });
 
 describe("a todo that several people change", () => {
-  const names: Record<string, string> = { p_ana: "Ana", p_ben: "Ben" };
+  const names: Record<string, string> = { p_ana: "Ana", p_ben: "Ben", p_phone: "Rama's phone" };
   /** Rama is an admin. Ana and Ben are users, and Rama trusts Ben. */
   const rama: TodoPerson = { key: "p_rama" }, ben: TodoPerson = { key: "p_ben" };
   const ana: TodoPerson = { key: "p_ana", viewer: { kind: "member", email: "ana@example.com" } };
+  /** Paired with a code, without admin rights, so nobody knows whose it is. */
+  const phone: TodoPerson = { key: "p_phone" };
   /** A todo of `owner`. Atlas and Scout work on the same level, and Chief on a higher one. */
   function shared(owner = rama, draft: { botId?: string; repeat?: { time: string; weekdays: number[] } } = {}) {
     const trusted = new Set(["p_ben"]);
     const people = createTodoPeople({
-      actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => names[key]!, user: (key) => key in names,
+      actorKey: () => "", viewerFor: () => undefined, nameOf: (key) => names[key]!, user: (key) => key in names, known: (key) => key !== "p_phone",
       limited: (key) => key in names && !trusted.has(key), raises: (from, to) => to === "chief" && from !== "chief",
     });
     const s = setup({ people });
@@ -556,6 +558,15 @@ describe("a todo that several people change", () => {
       expect([opensAs(), changes()]).toEqual(["p_ana", [`Ana ${what}`]]);
       expect(todo()).toMatchObject({ madeBy: person, changes: [{ at: clock.now }] });
     }
+  });
+
+  it("opens as the user who changed it, also when a paired phone made it", () => {
+    const { change, opensAs } = shared(phone);
+    expect(opensAs()).toBe("p_phone");
+    change(ana, { note: "And open the safe" });
+    expect(opensAs()).toBe("p_ana");
+    change(ana, { note: "In the hall" });
+    expect(opensAs()).toBe("p_phone");
   });
 
   it("needs a bot from the start when a user adds it, and not when anyone else does", () => {

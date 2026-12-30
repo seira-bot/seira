@@ -20,7 +20,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/use-slash-skills", () => ({
-  useSlashSkills: (_botId: string | undefined, _threadId: string, active: boolean) =>
+  useSlashSkills: (_bot: Bot | undefined, active: boolean) =>
     active ? [{ name: "standup", description: "Writes the weekly standup note." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
@@ -40,6 +40,7 @@ describe("the / menu in the composer", () => {
 
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 404 }));
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
     restoreComposerDraft(draftId, { text: "", attachments: [] });
     container = document.createElement("div");

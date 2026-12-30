@@ -17,8 +17,10 @@ export interface TodoPeopleDeps {
   actorKey(auth: SessionAuth): string;
   viewerFor(auth: RequestAuth): TodoPerson["viewer"];
   nameOf(person: string): string;
-  /** Signs in to this self-hosted server as a user, trusted or not. */
+  /** Has no admin rights on this self-hosted server: a user, trusted or not, or a device. */
   user(person: string): boolean;
+  /** Signed in here as a user, so it is no device of the owner's. */
+  known(person: string): boolean;
   /** Their chats have a user's limits now. */
   limited(person: string): boolean;
   /** Whether bot `to` has a higher approval level than bot `from`, or than Ask without one. */
@@ -69,11 +71,13 @@ export function createTodoPeople(deps: TodoPeopleDeps) {
       return limited;
     },
 
-    /** Whom a todo's conversation opens as now, with their name when they did not make the todo. */
+    /** Whom a todo's conversation opens as now, with their name when they did not make the todo. A user goes before a device
+     * nobody can name, for what a user reads shows no skills. */
     opener({ person }: Pick<TodoRecord, "person">): { key?: string; name?: string } {
       if (!person?.before) return { key: person?.key };
       const maker = person.before.person?.key;
-      const key = [person.key, ...(person.others ?? []), maker].find((one) => one !== undefined && deps.limited(one)) ?? person.key;
+      const writers = [person.key, ...(person.others ?? []), maker].filter((one) => one !== undefined);
+      const key = writers.find((one) => deps.limited(one) && deps.known(one)) ?? writers.find(deps.limited) ?? person.key;
       return { key, ...(key === undefined || key === maker ? {} : { name: deps.nameOf(key) }) };
     },
 

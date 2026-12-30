@@ -56,6 +56,7 @@ export const USER_ERROR = {
   "serverError.routine.checks": "Choose checks from calendar, mail and runs",
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
   "serverError.routine.access": "Choose read-and-draft access or none",
+  "serverError.routine.readsOnly": "This routine only reads and drafts, and its AI can't leave its own skills out. Choose Claude Code, Codex, pi or an API model for it.",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
   "serverError.todo.repeats": "Someone else made this repeating todo, so you can't change what it does. Add one of your own, or ask an admin.",
   "serverError.todo.needsBot": "Choose a bot for this todo. Here, users choose the bot for their own todos.",

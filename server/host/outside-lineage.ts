@@ -38,8 +38,9 @@ export interface OutsideLineageDeps {
   active(): HandoffView[];
   language(threadId: string): string | undefined;
   /** A desktop app its owner shares: which turns a member drives, which conversations a member's turn may reach, and the
-   * line that says why they ask. Off a Cloud these are the only confined turns. */
-  member?: { driven(threadId: string): boolean; reads(fromThreadId: string, toThreadId: string): boolean };
+   * line that says why they ask. Off a Cloud these are the only confined turns. `answersUser` where a member can be
+   * someone nobody can name: whether a person known to be a user reads the conversation. */
+  member?: { driven(threadId: string): boolean; reads(fromThreadId: string, toThreadId: string): boolean; answersUser?(threadId: string): boolean };
 }
 
 export function createOutsideLineage(deps: OutsideLineageDeps) {
@@ -95,6 +96,12 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
 
   /** Work a guest's turn hands a teammate is the guest's too, however deep. */
   const cloudGuestDrivenHandoff = (nodeId: string | undefined): boolean => (deps.home || deps.member !== undefined) && handedFrom(nodeId).some(cloudGuestDriven);
+
+  /** Someone other than the owner reads what this conversation, or one that handed it the work, answers: no turn there may show the owner's skills. */
+  const answersOthers = (threadId: string, nodeId?: string): boolean => {
+    const readByOthers = (!deps.home && deps.member?.answersUser) || cloudGuestDriven;
+    return [threadId, ...handedFrom(nodeId)].some((id) => readByOthers(id));
+  };
 
   /** Where the confinement rests on the conversation's own records, a thread opened from it would start with none, at the bot's own level. */
   const outsideWorkStaysHere = (threadId: string): boolean => cloudGuestDriven(threadId) && (deps.team || deps.solo());
@@ -163,7 +170,7 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
   }
 
   return {
-    mark, carry, settle, mayReach, handsNoLevel, routineRunsConfined,
+    mark, carry, settle, mayReach, handsNoLevel, routineRunsConfined, handedFrom, answersOthers,
     outsideDrivenThread, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere,
     confinedWhy, guestEngineRefusal, personLineConfined,
   };

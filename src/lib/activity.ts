@@ -106,10 +106,10 @@ import type { ActivityOutcome, ActivityRow } from "../../shared/activity";
 
 export type { ActivityOutcome, ActivityRow };
 
-export interface ActivityDay {
+export interface ActivityDay<Row = ActivityRow> {
   label: string;
   key: string;
-  rows: ActivityRow[];
+  rows: Row[];
 }
 
 const localDayKey = (date: Date): string =>
@@ -134,8 +134,8 @@ export const activityLabel = (row: Pick<ActivityRow, "label" | "labelKey">): str
 export const activityApp = (row: Pick<ActivityRow, "app" | "appKey">): string | null =>
   row.app !== null && row.appKey?.startsWith("activity.app.") ? tFromServer(row.appKey, row.app) : row.app;
 
-export function groupActivityByDay(rows: ActivityRow[], now: Date): ActivityDay[] {
-  const days: ActivityDay[] = [];
+export function groupActivityByDay<Row extends { at: string }>(rows: Row[], now: Date): ActivityDay<Row>[] {
+  const days: ActivityDay<Row>[] = [];
   for (const row of rows) {
     const date = new Date(row.at);
     const key = localDayKey(date);
