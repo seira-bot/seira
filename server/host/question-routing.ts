@@ -37,6 +37,9 @@ export interface QuestionRoutingDeps {
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
   /** The thread's live run answers a line a person typed where a guest may write: no bot's line steers into it. */
   typedRun?(threadId: string): boolean;
+  /** Security invariant: what a user's conversation sends never joins a run that answers no user yet, since that run may
+   * know the skills. */
+  ownRun?(fromThreadId: string, toThreadId: string): boolean;
   /** Hands `text` to the turn running in `threadId`, read at its next step as a person's line sent mid-turn is; false when
    * its engine cannot take it now. */
   steer(threadId: string, text: string): Promise<boolean>;
@@ -152,7 +155,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const { sender, target, message } = input;
     // A line that is not the asker's never joins a run a person typed: it goes the way a line to a busy bot goes, in the queue,
     // and so it must not mark the run as unproven first.
-    if (running && deps.typedRun?.(running.threadId)) return undefined;
+    if (running && (deps.typedRun?.(running.threadId) || deps.ownRun?.(input.senderThreadId, running.threadId))) return undefined;
     if (running && !input.lends) deps.handedInUnproven(running.threadId);
     if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });

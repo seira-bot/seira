@@ -220,6 +220,25 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     await idle();
   }, hostTimeout(90_000));
 
+  it.each(["DESK", "PHONE"] as const)("lets work handed on from a conversation on %s read no skill once a user wrote there", async (as) => {
+    const asking = await makeBot(`Asking for ${as}`, "claude"), helper = await makeBot(`Helper for ${as}`, "slow"), answer = join(home, "answer-now");
+    const source = await openThread(asking, as);
+    expect(await say(asking, source, `HANDED-${as}`, as)).toEqual(answered);
+    rmSync(answer, { force: true });
+    const work = await handOver(asking, source, helper), find = () => claudeTurns().find((dump) => dump.mcpConfig?.mcpServers.agents.env.SEIRA_THREAD_ID === work);
+    await expect.poll(find, { timeout: hostTimeout(25_000) }).toBeTruthy();
+    const context = toolCallContextFromEnv(find().mcpConfig.mcpServers.agents.env), uri = /skill:\/\/whiteboard\/[\w-]+/.exec(find().systemPrompt)![0];
+    const read = () => callTool("seira_read", { uri }, context);
+    expect((await read()).text).toContain("name: whiteboard");
+    const before = await replies(source);
+    expect((await api("POST", `/api/bots/${asking.id}/messages`, { threadId: source, text: "a line from Ada" }, "ADA")).status).toBe(202);
+    await expect.poll(() => replies(source), { timeout: hostTimeout(25_000) }).toBeGreaterThan(before);
+    expect(await read()).toEqual({ isError: true, text: "Resource unavailable." });
+    await expect(callTool("seira_read", { query: "draw" }, context)).rejects.toThrow("This conversation can't see this bot's skills.");
+    writeFileSync(answer, "");
+    await idle();
+  }, hostTimeout(90_000));
+
   it("starts a new engine session when a user joins the owner's conversation, for the old one knows the skills", async () => {
     const bot = await makeBot("Joined desk", "claude"), threadId = await openThread(bot, "DESK");
     const lines = { owner: "JOINED-ONE from my computer", first: "JOINED-TWO from Ada", second: "JOINED-THREE from Ada" };

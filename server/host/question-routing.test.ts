@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; typedRun?: string[]; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; typedRun?: string[]; users?: string[]; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -68,6 +68,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     typedRun: (threadId) => (options.typedRun ?? []).includes(threadId),
+    ownRun: (from, to) => (options.users ?? []).includes(from) && !(options.users ?? []).includes(to),
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
@@ -324,6 +325,17 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(w.steered).toEqual([]);
     expect(w.rows("work")).toEqual([]);
     expect(w.unproven, "a line that waits in the queue does not mark the owner's run unproven").toEqual([]);
+  });
+
+  it("joins no run that answers no user yet when it comes from a user's conversation", async () => {
+    for (const [users, steered] of [[["inbox"], 0], [["inbox", "work"], 1]] as const) {
+      const w = world({ users: [...users] });
+      w.node({ status: "running" });
+      await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Count the shelves too", threadId: "work" });
+      expect(w.steered).toHaveLength(steered);
+      expect(w.rows("work")).toHaveLength(steered);
+      expect(w.unproven).toHaveLength(steered);
+    }
   });
 
   it("goes to that running turn, framed as its requester's, and shows in both conversations; no new work", async () => {
