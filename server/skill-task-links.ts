@@ -11,7 +11,7 @@ import { ensureTaskWorkspace, supportsWorkspaceFiles } from "./workspace.ts";
 
 const BRAND = "cb1e64f44c4597a1a081488c92ab44111c5b606d85b7bcb50d948c80235ffc26";
 const SERVE = "64f738ad5c5f455d274d967e1860f174559cd49ecd03c2b3a5c4797f892b64e3";
-const REVIEWED_ASSETS = new Map<string, Record<string, string>>([
+export const REVIEWED_ASSETS = new Map<string, Record<string, string>>([
   ["presentations", {
     "brand.example.json": BRAND,
     "deck.example.json": "5c64e24df63b00a5c8d8481e673d708149f4deecf293f6b39a5f9baf64629da7",
@@ -34,7 +34,7 @@ const REVIEWED_ASSETS = new Map<string, Record<string, string>>([
   ["social-posts", { "posts.html": "d169bf187658f16a87d8fc5c28fcd8c5a5d6637416345e7fe74212b62ea7bbbb" }],
   ["publish-to-netlify", {
     "deploy.mjs": "b4623f8481c93b2ba65727bb76fc144cc4473b408838d4bf4a9c2fec94dccd8f",
-    "site-record.md": "2fa8e7f094932a5a5be4dc9ed58a57126f581fb3f70830e71364a9c6a7c5853c",
+    "site-record.md": "2efade0f784abdc9d7ffa33942905f46bb2db9cb52ba06c2de57cb5616cede77",
   }],
 ]);
 
