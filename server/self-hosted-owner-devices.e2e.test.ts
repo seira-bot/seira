@@ -247,6 +247,19 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     await idle();
   }, hostTimeout(120_000));
 
+  it("shows no skill to the run of a user's routine, even when the owner starts it", async () => {
+    const bot = await makeBot("Routine desk", "claude");
+    for (const [as, words] of [["DESK", "ROUTINE-OWN"], ["ADA", "ROUTINE-ADA"]] as const) {
+      const made = await api("POST", "/api/routines", { name: words, botId: bot.id, prompt: words, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() } }, as);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((await api("POST", `/api/routines/${made.body.routine.id}/run`, {})).status).toBe(201);
+      await expect.poll(() => turnWith(words), { timeout: hostTimeout(25_000) }).toBeTruthy();
+      await idle();
+    }
+    expect(JSON.stringify(turnWith("ROUTINE-OWN"))).toContain("skill://");
+    expect(JSON.stringify(turnWith("ROUTINE-ADA"))).not.toContain("skill://");
+  }, hostTimeout(90_000));
+
   it("starts a turn of its own for a user's line that waited for the owner's, without skills and in a new session", async () => {
     const bot = await makeBot("Waiting desk", "slow"), threadId = await openThread(bot, "DESK");
     const send = async (text: string, as: Device) => expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text }, as)).status).toBe(202);
@@ -309,4 +322,23 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     await idle();
     expect(await say(grok, work, "and what did you find?", "DESK")).toEqual(answered);
   }, hostTimeout(120_000));
+
+  it("shows no skill to a user's words that run in a conversation which names no user", async () => {
+    const bot = await makeBot("Ongoing desk", "claude");
+    const made = await api("POST", "/api/routines", { name: "Ongoing", botId: bot.id, prompt: "ONGOING-OWN", sameConversation: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const { id } = made.body.routine;
+    const run = async (words: string) => {
+      expect((await api("POST", `/api/routines/${id}/run`, {})).status).toBe(201);
+      await expect.poll(() => turnWith(words), { timeout: hostTimeout(25_000) }).toBeTruthy();
+      await idle();
+      return ((await api("GET", "/api/routines")).body.runs as any[]).filter((one) => one.routineId === id && one.threadId).map((one) => one.threadId as string);
+    };
+    const [threadId] = await run("ONGOING-OWN");
+    // Not an admin, and not a user either.
+    expect(await say(bot, threadId!, "a line from my phone", "PHONE")).toEqual(answered);
+    expect((await api("PATCH", `/api/routines/${id}`, { prompt: "ONGOING-ADA" }, "ADA")).status).toBe(200);
+    expect(new Set(await run("ONGOING-ADA"))).toEqual(new Set([threadId]));
+    expect(JSON.stringify(turnWith("ONGOING-ADA"))).not.toContain("skill://");
+  }, hostTimeout(90_000));
 });

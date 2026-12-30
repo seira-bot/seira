@@ -2771,7 +2771,7 @@ const sharedVm = createSharedVmControl({ control: computerControl, store, mode: 
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
-  writer: (routineId) => cloudRoutineAuthors?.writer(routineId), starters: (threadId) => cloudThreadStarters(threadId), guestOpened: cloudGuestOpened, ownerPerson: cloudOwnerPerson, ...(DESKTOP_MANAGED ? { member: { driven: memberTurns.driven, reads: (from: string, to: string) => memberTurns.readable(from)(to) } } : SELF_HOSTED && !HOSTED_WORKSPACE ? { member: selfHostedMembers } : {}),
+  writer: (routineId) => cloudRoutineAuthors?.writer(routineId), starters: (threadId) => cloudThreadStarters(threadId), guestOpened: cloudGuestOpened, ownerPerson: cloudOwnerPerson, ...(DESKTOP_MANAGED ? { member: { driven: memberTurns.driven, reads: (from: string, to: string) => memberTurns.readable(from)(to) } } : SELF_HOSTED && !HOSTED_WORKSPACE ? { member: { ...selfHostedMembers, answersUser: (threadId: string) => selfHostedMembers.answersUser(threadId) || runsUsersWords(threadId) } } : {}),
   node: (id) => coordinator.node(id), active: () => coordinator.active(), language: (threadId) => threadLanguage(threadId),
 });
 const { outsideDrivenThread, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere, confinedWhy, guestEngineRefusal } = outsideLineage; const botApiManager = new BotApiManager(), /** One person's server (own-home.ts: no members, at most one admin and by address), read live; a personal Cloud is its owner's. */ botApiAsOwnerAvailable = () => sharedWorkspaceFullAccessEnabled() || (!HOSTED_WORKSPACE && !CLOUD_TEAM && oneOwner({ managed: false, shared: sharedMembership(), admins: signInAllowList().admins })); /** Fenced: a WhatsApp chat always, a Bot API thread unless its key acts as the owner now (bot-api-host.ts). */ function botApiThread(id: string): boolean { const owner = store.botByThread(id), task = owner && store.taskByThread(owner.id, id); return task?.whatsapp === true || Boolean(owner && task?.botApi && !(task.botApiAsOwner && botApiManager.actsAsOwner(owner.id) && botApiAsOwnerAvailable())); } const whatsappThread = (id: string): boolean => { const owner = store.botByThread(id); return Boolean(owner && store.taskByThread(owner.id, id)?.whatsapp); };
@@ -6784,6 +6784,12 @@ function delegatorOf(threadId: string): { threadId: string; botId?: string } | u
 function activeRoutineRunForThread(threadId: string): RoutineRun | null {
   const run = routines?.runForThread(threadId);
   return run && ["running", "waiting"].includes(run.status) ? run : null;
+}
+
+/** A run can go on in a conversation that names no user, so the writer of the words it carries counts too. */
+function runsUsersWords(threadId: string): boolean {
+  const run = activeRoutineRunForThread(threadId);
+  return run !== null && selfHostedMembers.user(memberRoutines.writer(run.routineId, run.workflowId, routines?.runWriter(run.id)));
 }
 
 function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId" | "externalRuntime">, threadId: string): HandoffOpener | undefined {
