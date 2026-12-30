@@ -1,6 +1,6 @@
 // What the server answers to the calls the companion sidecar forwards for a paired phone: it lists the workflows, opens
-// one, starts a run from its routine, reads the run and runs a failed step again. It changes no workflow. The sidecar's
-// own route list is tested in companion/test/routes.test.ts.
+// one, starts a run from its routine, reads the run, runs a failed step again and changes the words of a step. It changes
+// nothing else in a workflow. The sidecar's own route list is tested in companion/test/routes.test.ts.
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { expect, it, vi } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-seira.ts";
 
-it("lets a paired phone list, open, run and read a workflow, and change none", async () => {
+it("lets a paired phone list, open, run and read a workflow, and change only its words", async () => {
   const owner = randomBytes(32).toString("base64url");
   const companion = randomBytes(32).toString("base64url");
   const realFetch = globalThis.fetch;
@@ -73,11 +73,23 @@ it("lets a paired phone list, open, run and read a workflow, and change none", a
       ["POST", "/api/workflows", graph],
       ["PATCH", `/api/workflows/${saved.id}`, { ...graph, name: "Changed" }],
       ["DELETE", `/api/workflows/${saved.id}`, undefined],
+      ["POST", `/api/workflows/${saved.id}/words`, { updatedAt: saved.updatedAt, steps: [{ id: "b", text: "Changed" }] }],
       ["POST", `/api/workflows/${saved.id}/switch`, { enabled: true }],
       ["GET", `/api/workflows/${saved.id}/proposal`, undefined],
     ] as const) {
       expect((await phone(method, path, body)).status, `${method} ${path}`).toBe(403);
     }
     expect((await host("GET", "/api/workflows")).body.workflows.filter((item: any) => !item.builtIn)).toEqual([saved]);
+
+    const words = (body: unknown) => phone("PATCH", `/api/workflows/${saved.id}/words`, body);
+    const change = { updatedAt: saved.updatedAt, steps: [{ id: "b", text: "Write them up in five lines." }] };
+    expect(await words({ ...change, name: "Changed" })).toMatchObject({ status: 400, body: { code: "workflow_shape" } });
+    const changed = await words(change);
+    const { updatedAt } = changed.body.workflow;
+    expect(changed).toEqual({ status: 200, body: { workflow: { ...saved, updatedAt, steps: [saved.steps[0], { ...saved.steps[1], instruction: "Write them up in five lines." }] } } });
+    expect(updatedAt).toBeGreaterThan(saved.updatedAt);
+    expect(await words(change)).toMatchObject({ status: 409, body: { code: "workflow_changed" } });
+    expect((await host("GET", `/api/workflows/${saved.id}`)).body).toEqual(changed.body);
+    expect((await host("GET", "/api/routines")).body.routines.find((item: any) => item.id === routine.id).prompt).toContain("Write them up in five lines.");
   } finally { await desktop.close(); }
 }, 180_000);

@@ -7,7 +7,8 @@ import { DriverError, parseNetError } from "./errors.ts";
 import { evaluate, valueInWorld, type EvaluateOptions } from "./evaluate.ts";
 import { FileChoosers, setInputFiles } from "./files.ts";
 import { FrameTree, type FrameTreeNode } from "./frames.ts";
-import { PageHealth, type HealthReport } from "./health.ts";
+import { PageHealth, type HealthReport, type HumanCheck } from "./health.ts";
+import { openHumanChecks } from "./human-checks.ts";
 import { Mouse, type Point } from "./input.ts";
 import { Navigations } from "./navigations.ts";
 import { Keyboard } from "./keyboard.ts";
@@ -418,6 +419,11 @@ export class CdpPage implements ActionContext, WaitContext {
 
   takeHealth(): HealthReport {
     return this.health.take(this.frames.all());
+  }
+
+  /** The human checks a person still has to answer; null when a dialog, which holds the page's scripts, or `stopped` left it unknown. */
+  async openHumanChecks(waitMs: number, stopped: () => boolean): Promise<HumanCheck[] | null> {
+    return openHumanChecks(this.frames, waitMs, () => this.dialogs.pending !== null || stopped());
   }
 
   /** What a copy or cut key press just put on the page's clipboard, from any frame. */

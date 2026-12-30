@@ -30,7 +30,7 @@ export function CloudRoomCardView({ view, upgrade, browser, upgraded, restart, o
             {restart === "asking" && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
             {t("roomCard.restartNow")}
           </button>
-          <p className="mt-1.5 text-center text-[11px] leading-4 text-ink-secondary">{t("roomCard.restartHint")}</p>
+          <p className="mt-1.5 text-center text-[12px] leading-4 text-ink-secondary">{t("roomCard.restartHint")}</p>
         </>}
         {children}
       </section>

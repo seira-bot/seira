@@ -59,6 +59,8 @@ export interface WorkflowHostDeps {
   takesFrom?: WorkflowRunnerDeps["takesFrom"];
   /** Whether the AI the bot has in the chat `threadId` may have text said in `other`. */
   mayRead?(botId: string, threadId: string, other: string): boolean;
+  /** Whether a step of this run may go on in a conversation an earlier step or run worked in. */
+  mayJoin?(run: RoutineRun, threadId: string): boolean;
   boardTodo?(run: RoutineRun, stepId: string, title: string): string;
   spendingNote?: WorkflowRunnerDeps["spendingNote"];
   /** Where a room goal's steps run: its room, and each bot step as a turn of that bot there. */
@@ -144,7 +146,7 @@ export function createWorkflowHost(deps: WorkflowHostDeps): WorkflowHost {
   const threadFor = (run: RoutineRun, botId: string, options: StepThreadOptions): string | null => {
     if (run.target === "room-goal") return run.threadId ?? null;
     if (!options.own && botId === run.botId && run.threadId) return run.threadId;
-    if (options.reuse && continuesChat(deps.store, botId, options.reuse, deps.routines()?.runForThread(options.reuse) ?? null,
+    if (options.reuse && deps.mayJoin?.(run, options.reuse) !== false && continuesChat(deps.store, botId, options.reuse, deps.routines()?.runForThread(options.reuse) ?? null,
       { modelSelection: deps.chatModel(botId, run, options.modelSelection), access: options.access,
         mayRead: (threadId) => deps.mayRead?.(botId, threadId, threadId) ?? true })) {
       deps.store.patchTask(botId, options.reuse, { routineRunId: run.id, unread: false });

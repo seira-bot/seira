@@ -227,6 +227,24 @@ test("the first-boot host key is replaced before the install, and only the new k
   } finally { await w.close(); }
 });
 
+test("a created server that installs without a link ends the run and is kept", async () => {
+  const { w, access, hostKey } = await cloudWorld();
+  try {
+    writeFileSync(path.join(w.box, "no-link"), "");
+    const { api } = fakeApi();
+    const r = run(w, [access, hostKey], api);
+    const ran = r.cloud.start({ plan: "cx23", location: "fsn1", email: "me@example.com" });
+    await until(() => r.events.find((event) => event.type === "checks"), "the checks");
+    void r.sessions[0].install({});
+    await until(() => r.events.find((event) => event.type === "askCode"), "the code question");
+    r.sessions[0].sendCode("12345678");
+    await until(() => r.events.find((event) => event.type === "installed"), "installed");
+    await ran;
+    assert.equal(r.cloud.serverName(), null);
+    assert.equal(await r.cloud.removeServer(), false);
+  } finally { await w.close(); }
+});
+
 test("after a drop, a server still showing the first-boot key is refused", async () => {
   const { w, access, hostKey } = await cloudWorld();
   try {

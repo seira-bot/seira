@@ -132,6 +132,24 @@ it("fails a routine that crashes again on its retry, says so, and never retries 
   expect(await s.runs()).toHaveLength(1);
 }, hostTimeout(150_000));
 
+it("takes a failed run off Needs you once its person goes on in its conversation and the bot finishes", async () => {
+  const s = await server();
+  const needs = async () => ((await s.api("GET", "/api/needs-you")).items as any[]).map((item) => item.id);
+  const card = async (id: string) => ((await s.api("GET", "/api/board")).cards as any[]).find((one) => one.id === `routine:${id}`);
+  s.engine("api-error", { FAKE_CLAUDE_API_ERROR: DEAD_TOOL_SERVER });
+  const { id } = await s.runNow((await s.routine()).id);
+  await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toBe("failed");
+  const { threadId } = await s.run(id);
+  await expect.poll(needs, { timeout: hostTimeout(15_000) }).toContain(`routine:${id}`);
+  expect(await card(id)).toMatchObject({ column: "needs-you", state: "failed" });
+
+  s.engine("happy");
+  await s.api("POST", `/api/bots/${s.bot.id}/messages`, { threadId, text: "Try that again." });
+  await expect.poll(needs, { timeout: hostTimeout(30_000) }).not.toContain(`routine:${id}`);
+  expect(await card(id)).toMatchObject({ column: "done", state: "completed" });
+  expect(await s.run(id)).toMatchObject({ status: "failed" });
+}, hostTimeout(120_000));
+
 it("starts a routine whose tool server is dead once, not twice: one request to the AI, and the run row says why it failed", async () => {
   const s = await server();
   const requests = join(s.dataDir, "claude-requests.ndjson");

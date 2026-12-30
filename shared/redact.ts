@@ -93,8 +93,13 @@ const looksLikeKey = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(valu
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
 /** `scheme://user:secret@host` — the password in a URL's userinfo. The user may be empty (`redis://:secret@host`) and
  * the password may hold `@`: it runs to the last `@` before the path. The scheme is read backwards from `://`, so a long
- * `a.a.a.…` run is never re-read from each of its boundaries. */
-const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
+ * `a.a.a.…` run is never re-read from each of its boundaries.
+ * A name=value rule in front of this one may have masked the scheme (`token=postgres://…`), so a mark, or the hole
+ * `secretSpans` puts in its place, counts as a scheme too. */
+const URL_USERINFO = /(?<=(?:\b[a-z][a-z0-9+.-]*|[»\uE000]):\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)(@)/gi;
+/** `secret=<token>=value`: the token is masked by its shape, which leaves the value after it with no name of its own. What
+ *  is itself a name (`=pwd=value`, `=pwd: value`) stays, so that a later masker still finds what follows it. */
+const VALUE_AFTER_MASKED = /(?<=(?:api[_-]?key|apikey|secret|token|password|passwd)s?=(?:«redacted \d+ chars»|\uE000+)=)(?![A-Za-z0-9._~+/-]*["']?(?:[ \t]*:|[ \t]+=|=+(?:[^\s="']|["'][^\s,;)\]}])|=[ \t]+[^\s=]))[A-Za-z0-9._~+/-]+={0,2}/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
@@ -249,10 +254,46 @@ function maskOversize(text: string): string {
   return fillTo(`[redacted ${units} chars]`, units, bytes) ?? fillTo("", units, bytes) ?? "";
 }
 
+/** A secret's name at the end of a longer match. It belongs to the value that follows it, not to the match. */
+const GLUED_NAME = /(?:(?:--(?:auth-)?)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?|bearer)$/i;
+const ASSIGNS = /^["']?[ \t]*[:=]/;
+const VALUE_START = /^["']?[ \t]*(?:[:=][ \t]*)?["']?(?=[^\s"',;&|:=])/;
+const ANOTHER_NAME =
+  /^(?:--|https?:\/\/|«redacted|[A-Za-z0-9_.-]+=(?!=*(?:[\s"']|$))|[^\s"']*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie|bearer|key)s?["']?(?=[:=\s]|$))/i;
+
+/** Whether the text after a kept name starts with its value. A name kept in front of another name would take that
+ * name as its value and leave the real value in the text. */
+export function valueFollows(rest: string): boolean {
+  const head = rest.slice(0, 200);
+  const start = VALUE_START.exec(head);
+  return start !== null && !ANOTHER_NAME.test(head.slice(start[0].length));
+}
+
+/** The name a URL or a query ends with. Security invariant: a masker that cuts a URL writes it back, or the value
+ * after the next space or quote has no name left and stays in the text. */
+export function trailingSecretName(cut: string): string {
+  return /(?:(?:--)?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?["']?[:=]?|bearer)$/i.exec(cut.slice(-32))?.[0] ?? "";
+}
+
+/** True when the user info of a URL holds a separator and then a named secret: the `@` then ends a value, not the user
+ * info, so no part of the rest of that URL is safe to keep. */
+export function userInfoHoldsNamedSecret(userInfo: string): boolean {
+  return /[,;|&@][^,;|&@]*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie)s?["']?[:=]/i.test(userInfo);
+}
+
 /** Every shape but a private key block. Only the values change, so `hide` alone decides where the rest of the text stands. */
 function hideShapes(text: string, hide: Hide): string {
   let out = text;
-  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => hide(m));
+  for (const re of KEY_PREFIXES) {
+    out = out.replace(re, (m: string, at: number, whole: string) => {
+      const rest = whole.slice(at + m.length, at + m.length + 200);
+      const glued = GLUED_NAME.exec(m)?.[0] ?? "";
+      // A flag and `Bearer` take their value after a space, a name needs `=` or `:`.
+      const takesSpace = /^(?:--|bearer$)/i.test(glued) && /^[ \t]/.test(rest);
+      const name = (ASSIGNS.test(rest) || takesSpace) && valueFollows(rest) ? glued : "";
+      return `${hide(m.slice(0, m.length - name.length))}${name}`;
+    });
+  }
   out = hideJwts(out, hide);
   out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${hide(tok)}`);
   out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${hide(creds)}`);
@@ -261,6 +302,7 @@ function hideShapes(text: string, hide: Hide): string {
   out = out.replace(KEY_SUFFIX_COLON, (m, sep: string, quote: string, value: string) => (looksLikeKey(value) ? `${sep}${quote}${hide(value)}${quote}` : m));
   out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${hide(value)}${quote}`);
   out = out.replace(URL_USERINFO, (_m, user: string, secret: string, at: string) => `${user}${hide(secret)}${at}`);
+  out = out.replace(VALUE_AFTER_MASKED, (value) => hide(value));
   return out;
 }
 

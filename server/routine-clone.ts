@@ -20,7 +20,8 @@ export function snapshotRun(run: RoutineRun): RoutineRun {
   };
 }
 
-export function cloneRun(run: RoutineRun): RoutineRun {
+/** Without `writer`: it names a person, and copies reach clients (`RoutineManager.runWriter` reads it). */
+export function cloneRun({ writer: _writer, ...run }: RoutineRun): RoutineRun {
   const copy = snapshotRun(run);
   // Only the host owns dispatch evidence and pending Workshop projections.
   if (copy.command) delete copy.command;

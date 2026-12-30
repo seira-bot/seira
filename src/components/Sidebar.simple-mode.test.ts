@@ -329,8 +329,8 @@ describe("bot-first sidebar", () => {
   });
 
   it.each([
-    { advanced: false, density: "icons", slot: "size-9", spacing: ["h-[54px]", "justify-center"], name: "font-semibold", preview: "text-[11px]" },
-    { advanced: true, density: "icons", slot: "size-12", spacing: ["justify-center", "px-1", "py-1.5"], name: "font-semibold", preview: "text-[11px]" },
+    { advanced: false, density: "icons", slot: "size-9", spacing: ["h-[54px]", "justify-center"], name: "font-semibold", preview: "text-[12px]" },
+    { advanced: true, density: "icons", slot: "size-12", spacing: ["justify-center", "px-1", "py-1.5"], name: "font-semibold", preview: "text-[12px]" },
       ] as const)("sizes group chat rows in $density density (advanced $advanced)", ({ advanced, density, slot, spacing, name, preview }) => {
     fixture.advanced = advanced;
     const group: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], messages: [], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1 };
@@ -354,7 +354,7 @@ describe("bot-first sidebar", () => {
     expect(String(row.props.className).split(" ")).toEqual(expect.arrayContaining(["gap-2.5", "rounded-lg", "md:h-[52px]"]));
     expect(markup).toMatch(/truncate text-ink text-\[13px\] leading-5 font-medium/);
     expect(markup).toMatch(/min-w-0 shrink overflow-hidden whitespace-nowrap text-\[12px\] tabular-nums text-ink-tertiary/);
-    expect(markup).toMatch(/truncate text-\[12px\] leading-4 text-ink-tertiary/);
+    expect(markup).toMatch(/truncate text-\[13px\] leading-4 text-ink-tertiary/);
     expect(markup).not.toContain("data-testid=\"unread-dot\"");
     const unread = renderToStaticMarkup(createElement(GroupListItem, { group: { ...group, unread: true }, density: "comfortable", onMenu: vi.fn() }));
     expect(unread).toMatch(/data-testid="unread-dot"[^>]*class="[^"]*\bbg-accent\b/);

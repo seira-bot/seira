@@ -6,7 +6,7 @@ import { countsAsNeed, type NeedsYouItem } from "../shared/today.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
 import { SEES_EVERYTHING, VisibleSet, routineVisible, startRunVisible } from "./bot-visibility.ts";
 import { DATA_DIR } from "./config.ts";
-import { closeMessageDb } from "./message-db.ts";
+import { closeMessageDb, personCarriedOn } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
 import { needsYouNow, todayReport, type TodaySources, type TodayViewer } from "./today.ts";
 import { boardView, type BoardSources } from "./board.ts";
@@ -368,6 +368,33 @@ describe("failed work in needs you", () => {
     expect(needsYouNow({ ...sources, closed: (id: string) => (id === "handoff:h1" ? { at: at(11), by: { kind: "person" as const, name: "Ana" } } : undefined) }, ADMIN, NOW)
       .map((item) => item.id)).toEqual(["routine:run-1"]);
     expect(needsYouNow(sources, { ...ADMIN, admin: false, thread: (threadId) => threadId !== task.threadId, run: () => false }, NOW)).toEqual([]);
+  });
+
+  it("drops one that its person carried on with in the same conversation, here and on the Board", () => {
+    const w = world();
+    const task = w.store.createTask(w.pepper.id, "Launch post", false)!;
+    const report = w.store.createTask(w.atlas.id, "Weekly report", false)!;
+    w.runs.push(failedRun(w.atlas.id, report.threadId));
+    const work = { handoffs: () => [handoff(w.pepper.id, task.threadId)], carriedOn: personCarriedOn };
+    const everyone = { thread: () => true, bot: () => true, audience: () => true, routine: () => true };
+    const left = () => needsYouNow({ ...w.sources(), ...work }, ADMIN, NOW).map((item) => item.id);
+    const cards = () => boardView({ ...work, threads: [], runs: () => w.runs }, everyone, NOW).cards.map((card) => [card.id, card.column, card.state, card.updatedAt, card.error]);
+    const ask = (threadId: string, time: number, extra: Partial<Message> = {}) => w.say(threadId, { role: "user", kind: "text", text: "Go on", at: time, ...extra }).id;
+    const both = ["handoff:h1", "routine:run-1"];
+
+    const early = ask(task.threadId, at(10, 4));
+    w.digest(task.threadId, w.pepper.id, at(10, 6), "late-summary", "Done.", true, early);
+    w.digest(task.threadId, w.pepper.id, at(10, 10), "peer", "Done.", true, ask(task.threadId, at(10, 9), { peerAsk: { botId: w.atlas.id, name: "Atlas" } }));
+    w.digest(report.threadId, w.atlas.id, at(10, 10), "next-run", "Done.", true, ask(report.threadId, at(10, 9), { automated: true }));
+    w.digest(task.threadId, w.pepper.id, at(10, 20), "failed-again", "", false, ask(task.threadId, at(10, 19)));
+    w.digest(task.threadId, w.atlas.id, at(10, 30), "other-bot", "Done.", true, ask(task.threadId, at(10, 29)));
+    expect(left()).toEqual(both);
+
+    w.digest(task.threadId, w.pepper.id, at(11), "went-on", "Done.", true, ask(task.threadId, at(10, 50)));
+    expect(left()).toEqual(["routine:run-1"]);
+    w.digest(report.threadId, w.atlas.id, at(12), "went-on-too", "Done.", true, ask(report.threadId, at(11, 50)));
+    expect(left()).toEqual([]);
+    expect(cards()).toEqual(expect.arrayContaining([["handoff:h1", "done", "completed", at(11), undefined], ["routine:run-1", "done", "completed", at(12), undefined]]));
   });
 
   it("leaves out a to-do with no bot, which waits in To do", () => {

@@ -97,6 +97,15 @@ describe("local thread visibility", () => {
     expect(second).toHaveBeenCalledTimes(2);
   });
 
+  it("tells the server's copy of the window's settings about a change here", async () => {
+    const preference = await import("./thread-preferences");
+    const { onWindowPrefChanged } = await import("./window-pref-changes");
+    const report = vi.fn();
+    onWindowPrefChanged(report);
+    preference.setShowThreads(false);
+    expect(report).toHaveBeenCalledOnce();
+  });
+
   it("follows cross-window changes and clear, ignoring other storage", async () => {
     const preference = await import("./thread-preferences");
     preference.useShowThreadsChoice();

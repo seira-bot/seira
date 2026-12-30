@@ -231,3 +231,19 @@ describe("a route built without the rule", () => {
     expect(owners.decidesRetry("t")).toBe(false);
   });
 });
+
+describe("a person whose turns are confined", () => {
+  const owners = (request: ReturnType<RunOwnersDeps["directRequest"]>) => createRunOwners({ shared: () => false, directRequest: () => request, roomRequestMessageId: () => undefined,
+    isRoom: () => false, messages: () => [], personName: () => undefined, language: () => undefined, guests: () => true, ownRun: (threadId, person) => threadId === "open" && person === TOM });
+  const tom = { name: "Tom", id: TOM }, priyas = { name: "Priya", id: PRIYA };
+
+  it("never joins a run that isn't, also one no person's line started", () => {
+    for (const request of [undefined, { messageId: "m1", automation: "schedule" }]) {
+      expect(owners(request).typedArrival("open", tom, true)).toBe("queue");
+      expect(owners(request).joinRefusal("open", [priyas, tom], { person: PRIYA, admin: true })).not.toBeNull();
+      expect(owners(request).typedArrival("open", priyas, true)).toBe("as-today");
+      expect(owners(request).joinRefusal("open", [priyas], { person: PRIYA, admin: true })).toBeNull();
+      expect(owners(request).typedArrival("confined", tom, true)).toBe("as-today");
+    }
+  });
+});

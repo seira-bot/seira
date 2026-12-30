@@ -6,24 +6,9 @@
 // level, as an admin's do; they keep the user scope everywhere else. The desktop app and a Cloud keep their own rules
 // (shared-desktop.ts, outside-lineage.ts).
 //
-// This server's skills need a stricter answer than "no admin": a turn whose answer a user reads gets none of them, and
-// never starts on an engine that can't leave its own out. The owner's own phone, or a device since replaced, is no
-// admin either, and refusing it would lock the owner out of their own conversation, so only a person known to have
-// signed in as a user counts (server-users.ts). A device nobody can name runs without a shell, on every engine.
-
-import type { ProviderAdapter } from "../contracts.ts";
-import { serverLine } from "../server-lines.ts";
-
-type MemberEngine = Pick<ProviderAdapter["capabilities"], "guestTurns" | "hidesOwnSkills">;
-
-/** What a user's conversation gets on an engine: nothing ("refused") where the engine's own skills would load, the
- * engine's own shell where it keeps one ("shell"), else the guest's tool set alone. */
-export type MemberEngineAccess = "refused" | "shell" | "confined";
-
-export function engineForMembers(engine: MemberEngine): MemberEngineAccess {
-  if (!engine.hidesOwnSkills) return "refused";
-  return engine.guestTurns === "confined" ? "confined" : "shell";
-}
+// This server's skills need a stricter answer than "no admin": a turn whose answer a user reads gets none of them where
+// the engine can leave its own out, and Seira hands it none on any engine. The owner's own phone, or a device since
+// replaced, is no admin either, so only a person known to have signed in as a user counts (server-users.ts).
 
 export interface SelfHostedMemberDeps {
   /** A self-hosted server: not the desktop app, not a Cloud home, not a hosted workspace. */
@@ -40,12 +25,10 @@ export interface SelfHostedMemberDeps {
   starter(threadId: string): string | undefined;
   /** The person behind each line a person wrote in the conversation, oldest first. */
   writers(threadId: string): readonly (string | undefined)[];
-  /** The language of a line in this conversation. */
-  language(threadId: string): string | undefined;
 }
 
 export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
-  /** Users sign in to this self-hosted server, so what an engine gives their conversations matters (`engineForMembers`). */
+  /** Users sign in to this self-hosted server, so their conversations run without a shell where the engine can. */
   const active = (): boolean => deps.selfHosted && deps.shared();
   /** A person whose admin device is gone counts as a member, so their conversation only asks more. */
   const member = (person: string | undefined): boolean => person !== undefined && person !== "" && !deps.admins().has(person) && !deps.trusted().has(person);
@@ -57,13 +40,10 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   /** The same for a user: they read what every turn there answers. */
   const answersUser = (threadId: string): boolean => active() && everyone(threadId).some(user);
   /** The person sending this turn is a member: their first line in someone else's conversation is not written yet. */
-  const sends = (person: string | undefined): boolean => active() && member(person);
-  /** Security invariant: a turn a user sends, one of a conversation they wrote in, or one doing work such a conversation
-   * handed on (`handedFrom`) never starts on an engine that refuses users. The words for whoever reads that conversation,
-   * or undefined when the turn may start. */
-  const engineRefusal = (engine: MemberEngine, threadId: string, sender?: string, handedFrom: readonly string[] = []): string | undefined =>
-    engineForMembers(engine) === "refused" && (user(sender) || [threadId, ...handedFrom].some(answersUser))
-      ? serverLine(deps.language(threadId), "server.selfHosted.engineRefusal") : undefined;
+  const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
+  /** Security invariant: a member's line never joins a run that started before their first line here, since that run may
+   * have a shell. */
+  const ownRun = (threadId: string, person: string | undefined): boolean => sends(person) && !driven(threadId);
   const people = (threadId: string): Set<string> =>
     new Set(everyone(threadId).filter((person): person is string => member(person)));
   /** Security invariant: who work handed on from a member's conversation opens its new conversation as, so that
@@ -81,5 +61,5 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
     const from = people(fromThreadId);
     return [...people(toThreadId)].every((person) => from.has(person));
   };
-  return { driven, answersUser, sends, reads, member, user, active, memberOf, engineRefusal };
+  return { driven, answersUser, sends, ownRun, reads, member, user, active, memberOf };
 }

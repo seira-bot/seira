@@ -144,14 +144,6 @@ describe("the bot's model in Bot settings", () => {
     instances.splice(0, 1, engine("primary", "Primary", ["p"]));
   });
 
-  it("says when this server's users can't chat with the bot on its AI, for a new bot too, and what to choose instead", () => {
-    const note = "Users can&#x27;t chat with this bot: its AI can&#x27;t hide the skills installed on this server. To let them, choose Claude Code, Codex or an API model.";
-    for (const draft of [false, true]) expect(render(draft)).not.toContain(note);
-    instances.splice(0, 1, { ...engine("primary", "Primary", ["p"]), refusesUsers: true } as InstanceInfo);
-    for (const draft of [false, true]) expect(render(draft)).toContain(note);
-    instances.splice(0, 1, engine("primary", "Primary", ["p"]));
-  });
-
   it("leaves the hint out while a bot is still being made", () => {
     expect(render(true)).not.toContain(hint);
   });

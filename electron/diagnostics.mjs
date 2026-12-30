@@ -69,8 +69,10 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // google oauth client secrets
   /\b4(?:\\?\/|%2[Ff])0(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{20,}/g, // google sign-in codes; mixed case keeps `4/0` fractions and hex paths
 ];
+// Starts at the secret word, not at the start of the whole name: a free-length prefix is read again from every dot and
+// hyphen in it, which costs quadratic time. The rest of the name stays in place either way.
 const KEY_VALUE_PAIR =
-  /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
+  /((?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;
 const AUTHORIZATION =
   /\b(authorization)["']?\s*[:=]\s*(?:"|')?([A-Za-z][A-Za-z0-9_-]*\s+[A-Za-z0-9._~+/=-]+)(?:"|')?/gi;
 const COOKIE = /\b((?:set-)?cookie)["']?\s*[:=]\s*("[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)/gi;
@@ -87,18 +89,54 @@ const VALUE_PART = String.raw`("[^"]*"|'[^']*'|[^\s"',;)\]}]+)`;
 // The credentials of a link glued to an earlier one. Masked after every other rule: a mark made first would cut a
 // secret's name from its value, or make the value look already masked. A mark in it needs its space, so it reads one way.
 const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
+// `scheme://user:password@host` for any scheme: a database address holds its password here. An earlier rule may have
+// masked the scheme, so a mark counts as one. Same shape as the shared masker's rule.
+const ADDRESS_PASSWORD = /(?<=(?:\b[a-z][a-z0-9+.-]*|»):\/\/)([^\s/:@'"]*:)([^\s/'"«»]+)@/gi;
+const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)$/i;
+
+// `<token>--token value`: once the token is masked, the flag stands against the mark. A value that is itself a
+// name (`password:`) stays, so that a later masker still finds what follows it. The flag is matched forwards
+// from the mark: a look back over the blanks would be read again at every blank of a long run.
+const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
+
+// `<token>--token name=value`, `<token>--token name: value`: masking the name as the flag's value would leave
+// the value with no name for a later masker, and a line can carry a second such pair, so the rest is masked.
+// A name or flag that ends the line stays: its value is on the next one.
+const NAMED_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/-]+["']?[ \t]*[:=]+[ \t]*[^ \t=:])(.+)/gi;
+const NAME_AT_LINE_END = /(?:--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie)["']?[ \t]*[:=])[ \t]*$/i;
+
+// Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
+const TRAILING_SECRET_NAME = new RegExp(
+  `(?:(?:--)?(?:${CREDENTIAL_ENV_NAMES.join("|")}|api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|access[_-]?key|private[_-]?key|[_-]key|cookie)s?["']?[:=]?|bearer)$`,
+  "i",
+);
+const NAMED_SECRET_IN_USER_INFO =
+  /[,;|&@][^,;|&@]*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie)s?["']?[:=]/i;
+const VALUE_START = /^["']?[ \t]*(?:[:=][ \t]*)?["']?(?=[^\s"',;&|:=])/;
+const ANOTHER_NAME =
+  /^(?:--|https?:\/\/|«redacted|[A-Za-z0-9_.-]+=(?!=*(?:[\s"']|$))|[^\s"']*?(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|pass|authorization|cookie|bearer|key)s?["']?(?=[:=\s]|$))/i;
+const trailingSecretName = (cut, rest) => {
+  const head = rest.slice(0, 200);
+  const start = VALUE_START.exec(head);
+  if (!start || ANOTHER_NAME.test(head.slice(start[0].length))) return "";
+  return TRAILING_SECRET_NAME.exec(cut.slice(-64))?.[0] ?? "";
+};
 
 export function redactSecretsInLine(line) {
   let out = String(line ?? "");
   // Updater errors include signed redirect URLs: keep host and path, never userinfo, query or fragment.
   // A redaction mark holds spaces, so a URL reads it as one piece.
-  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url) => {
+  out = out.replace(/\bhttps?:\/\/(?:«redacted[^«»\r\n]*»|[^\s"'<>])+/gi, (url, at, whole) => {
+    const rest = whole.slice(at + url.length, at + url.length + 200);
     const query = url.search(/[?#]/);
     const address = query < 0 ? url : url.slice(0, query);
+    const userInfo = /^https?:\/\/([^/]*)@/i.exec(address)?.[1];
+    if (userInfo !== undefined && NAMED_SECRET_IN_USER_INFO.test(userInfo)) {
+      return `${address.slice(0, address.indexOf("//") + 2)}«redacted credentials»${trailingSecretName(url, rest)}`;
+    }
     return address.replace(/^(https?:\/\/)[^/]*@/i, "$1«redacted credentials»@")
-      + (query < 0 ? "" : "?«redacted URL parameters»");
+      + (query < 0 ? "" : `?«redacted URL parameters»${trailingSecretName(url.slice(query + 1), rest)}`);
   });
-  const alreadyMasked = (value) => String(value).includes("«redacted");
   for (const name of CREDENTIAL_ENV_NAMES) {
     out = out.replace(
       new RegExp(`\\b(${name})["']?\\s*[:=]\\s*${VALUE_PART}`, "gi"),
@@ -109,11 +147,31 @@ export function redactSecretsInLine(line) {
   out = out.replace(COOKIE, (_match, key, value) => `${key}=${mask(unquote(value))}`);
   out = out.replace(BEARER, (_match, lead, token) => `${lead}${mask(token)}`);
   out = out.replace(PEM_BLOCK, (_match, open, close) => `${open}«redacted private key»${close}`);
-  out = out.replace(KEY_VALUE_PAIR, (_match, key, value) =>
-    alreadyMasked(value) ? _match : `${key}=${mask(unquote(value))}`,
-  );
-  for (const format of CREDENTIAL_TOKEN_FORMATS) out = out.replace(format, (found) => mask(found));
-  return out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
+  out = out.replace(KEY_VALUE_PAIR, (_match, key, value) => {
+    const marked = value.indexOf("«redacted");
+    if (marked < 0) return `${key}=${mask(unquote(value))}`;
+    // Text before a mark is part of the value and still readable. An `@` there ends the user info of a link, which
+    // the last step still has to find.
+    const head = unquote(value.slice(0, marked));
+    if (head.includes("@")) return _match;
+    return head ? `${key}=${mask(head)}${value.slice(marked)}` : _match;
+  });
+  for (const format of CREDENTIAL_TOKEN_FORMATS) {
+    out = out.replace(format, (found, ...rest) => {
+      // A token shape can run on into a flag; the flag stays when its value follows, so the value keeps a name.
+      const [at, whole] = rest.slice(-2);
+      const follows = /^[ \t]+["']?[A-Za-z0-9._~+/=]/.test(whole.slice(at + found.length, at + found.length + 8));
+      const flag = follows ? (GLUED_FLAG.exec(found.slice(-16))?.[0] ?? "") : "";
+      return `${mask(found.slice(0, found.length - flag.length))}${flag}`;
+    });
+  }
+  out = out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
+  out = out.replace(ADDRESS_PASSWORD, (_match, user, password) => `${user}${mask(password)}@`);
+  out = out.replace(NAMED_AFTER_MARK, (_match, flag, rest) => {
+    const name = NAME_AT_LINE_END.exec(rest.slice(-40))?.[0] ?? "";
+    return `${flag}${mask(rest.slice(0, rest.length - name.length))}${name}`;
+  });
+  return out.replace(FLAG_AFTER_MARK, (found, flag) => `${flag}${mask(found.slice(flag.length))}`);
 }
 
 export function decodeLogTail(buffer, truncated = false) {

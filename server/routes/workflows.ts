@@ -1,3 +1,4 @@
+import type { MemberRoutines } from "../host/member-routines.ts";
 import { WORKFLOW_LIMITS, WORKFLOW_RUN_BOT, type Workflow, type WorkflowInput, type WorkflowRun, type WorkflowRunUpdate } from "../../shared/workflows.ts";
 import { routineVisible, workflowRunVisible, workflowVisible, type VisibleSet } from "../bot-visibility.ts";
 import type { WorkflowHost } from "../host/workflow-host.ts";
@@ -8,6 +9,7 @@ import type { Routine, RoutineManager } from "../routines.ts";
 import { isPublicError, publicErrorBody } from "../public-error.ts";
 import { workflowCopy } from "../workflows/routine-link.ts";
 import { problemBody, validateWorkflowInput, type WorkflowFacts } from "../workflows/validate.ts";
+import { workflowWithWords } from "../workflows/words.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { PlaceLostError } from "../place-lost.ts";
 
@@ -19,6 +21,8 @@ export interface WorkflowRoutesDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "update"> | null;
   starts(): WorkflowStarts | null;
   routineEdits: WorkflowRoutineEdits;
+  /** Who wrote the steps, on a server users sign in to. */
+  writers?: Pick<MemberRoutines, "workflowSaved" | "workflowRemoved" | "wordsMoved">;
   /** Why this person may not do this much with these bots (Team Cloud levels); null when they may. */
   botsRefusal(auth: RequestAuth, botIds: readonly string[], needed: "chat" | "edit"): string | null;
   /** What this person needs on the bots of a routine they save: "chat" on their own or a new one, else "edit". */
@@ -93,7 +97,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     const again = /^\/api\/workflow-runs\/([\w-]+)\/steps\/([\w-]+)\/run-again$/.exec(path);
     const runMatch = /^\/api\/workflow-runs\/([\w-]+)$/.exec(path);
     const runsMatch = /^\/api\/workflows\/([\w-]+)\/runs$/.exec(path);
-    const oneMatch = /^\/api\/workflows\/([\w-]+)(\/proposal)?$/.exec(path);
+    const oneMatch = /^\/api\/workflows\/([\w-]+)(\/proposal|\/words)?$/.exec(path);
     const switchMatch = /^\/api\/workflows\/([\w-]+)\/switch$/.exec(path);
     if (path !== "/api/workflows" && path !== "/api/workflows/from-start" && !again && !runMatch && !runsMatch && !oneMatch && !switchMatch) return PASS;
     const host = deps.workflows();
@@ -143,7 +147,11 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     if (path === "/api/workflows") {
       if (method === "GET") return json(res, 200, { workflows: host.list().filter(listed) });
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-      return save(await readBody(req), null, (input) => host.create(input, deps.routineEdits.writer(auth)), 201);
+      return save(await readBody(req), null, (input) => {
+        const created = host.create(input, deps.routineEdits.writer(auth));
+        deps.writers?.workflowSaved(auth, undefined, created);
+        return created;
+      }, 201);
     }
 
     if (path === "/api/workflows/from-start") {
@@ -182,6 +190,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         host.remove(created.id);
         return json(res, 409, publicErrorBody(error, "turn an automation into steps", "This could not be turned into steps."));
       }
+      deps.writers?.wordsMoved(auth, id, created.id);
       return json(res, 201, { workflow: host.get(created.id) ?? created, start: starts.list(created.id).find((start) => start.kind === kind && start.id === id) ?? null });
     }
 
@@ -216,7 +225,9 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
     }
 
     if (oneMatch) {
-      const review = Boolean(oneMatch[2]);
+      const review = oneMatch[2] === "/proposal";
+      const words = oneMatch[2] === "/words";
+      if (words && method !== "PATCH") return json(res, 405, { error: "method not allowed" });
       if (review && method !== "GET" && method !== "DELETE") return json(res, 405, { error: "method not allowed" });
       const before = shown(oneMatch[1]!);
       if (!before) return json(res, 404, { error: "no such workflow" });
@@ -246,8 +257,20 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): RouteHandler {
         }
       }
       if (method === "DELETE" && workflow.builtIn && !review) return json(res, 409, { error: BUILT_IN_DELETE });
-      if (method === "DELETE") return deps.routineEdits.edit(auth, linked, () => host.remove(workflow.id)) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
-      return save(body, workflow, (input) => deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input)), 200, linked);
+      if (method === "DELETE") return deps.routineEdits.edit(auth, linked, () => {
+        deps.writers?.workflowRemoved(workflow, deps.starts()?.list(workflow.id).map((start) => start.id) ?? linked.map((routine) => routine.id));
+        return host.remove(workflow.id);
+      }) ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such workflow" });
+      const reworded = words ? workflowWithWords(body, workflow) : null;
+      if (reworded && !reworded.ok) return "stale" in reworded ? stale() : json(res, 400, problemBody([reworded.problem]));
+      return save(reworded ? reworded.value : body, workflow, (input) => {
+        const saved = deps.routineEdits.edit(auth, linked, () => host.update(workflow.id, input));
+        if (saved && deps.writers) {
+          const starts = deps.starts(), copy = host.copyFor(saved.id);
+          deps.writers.workflowSaved(auth, workflow, saved, (starts?.list(saved.id) ?? []).flatMap((start) => starts!.describe(start.kind, start.id) ?? []), copy && "prompt" in copy ? copy.prompt : undefined);
+        }
+        return saved;
+      }, 200, linked);
     }
 
     if (runsMatch) {

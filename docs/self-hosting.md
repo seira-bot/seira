@@ -1725,47 +1725,53 @@ On a self-hosted server whose sign-in list names users, a conversation a user
   read, search, edit and web-search ones of the engine, never a command line;
 - none of this server's own Claude Code or Codex setup (its MCP servers,
   plugins, hooks and settings) loads for the turn;
-- the bot keeps its own instructions, memory and departments;
+- the bot keeps its own instructions, memory and departments, and only an admin
+  or a trusted user changes a bot's name, title, description, instructions and
+  skills or a room's bulletin;
 - the bot works without its skills: its own, those of the library, also when an
   admin assigned them, the built-in ones and those installed on this server. A
   `/` command for one stays plain text. The playbooks it got with a preset stay
   out too;
+- a user uses the apps of a chat only in such a conversation;
 - work such a conversation hands to another bot runs the same way.
 
-This holds from the user's first line, also in a conversation an admin
-opened. What the user gets depends on the bot's AI:
+This holds from the user's first line, also in a conversation an admin opened,
+and when they edit an admin's message there. A routine or workflow a user
+wrote, or changed what it does, runs the same way, whoever starts it, until an
+admin or a trusted user (below) changes its instructions or steps: they then
+take over all of it, with what runs those steps, so read it first. A save of
+theirs that leaves the words as they were does not count: switching it, moving
+its time, renaming it, moving a box, or turning it into steps. A run that
+already waits or works never loses its limit. Before you mark a user as
+trusted, read the automations they and other users changed. When a user wrote
+an automation, only that user and admins can answer the cards of its runs. An
+automation a user made in an earlier version has no writer on record: review
+those once, and have the user change the instructions or make it again.
 
-- **Claude Code, Codex and the API models** run without a shell, as above.
-- **pi** leaves the skills installed on this server out, but keeps its own
-  shell, so it can run commands on the server for the user.
-- **Every other engine does not answer a user.** It loads the skills installed
-  on this server and can't leave them out, so an answer could show them. These
-  are Muse Code and all engines over ACP: Gemini, Google Antigravity, Grok (the
-  CLI, not the API model), Cursor, GitHub Copilot, OpenCode, Qwen, Kimi, Droid,
-  Cline, Kiro, Devin, Hermes, DeepSeek Harness, Mistral (Vibe), Command Code,
-  OMP and an engine you add yourself. Seira refuses the message before the
-  engine starts, and the user reads why and what an admin can do. The same goes
-  for a group chat with a user in it, for a todo a user wrote or changed, and
-  for work a user's conversation hands to such a bot.
-
-An admin's own conversations run on every engine. Settings → People names to
-admins the bots that answer no user and the ones that keep a shell, and the
-model menu and a bot's Model settings say which AI users can't use. To let
-users chat with a bot, give it Claude Code, Codex or an API model. To give a
-person every engine and the shell again, make them an admin, or, to keep them a
-user, choose **Always allow** beside them in Settings → People (below). A
+A line a user sends while the bot works on something that isn't confined waits
+for its own turn. Only Claude Code, Codex and the API models can run without a
+shell. pi leaves the skills installed on this server out, but keeps its own
+shell, so it can run commands on the server for the user. A bot on another
+engine still answers a user: Muse Code and every engine over ACP, such as
+Grok (the CLI, not the API model), Gemini or OpenCode. Such an engine keeps its
+own shell too, and it can't leave out the skills installed on this server, so a
+user's chat can still show them. Seira's own skills for the bot stay out there
+as well. Settings → People names to admins the bots that keep a shell; move
+them to one of the first engines, or invite only people you trust with them. To
+give a person a shell and the skills again, make them an admin, or, to keep them
+a user, choose **Always allow** beside them in Settings → People (below). A
 server one person uses, the desktop app (see "Share this computer") and Seira
 Cloud keep their own rules.
 
 The shell and the asking go by the role: they also hold for a phone you paired
 for chat only (`seira pair --phone`) and for a device you removed since. The
-skills and the engines go by who is known to be a user: anyone who has signed in
-to this server with an email address and no admin role, also after they left
+skills go by who is known to be a user: anyone who has signed in to this server
+with an email address and no admin role, also after they left
 (`server-users.json` in the data folder keeps them, without the address). A
 device paired with a code has no address, so Seira can't tell your own phone
 from the phone of somebody you gave a code to. It takes both for yours: the bot
-keeps its skills there and answers on every engine. So invite people by email,
-and keep codes for your own devices.
+keeps its skills there. So invite people by email, and keep codes for your own
+devices.
 
 #### Always allow a trusted user
 

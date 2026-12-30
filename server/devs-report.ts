@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 
 import type { ErrorFingerprint } from "../shared/bug-offer.ts";
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { isSecretName, mask, maskPrivateAddresses, redactForExternalText } from "./redact.ts";
+import { isSecretName, mask, maskPrivateAddresses, redactForExternalText, trailingSecretName, userInfoHoldsNamedSecret, valueFollows } from "./redact.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
 
 /** The endpoint's limits, and ours inside them. The endpoint takes 10,000 description characters, 40 for appVersion and
@@ -113,10 +113,17 @@ const URL_MASK = "«redacted URL parameters»";
 const LINK_CREDENTIALS = /(https?:\/\/)(?:«redacted [^«»\r\n]*»|[^\s"'<>/«»])*@/gi;
 
 /** A URL keeps its scheme, host and path: credentials before the host, and its query and fragment, are masked. */
-function redactUrl(url: string): string {
+function redactUrl(url: string, at: number, whole: string): string {
+  const rest = whole.slice(at + url.length, at + url.length + 200);
+  const kept = (cut: string) => valueFollows(rest) ? trailingSecretName(cut) : "";
   const query = url.search(/[?#]/);
   const address = query < 0 ? url : url.slice(0, query);
-  return address.replace(/^(https?:\/\/)[^/@]*@/i, "$1«redacted credentials»@") + (query < 0 ? "" : `?${URL_MASK}`);
+  const userInfo = /^https?:\/\/([^/@]*)@/i.exec(address)?.[1];
+  if (userInfo !== undefined && userInfoHoldsNamedSecret(userInfo)) {
+    return `${address.slice(0, address.indexOf("//") + 2)}«redacted credentials»${kept(url)}`;
+  }
+  return address.replace(/^(https?:\/\/)[^/@]*@/i, "$1«redacted credentials»@")
+    + (query < 0 ? "" : `?${URL_MASK}${kept(url.slice(query + 1))}`);
 }
 
 /** The values of this server's own secret-named environment variables, wherever they appear. */

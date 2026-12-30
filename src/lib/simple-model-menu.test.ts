@@ -354,14 +354,6 @@ describe("custom Claude endpoint", () => {
   });
 });
 
-describe("a provider this server's users can't use", () => {
-  it("says so under its name, and stays in its place with its models to pick", () => {
-    const built = menu([claude(), { ...codex, refusesUsers: true }]);
-    expect(built.groups.map((group) => [group.instance.instanceId, group.note])).toEqual([["claude", undefined], ["codex", "Users of this server can't use this AI."]]);
-    expect(rows(built, 1).length).toBeGreaterThan(0);
-  });
-});
-
 describe("a provider that cannot start a task", () => {
   const signedOut = { ...cursor, snapshot: { state: "available" as const, version: "1", authenticated: false } };
   const order = (built: Menu) => built.groups.map((group) => group.instance.instanceId);

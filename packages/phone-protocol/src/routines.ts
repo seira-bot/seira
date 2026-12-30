@@ -190,6 +190,10 @@ export interface Routine {
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
   resultsThreadId?: string;
+  /** Nobody chose `resultsThreadId`: Seira opened it because the bot has several threads and no chosen main thread. */
+  resultsByDefault?: true;
+  /** The person chose the bot's main thread, so no thread is opened for its reports. */
+  resultsToMain?: true;
   /** The workflow this routine runs instead of `prompt`. `prompt` then holds a numbered copy of its steps, which an app without workflows runs as one instruction for the first bot. */
   workflowId?: string;
   /** Every bot in that workflow: a person sees the routine only when they see each one. */
@@ -291,8 +295,8 @@ export interface RoutineInput {
   access?: RoutineAccess | null;
   deliver?: RoutineDelivery | null;
   attachments?: RoutineContextAttachment[];
-  /** Omission preserves routing; null resets it to the bot's main thread (on a Team Cloud, a results chat everyone who
-   * sees the bot reads); RESULTS_JUST_ME, on a Team Cloud only, the person's own private chat with the bot. */
+  /** Omission preserves routing; null leaves the place to Seira (on a Team Cloud, a results chat everyone who sees the
+   * bot reads); RESULTS_MAIN, off a team, is the person's choice of the bot's main thread; RESULTS_JUST_ME, on a Team Cloud only, the person's own private chat with the bot. */
   resultsThreadId?: string | null;
   /** The workflow to run instead of `prompt`; `null` releases it. */
   workflowId?: string | null;
@@ -302,3 +306,5 @@ export interface RoutineInput {
 
 /** On a Team Cloud, "Just me": the routine reports into the person's own private chat with the bot, theirs alone. */
 export const RESULTS_JUST_ME = "just-me";
+/** `resultsThreadId` in a request, off a team: the person chose the bot's main thread. */
+export const RESULTS_MAIN = "main";

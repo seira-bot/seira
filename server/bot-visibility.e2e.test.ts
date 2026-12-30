@@ -463,7 +463,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     const answers = [
       ["read", await api("POST", `/api/bots/${ids.hr}/read`, { threadId: ids.hrThread }, ADA)],
       ["display", await api("PATCH", `/api/bots/${ids.hr}`, { pinned: true }, ADA)],
-      ["profile", await api("PATCH", `/api/bots/${ids.hr}/profile`, { title: "Payroll desk" }, ADA)],
+      ["profile", await api("PATCH", `/api/bots/${ids.hr}/profile`, { mascotFaceColor: "black" }, ADA)],
       ["task", task],
       ["switch", await api("POST", `/api/bots/${ids.hr}/tasks/${ids.hrThread}`, {}, ADA)],
       ["list", await api("GET", "/api/bots?messages=0", undefined, ADA)],

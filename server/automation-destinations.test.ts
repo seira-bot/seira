@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { createAutomationDestinations, type AutomationDestinationDeps } from "./automation-destinations.ts";
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { RESULTS_MAIN } from "../shared/routines.ts";
+import { applyResultsInput } from "./routine-results-input.ts";
 import type { Routine } from "./routines.ts";
 
 function world(writer: string, cloud = true, earlier: Array<{ webhookId: string; botId: string; resultsThreadId: string }> = []) {
@@ -24,6 +26,28 @@ const routine = { id: "r", name: "Daily", botId: "bot", resultsThreadId: "person
 describe("where an automation reports on a Cloud", () => {
   it("keeps the chat a person's routine chose", () => {
     expect(world("p_someone").destinations.routine(routine, false)).toEqual({ threadId: "person-chat" });
+  });
+
+  it("keeps a thread Seira once picked where the default rule does not apply, as on a team a routine moved to", () => {
+    expect(world("p_someone").destinations.routine({ ...routine, resultsByDefault: true }, false)).toEqual({ threadId: "person-chat" });
+  });
+
+  it("keeps the main thread as the choice of a routine whose writer is not known yet, and lets only its owner report there", () => {
+    const saved = { ...routine, target: "bot", resultsThreadId: undefined } as Routine;
+    const w = world("p_someone"), hooks = { resolveResultsThread: w.destinations.routine };
+    applyResultsInput(saved, RESULTS_MAIN, hooks);
+    expect(saved.resultsToMain).toBe(true);
+    expect(w.opened).toEqual([]);
+    expect(w.destinations.routine(saved, false)).toEqual({ threadId: "made-1" });
+    expect(world("owner").destinations.routine(saved, false)).toEqual({ threadId: "main", main: true });
+    saved.resultsThreadId = "made-1";
+    applyResultsInput(saved, RESULTS_MAIN, hooks);
+    expect(saved.resultsThreadId, "saved again: the same chat").toBe("made-1");
+    w.tasks.get("made-1")!.title = "Renamed";
+    expect(w.destinations.routine(saved, false)).toEqual({ threadId: "made-1" });
+    const taken = world("owner");
+    taken.tasks.set("made-1", { threadId: "made-1", title: "Renamed" });
+    expect(taken.destinations.routine(saved, false), "the owner took the routine over: never the chat others read").toEqual({ threadId: "main", main: true });
   });
 
   it("gives a routine outside work wrote a chat of its own, whatever chat it names", () => {

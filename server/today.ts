@@ -63,6 +63,7 @@ export interface TodaySources {
   handoffs?: BoardSources["handoffs"];
   /** A Board card moved to Done, whose failure then waits on nobody. */
   closed?: BoardSources["closed"];
+  carriedOn?: BoardSources["carriedOn"];
 }
 
 /** Place failures a person fixes by changing a setting or plan; the rest pass or retry by themselves. */
@@ -406,7 +407,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
   }
 
-  const failed = failedWork({ handoffs: sources.handoffs ?? (() => []), runs: (from) => sources.routines?.listRuns(from) ?? [], ...(sources.closed ? { closed: sources.closed } : {}) },
+  const failed = failedWork({ handoffs: sources.handoffs ?? (() => []), runs: (from) => sources.routines?.listRuns(from) ?? [], ...(sources.closed ? { closed: sources.closed } : {}), ...(sources.carriedOn ? { carriedOn: sources.carriedOn } : {}) },
     { thread: (threadId) => viewer.thread(threadId), bot: () => false, routine: (run) => viewer.run(run) }, now);
   for (const card of failed) {
     if (others(card.threadId ?? mainThread(card.botId))) continue;

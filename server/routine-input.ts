@@ -64,7 +64,7 @@ const refused = (key: UserErrorKey): Error => Object.assign(userErrorThrown(key)
 export function sanitizeInput(input: RoutineInput, after: number, lookup?: WorkflowCopyLookup): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const link = linkWorkflow(input, lookup);
-  const prompt = (link?.prompt ?? String(input.prompt ?? "")).trim().slice(0, 20_000);
+  const prompt = (link?.prompt ?? String(input.prompt ?? "")).trim().slice(0, 20_000).trimEnd();
   const botId = link?.botId ?? String(input.botId ?? "").trim();
   if (!name) throw new PublicError("Give the routine a name");
   if (!prompt) throw new PublicError("Tell the bot what to do");

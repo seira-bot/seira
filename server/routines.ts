@@ -50,6 +50,8 @@ import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold, type RoutineCheckResult,
 import {
   routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt,
 } from "./routine-request-records.ts";
+import type { ResultsPlace } from "./automation-destinations.ts";
+import { applyResultsInput } from "./routine-results-input.ts";
 import { resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 import { PublicError } from "./public-error.ts";
 
@@ -98,7 +100,7 @@ export interface Routine extends RoutineTroubleCode {
   heldFor?: RoutineHoldCause;
   sourceThreadId?: string;
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
-  /** The thread last opened for its reports, whatever its name is now. */ ownReportsThreadId?: string;
+  /** The thread last opened for its reports, whatever its name is now. */ ownReportsThreadId?: string; resultsByDefault?: true; resultsToMain?: true;
   installedPackage?: RoutinePackageStamp;
   nextRunAt: number | null;
   createdAt: number;
@@ -155,7 +157,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark {
   resultsThreadId?: string; workflowId?: string; workflowBotIds?: string[];
   /** The webhook's room at delivery. Null means a direct chat. Older runs omit this field. */
   workflowRoomId?: string | null;
-  workflowRetry?: { fromRunId: string; startStepId: string };
+  workflowRetry?: { fromRunId: string; startStepId: string }; /** Server only: who wrote what it does, when that is a user (host/member-routines.ts). */ writer?: string;
   workflowInput?: string; postsResult?: true; stepThreads?: StepThreads;
   threadId?: string;
   startedAt?: number;
@@ -217,11 +219,11 @@ export interface RoutineManagerOptions extends WorkflowRoutineOptions, RoutineTa
   /** Every payload must be `{ kind, … }`: the server numbers and replays frames by it. */
   emit?: (payload: Record<string, unknown>) => void;
   /** Why this bot takes no runs now, in the person's words (a Starter Cloud keeps only so many bots awake); null when it does. */ pausedText?: (botId: string) => string | null; /** The person paused this bot: its runs are let go quietly, not failed into To review. */ held?: (botId: string) => boolean; /** A reached usage cap (host/usage-cap-gate.ts): `capSkip` for a scheduled occurrence, which is counted on one `missed` row per cap and period and never switches the routine off; `capText` for a run already queued. */ capSkip?: (botId: string, routineId: string) => { behind: string; resetsAt: number; words(count: number): RoutineLine } | null; capText?: (botId: string, trigger: RoutineRunTrigger) => string | null;
-  createTask: (botId: string, title: string, run?: RoutineRun, modelSelection?: ModelSelection) => { threadId: string } | null;
+  createTask: (botId: string, title: string, run?: RoutineRun, modelSelection?: ModelSelection) => { threadId: string } | null; runWriter?: (startId: string, workflowId?: string, earlier?: string) => string | undefined;
   joinConversation?: (run: RoutineRun) => string | null;
   createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
   isResultsThread?: (botId: string, threadId: string) => boolean;
-  resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined;
+  resolveResultsThread?: (routine: Routine, forceNew: boolean) => ResultsPlace | undefined;
   eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string }) => string | undefined;
   frozenResultsThread?: (botId: string, threadId: string) => boolean;
   discardResultsThread?: (botId: string, threadId: string) => void;
@@ -450,7 +452,7 @@ export class RoutineManager {
   }
 
   /** One run by id, or null; unlike listRuns it copies only the run it finds. */
-  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } everStarted(routineId: string): boolean { return this.routines.some((routine) => routine.id === routineId) && everStarted(this.runs, routineId); }
+  findRun(id: string): RoutineRun | null { return runById(this.runs, id); } runWriter(id: string): string | undefined { return this.runs.find((run) => run.id === id)?.writer; } everStarted(routineId: string): boolean { return this.routines.some((routine) => routine.id === routineId) && everStarted(this.runs, routineId); }
 
   activeRunForBot(botId: string): RoutineRun | null { return activeRunOf(this.runs, botId); }
 
@@ -561,7 +563,7 @@ export class RoutineManager {
       createdAt: at,
       updatedAt: at,
     };
-    const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
+    const discardResults = applyResultsInput(routine, input.resultsThreadId, this.options);
     this.commitMutation(() => {
       if (request?.openedThreadId) routine.ownReportsThreadId = request.openedThreadId;
       this.routines.unshift(routine);
@@ -624,11 +626,11 @@ export class RoutineManager {
     }
     const destination = { ...routine, ...clean };
     if (destination.botId !== routine.botId) delete destination.resultsThreadId;
-    const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
+    const discardResults = applyResultsInput(destination, patch.resultsThreadId, this.options);
     let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
     this.commitMutation(() => {
       Object.assign(routine, clean, {
-        resultsThreadId: destination.resultsThreadId,
+        resultsThreadId: destination.resultsThreadId, resultsByDefault: destination.resultsByDefault, resultsToMain: destination.resultsToMain,
         nextRunAt,
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
@@ -737,7 +739,7 @@ export class RoutineManager {
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
       run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId);
-      if (workflowRetry) run.workflowRetry = { ...workflowRetry };
+      if (workflowRetry) Object.assign(run, { workflowRetry: { ...workflowRetry }, writer: this.options.runWriter?.(routine.id, routine.workflowId, this.runWriter(workflowRetry.fromRunId)) });
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
@@ -780,7 +782,7 @@ export class RoutineManager {
     const run: RoutineRun = {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
-      triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
+      writer: this.options.runWriter?.(input.webhookId, input.workflowId, input.workflowRetry && this.runWriter(input.workflowRetry.fromRunId)), triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       ...(input.commandInput && !input.eventSource && !input.workflowId ? { command: pendingCommand(input.commandInput) } : {}),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
       ...(input.eventSource === "run" ? { access: "read-and-draft" as const } : {}),
@@ -1220,7 +1222,7 @@ export class RoutineManager {
         applyCheckResult(current, result, this.now());
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);
-          if (queued) Object.assign(run, routineRunDefinition(current), {
+          if (queued) Object.assign(run, routineRunDefinition(current), { writer: this.options.runWriter?.(current.id, current.workflowId),
             timeoutMinutes: current.timeoutMinutes,
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
           });
@@ -1427,7 +1429,7 @@ export class RoutineManager {
     const run: RoutineRun = {
       id: randomUUID(),
       routineId: routine.id,
-      ...routineRunDefinition(routine),
+      ...routineRunDefinition(routine), writer: this.options.runWriter?.(routine.id, routine.workflowId),
       command: routine.target === "bot" && !routine.workflowId ? pendingCommand(commandRange(routine.prompt)) : undefined,
       scheduledFor,
       status: "queued",
@@ -1449,26 +1451,6 @@ export class RoutineManager {
         console.error("routine: could not discard uncommitted results thread", error);
       }
     }
-  }
-
-  private applyResultsInput(routine: Routine, value: RoutineInput["resultsThreadId"]) {
-    if (routine.target !== "bot") {
-      if (value != null) throw new PublicError("Results threads are only available for bot routines", 400);
-      delete routine.resultsThreadId;
-      return;
-    }
-    if (value === undefined) return;
-    if (value === null) {
-      const destination = this.options.resolveResultsThread?.(routine, true);
-      if (!destination || destination.main) {
-        delete routine.resultsThreadId;
-        return;
-      }
-      routine.resultsThreadId = destination.threadId;
-      return () => this.options.discardResultsThread?.(routine.botId, destination.threadId);
-    }
-    if (typeof value !== "string" || !value.trim() || !this.options.isResultsThread?.(routine.botId, value.trim())) throw new PublicError("Choose a visible results thread belonging to this bot", 400);
-    routine.resultsThreadId = value.trim();
   }
 
   private emitRoutine(routine: Routine) {

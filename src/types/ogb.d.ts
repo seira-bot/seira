@@ -619,6 +619,8 @@ export type ServerInstallEvent =
   | { type: "askPrompt"; instructions: string; prompts: { text: string; echo: boolean }[] }
   /** `address`: the new server of a clone, which this app doesn't open. */
   | { type: "connected"; address?: string }
+  /** The server runs but gives no pairing link: the person signs in on the page at `address`. */
+  | { type: "installed"; address: string; sentence: string | null }
   | { type: "cancelled" }
   | { type: "created"; server: string }
   | { type: "failed"; reason: string; step: string | null; sentence: string | null; source?: "saved" | "system" | "both"; server?: string; address?: string; left?: boolean };

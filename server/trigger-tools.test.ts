@@ -48,7 +48,8 @@ describe("listTriggers", () => {
   it("says where each routine of a bot reports, so a bot can tell whether to move it", () => {
     const input = { botId: "bot-a", routines: [routine("r1", "bot-a"), { ...routine("r2", "bot-a"), resultsThreadId: "thread-9" }], webhooks: [], appTriggers: [], runs: [], timeZone: "UTC", now };
     const listed = listTriggers(input).triggers!;
-    expect(listed.find((one) => one.id === "r1")).toMatchObject({ resultsTo: "main" });
+    expect(listed.find((one) => one.id === "r1")).toMatchObject({ resultsTo: "default" });
+    expect(listTriggers({ ...input, routines: [{ ...routine("r3", "bot-a"), resultsToMain: true as const }] }).triggers![0]).toMatchObject({ resultsTo: "main" });
     expect(listed.find((one) => one.id === "r2")).toMatchObject({ resultsTo: "thread-9" });
     expect(JSON.stringify(listTriggers({ ...input, threadShown: () => false }))).not.toContain("thread-9");
   });

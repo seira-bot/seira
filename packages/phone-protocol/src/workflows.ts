@@ -45,6 +45,9 @@ export interface WorkflowGraph { steps: WorkflowStep[]; connections: WorkflowCon
 export interface Workflow extends WorkflowGraph { id: string; name: string; manual?: boolean; builtIn?: WorkflowBuiltIn; createdAt: number; updatedAt: number }
 /** `ifUpdatedAt`: refuse the change when the saved workflow is newer (another window changed it). */
 export interface WorkflowInput extends WorkflowGraph { name: string; manual?: boolean; ifUpdatedAt?: number; proposalCreatedAt?: number }
+/** The body of `PATCH /api/workflows/:id/words`. `updatedAt`: of the workflow that the person read. `text`: the new
+ * instruction of a bot step, question of a check step, or text of a post step. */
+export interface WorkflowWordsInput { updatedAt: number; steps: { id: string; text: string }[] }
 export interface WorkflowProposal {
   workflowId: string;
   baseUpdatedAt: number;

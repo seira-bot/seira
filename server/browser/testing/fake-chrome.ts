@@ -39,6 +39,8 @@ export interface FakePage {
   emulated?: { width: number; height: number } | null;
   /** A bar of this height over the page, as Chrome's first tab has. */
   bar?: number;
+  /** Whether its Turnstile widget (FakeChrome.turnstile) waits for a click. */
+  widgetWaits?: () => boolean;
   screencasts: Map<string, { params: Record<string, unknown>; acked: number; sent: number }>;
 }
 
@@ -53,6 +55,7 @@ const JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP////////////////////////////////
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const CHROME_HEIGHT = 143;
 const MIN_WIDTH = 500;
+const WIDGET_NODE = 2_000;
 
 export class FakeChrome implements CdpTransport {
   readonly sent: SentToFake[] = [];
@@ -168,6 +171,25 @@ export class FakeChrome implements CdpTransport {
     for (const name of ["init", "DOMContentLoaded", "load"]) this.event("Page.lifecycleEvent", { frameId: page.targetId, loaderId: page.loaderId, name }, session);
     this.event("Page.loadEventFired", {}, session);
     this.event("Target.targetInfoChanged", { targetInfo: this.#info(page) });
+  }
+
+  /** Puts a Turnstile widget on the page, until it loads another document. */
+  turnstile(page: FakePage, waits: () => boolean): void {
+    page.widgetWaits = waits;
+    const session = this.#mainSession(page);
+    const id = `F-${page.targetId}`;
+    this.event("Page.frameAttached", { frameId: id, parentFrameId: page.targetId }, session);
+    this.event("Page.frameNavigated", { frame: { id, parentId: page.targetId, url: "https://challenges.cloudflare.com/turnstile", loaderId: "LF" } }, session);
+  }
+
+  /** The page goes to another address by itself. */
+  redirect(page: FakePage, url: string): void {
+    this.#load(page, url);
+  }
+
+  /** The page opens an alert. */
+  alert(page: FakePage, message: string): void {
+    this.event("Page.javascriptDialogOpening", { type: "alert", message, url: page.url, hasBrowserHandler: false }, this.#mainSession(page));
   }
 
   /** A page opening another tab, as window.open or a target=_blank link does. */
@@ -322,6 +344,7 @@ export class FakeChrome implements CdpTransport {
       case "Runtime.callFunctionOn": {
         const fn = String(params.functionDeclaration);
         const args = (params.arguments as Array<{ value?: unknown }> | undefined) ?? [];
+        if (params.objectId === `node-${WIDGET_NODE}`) return { result: { type: "boolean", value: page.widgetWaits?.() ?? false } };
         if (fn.includes("querySelectorAll(css)") || fn.includes("createTreeWalker")) {
           const wanted = String(args[0]?.value ?? "");
           const found = page.elements.map((element, i) => ({ element, i })).filter(({ element }) => (fn.includes("createTreeWalker") ? element.name.toLowerCase().includes(wanted.toLowerCase()) : element.selector === wanted));
@@ -329,6 +352,8 @@ export class FakeChrome implements CdpTransport {
         }
         return { result: { type: "object", value: this.#call(page, fn, String(params.objectId ?? ""), args) } };
       }
+      case "DOM.getFrameOwner":
+        return { backendNodeId: WIDGET_NODE };
       case "DOM.getDocument":
         return { root: { backendNodeId: 1000 } };
       case "DOM.resolveNode":

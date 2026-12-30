@@ -42,7 +42,7 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
           <Inbox size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("inbox.panel.title")}</span>
           {running && <span aria-hidden="true" data-inbox-running="" className="size-[7px] shrink-0 rounded-full bg-success" />}
-          {count > 0 && <span aria-hidden="true" data-inbox-count="" className="shrink-0 rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-panel">{shown}</span>}
+          {count > 0 && <span aria-hidden="true" data-inbox-count="" className="shrink-0 rounded-full bg-warning px-1.5 text-[12px] font-semibold tabular-nums text-panel">{shown}</span>}
         </button>
       </div>
     );
@@ -56,7 +56,7 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
           {dot}
         </span>
         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-5 text-ink">{t("inbox.panel.title")}</span>
-        {count > 0 && <span aria-hidden="true" data-inbox-count className="shrink-0 rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-panel">{shown}</span>}
+        {count > 0 && <span aria-hidden="true" data-inbox-count className="shrink-0 rounded-full bg-warning px-1.5 text-[12px] font-semibold tabular-nums text-panel">{shown}</span>}
       </button>
     </div>
   );

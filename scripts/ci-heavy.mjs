@@ -114,6 +114,7 @@ export const PHONE_FIXTURE_INPUTS = [
   "server/host/workflow-host.ts",
   "server/host/workflow-routine-edits.ts",
   "server/host/workflow-starts.ts",
+  "server/host/member-routines.ts",
   "server/routines.ts",
   "shared/workflows.ts",
   "packages/phone-protocol/src/workflows.ts",

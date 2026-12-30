@@ -30,7 +30,6 @@ type Device = keyof typeof DEVICES;
 type Bot = { id: string; threadId: string };
 type Engine = "grok" | "claude" | "slow";
 const devices = Object.keys(DEVICES) as Device[];
-const REFUSED = /can't hide this server's own skills/;
 
 let child: ChildProcess, home: string, dumps: string, log = "";
 const tokens = {} as Record<Device, string>, sessionIds = {} as Record<Device, string>;
@@ -160,13 +159,13 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     expect(await say(grok, work, "and what did you find?", "DESK")).toEqual(answered);
   }, hostTimeout(90_000));
 
-  it("answers the owner's phone in a room of a Grok bot, and nobody there once the user has written", async () => {
+  it("answers the owner's phone in a room of a Grok bot, and everyone there once the user has written", async () => {
     const room = await makeRoom(await makeBot("Room desk, Grok", "grok"));
     expect(await sayInRoom(room, "hello from my phone", "PHONE")).toBe("answered");
     const prompts = grokPrompts();
-    expect(await sayInRoom(room, "hello from Ada", "ADA")).toMatch(REFUSED);
-    expect(await sayInRoom(room, "what did she ask?", "DESK")).toMatch(REFUSED);
-    expect(grokPrompts()).toBe(prompts);
+    expect(await sayInRoom(room, "hello from Ada", "ADA")).toBe("answered");
+    expect(await sayInRoom(room, "what did she ask?", "DESK")).toBe("answered");
+    expect(grokPrompts()).toBe(prompts + 2);
   }, hostTimeout(90_000));
 
   it("goes on in the owner's conversations, with the bot's skills, after a phone with full access was replaced", async () => {
@@ -220,7 +219,7 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     }
   }, hostTimeout(90_000));
 
-  it("works on a todo of the owner's as on any other, until a user changes it: then without skills, and on no Grok bot", async () => {
+  it("works on a todo of the owner's as on any other, until a user changes it: then without skills", async () => {
     const claude = await makeBot("Todo desk", "claude"), grok = await makeBot("Todo desk, Grok", "grok");
     /** A todo made on this device, which Ada adds a note to or not. The answer to starting it now. */
     const work = async (bot: Bot, as: Device, title: string, note?: string) => {
@@ -236,17 +235,16 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
       expect([own, changed].map((title) => JSON.stringify(turnWith(title)).includes("skill://")), as).toEqual([true, false]);
 
       const prompts = grokPrompts();
-      expect(await work(grok, as, changed, "Before noon")).toMatchObject({ status: 409, body: { error: expect.stringMatching(REFUSED) } });
-      expect(grokPrompts()).toBe(prompts);
+      expect((await work(grok, as, changed, "Before noon")).status).toBe(200);
       expect((await work(grok, as, own)).status).toBe(200);
-      expect(grokPrompts()).toBe(prompts + 1);
+      expect(grokPrompts()).toBe(prompts + 2);
     }
 
-    // Ada's own starts by itself, and tells her why it can't be done.
-    const prompts = grokPrompts(), { id } = (await api("POST", "/api/todos", { todos: [{ title: "TODO-ADA", botId: grok.id }] }, "ADA")).body.todos[0];
-    const hers = async () => (await api("GET", "/api/todos", undefined, "ADA")).body.todos.find((todo: { id: string }) => todo.id === id);
-    await expect.poll(hers, { timeout: hostTimeout(30_000) }).toMatchObject({ status: "needs-you", question: expect.stringMatching(REFUSED), attempts: 1 });
-    expect(grokPrompts()).toBe(prompts);
+    // Ada's own starts by itself.
+    const prompts = grokPrompts();
+    await api("POST", "/api/todos", { todos: [{ title: "TODO-ADA", botId: grok.id }] }, "ADA");
+    await expect.poll(grokPrompts, { timeout: hostTimeout(30_000) }).toBe(prompts + 1);
+    await idle();
   }, hostTimeout(120_000));
 
   it("starts a turn of its own for a user's line that waited for the owner's, without skills and in a new session", async () => {
@@ -298,16 +296,17 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     expect(turn.argv).toEqual(expect.arrayContaining(["--restricted", "--disable-slash-commands"]));
   }, hostTimeout(60_000));
 
-  it("never lets such an engine answer the user, nor work from a conversation she wrote in that the owner's phone opened", async () => {
-    const grok = await makeBot("Users' desk", "grok"), claude = await makeBot("Asking", "claude"), refused = { status: 409, code: "guest_engine" };
-    expect(await say(grok, await openThread(grok, "ADA"), "hello from Ada", "ADA")).toMatchObject(refused);
-    expect(await say(grok, await openThread(grok, "PHONE"), "hello from Ada", "ADA")).toMatchObject(refused);
+  it("lets such an engine answer the user, and work from a conversation she wrote in that the owner's phone opened", async () => {
+    const grok = await makeBot("Users' desk", "grok"), claude = await makeBot("Asking", "claude");
+    expect(await say(grok, await openThread(grok, "ADA"), "hello from Ada", "ADA")).toEqual(answered);
+    expect(await say(grok, await openThread(grok, "PHONE"), "hello from Ada", "ADA")).toEqual(answered);
 
     const source = await openThread(claude, "PHONE");
     expect(await say(claude, source, "a line from Ada", "ADA")).toEqual(answered);
     expect(await say(claude, source, "please ask the other bot", "PHONE")).toEqual(answered);
     const prompts = grokPrompts(), work = await handOver(claude, source, grok);
-    expect(await say(grok, work, "and what did you find?", "DESK")).toMatchObject(refused);
-    expect(grokPrompts()).toBe(prompts);
+    await expect.poll(grokPrompts, { timeout: hostTimeout(15_000) }).toBe(prompts + 1);
+    await idle();
+    expect(await say(grok, work, "and what did you find?", "DESK")).toEqual(answered);
   }, hostTimeout(120_000));
 });

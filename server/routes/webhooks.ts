@@ -1,5 +1,6 @@
 // The person's side of webhook automations. Deliveries land on a separate webhook-only loopback listener, so a relay never
 // exposes the rest of the control surface. Only the list is a client route; the rest, the address included, needs admin.
+import type { MemberRoutines } from "../host/member-routines.ts";
 import { randomUUID } from "node:crypto";
 
 import { startAttemptVisible, startVisible, type RoutineRunRef, type VisibleSet, type WorkflowBots } from "../bot-visibility.ts";
@@ -9,6 +10,8 @@ import type { WebhookManager } from "../webhooks.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export interface WebhookRouteDeps {
+  /** Who wrote what a webhook does, on a server users sign in to. */
+  saved?: MemberRoutines["startSaved"];
   webhooks: WebhookManager;
   ingress: () => { available: boolean; baseUrl: string; error?: string };
   visible: (auth: RequestAuth) => VisibleSet;
@@ -19,7 +22,7 @@ export interface WebhookRouteDeps {
   workflowGate?: (auth: RequestAuth, body: unknown, current: string | undefined) => { status: number; error: string } | null;
 }
 
-export function createWebhookRoutes({ webhooks, ingress, visible, runOf, workflowBots, workflowGate }: WebhookRouteDeps): RouteHandler {
+export function createWebhookRoutes({ webhooks, saved, ingress, visible, runOf, workflowBots, workflowGate }: WebhookRouteDeps): RouteHandler {
   const withCredential = (webhook: { endpointId: string }, secret: string) => {
     const status = ingress();
     return { ingress: status, credential: webhookCredential(status.baseUrl, webhook.endpointId, secret) };
@@ -74,6 +77,7 @@ export function createWebhookRoutes({ webhooks, ingress, visible, runOf, workflo
       const linkRefused = body && typeof body === "object" && !Array.isArray(body) && (typeof body.workflowId === "string" || body.workflowId === null) ? workflowGate?.(auth, body, known?.workflowId) : null;
       if (linkRefused) return json(res, linkRefused.status, { error: linkRefused.error });
       const webhook = webhooks.update(id, body);
+      if (webhook) saved?.(auth, known, webhook);
       return webhook ? json(res, 200, { webhook }) : json(res, 404, { error: "no such webhook" });
     }
     if (!match[2] && method === "DELETE") {

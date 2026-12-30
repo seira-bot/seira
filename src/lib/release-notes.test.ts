@@ -20,9 +20,21 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.244 and the update for a server with users", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.244");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["sharedServerUpdate", "todoChanges", "serverTooOld", "oldestImage"]);
+  it("starts with 0.1.248 and the human check that already passed", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.248");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["humanCheckPassed"]);
+  });
+  it("keeps the secrets after an option for 0.1.247", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.247")!.items.map(item => item.id)).toEqual(["optionSecrets", "ownReports"]);
+  });
+  it("keeps the MCP server that one bot turned off for 0.1.246", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.246")!.items.map(item => item.id)).toEqual(["mcpOneBotOff", "failedWorkContinued"]);
+  });
+  it("keeps the check of a server with users for 0.1.245", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.245")!.items.map(item => item.id)).toEqual(["usersServerCheck", "databasePasswords", "adminBotWords", "todoRepeatDelete", "usersPickBot", "installEmailSignIn", "sidebarText"]);
+  });
+  it("keeps the update for a server with users for 0.1.244", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.244")!.items.map(item => item.id)).toEqual(["sharedServerUpdate", "todoChanges", "serverTooOld", "oldestImage"]);
   });
   it("keeps the Google values that reports hide for 0.1.243", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.243")!.items.map(item => item.id)).toEqual(["googleMasked"]);

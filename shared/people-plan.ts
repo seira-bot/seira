@@ -57,8 +57,6 @@ export interface PeoplePlanStatus {
   upgradeUrl: string;
   /** On the free plan, when the Cloud site answers in time. Absent otherwise. */
   premiumPrice?: PremiumPrice;
-  /** Bots that answer no user of this self-hosted server, because their engine can't leave its own skills out. Absent when none. */
-  refusedBots?: string[];
   /** Bots whose engine keeps a shell in a user's conversation on this self-hosted server. Absent when none. */
   shellBots?: string[];
   /** Users' conversations on this self-hosted server run in Ask without a shell, unless an admin trusts the user. */

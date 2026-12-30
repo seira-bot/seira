@@ -481,7 +481,6 @@ export function InstanceAccountNotes({ instance, listsModels }: { instance: Inst
           {t("model.unconfirmed", { name: instance.displayName })}
         </p>
       )}
-      {instance.refusesUsers && <p data-refuses-users className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.refusesUsers")}</p>}
     </>
   );
 }

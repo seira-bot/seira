@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import "../server-line-packs.ts";
-import { teammateResultRow } from "./handoff-sent.ts";
-import { createSelfHostedMembers, engineForMembers, type SelfHostedMemberDeps } from "./self-hosted-members.ts";
+import { createSelfHostedMembers, type SelfHostedMemberDeps } from "./self-hosted-members.ts";
 
 function members(over: Partial<SelfHostedMemberDeps> = {}, starters: Record<string, string> = {}, writers: Record<string, string[]> = {}) {
   return createSelfHostedMembers({
@@ -12,7 +10,6 @@ function members(over: Partial<SelfHostedMemberDeps> = {}, starters: Record<stri
     signedInAsUser: (person) => ["ana", "ben"].includes(person),
     starter: (threadId) => starters[threadId],
     writers: (threadId) => writers[threadId] ?? [],
-    language: () => undefined,
     ...over,
   });
 }
@@ -30,6 +27,13 @@ describe("members on a self-hosted server", () => {
     expect(m.sends("owner")).toBe(false);
     expect(m.sends(undefined)).toBe(false);
     expect(members({ shared: () => false }).sends("ana")).toBe(false);
+  });
+
+  it("gives a member's line a run of its own only where the conversation isn't confined yet", () => {
+    const m = members({ trusted: () => new Set(["tia"]) }, { a: "ana" });
+    expect(m.ownRun("b", "ana")).toBe(true);
+    expect(m.ownRun("a", "ana")).toBe(false);
+    for (const person of ["owner", "tia", undefined]) expect(m.ownRun("b", person)).toBe(false);
   });
 
   it("lets a member's turn reach only conversations no other member opened or wrote in", () => {
@@ -89,44 +93,10 @@ describe("members on a self-hosted server", () => {
   });
 });
 
-describe("the engine a member's turn runs on", () => {
-  const showsSkills = {}, keepsShell = { hidesOwnSkills: true }, confines = { hidesOwnSkills: true, guestTurns: "confined" as const };
-
-  it("tells an engine that would show this server's skills from one that only keeps its shell", () => {
-    expect([showsSkills, keepsShell, confines].map(engineForMembers)).toEqual(["refused", "shell", "confined"]);
-  });
-
-  it("refuses a member's conversation, and a member's first line in the owner's, only where the engine would show those skills", () => {
-    const m = members({}, { a: "ana", b: "owner" }, { b: ["owner"] });
-    expect(m.engineRefusal(showsSkills, "a")).toBeDefined();
-    expect(m.engineRefusal(showsSkills, "b", "ana")).toBeDefined();
-    for (const engine of [keepsShell, confines]) for (const threadId of ["a", "b"]) expect(m.engineRefusal(engine, threadId, "ana")).toBeUndefined();
-  });
-
-  it("answers a device nobody can name on every engine, for it may be the owner's own phone", () => {
-    const m = members({}, { a: "phone", b: "owner", c: "phone" }, { b: ["owner", "old-admin"], c: ["ana"] });
-    expect([m.driven("a"), m.driven("b"), m.answersUser("a"), m.answersUser("b"), m.user("phone")]).toEqual([true, true, false, false, false]);
-    for (const threadId of ["a", "b"]) expect(m.engineRefusal(showsSkills, threadId, "phone")).toBeUndefined();
-    // A user who writes there, or whose conversation handed the work on, reads the answer.
-    expect(m.engineRefusal(showsSkills, "a", "ana")).toBeDefined();
-    expect(m.engineRefusal(showsSkills, "c", "phone")).toBeDefined();
-    expect(m.engineRefusal(showsSkills, "a", undefined, ["b", "c"])).toBeDefined();
-    expect(m.engineRefusal(confines, "a", "ana", ["c"])).toBeUndefined();
-  });
-
-  it("leaves the owner's own turns, a trusted user's, and a server one person uses on every engine", () => {
-    expect(members({}, { b: "owner" }, { b: ["owner"] }).engineRefusal(showsSkills, "b", "owner")).toBeUndefined();
-    expect(members({ trusted: () => new Set(["ana"]) }, { a: "ana" }).engineRefusal(showsSkills, "a", "ana")).toBeUndefined();
-    expect(members({ shared: () => false }, { a: "ana" }).engineRefusal(showsSkills, "a", "ana")).toBeUndefined();
-  });
-
-  it.each([
-    ["en", "can't hide this server's own skills from users", "An admin can choose another AI for this bot, such as Claude Code, Codex or an API model."],
-    ["pt-br", "não consegue esconder dos usuários as habilidades deste servidor", "Um admin pode escolher outra IA: Claude Code, Codex ou um modelo por API."],
-    ["de", "kann die Skills dieses Servers nicht vor Nutzern verbergen", "Ein Admin kann eine andere wählen: Claude Code, Codex oder ein API-Modell."],
-  ])("says why, and what an admin can do, in %s, whole in the row of a failed hand-off too", (language, why, next) => {
-    const words = members({ language: () => language }, { a: "ana" }).engineRefusal(showsSkills, "a")!;
-    expect(words).toContain(why);
-    expect(teammateResultRow(language, { status: "failed", result: words }, "Scout", undefined, undefined)).toMatch(new RegExp(`${next.replaceAll(".", "\\.")}$`));
+describe("who reads what a turn answers", () => {
+  it("counts a person known to be a user, never a device nobody can name", () => {
+    const m = members({}, { a: "phone", b: "owner", c: "ana" }, { b: ["owner", "old-admin"] });
+    expect([m.driven("a"), m.driven("b"), m.answersUser("a"), m.answersUser("b"), m.answersUser("c")]).toEqual([true, true, false, false, true]);
+    expect([m.user("phone"), m.user("ana")]).toEqual([false, true]);
   });
 });

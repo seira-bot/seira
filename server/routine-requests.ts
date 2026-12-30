@@ -2,7 +2,7 @@ import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { placeLostAs } from "./place-lost.ts"; import { applyPlaced, changesResultsTo, nameDestination, resultsToText, type RoutineDestinations, type RoutinePlacement } from "./routine-destination.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { ROUTINE_RUN_LIMIT_MINUTES } from "../shared/routines.ts";
+import { RESULTS_MAIN, ROUTINE_RUN_LIMIT_MINUTES } from "../shared/routines.ts";
 import { formatInstant, routineCronText } from "./routine-cron-text.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { plainClock, plainTimeZone, plainWeekdays } from "../shared/plain-time-zone.ts";
@@ -905,7 +905,7 @@ function routineSnapshot(routine: Routine): RoutineRequestSnapshot | undefined {
     enabled: routine.enabled,
     ...(routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
     ...(routine.groupId ? { groupId: routine.groupId } : {}),
-    ...(routine.resultsThreadId ? { resultsThreadId: routine.resultsThreadId } : {}),
+    ...(routine.resultsThreadId ? { resultsThreadId: routine.resultsThreadId } : routine.resultsToMain ? { resultsTo: "main" as const } : {}),
   };
   return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
 }
@@ -1058,10 +1058,10 @@ export class RoutineRequestService {
     throw new RoutineRequestError(result.state === "invalid" ? result.error : "The routine change could not be applied", result.state === "invalid" ? result.status : 409);
   }
 
-  private snapshotOf(routineId: string, owner: string): (RoutineRequestSnapshot & { ownThread?: true }) | undefined {
+  private snapshotOf(routineId: string, owner: string): (RoutineRequestSnapshot & { ownThread?: true; byDefault?: true }) | undefined {
     const routine = ownedRoutine(this.routines, routineId, owner);
     const snapshot = routine && routineSnapshot(routine);
-    return snapshot?.resultsThreadId && this.routines.ownReportsThread(routineId) === snapshot.resultsThreadId ? { ...snapshot, ownThread: true } : snapshot || undefined;
+    return snapshot?.resultsThreadId && this.routines.ownReportsThread(routineId) === snapshot.resultsThreadId ? { ...snapshot, ownThread: true, ...(routine!.resultsByDefault ? { byDefault: true as const } : {}) } : snapshot || undefined;
   }
 
   private recordAutoApplied(
@@ -1137,7 +1137,7 @@ export class RoutineRequestService {
           const current = ownedRoutine(this.routines, routineId, owner);
           if (!current || current.updatedAt !== undo.appliedUpdatedAt) return stale;
           const patch = operation.action === "update"
-            ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: this.destinations?.earlier(current, undo.before!.resultsThreadId) ?? null } : {}) }
+            ? { ...restorePatch(undo.before!, now), ...(changesResultsTo(operation) ? { resultsThreadId: this.destinations?.before(current, parsed.data.undo!.before!) ?? null } : {}) }
             : { enabled: operation.action === "pause" };
           if (!this.routines.update(routineId, patch)) return stale;
           if (current.resultsThreadId !== undo.before?.resultsThreadId) this.destinations?.undone(operation, current, this.routines.ownReportsThread(routineId), this.routines);
@@ -1161,7 +1161,7 @@ export class RoutineRequestService {
             ...(before.continuity ? { continuity: true } : {}), ...(before.sameConversation ? { sameConversation: true } : {}),
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), ...(before.workflowId ? { workflowId: before.workflowId } : {}),
-            ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
+            ...(before.resultsTo === "main" ? { resultsThreadId: RESULTS_MAIN } : before.resultsThreadId && !parsed.data.undo?.before?.byDefault ? { resultsThreadId: before.resultsThreadId } : {}),
           }).id;
           if (ownBefore) this.routines.keepReportsThread(restoredId, ownBefore);
           break;

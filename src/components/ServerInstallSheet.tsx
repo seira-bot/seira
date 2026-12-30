@@ -14,6 +14,7 @@ type Method = "password" | "key" | "agent";
 type Check = { id: string; level: "ok" | "fix" | "note"; sentence: string };
 type Step = { id: string; state: "now" | "done"; sentence: string | null };
 type Failed = { reason: string; step: string | null; sentence: string | null; source: "saved" | "system" | "both" | null; server?: string | null; address?: string | null; left?: boolean };
+type Installed = { address: string; sentence: string | null };
 type ClonePlace = { id: string; name: string; origin: string };
 type Screen =
   | { name: "form" }
@@ -22,6 +23,7 @@ type Screen =
   | { name: "checks"; items: Check[]; ok: boolean }
   | { name: "install"; steps: Step[]; email: string | null; again: boolean }
   | { name: "ready"; address: string }
+  | ({ name: "installed" } & Installed)
   | ({ name: "failed" } & Failed);
 
 const PHASE_KEY: Record<string, LocaleKey> = {
@@ -79,9 +81,9 @@ const checkRows = (items: Check[]) => {
     .sort((a, b) => Number(b.state === "fix") - Number(a.state === "fix"));
 };
 
-function Details({ sentences }: { sentences: string[] }) {
+function Details({ sentences, open }: { sentences: string[]; open?: boolean }) {
   if (!sentences.length) return null;
-  return <details data-install-details className="text-[13px] text-ink-secondary">
+  return <details data-install-details open={open} className="text-[13px] text-ink-secondary">
     <summary className="cursor-pointer">{t("serverInstall.details")}</summary>
     <ul className="mt-1 flex flex-col gap-1">{sentences.map((sentence, index) => <li key={`${index}-${sentence}`} className="break-words">{sentence}</li>)}</ul>
   </details>;
@@ -95,17 +97,17 @@ const REFUSAL_KEY: Record<ClaimRefusal, LocaleKey> = {
 type ClaimView = { name: "starting" } | { name: "refused"; reason: ClaimRefusal } | { name: "open"; command: string };
 
 /** The third way: the person pastes one command in their server's terminal and the app follows the installation. */
-function CommandWay({ bridge, frame, modes, onBack, stopAsk, onActive, onConnected, onUseSsh, onFailed }: {
+function CommandWay({ bridge, frame, modes, onBack, stopAsk, onActive, onConnected, onUseSsh, onFailed, onInstalled }: {
   bridge: NonNullable<NonNullable<Window["ogb"]>["serverInstall"]>; frame: string; modes: ReactNode; onBack: (() => void) | null; stopAsk: ReactNode;
-  onActive: (active: boolean) => void; onConnected: () => void; onUseSsh: () => void; onFailed: (failure: Failed) => void;
+  onActive: (active: boolean) => void; onConnected: () => void; onUseSsh: () => void; onFailed: (failure: Failed) => void; onInstalled: (server: Installed) => void;
 }) {
   const [view, setView] = useState<ClaimView>({ name: "starting" });
   const [checks, setChecks] = useState<Check[]>([]);
   const [steps, setSteps] = useState<Step[]>([]);
   const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
   const [round, setRound] = useState(0);
-  const latest = useRef({ onConnected, onFailed });
-  latest.current = { onConnected, onFailed };
+  const latest = useRef({ onConnected, onFailed, onInstalled });
+  latest.current = { onConnected, onFailed, onInstalled };
   const open = view.name === "open";
   useEffect(() => { onActive(open); return () => onActive(false); }, [open, onActive]);
   useEffect(() => {
@@ -122,6 +124,7 @@ function CommandWay({ bridge, frame, modes, onBack, stopAsk, onActive, onConnect
           else if (event.status === "signed_out") setView({ name: "refused", reason: "signedOut" });
           break;
         case "failed": latest.current.onFailed({ reason: event.reason, step: event.step, sentence: event.sentence, source: event.source ?? null }); break;
+        case "installed": latest.current.onInstalled({ address: event.address, sentence: event.sentence }); break;
         case "connected": latest.current.onConnected(); break;
         default: break;
       }
@@ -232,6 +235,7 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
       case "link": setLinkLost(event.state === "lost"); break;
       case "askPrompt": setAnswers(event.prompts.map(() => "")); setPrompt({ instructions: event.instructions, prompts: event.prompts }); break;
       case "connected": if (event.address) setScreen({ name: "ready", address: event.address }); else done.current(); break;
+      case "installed": closing.current = false; setPrompt(null); setAnswers([]); setLinkLost(false); setScreen({ name: "installed", address: event.address, sentence: event.sentence }); break;
       case "cancelled": if (closing.current) done.current(); setPrompt(null); setKeyFile(null); setScreen({ name: "form" }); break;
       case "failed": closing.current = false; setPrompt(null); setAnswers([]); setLinkLost(false); setRemoved("no"); setScreen({ name: "failed", reason: event.reason, step: event.step, sentence: event.sentence, source: event.source ?? null, server: event.server ?? null, address: event.address ?? null, left: event.left === true }); break;
       default: break;
@@ -298,6 +302,7 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
   </fieldset> : null;
   if (screen.name === "form" && mode === "command" && !old) return <CommandWay bridge={bridge} frame={frame} modes={modes} onBack={onBack} stopAsk={stopAsk} onActive={setClaimActive}
     onConnected={() => done.current()} onUseSsh={() => setMode("own")}
+    onInstalled={(server) => { setClaimActive(false); setScreen({ name: "installed", ...server }); }}
     onFailed={(failure) => { setClaimActive(false); setScreen({ name: "failed", ...failure }); }} />;
   if (screen.name === "form" && mode === "create" && !old) return <div data-server-install="form" className={frame}>
     {onBack && <div><BackLink label={t("rail.back")} onClick={onBack} /></div>}
@@ -381,6 +386,15 @@ export function ServerInstallSheet({ onBack, onConnected, onBusy, closeAsked = f
     <p className="break-words text-[13px] text-ink-secondary">{t("serverInstall.clone.address", { address: screen.address })}</p>
     <div className="flex flex-col gap-2">
       {old && <button type="button" data-install-open-old onClick={() => void openExternalLink(old.origin)} className={PRIMARY_WIDE}>{t("serverInstall.clone.open", { name: old.name })}</button>}
+      <button type="button" data-install-close onClick={() => done.current()} className={QUIET_WIDE}>{t("common.close")}</button>
+    </div>
+  </div>;
+
+  if (screen.name === "installed") return <div data-server-install="installed" className={frame}>
+    <Heading title={t("serverInstall.installed.title")} sub={t("serverInstall.installed.sub")} />
+    <Details open sentences={screen.sentence ? [screen.sentence] : []} />
+    <div className="flex flex-col gap-2">
+      <button type="button" data-install-email-sign-in onClick={() => void openExternalLink(`${screen.address}/pair`)} className={PRIMARY_WIDE}>{t("connect.emailSignIn")}</button>
       <button type="button" data-install-close onClick={() => done.current()} className={QUIET_WIDE}>{t("common.close")}</button>
     </div>
   </div>;

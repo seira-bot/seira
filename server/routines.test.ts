@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { previousEventThread } from "./routine-same-conversation.ts";
 import { join } from "node:path";
@@ -4785,4 +4785,43 @@ describe("a routines file an earlier version saved", () => {
     expect(reloaded.listRoutines()[0]).toMatchObject({ id: created.id, runOn: "seira" });
     expect(reloaded.update(created.id, { name: "Renamed" })).toMatchObject({ name: "Renamed", runOn: "seira" });
   });
+});
+
+describe("who wrote what a run does", () => {
+  it("stays with the run, across a later save, a delete and a restart, and is not sent to clients", async () => {
+    const h = harness();
+    const writers: Record<string, string | undefined> = {};
+    h.options.runWriter = (startId, workflowId, earlier) => earlier ?? writers[startId] ?? (workflowId ? writers[`workflow:${workflowId}`] : undefined);
+    h.setBot("busy");
+    const routine = h.manager.create({ name: "Hers", prompt: "Hers", target: "bot", botId: "seira-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    writers[routine.id] = "ana";
+    writers.hook = "ana";
+    const queued = h.manager.runNow(routine.id)!;
+    const event = h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "Hook", prompt: "Incoming", botId: "seira-1", runOn: "seira", deliveryId: "d1", receivedAt: Date.now() });
+    writers[routine.id] = writers.hook = undefined;
+    h.manager.update(routine.id, { prompt: "The admin's" });
+    const later = h.manager.runNow(routine.id)!;
+    const again = h.manager.runNow(routine.id, undefined, { fromRunId: queued.id, startStepId: "s" })!;
+    const ids = [queued.id, event.id, later.id, again.id];
+    expect(ids.map((id) => h.manager.runWriter(id))).toEqual(["ana", "ana", undefined, "ana"]);
+    expect(new RoutineManager(h.options).runWriter(queued.id)).toBe("ana");
+    expect(JSON.stringify([queued, h.manager.listRuns(), h.manager.findRun(queued.id), h.emitted])).not.toContain("ana\"");
+    // A save that fails puts back the runs with their writers.
+    const file = h.options.file!, aside = `${file}.aside`;
+    renameSync(file, aside);
+    mkdirSync(join(file, "in-the-way"), { recursive: true });
+    expect(() => h.manager.update(routine.id, { prompt: "Not saved" })).toThrow();
+    rmSync(file, { recursive: true });
+    renameSync(aside, file);
+    expect(h.manager.runWriter(queued.id)).toBe("ana");
+    h.manager.remove(routine.id);
+    expect(h.manager.runWriter(queued.id)).toBe("ana");
+  });
+});
+
+it("cleans a routine's text once, so a later save doesn't change it", () => {
+  const h = harness();
+  const routine = h.manager.create({ name: "Long", prompt: `${"x".repeat(19_999)} and more`, target: "bot", botId: "seira-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+  expect(routine.prompt).toHaveLength(19_999);
+  expect(h.manager.update(routine.id, { enabled: false })!.prompt).toBe(routine.prompt);
 });

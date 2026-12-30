@@ -1,7 +1,8 @@
-// Where an automation's runs report: the chat a routine chose, else the bot's main chat; every outside event, into a
+// Where an automation's runs report: the chat a routine chose, else its default (results-by-default.ts), else the bot's main chat; every outside event, into a
 // chat of its own. On a Cloud home a chat the owner writes in never gets words they did not choose, so a Mac they lend
 // stays theirs there: a routine someone else wrote reports into a chat of its own too.
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import type { ResultsByDefault } from "./results-by-default.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import { threadTitleFrom, type Message, type Store, type TaskRecord } from "./store.ts";
 
@@ -9,6 +10,8 @@ export interface AutomationDestinationDeps {
   store: Pick<Store, "bot" | "createTask" | "messagesFor" | "taskByThread">;
   mainThread(botId: string): string | undefined;
   runs(): readonly Pick<RoutineRun, "webhookId" | "botId" | "resultsThreadId">[];
+  /** A place for the routine nobody chose one for; absent on a Team Cloud. */
+  byDefault?: Pick<ResultsByDefault, "thread">;
   /** Only on a Cloud home. */
   cloud: {
     owner: string;
@@ -20,6 +23,9 @@ export interface AutomationDestinationDeps {
     outside(threadId: string): void;
   } | null;
 }
+
+/** `byDefault`: nobody chose this thread. `opened`: it was made just now. */
+export interface ResultsPlace { threadId: string; main?: true; byDefault?: true; opened?: true }
 
 export function legacyResultsThread(routineName: string, task: Pick<TaskRecord, "title">): boolean {
   return task.title.endsWith(" · Results") || task.title === threadTitleFrom(`${routineName} · Results`);
@@ -42,15 +48,16 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       const task = cloud && run.eventSource !== "wait" && run.resultsThreadId ? store.taskByThread(run.botId, run.resultsThreadId) : undefined;
       return task && legacyResultsThread(run.routineName, task) ? task.threadId : undefined;
     },
-    routine(routine: Routine, forceNew: boolean): { threadId: string; main?: true } | undefined {
+    routine(routine: Routine, forceNew: boolean): ResultsPlace | undefined {
       const bot = store.bot(routine.botId);
       const opener = cloud?.opener(routine.id, routine);
       // A routine outside work wrote reports nowhere a person already works, whatever chat it names.
       const chosen = !forceNew && opener !== CLOUD_OUTSIDE_KEY && routine.resultsThreadId && bot && !bot.hidden ? store.taskByThread(bot.id, routine.resultsThreadId) : undefined;
       const main = bot && !bot.hidden ? deps.mainThread(bot.id) : undefined;
       const mainAllowed = main && (!cloud || opener === cloud.owner);
-      if (chosen && !chosen.routineRunId && !(mainAllowed && legacyResultsThread(routine.name, chosen))) return { threadId: chosen.threadId };
-      if (mainAllowed) return { threadId: main, main: true };
+      // Without the default rule a thread it once picked is kept: on a Team Cloud it can be all that makes a moved routine private.
+      if (chosen && !(deps.byDefault && routine.resultsByDefault) && !chosen.routineRunId && !(mainAllowed && (routine.resultsToMain || legacyResultsThread(routine.name, chosen)))) return { threadId: chosen.threadId };
+      if (mainAllowed) return (forceNew ? undefined : deps.byDefault?.thread(routine)) ?? { threadId: main, main: true };
       const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
       return threadId ? { threadId } : undefined;
     },

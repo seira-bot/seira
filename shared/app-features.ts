@@ -111,7 +111,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Install on my server",
     place: "The + button at the end of the places list, then Connect to a server, then Install on my server (desktop app only)",
     does: "Signs in to a server of the person's own once, installs the app there and adds it to the places list, or hands it to another server as its clone. The sign-in is never saved. A server that already runs the app is only connected to.",
-    releaseNotes: ["updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
+    releaseNotes: ["installEmailSignIn", "updateHoldEnds", "installOwnServer", "serverRename", "serverSetupGuide", "serverSelfUpdate", "serverUpdateUnstuck"],
   },
   {
     id: "thread-trash",
@@ -222,10 +222,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
     placeId: "automations.page",
     name: "Automations",
     place: "Automations in the sidebar: the List and Calendar views of routines",
-    does: "Routines decide when a bot works: on a schedule, on an app event, or on a webhook call. A routine can also run a workflow. The Calendar shows runs by day, week or month; drag to move one. Pick where reports go in the editor or ask the bot.",
+    does: "Routines decide when a bot works: on a schedule, an app event, or a webhook call. They can run a workflow. The Calendar shows runs; drag to move one. When a bot has several threads, reports get their own; pick another in the editor or ask.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
+    releaseNotes: ["ownReports", "routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -380,14 +380,14 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
+    releaseNotes: ["usersServerCheck", "adminBotWords", "sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "trusted-users",
     placeId: "members",
     name: "Always allow a trusted user",
     place: "Settings → People, on a self-hosted server that users sign in to",
-    does: "A user's conversations run in Ask without a shell, and an AI that can't hide the server's own skills answers none. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
+    does: "A user's conversations run in Ask without a shell. An AI that can't hide the server's own skills still answers them, so their chat can show those skills. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
     releaseNotes: ["trustedUsers"],
   },
   {
@@ -489,7 +489,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Apps → MCP servers",
     does: "Tool servers the person adds to give bots more abilities. They are separate from Connected apps such as Gmail, which the person signs in to. Tag one with @ in a direct chat.",
     tools: ["mcp_server"],
-    releaseNotes: ["antigravityMcp", "windowsMcpSpace", "mcpBoxFolder"],
+    releaseNotes: ["mcpOneBotOff", "antigravityMcp", "windowsMcpSpace", "mcpBoxFolder"],
   },
   {
     id: "connected-apps",
@@ -545,7 +545,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Text size",
     place: "Settings → Appearance → Text size (desktop app); the View menu; Ctrl or Cmd with plus, minus or 0",
     does: "Makes the whole app larger or smaller, from 90 % to 200 %, on this device. A bot can read and set it as appearance.textSize, with a number such as 1.25.",
-    releaseNotes: ["textSize"],
+    releaseNotes: ["sidebarText", "textSize"],
   },
   {
     id: "bot-dock",
@@ -734,7 +734,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "the Computer tab of a bot's panel; in Panel mode, Screen at the right of the chat header",
     does: "Where a bot works with a screen, a browser or files: this computer, a Cloud desktop, a shared desktop or its own Local VM. Signed-in sites there shows an owner or admin where its browser is signed in, with Sign out.",
     tools: ["select_computer", "list_shared_computers", "shared_computer", "vm_exec", "ask_for_computer"],
-    releaseNotes: ["pausedAskSooner", "newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
+    releaseNotes: ["pausedAskSooner", "humanCheckPassed", "newBrowserSites", "browserSteadyView", "chromeCopyEnds", "computerFacts", "selfHostedBrowser", "boatGone", "browserSignIn", "cloudComputerDocker", "macControlGrants", "omarchyLocalControl"],
   },
   {
     id: "pages-apps",
@@ -885,7 +885,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Board in the sidebar, above Automations; on a phone, on the home under Inbox and in the Tools menu",
     does: "Bot work in To do, Working, Needs you and Done, by column or bot; one list when narrow. A card per goal: its parts and what they wait for. Coming up: routines in the next 24 h. New todo or N adds work. Open work to answer, start or stop.",
     tools: ["board_close", "todo_add", "todo_list", "todo_assign", "todo_update"],
-    releaseNotes: ["todoChanges", "boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
+    releaseNotes: ["todoRepeatDelete", "usersPickBot", "todoChanges", "boardNarrow", "boardWaits", "boardGoals", "trackThread", "boardComingUp", "board", "boardDone", "boardTodos", "boardQuickTodo", "needsYouFailures"],
   },
   {
     id: "inbox",
@@ -894,7 +894,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Your inbox under People in the sidebar",
     does: "What needs the person, then news and unread replies. Its number is what needs them; window bar, tab title and app icon (Windows: a dot) show it. Inbox options: who sums it up, Show every event (last 500), Active Threads in the sidebar.",
     tools: ["message_person", "list_unread_notifications", "mark_notifications_read"],
-    releaseNotes: ["phoneInbox", "answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
+    releaseNotes: ["failedWorkContinued", "phoneInbox", "answeredAsks", "inboxNumber", "inboxUnread", "inboxNeedsYou", "inboxFirst", "inboxKeepsThreads"],
   },
   {
     id: "app-tour",
@@ -910,7 +910,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["googleMasked", "bugReport", "bugReportReadable"],
+    releaseNotes: ["optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
