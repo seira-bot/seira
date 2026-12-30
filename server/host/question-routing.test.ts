@@ -338,6 +338,24 @@ describe("a message to the thread where work the sender handed on is running", (
     }
   });
 
+  it("leaves a question a run waits on to the person when that run answers no user yet and the answer comes from a user's conversation", async () => {
+    const card = (requestId: string) => ({ role: "bot", kind: "options", text: "Soll ich?", card: { title: "Dachs has a question", subtitle: "Soll ich?", options: ["Ja", "Nein"], requestId, requestType: "question" } }) as never;
+    for (const [users, answered] of [[["inbox"], 0], [["inbox", "work", "chat"], 1]] as const) {
+      const w = world({ live: ["req-1", "req-2"], users: [...users] });
+      w.node({ status: "running" });
+      w.store.appendMessage("work", card("req-1"));
+      w.store.appendMessage("chat", card("req-2"));
+      const outcomes = [
+        await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", threadId: "work" }),
+        await w.routing.answerForPerson({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, threadId: "chat", message: "Ja" }),
+      ].map((receipt) => receipt?.outcome);
+      expect(outcomes).toEqual(answered ? ["injected", "injected"] : ["failed", "failed"]);
+      expect(w.answeredLive).toHaveLength(answered * 2);
+      expect(w.unproven).toHaveLength(answered * 2);
+      expect(w.rows("work")[0]!.card!.answered === undefined).toBe(!answered);
+    }
+  });
+
   it("goes to that running turn, framed as its requester's, and shows in both conversations; no new work", async () => {
     const w = world();
     const node = w.node({ status: "running" });

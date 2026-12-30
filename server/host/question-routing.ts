@@ -92,6 +92,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return [...parked, ...live];
   }
 
+  /** What a bot in a user's conversation hears when it would answer a question a run waits on that answers no user yet. */
+  const staysTheirs = (target: BotRecord, threadId: string, question: string): PeerDeliveryReceipt => peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId,
+    detail: `"${question}" can't be answered from this conversation: it waits for a person where it was asked. Tell them where it is if they ask` });
+
   /** `sender` handed this work on: its requester is a turn of that bot outside a room, still waiting for it. */
   const handedOnBy = (node: HandoffView, senderId: string): boolean => {
     const requester = node.parentId ? deps.node(node.parentId) : undefined;
@@ -127,6 +131,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
     if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (pick.card && deps.ownRun?.(input.senderThreadId, pick.threadId)) return staysTheirs(target, pick.threadId, pick.question);
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);
@@ -198,6 +203,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const asked = forPerson(target.id, threadId);
     if (!asked) return undefined;
     const { row, question } = asked, card = row.card!;
+    if (deps.ownRun?.(input.senderThreadId, threadId)) return staysTheirs(target, threadId, question);
     if (!input.lends) deps.handedInUnproven(threadId);
     if (!(await deps.answerLive(threadId, card.requestId!, `@${sender.name} answered for the person: ${message}`))) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId,
