@@ -36,6 +36,12 @@ describe("members on a self-hosted server", () => {
     for (const person of ["owner", "tia", undefined]) expect(m.ownRun("b", person)).toBe(false);
   });
 
+  it("gives a user's line a run of its own where only the owner's phone was before", () => {
+    const m = members({}, { a: "phone", b: "phone", c: "owner" }, { b: ["phone", "ben"], c: ["old-phone"] });
+    expect([m.ownRun("a", "ana"), m.ownRun("c", "ana"), m.ownRun("b", "ana")]).toEqual([true, true, false]);
+    expect([m.ownRun("a", "phone"), m.ownRun("b", "phone"), m.ownRun("nobody", "phone")]).toEqual([false, false, true]);
+  });
+
   it("lets a member's turn reach only conversations no other member opened or wrote in", () => {
     const m = members({}, { a: "ana", b: "ben", c: "owner", d: "owner" }, { c: ["owner", "ana"], d: ["ben"] });
     expect(m.reads("a", "c")).toBe(true);

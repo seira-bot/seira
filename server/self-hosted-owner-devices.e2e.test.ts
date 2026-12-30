@@ -1,13 +1,15 @@
 // A self-hosted server with one user on its sign-in list. The owner's own devices have no address: a computer and two phones
-// with full access, and a phone paired with `seira pair --phone` (chat and approvals only). None of them is a user, so a
-// bot on Grok, which can't hide this server's skills, answers them. The user it never answers.
+// with full access, and a phone paired with `seira pair --phone` (chat and approvals only).
+// None of them is a user, so their conversations keep the bot's skills. Ada's show none, unless the engine can't hide its
+// own, as Grok: a bot on it answers her too.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { callTool, toolCallContextFromEnv } from "./drivers/agents-call.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -189,6 +191,35 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     expect(turn.argv).toContain("--restricted");
   }, hostTimeout(120_000));
 
+  it("lets the bot read its skills and Seira's help for the owner's phone, until a user writes there", async () => {
+    const bot = await makeBot("Reading desk", "slow"), threadId = await openThread(bot, "PHONE"), answer = join(home, "answer-now");
+    const skill = { name: "shelves", source: "fixture", enabled: true, description: "Count the shelves.", text: "---\nname: shelves\ndescription: Count the shelves.\n---\n\nCount them twice.\n" };
+    expect((await api("POST", `/api/bots/${bot.id}/skill-template`, skill)).status).toBe(201);
+    /** The running turn's own calls, while its engine waits. */
+    const turn = async (line: string, as: Device) => {
+      rmSync(answer, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text: line }, as)).status).toBe(202);
+      await expect.poll(() => turnWith(line), { timeout: hostTimeout(25_000) }).toBeTruthy();
+      const dump = turnWith(line), context = toolCallContextFromEnv(dump.mcpConfig.mcpServers.agents.env);
+      return { dump, read: (uri: string) => callTool("seira_read", { uri }, context), find: (query: string) => callTool("seira_read", { query }, context) };
+    };
+    const own = await turn("READING-PHONE", "PHONE");
+    expect(own.dump.argv).toContain("--restricted");
+    const address = (name: string, text: string) => new RegExp(`skill://${name}/[\\w-]+`).exec(text)![0];
+    const bundled = address("whiteboard", own.dump.systemPrompt), uri = address("shelves", (await own.find("count the shelves")).text);
+    expect((await own.read(bundled)).text).toContain("name: whiteboard");
+    expect((await own.read(uri)).text).toContain("Count them twice.");
+    expect((await own.read("help://settings")).isError).not.toBe(true);
+    writeFileSync(answer, "");
+    await idle();
+
+    const hers = await turn("READING-ADA", "ADA");
+    expect(JSON.stringify(hers.dump)).not.toContain("skill://");
+    for (const one of [bundled, uri, "help://settings"]) expect(await hers.read(one)).toEqual({ isError: true, text: "Resource unavailable." });
+    writeFileSync(answer, "");
+    await idle();
+  }, hostTimeout(90_000));
+
   it("starts a new engine session when a user joins the owner's conversation, for the old one knows the skills", async () => {
     const bot = await makeBot("Joined desk", "claude"), threadId = await openThread(bot, "DESK");
     const lines = { owner: "JOINED-ONE from my computer", first: "JOINED-TWO from Ada", second: "JOINED-THREE from Ada" };
@@ -260,17 +291,36 @@ describe.skipIf(process.platform === "win32")("the owner's own devices on a serv
     expect(JSON.stringify(turnWith("ROUTINE-ADA"))).not.toContain("skill://");
   }, hostTimeout(90_000));
 
-  it("starts a turn of its own for a user's line that waited for the owner's, without skills and in a new session", async () => {
-    const bot = await makeBot("Waiting desk", "slow"), threadId = await openThread(bot, "DESK");
-    const send = async (text: string, as: Device) => expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text }, as)).status).toBe(202);
-    await send("WAITED-ONE from my computer", "DESK");
-    await expect.poll(() => turnWith("WAITED-ONE"), { timeout: hostTimeout(15_000) }).toBeTruthy();
-    await send("WAITED-TWO from Ada", "ADA");
-    writeFileSync(join(home, "answer-now"), "");
-    await expect.poll(() => replies(threadId), { timeout: hostTimeout(25_000) }).toBe(2);
+  it.each([["DESK", "a line"], ["PHONE", "a line"], ["PHONE", "a routine"]] as const)("starts a turn of its own for a user's line that waited on %s for %s, without skills and in a new session", async (as, work) => {
+    const bot = await makeBot(`Waiting desk ${as} ${work}`, "slow"), mark = `WAITED-${as}-${work === "a line" ? "LINE" : "RUN"}`, answer = join(home, "answer-now");
+    const send = async (threadId: string, text: string, from: Device) => expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text }, from)).status).toBe(202);
+    const running = (words: string) => expect.poll(() => turnWith(words), { timeout: hostTimeout(25_000) }).toBeTruthy();
+    let threadId: string;
+    rmSync(answer, { force: true });
+    if (work === "a line") {
+      threadId = await openThread(bot, as);
+      await send(threadId, `${mark}-ONE`, as);
+    } else {
+      // The routine goes on in the conversation of its first run, where the phone writes in between.
+      const made = await api("POST", "/api/routines", { name: mark, botId: bot.id, prompt: `${mark}-FIRST`, sameConversation: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() } });
+      const { id } = made.body.routine;
+      writeFileSync(answer, "");
+      expect((await api("POST", `/api/routines/${id}/run`, {})).status).toBe(201);
+      await running(`${mark}-FIRST`);
+      await idle();
+      threadId = ((await api("GET", "/api/routines")).body.runs as any[]).find((one) => one.routineId === id).threadId;
+      expect(await say(bot, threadId, `${mark}-BETWEEN`, as)).toEqual(answered);
+      rmSync(answer);
+      expect((await api("PATCH", `/api/routines/${id}`, { prompt: `${mark}-ONE` })).status).toBe(200);
+      expect((await api("POST", `/api/routines/${id}/run`, {})).status).toBe(201);
+    }
+    await running(`${mark}-ONE`);
+    await send(threadId, `${mark}-TWO from Ada`, "ADA");
+    writeFileSync(answer, "");
+    await running(`${mark}-TWO`);
     await idle();
-    expect(JSON.stringify(turnWith("WAITED-ONE", "WAITED-TWO"))).toContain("skill://");
-    const hers = turnWith("WAITED-TWO");
+    expect(JSON.stringify(turnWith(`${mark}-ONE`, `${mark}-TWO`))).toContain("skill://");
+    const hers = turnWith(`${mark}-TWO`);
     expect(JSON.stringify(hers)).not.toContain("skill://");
     expect(hers.argv).toContain("--restricted");
     expect(hers.argv).not.toContain("--resume");

@@ -19,6 +19,8 @@ export interface MemberRoutinesDeps {
   runWriter(runId: string): string | undefined;
   /** Turns this person starts are confined now. */
   confined(person: string | undefined): boolean;
+  /** A confined person known to be a user: what their words answer shows no skill either. */
+  user(person: string | undefined): boolean;
   /** Turns in this conversation are confined already. */
   driven(threadId: string): boolean;
   opened(threadId: string, person: string): void;
@@ -36,8 +38,12 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
     earlier.push({ workflow, person });
     if (earlier.length > 100) earlier.shift();
   };
-  /** Of the people whose words these are, one who is confined, else the first. */
-  const confinedFirst = (people: readonly (string | undefined)[]): string | undefined => people.find(deps.confined) ?? people.find(Boolean);
+  /** Of the people whose words these are, a known user, else one who is confined, else the first. */
+  const confinedFirst = (people: readonly (string | undefined)[]): string | undefined =>
+    people.find(deps.user) ?? people.find(deps.confined) ?? people.find(Boolean);
+  /** A record goes to a confined person from one who is not, and to a user from a confined person nobody can name. */
+  const goesTo = (person: string, writer: string | undefined): boolean =>
+    deps.confined(person) && (!deps.confined(writer) || (deps.user(person) && !deps.user(writer)));
   /** The person without the admin role who last wrote what this does, its workflow included, if one did. `earlier`: the
    * writer of the run it takes up again. */
   const writer = (id: string, workflowId?: string, earlier?: string): string | undefined =>
@@ -50,7 +56,7 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
     if (ownerOrAdmin(auth)) { if (words) records.unwrote(key); return; }
     if (auth.kind !== "session") return;
     const person = personKey(auth.session);
-    if (words || (other && deps.confined(person) && !deps.confined(records.writer(key)))) records.wrote(key, person);
+    if (words || (other && goesTo(person, records.writer(key)))) records.wrote(key, person);
   };
   /** A start cut off its workflow keeps the workflow's words as its own. */
   const keepWords = (id: string, workflowId: string): void => {
@@ -71,7 +77,7 @@ export function createMemberRoutines(deps: MemberRoutinesDeps) {
       if (before && words) remember(before);
       saved(auth, steps(after.id), words, before?.name !== after.name);
       const back = words ? earlier.find(({ workflow }) => sameSteps(workflow, after)) : undefined;
-      if (back && !deps.confined(records?.writer(steps(after.id)))) records?.wrote(steps(after.id), back.person);
+      if (back && goesTo(back.person, records?.writer(steps(after.id)))) records?.wrote(steps(after.id), back.person);
       if (words && !(auth.kind === "session" && !ownerOrAdmin(auth) && deps.confined(personKey(auth.session)))) {
         for (const start of starts) if (copy !== undefined && sameWords(start.prompt, copy)) records?.unwrote(start.id);
       }

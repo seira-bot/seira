@@ -8711,7 +8711,7 @@ function hidesOwnSkills(botId: string, own?: ModelSelection): boolean | undefine
 }
 const routineChatModel = (botId: string, run: Pick<RoutineRun, "routineId"> | undefined, modelSelection?: ModelSelection) =>
   routineThreadModel(modelSelection ? { botId, modelSelection } : run && routines?.listRoutines().find((routine) => routine.id === run.routineId), routineModelChecks);
-const memberRoutines = createMemberRoutines({ records: SELF_HOSTED && !DESKTOP_MANAGED && !HOSTED_WORKSPACE ? phones.routineAuthors : null, runWriter: (runId) => routines?.runWriter(runId), confined: selfHostedMembers.sends, driven: selfHostedMembers.driven, opened: (threadId, person) => threadStarters.set(threadId, person) });
+const memberRoutines = createMemberRoutines({ records: SELF_HOSTED && !DESKTOP_MANAGED && !HOSTED_WORKSPACE ? phones.routineAuthors : null, runWriter: (runId) => routines?.runWriter(runId), confined: selfHostedMembers.sends, user: selfHostedMembers.user, driven: selfHostedMembers.driven, opened: (threadId, person) => threadStarters.set(threadId, person) });
 /** The conversation a run goes on in, before its writer is looked at. */
 function joinedConversation(run: RoutineRun): string | null {
   if (run.eventSource === "wait") return waitRunChat(run, directChatOf, Boolean(CLOUD_HOME));

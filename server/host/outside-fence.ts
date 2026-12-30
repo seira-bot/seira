@@ -25,6 +25,8 @@ const EXACT: ReadonlySet<string> = new Set([
   "GET /api/internal/session-search",
   "GET /api/internal/session-read",
   "GET /api/internal/skills",
+  // Refuses by itself where a user or a guest reads the answer (index.ts skillFence), and answers the owner's own phone.
+  "POST /api/internal/knowledge",
   "GET /api/internal/team-setup-catalog",
   "GET /api/internal/team-library",
   "GET /api/internal/engine-limits",

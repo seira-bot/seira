@@ -42,8 +42,10 @@ export function createSelfHostedMembers(deps: SelfHostedMemberDeps) {
   /** The person sending this turn is a member: their first line in someone else's conversation is not written yet. */
   const sends = (person: string | undefined): boolean => deps.selfHosted && deps.shared() && member(person);
   /** Security invariant: a member's line never joins a run that started before their first line here, since that run may
-   * have a shell. */
-  const ownRun = (threadId: string, person: string | undefined): boolean => sends(person) && !driven(threadId);
+   * have a shell. A user's never joins one that answers no user yet, since that run may know the skills: a member nobody
+   * can name (the owner's phone) keeps a conversation from a shell, not from skills. */
+  const ownRun = (threadId: string, person: string | undefined): boolean =>
+    sends(person) && !(user(person) ? answersUser(threadId) : driven(threadId));
   const people = (threadId: string): Set<string> =>
     new Set(everyone(threadId).filter((person): person is string => member(person)));
   /** Security invariant: who work handed on from a member's conversation opens its new conversation as, so that
