@@ -225,7 +225,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Routines decide when a bot works: on a schedule, an app event, or a webhook call. They can run a workflow. The Calendar shows runs; drag to move one. When a bot has several threads, reports get their own; pick another in the editor or ask.",
     tools: ["trigger_info", "trigger", "delete_trigger"],
     automationViews: ["list", "calendar"],
-    releaseNotes: ["ownReports", "routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
+    releaseNotes: ["readDraftAi", "ownReports", "routineResults", "manyThreads", "waitingCardClear", "sleepWhenIdle"],
   },
   {
     id: "workflows",
@@ -294,7 +294,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     does: "Lists the skills of the bot and the app's commands with what each does: /goal, /learn, /burst, /todo, /setup, /document, /sheet and /whiteboard. A skill runs for one message when its name follows the slash. /todo adds a todo to the Board.",
     slashCommands: ["goal", "learn", "setup", "burst", "todo", "document", "sheet", "whiteboard"],
     tools: ["burst"],
-    releaseNotes: ["formatSelected"],
+    releaseNotes: ["slashSkills", "formatSelected"],
   },
   {
     id: "message-modes",
@@ -388,7 +388,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Always allow a trusted user",
     place: "Settings → People, on a self-hosted server that users sign in to",
     does: "A user's chats run in Ask without a shell, but some AIs can still show them the server's skills. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
-    releaseNotes: ["trustedUsers"],
+    releaseNotes: ["userChatSkills", "trustedUsers"],
   },
   {
     id: "cloud-team-people",
@@ -480,7 +480,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "Bot settings → Skills for one bot. In Advanced or Panel, open Settings → You and your bots → Skills library if the library is enabled.",
     does: "A skill tells a bot how to do one kind of work. Ask in your own words or use / followed by the skill name. The library can share a skill with several bots. Reading a skill does not grant its tools.",
     tools: ["skills_list", "skill_manage", "seira_read"],
-    releaseNotes: ["creativeSkills", "skillDrafts"],
+    releaseNotes: ["skillsByAsk", "creativeSkills", "skillDrafts"],
   },
   {
     id: "mcp-servers",
