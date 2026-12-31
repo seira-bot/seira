@@ -253,6 +253,8 @@ describe("Panel pane 2 sections", () => {
     const icons = labels.map((label) => label.querySelector("svg")?.innerHTML);
     expect(icons.every(Boolean)).toBe(true);
     expect(new Set(icons).size).toBe(4);
+    for (const label of labels) expect(label.parentElement!.className).toContain("not-first:border-t");
+    expect(document.querySelector('[data-panel-section="archived"]')!.parentElement!.className).toContain("not-first:border-t");
   });
 
   it("draws no empty section", async () => {

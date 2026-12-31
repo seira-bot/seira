@@ -25,8 +25,9 @@ vi.mock("react", async (original) => ({
 const store = vi.hoisted(() => ({ state: {} as Record<string, unknown>, api: vi.fn() }));
 vi.mock("@/state/store", () => ({ api: store.api, useStore: () => ({ state: store.state, dispatch: vi.fn() }) }));
 vi.mock("./Spotlight", () => ({ Spotlight: () => null }));
-vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => false }));
-import { BoardOnPhone, GuidedTour, TOUR_STEPS } from "./GuidedTour";
+const layout = vi.hoisted(() => ({ panel: false }));
+vi.mock("@/lib/panel-layout", () => ({ usePanelLayout: () => layout.panel }));
+import { BoardOnPhone, GuidedTour, PanelThreadMarks, TOUR_STEPS } from "./GuidedTour";
 import { Spotlight } from "./Spotlight";
 
 function render() {
@@ -65,6 +66,16 @@ describe("the app tour", () => {
   it("names the format buttons on the message box step", () => {
     store.state = { ...store.state, tourOpen: true };
     expect(JSON.stringify(render())).toContain("Select words in it for bold, lists, code and links.");
+  });
+
+  it("explains the thread list's marks on the message box step, in Panel only", () => {
+    store.state = { ...store.state, tourOpen: true };
+    const parts = Children.toArray(render()!.props.children).flatMap((part) => isValidElement<{ children?: ReactNode }>(part) ? Children.toArray(part.props.children) : []);
+    expect(parts.map((part) => isValidElement(part) && part.type)).toContain(PanelThreadMarks);
+    expect(renderToStaticMarkup(createElement(PanelThreadMarks))).toBe("");
+    layout.panel = true;
+    expect(renderToStaticMarkup(createElement(PanelThreadMarks))).toContain("Unread answer");
+    layout.panel = false;
   });
 
   it("ends with a word on the other Seira only when a thread here holds work from one", () => {
