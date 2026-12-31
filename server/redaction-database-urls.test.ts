@@ -129,10 +129,57 @@ describe("a name after a flag that stands against a masked token", () => {
     expect(chain(`${GOOGLE}--token pwd: x ${name}\n${SECRET}`)).not.toContain(SECRET);
   });
 
+  it.each(["token", "password", "passwd", "api-key", "apikey", "secret", "access-key", "auth-token"])(
+    "keeps a --%s that only blanks follow, for the value on the next line",
+    (flag) => {
+      for (const blanks of [" ".repeat(34), "\t".repeat(34), " \t".repeat(500)]) {
+        expect(chain(`${GOOGLE}--token pwd: x --${flag}${blanks}\n${SECRET}`)).not.toContain(SECRET);
+      }
+    },
+  );
+
+  it.each(["", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "])("keeps the opening line of a cut %sprivate key", (kind) => {
+    const opening = `-----BEGIN ${kind}PRIVATE KEY-----`;
+    for (const before of ["pwd: x ", "k=", "k = ", "x"]) {
+      expect(chain(`${GOOGLE}--token ${before}${opening}\n${SECRET}`), before).not.toContain(SECRET);
+    }
+    expect(chain(`${GOOGLE}--token pwd: x ${opening}${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it.each(["passwords:", "secrets:", "tokens =", "access_key:", "access-keys:", "private_key =", `password${" ".repeat(64)}:`])(
+    "keeps a line-end %s that an earlier rule passed over",
+    (name) => {
+      expect(chain(`secret="«redacted 29 chars»--passwd ${name}\n${SECRET}"`)).not.toContain(SECRET);
+    },
+  );
+
+  it("keeps the value hidden behind a doubled separator", () => {
+    for (const join of [": =", " = : ", "= ="]) {
+      expect(chain(`${GOOGLE}--token pwd${join}${SECRET}`), join).not.toContain(SECRET);
+    }
+  });
+
+  const PAT = `github_pat_${"A".repeat(40)}`;
+
+  it.each([["ghp", GITHUB], ["ya29", GOOGLE]])("masks a whole name=value after flags glued to a %s token", (_kind, token) => {
+    expect(chain(`${token}--token abc--token SMTP_PASS=Zq9@${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it.each([["ghp", GITHUB], ["github_pat", PAT]])("masks the last value of three flags glued after a %s token", (_kind, token) => {
+    expect(chain(`${token}--token FAKEfirst12345--token abc--password ${SECRET}`)).not.toContain(SECRET);
+    expect(chain(`${token}--token abc--token abc--password ${SECRET}`)).not.toContain(SECRET);
+    expect(chain(`${token}--token abc--token\nabc--password ${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it("masks a flag glued to a value when an assignment follows it", () => {
+    expect(chain(`${ANTHROPIC}--token cookiecookie--token\nSMTP_PASS"=${SECRET}`)).not.toContain(SECRET);
+    expect(chain(`${GOOGLE}--api-key SMTP_PASS--auth-token${" \t".repeat(40)}pwd:${SECRET}`)).not.toContain(SECRET);
+  });
+
   it("keeps the flag, and reads long runs after it in linear time", () => {
     expect(redactSecretsInLine(`${GOOGLE}--token pwd: ${SECRET}`)).toContain("»--token ");
     const run = 256 * 1024;
-    for (const tail of [" ".repeat(run), "a".repeat(run), `a${" ".repeat(run)}`, `a${"=".repeat(run)}`, `a:${" ".repeat(run)}`]) {
+    for (const tail of [" ".repeat(run), "a".repeat(run), `a${" ".repeat(run)}`, `a${"=".repeat(run)}`, `a:${" ".repeat(run)}`, `a: ${" ".repeat(run)}x`, `a: x --token${" ".repeat(run)}`, `x--token${" ".repeat(run)}`, `x--token ${"a".repeat(run)}`, `a: ${"'=".repeat(run / 2)}`, `a: ${"-----BEGIN ".repeat(run / 11)}`, `a: ${"-----END PRIVATE KEY-----".repeat(run / 25)}`]) {
       const started = performance.now();
       redactSecretsInLine(`${GOOGLE}--token ${tail}`);
       expect(performance.now() - started).toBeLessThan(1000);
