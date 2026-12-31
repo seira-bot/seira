@@ -67,7 +67,7 @@ export type DraftRefusal = { error: "gone" } | { error: "changed"; view: BugDraf
 
 export interface DevsReportsDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "groups" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "appendMessage" | "patchMessage" | "onChange">;
+  store: Pick<Store, "bots" | "groups" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "storedMessages" | "appendMessage" | "patchMessage" | "onChange">;
   installId: string;
   appVersion: string;
   /** Where this server runs, as the team reads it: desktop app, My Cloud, Team Cloud… */
@@ -942,7 +942,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     draftThread(id: string): string | null {
       return drafts.find((draft) => draft.id === id)?.threadId ?? null;
     },
-    list: (person: string) => listReports({ drafts, outbox, tracked, person, reactorOf, activePath: (threadId) => store.activePath(threadId) }),
+    list: (person: string) => listReports({ drafts, tracked, person, reactorOf, activePath: (threadId) => store.activePath(threadId), storedMessages: (threadId) => store.storedMessages(threadId) }),
     viewDraft(id: string, person: string): BugDraftView | null {
       const draft = drafts.find((one) => one.id === id && one.for === person);
       return draft ? draftView(draft) : null;

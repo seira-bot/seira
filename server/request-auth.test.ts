@@ -959,6 +959,8 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
       expect(denied.status).toBe(403);
       expect(denied.error).toMatch(/shared server.*sign in/);
     }
+    // A bot's shell on a shared server never reads the list of a person's reports.
+    expect(check("GET", "/api/bug-reports", { trust: "service" }).auth).toBeNull();
   });
 
   it("lets a local check count the engines that can start a bot, as update.sh does, but no caller through a proxy", () => {

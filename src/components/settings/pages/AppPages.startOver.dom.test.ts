@@ -6,8 +6,9 @@ import { setLocale } from "@/lib/i18n";
 import { SettingsShellContext, type SettingsShell } from "../settings-shell";
 import type { SettingsContext } from "../settings-index";
 
+const store = vi.hoisted(() => ({ config: null as { macAppStore?: boolean } | null, dispatch: vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: null }, dispatch: vi.fn() }) }));
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: store.config }, dispatch: store.dispatch }) }));
 vi.mock("../../cloud-buy/CloudMascotScene", () => ({ CloudMascotScene: () => null }));
 vi.mock("../../AppSettingsRows", async (original) => ({
   ...(await original<typeof import("../../AppSettingsRows")>()),
@@ -36,6 +37,7 @@ async function show(patch: Partial<SettingsContext> = {}) {
 beforeEach(() => {
   setLocale("en");
   vi.clearAllMocks();
+  store.config = null;
   host = document.createElement("div"); document.body.append(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = null; host.remove(); document.body.innerHTML = ""; });
@@ -84,4 +86,16 @@ it("a browser tab has no such row", async () => {
   Object.assign(window, { ogb: undefined });
   await show({ desktop: false });
   expect(host.textContent).not.toContain("Delete everything");
+});
+
+it("Help opens My reports, and the Mac App Store build has no such row", async () => {
+  await show();
+  const row = document.querySelector<HTMLElement>('[data-settings-door="bug-reports"]')!;
+  expect(row.textContent).toContain("My reports");
+  await act(async () => { (row.closest("button") ?? row.querySelector("button") ?? row).click(); });
+  expect(store.dispatch).toHaveBeenCalledWith({ type: "showBugReports" });
+  await act(async () => root!.unmount());
+  store.config = { macAppStore: true };
+  await show();
+  expect(document.querySelector('[data-settings-door="bug-reports"]')).toBeNull();
 });

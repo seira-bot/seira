@@ -45,6 +45,8 @@ function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: Se
   const threads = options.threads ?? new Map<string, Message[]>();
   let ids = [...threads.values()].reduce((sum, lines) => sum + lines.length, 0), clock = options.clock ?? Date.UTC(2026, 9, 27, 9, 0);
   const busy = new Set<string>();
+  /** Messages that the shown branch leaves out. */
+  const otherBranch = new Map<string, Message[]>();
   const bots = [SCOUT, ROVER, PALADIN];
   const groups = [{ id: "launch", name: "Launch", threadId: "room", memberIds: ["scout", "rover"] }];
   const store = {
@@ -56,6 +58,7 @@ function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: Se
     groupByThread: (threadId: string) => groups.find((group) => group.threadId === threadId),
     projectBotForTask: () => null,
     activePath: (threadId: string) => threads.get(threadId) ?? [],
+    storedMessages: (threadId: string) => [...(threads.get(threadId) ?? []), ...(otherBranch.get(threadId) ?? [])],
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }) => {
       const full = { id: `${threadId}:m${++ids}`, at: clock, ...message } as Message;
       threads.set(threadId, [...(threads.get(threadId) ?? []), full]);
@@ -127,7 +130,7 @@ function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: Se
   };
   /** The conversation is deleted, as the store says it. */
   const drop = (threadId: string) => { threads.delete(threadId); for (const listener of listeners) listener({ type: "thread.deleted", threadId } as StoreChange); };
-  return { reports, store, sent, busy, person, bot, call, settle, notices, dataDir, asked, told, answers, line, offer, offers, view, press, pressWith, drop, threads, now: () => clock,
+  return { reports, store, sent, busy, person, bot, call, settle, notices, dataDir, asked, told, answers, line, offer, offers, view, press, pressWith, drop, threads, otherBranch, now: () => clock,
     advance: (ms: number) => { clock += ms; }, stop: () => reports.stop() };
 }
 const keptFile = (fx: { dataDir: string }) => JSON.parse(readFileSync(join(fx.dataDir, DEVS_REPORTS_FILE), "utf8"));
@@ -2330,6 +2333,36 @@ describe("the list of a person's own reports", () => {
     await report(fx, "rover-main", "Another problem");
     expect(keptFile(fx).tracked).toEqual([]);
     expect(fx.reports.list("user")).toMatchObject([{ state: "draft" }, { messageId: message.id, state: "fixed", fixedIn: "0.1.9", running: true }]);
+    fx.otherBranch.set("scout-main", fx.threads.get("scout-main")!);
+    fx.threads.set("scout-main", []);
+    expect(fx.reports.list("user")).toMatchObject([{ state: "draft" }, { messageId: message.id, state: "fixed", fixedIn: "0.1.9", running: true, otherBranch: true }]);
+  });
+
+  it("drops a report that still waits to be sent when its conversation is deleted, for its reader and for everyone else", async () => {
+    const offline = { ok: false, retry: true, why: "offline" } as const;
+    const fx = fixture({ outcomes: [offline, offline], reactorOf: (sender) => sender ?? "user" });
+    const hers = await report(fx, "scout-main", "Pictures never load", ana);
+    await fx.press("scout-main", hers.id, "ana");
+    const banner = fx.reports.fromError("scout-main", "TypeError: x is not a function", "guest")!;
+    expect(await sendShown(fx.reports, banner.id, "guest")).toMatchObject({ state: "saved" });
+    expect(fx.reports.list("ana")).toMatchObject([{ state: "waiting" }]);
+    expect(fx.reports.list("guest")).toMatchObject([{ id: banner.id, state: "waiting" }]);
+    expect(fx.reports.list("user")).toEqual([]);
+    fx.drop("scout-main");
+    expect(keptFile(fx).outbox).toHaveLength(2);
+    for (const person of ["ana", "guest", "user"]) expect(fx.reports.list(person), person).toEqual([]);
+  });
+
+  it("leaves out an answer to the team's question", async () => {
+    const fx = fixture({ answer: (question) => ({ notify: true, reports: question.ids.map((id) => ({ id, status: "received", fixedIn: null, questions: [{ id: "77", text: "Which version is it?", at: Date.UTC(2026, 9, 27, 10, 0) }] })) }) });
+    const message = await report(fx, "scout-main", "Pictures never load");
+    await fx.press("scout-main", message.id);
+    fx.advance(STATUS_EVERY_MS);
+    await fx.settle();
+    const reply = fx.person("scout-main", "@devs it is version 4.2");
+    expect((await fx.call("scout", "scout-main", { answer: "It is version 4.2" })).status).toBe(200);
+    expect(fx.offer("scout-main", reply.id)).toMatchObject({ state: "offer", answer: true });
+    expect(fx.reports.list("user").map((row) => row.messageId)).toEqual([message.id]);
   });
 
   it("marks a message that is on another branch, and lists a report the person opened on GitHub as only opened", async () => {
