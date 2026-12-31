@@ -1,4 +1,4 @@
-import { Archive, Check, ChevronLeft, ChevronRight, CircleAlert, CircleX, Clock, Loader2, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Search, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronLeft, ChevronRight, CircleAlert, CirclePlay, CircleX, Clock, History, Loader2, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Search, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
@@ -51,6 +51,13 @@ const SECTION_LABEL: Record<PanelSection, LocaleKey> = {
   snoozed: "panel.section.snoozed",
 };
 
+export const SECTION_ICON = {
+  pinned: { icon: Pin, tone: "text-ink-secondary" },
+  needsYou: { icon: CircleAlert, tone: "text-warning" },
+  inProgress: { icon: CirclePlay, tone: "text-success" },
+  recent: { icon: History, tone: "text-ink-secondary" },
+} satisfies Partial<Record<PanelSection, { icon: LucideIcon; tone: string }>>;
+
 const FOLDED: readonly PanelSection[] = ["archived", "snoozed"];
 const PREVIEWS_FETCHED = 60;
 
@@ -68,6 +75,21 @@ export function ThreadListRail() {
 }
 
 type Row = PanelThread & { preview: string };
+
+export const RUNNING_ROW = "relative before:absolute before:inset-y-2 before:start-0 before:w-[3px] before:rounded-full before:bg-success before:content-['']";
+
+export function PanelRowStatus({ row }: { row: PanelThread }) {
+  const badge = STATUS_BADGE[row.status];
+  const word = t(STATUS_LABEL[row.status]);
+  return (
+    <>
+      {badge
+        ? <span data-panel-status={row.status} className={cn("flex shrink-0 items-center gap-1", badge.tone)}><badge.icon size={12} aria-hidden="true" className={cn(row.status === "running" && "animate-spin motion-reduce:animate-none")} />{word}</span>
+        : <span data-panel-status={row.status} className="sr-only">{word}</span>}
+      {row.unreadAnswer && <span data-panel-unread-answer="" className="flex shrink-0 items-center gap-1 font-medium text-ink"><span aria-hidden="true" className="size-2 rounded-full bg-accent-text" />{t("panel.row.unreadAnswer")}</span>}
+    </>
+  );
+}
 
 /** What a row can do; `selecting` turns the row into a checkbox. */
 interface RowHandlers {
@@ -93,7 +115,7 @@ export function panelRowName(row: PanelThread, now: number, ownerName = ""): str
     ownerName,
     t(STATUS_LABEL[row.status]),
     row.at > 0 ? localizedRelativeTime(row.at, activeLocale(), now) : "",
-    row.unread ? t("panel.row.unread") : "",
+    row.unread ? t(row.unreadAnswer ? "panel.row.unreadAnswer" : "panel.row.unread") : "",
     row.pinned ? t("panel.row.pinned") : "",
   ].filter(Boolean).join(", ");
 }
@@ -101,8 +123,6 @@ export function panelRowName(row: PanelThread, now: number, ownerName = ""): str
 function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; handlers: RowHandlers; tabStop: boolean }) {
   const { phone, onOpen, selecting, picked, onPick, onMenu, onPin, onArchive, onRename, onDelete, onFocusRow } = handlers;
   const previewId = useId();
-  const badge = STATUS_BADGE[row.status];
-  const word = t(STATUS_LABEL[row.status]);
   const running = row.status === "running";
   const checked = picked.has(row.threadId);
   const openMenuAt = (element: HTMLElement) => { const box = element.getBoundingClientRect(); onMenu(row, box.left, box.bottom); };
@@ -130,7 +150,7 @@ function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; han
         data-panel-thread={row.threadId} data-status={row.status} data-unread={row.unread ? "" : undefined}
         onFocus={() => onFocusRow(row.threadId)}
         {...(phone ? press.handlers : {})} onClick={onClick} onKeyDown={onKeyDown} onContextMenu={onContextMenu}
-        className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus", selecting && checked ? "bg-accent/10" : row.current && !selecting ? "bg-raised" : "hover:bg-raised/60", selecting && running && "cursor-not-allowed opacity-60",
+        className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus", selecting && checked ? "bg-accent/10" : row.current && !selecting ? "bg-raised" : "hover:bg-raised/60", selecting && running && "cursor-not-allowed opacity-60", running && RUNNING_ROW,
           phone && "min-h-12 select-none items-center [-webkit-touch-callout:none]", phone && !selecting && "pe-12")}>
         {selecting && <span aria-hidden="true" className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border", checked ? "border-accent bg-accent text-white" : "border-ink-tertiary")}>{checked && <Check size={11} strokeWidth={3} />}</span>}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -139,8 +159,7 @@ function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; han
             <span className={cn("shrink-0 text-[0.75rem] leading-4 text-ink-secondary", !selecting && !phone && "group-hover/row:invisible group-focus-within/row:invisible")}>{row.at > 0 ? threadUpdatedLabel(row.at, now) : ""}</span>
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-[0.75rem] leading-4 text-ink-secondary">
-            {badge && <span data-panel-status={row.status} className={cn("flex shrink-0 items-center gap-1", badge.tone)}><badge.icon size={12} aria-hidden="true" />{word}</span>}
-            {!badge && <span data-panel-status={row.status} className="sr-only">{word}</span>}
+            <PanelRowStatus row={row} />
             {row.preview && <span id={previewId} dir="auto" data-panel-preview="" className="min-w-0 flex-1 truncate">{row.preview}</span>}
           </span>
         </span>
@@ -161,7 +180,7 @@ function ThreadRow({ row, now, handlers, tabStop }: { row: Row; now: number; han
 }
 
 /** One Tab stop per list: ↑/↓/Home/End move between its options, Enter or Space opens one. */
-export function RowListbox({ label, labelledBy, id, multiselectable, children }: { label?: string; labelledBy?: string; id?: string; multiselectable?: boolean; children: ReactNode }) {
+export function RowListbox({ label, labelledBy, id, multiselectable, className, children }: { label?: string; labelledBy?: string; id?: string; multiselectable?: boolean; className?: string; children: ReactNode }) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement)) return;
     const next = listboxStep(event.currentTarget, event.target, event.key);
@@ -171,17 +190,30 @@ export function RowListbox({ label, labelledBy, id, multiselectable, children }:
   };
   return (
     <div role="listbox" id={id} aria-label={label} aria-labelledby={labelledBy} aria-multiselectable={multiselectable || undefined} aria-orientation="vertical"
-      onKeyDown={onKeyDown} className="flex flex-col gap-2">
+      onKeyDown={onKeyDown} className={cn("flex flex-col gap-2", className)}>
       {children}
     </div>
   );
 }
 
-export function RowGroup({ label, children, ...attributes }: { label: string; children: ReactNode } & Record<`data-${string}`, string>) {
+export function SectionLabel({ section, label, labelId, count }: { section: keyof typeof SECTION_ICON; label: string; labelId?: string; count?: number }) {
+  const { icon: Icon, tone } = SECTION_ICON[section];
+  return (
+    <span className="flex items-center gap-1.5 px-2.5 pb-1 pt-1 text-[0.75rem] font-semibold text-ink">
+      <Icon size={13} aria-hidden="true" className={cn("shrink-0", tone)} />
+      <span id={labelId} className="min-w-0 truncate">{label}</span>
+      {count !== undefined && <span aria-hidden="true" data-panel-section-count="" className="font-medium tabular-nums text-ink-secondary">{count}</span>}
+    </span>
+  );
+}
+
+export const SECTION_DIVIDER = "not-first:mt-1 not-first:border-t not-first:border-ink/10 not-first:pt-2";
+
+export function RowGroup({ section, label, count, children, ...attributes }: { section: keyof typeof SECTION_ICON; label: string; count: number; children: ReactNode } & Record<`data-${string}`, string>) {
   const id = useId();
   return (
-    <div role="group" aria-labelledby={id} {...attributes} className="flex flex-col gap-0.5">
-      <div role="presentation" id={id} data-panel-section-label="" className="px-2.5 pb-1 pt-1 text-[0.75rem] font-medium text-ink-secondary">{label}</div>
+    <div role="group" aria-labelledby={id} {...attributes} className={cn("flex flex-col gap-0.5", SECTION_DIVIDER)}>
+      <div role="presentation" data-panel-section-label=""><SectionLabel section={section} label={label} labelId={id} count={count} /></div>
       {children}
     </div>
   );
@@ -339,13 +371,15 @@ export function ThreadListPane({ owner, onBack, onOpen }: { owner: Bot | Group; 
             const shown = inSection(section);
             if (shown.length === 0) return null;
             return (
-              <RowGroup key={section} label={t(SECTION_LABEL[section])} data-panel-section={section}>
+              <RowGroup key={section} section={section} label={t(SECTION_LABEL[section])} count={shown.length} data-panel-section={section}>
                 {shown.map((row) => <ThreadRow key={row.threadId} row={row} now={now} handlers={handlers} tabStop={row.threadId === stop} />)}
               </RowGroup>
             );
           })}
         </RowListbox>}
-        {FOLDED.map((section) => <FoldedSection key={section} section={section} rows={inSection(section)} now={now} handlers={handlers} stopOf={stopOf} />)}
+        {rows.length > listed.length && <div className={cn("flex flex-col gap-2", listed.length > 0 && SECTION_DIVIDER)}>
+          {FOLDED.map((section) => <FoldedSection key={section} section={section} rows={inSection(section)} now={now} handlers={handlers} stopOf={stopOf} />)}
+        </div>}
       </div>
       {bulk.active && <PanelSelectBar bulk={bulk} rows={selectable} selected={picked} unreadIds={new Set(rows.filter((row) => row.unread).map((row) => row.threadId))}
         maxDeletable={isRoom ? Math.max(0, tasks.length - 1) : undefined} freshConversation={!isRoom}

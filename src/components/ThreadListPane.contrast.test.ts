@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, mixSrgb, toHex } from "@/lib/color-contrast";
 import { SKIN_IDS } from "@/lib/skins";
-import { STATUS_BADGE } from "./ThreadListPane";
+import { SECTION_ICON, STATUS_BADGE } from "./ThreadListPane";
 
 type Tokens = Record<string, string>;
 
@@ -93,7 +93,13 @@ function misses(id: string, screen: string, tokens: Tokens): string[] {
     return { pair: `${name} on ${utility}`, ratio: contrastRatio(paint(tokens, token, 100, ground), ground) };
   }));
   const fill = { pair: "danger-ink on bg-danger", ratio: contrastRatio(paint(tokens, "danger-ink"), paint(tokens, "danger")) };
-  return [...text, fill].filter(({ pair, ratio }) => ratio < target(id, screen, pair)).map(({ pair, ratio }) => `${pair}: ${ratio.toFixed(2)}`);
+  // Marks that carry no text need 3:1: the section icons, the running row's bar and the unread answer's dot.
+  const marks = ["accent-text", "success", ...Object.values(SECTION_ICON).map(({ tone }) => tone.replace(/^text-/, ""))].flatMap((token) =>
+    SURFACES.map(({ utility, token: surface, percent }) => {
+      const ground = paint(tokens, surface, percent, panel);
+      return { pair: `${token} mark on ${utility}`, ratio: contrastRatio(paint(tokens, token, 100, ground), ground) };
+    })).filter(({ ratio }) => ratio < 3);
+  return [...text, fill, ...marks].filter(({ pair, ratio }) => ratio < target(id, screen, pair)).map(({ pair, ratio }) => `${pair}: ${ratio.toFixed(2)}`);
 }
 
 describe("Panel's thread list contrast", () => {

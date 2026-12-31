@@ -131,6 +131,14 @@ describe("Panel Activity", () => {
     expect(document.querySelector('[data-panel-row-button="atlas"]')!.getAttribute("aria-current")).toBeNull();
   });
 
+  it("marks a running thread in Recently opened with the same bar", async () => {
+    sessionStorage.setItem(RECENT_KEY, JSON.stringify([{ botId: "atlas", threadId: "a-busy" }]));
+    await openActivity();
+    const running = rowsOf("recent").find((row) => row.dataset.panelThread === "a-busy")!;
+    expect(running.className).toContain("before:bg-success");
+    for (const row of rowsOf("needsYou")) expect(row.className).not.toContain("before:bg-success");
+  });
+
   it("opens a row's bot in pane 1, its thread in the chat and that bot's threads in pane 2", async () => {
     mount();
     await settle();
