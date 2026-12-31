@@ -55,6 +55,8 @@
 //     refetches its models.dev cache only then; OPENCODE_CONFIG_CONTENT's provider models join any model list
 //   FAKE_ACP_MODELS_LIST=v2  OpenCode 2: `models` answers empty with exit 0, `models --verbose` and `models --refresh` exit 1;
 //     with FAKE_ACP_MODELS_REFRESH_FROM a running process refreshes its own list after FAKE_ACP_SELF_REFRESH_MS (default 300)
+//   FAKE_ACP_LOADING_MS  OpenCode 2 whose settings load for this long: until then a session lists FAKE_ACP_LOADING_MODELS, and a
+//     set_config_option for another model is answered once they are loaded, or refused after FAKE_ACP_LOOKS_MS (default 5000)
 //   FAKE_ACP_MODELS_LOCK  path: as OpenCode 1.19.4, a `models` or `acp` process without OPENCODE_DISABLE_MODELS_FETCH=1
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
 //   FAKE_ACP_MODELS_LIST=auto-only  Cursor CLI 2026.10.22: `models` lists only `auto`
@@ -179,6 +181,21 @@ if (process.env.FAKE_ACP_MODELS_LIST === "v2" && process.env.FAKE_ACP_MODELS_REF
 const defaultModelEnv = process.env.AGY_ACP_DEFAULT_MODEL;
 if (models.length && defaultModelEnv && !models.includes(defaultModelEnv)) models.push(defaultModelEnv);
 let currentModel: string | null = models.length && defaultModelEnv ? defaultModelEnv : models[0] ?? null;
+/** What waits for the settings of FAKE_ACP_LOADING_MS; null once they are loaded. */
+let whenLoaded: Array<() => void> | null = null;
+if (process.env.FAKE_ACP_LOADING_MS && process.argv[2] === "acp") {
+  const whole = models.splice(0, models.length, ...listedModels(process.env.FAKE_ACP_LOADING_MODELS ?? ""));
+  currentModel = models[0] ?? null;
+  whenLoaded = [];
+  setTimeout(() => {
+    models.splice(0, models.length, ...whole);
+    currentModel = whole[0]!;
+    const waiting = whenLoaded!;
+    whenLoaded = null;
+    if (liveSession) out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: liveSession, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } });
+    for (const goOn of waiting) goOn();
+  }, Number(process.env.FAKE_ACP_LOADING_MS));
+}
 const variantConfigs: Record<string, { id?: string; currentValue?: string; options: any[] }> =
   JSON.parse(process.env.FAKE_ACP_VARIANTS ?? "{}");
 let currentVariant = variantConfigs[currentModel ?? ""]?.currentValue;
@@ -1104,11 +1121,21 @@ function handle(msg: any) {
       }
       if (configId === "model" && value === process.env.FAKE_ACP_EXIT_ON_MODEL) process.exit(4);
       if (configId !== "model" || !models.includes(value)) {
-        out({
+        const refuse = () => out({
           jsonrpc: "2.0",
           id: msg.id,
           error: { code: -32602, message: `Invalid params: model not found: ${value}`, data: { modelId: value } },
         });
+        if (!whenLoaded) {
+          refuse();
+          break;
+        }
+        const goOn = () => { clearTimeout(timer); handle(msg); };
+        const timer = setTimeout(() => {
+          whenLoaded?.splice(whenLoaded.indexOf(goOn), 1);
+          refuse();
+        }, Number(process.env.FAKE_ACP_LOOKS_MS ?? 5_000));
+        whenLoaded.push(goOn);
         break;
       }
       if (!process.env.FAKE_ACP_MODEL_STICKS) {

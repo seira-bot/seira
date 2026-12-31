@@ -1268,11 +1268,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
             try {
               if (support.selectModel) {
+                await modelControls.awaitModel(request, sessionId, INIT_TIMEOUT, { catalog, requested: turn.model, fresh: launchedThisTurn });
                 selectedModel = modelControls.modelOf(session.sessionConfigResult);
                 // Committed before the setter runs: a failed switch still reports the session and respawns a stale process.
                 const pick = pickSessionModel(support, {
                   configId: support.selectModel.configId, session, requested: turn, turn: cliTurn, variant, reportedModel,
-                  catalog: catalog.models, launchedThisTurn,
+                  catalog: catalog.models, confirmed: !catalog.unconfirmed, launchedThisTurn,
                 });
                 if (pick.accountModels) catalog.accountModels = pick.accountModels;
                 staleProcess = pick.staleProcess;
