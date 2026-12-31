@@ -97,9 +97,8 @@ const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|
 // `<token>--token value`: once the token is masked, the flag stands against the mark. A value that is itself a
 // name (`password:`) stays, so that a later masker still finds what follows it. The flag is matched forwards
 // from the mark: a look back over the blanks would be read again at every blank of a long run. The value stops
-// before a private key's opening line: a later masker needs it whole. It also stops before a flag glued to its
-// end, unless an assignment comes next that a later masker would cut in two if it read its name as the flag's value.
-const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)(?:(?!-----BEGIN |--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?![A-Za-z0-9._~+/=-])(?![\s"']*[A-Za-z0-9._~+/-]+(?:["']\s*[:=]|[ \t]+[:=]|:|=(?=[:=]*[\s"']))[ \t:=]*[^\s:=]))[A-Za-z0-9._~+/=-])+/gi;
+// before a private key's opening line: a later masker needs it whole.
+const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)(?:(?!-----BEGIN )[A-Za-z0-9._~+/=-])+/gi;
 
 // `<token>--token name=value`, `<token>--token name: value`: masking the name as the flag's value would leave
 // the value with no name for a later masker, and a line can carry a second such pair, so the rest is masked.

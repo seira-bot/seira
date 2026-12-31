@@ -153,11 +153,22 @@ describe("a name after a flag that stands against a masked token", () => {
     },
   );
 
-  it("keeps the value hidden behind a flag glued to a name, or behind a doubled separator", () => {
-    expect(chain(`${GOOGLE}--password token--token\n${SECRET}`)).not.toContain(SECRET);
+  it("keeps the value hidden behind a doubled separator", () => {
     for (const join of [": =", " = : ", "= ="]) {
       expect(chain(`${GOOGLE}--token pwd${join}${SECRET}`), join).not.toContain(SECRET);
     }
+  });
+
+  const PAT = `github_pat_${"A".repeat(40)}`;
+
+  it.each([["ghp", GITHUB], ["ya29", GOOGLE]])("masks a whole name=value after flags glued to a %s token", (_kind, token) => {
+    expect(chain(`${token}--token abc--token SMTP_PASS=Zq9@${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it.each([["ghp", GITHUB], ["github_pat", PAT]])("masks the last value of three flags glued after a %s token", (_kind, token) => {
+    expect(chain(`${token}--token FAKEfirst12345--token abc--password ${SECRET}`)).not.toContain(SECRET);
+    expect(chain(`${token}--token abc--token abc--password ${SECRET}`)).not.toContain(SECRET);
+    expect(chain(`${token}--token abc--token\nabc--password ${SECRET}`)).not.toContain(SECRET);
   });
 
   it("masks a flag glued to a value when an assignment follows it", () => {
