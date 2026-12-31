@@ -1693,6 +1693,7 @@
   "sidebar.menu.shortcuts": "Atajos de teclado",
   "sidebar.menu.help": "Centro de ayuda",
   "sidebar.menu.feedback": "Enviar comentarios",
+  "bugReports.title": "Mis informes",
   "sidebar.menu.requestFeature": "Sugerir una función",
   "sidebar.update.startingDownload": "Iniciando la descarga…",
   "sidebar.update.downloading": "Descargando… {percent}%",

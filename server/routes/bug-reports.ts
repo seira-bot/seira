@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { BugReportList } from "../../shared/bug-report-list.ts";
+import { REPORTS_KEPT } from "../host/devs-report-list.ts";
 import type { DevsReports } from "../host/devs-reports.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -7,7 +9,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 const createSchema = z.object({ threadId: z.string().min(1).max(200), error: z.string().min(1).max(8_000) }).strict();
 
 export interface BugReportRoutesDeps {
-  reports: Pick<DevsReports, "draftThread" | "viewDraft" | "sendDraft" | "dismissDraft" | "fromError">;
+  reports: Pick<DevsReports, "list" | "draftThread" | "viewDraft" | "sendDraft" | "dismissDraft" | "fromError">;
   /** The reader's reaction key: a draft opens only for the person it is for. */
   person(auth: RequestAuth): string;
   /** Whether this reader may see the conversation. */
@@ -22,6 +24,11 @@ const sendSchema = z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/).optiona
  * leaves this machine, and it is reachable only from a person's press: no bot tool calls it. */
 export function createBugReportRoutes(deps: BugReportRoutesDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
+    if (path === "/api/bug-reports") {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const list: BugReportList = { reports: deps.reports.list(deps.person(auth)).filter((report) => deps.sees(auth, report.threadId)), kept: REPORTS_KEPT };
+      return json(res, 200, list);
+    }
     if (path === "/api/bug-reports/drafts") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       const parsed = createSchema.safeParse(await readBody(req));

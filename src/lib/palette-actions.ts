@@ -39,7 +39,7 @@ export interface ActionState {
   facts: PaletteFacts;
   advanced: boolean;
   previousMode?: InterfaceMode;
-  view: "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "board";
+  view: "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "bug-reports" | "board";
   desktopApp: boolean;
   mac: boolean;
   dark: boolean;

@@ -1809,6 +1809,7 @@
   "sidebar.menu.shortcuts": "Skróty klawiszowe",
   "sidebar.menu.help": "Centrum pomocy",
   "sidebar.menu.feedback": "Wyślij opinię",
+  "bugReports.title": "Moje zgłoszenia",
   "sidebar.menu.requestFeature": "Zaproponuj funkcję",
   "sidebar.update.startingDownload": "Rozpoczynanie pobierania…",
   "sidebar.update.downloading": "Pobieranie… {percent}%",

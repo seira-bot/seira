@@ -1,5 +1,5 @@
 import {
-  Activity, AtSign, Bot, Brain, CalendarClock, CaseSensitive, Clock, Copy, Cpu, Ellipsis, FilePlus2, FileText, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
+  Activity, AtSign, Bot, Brain, Bug, CalendarClock, CaseSensitive, Clock, Copy, Cpu, Ellipsis, FilePlus2, FileText, FolderOpen, FolderPlus, GraduationCap, Inbox, Info, LayoutTemplate,
   Library, ListTodo, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Monitor, MoreHorizontal, Paperclip, Phone, Plus,
   Presentation, Puzzle, RefreshCw, Reply, Landmark, RotateCcw, Search, Server, Settings, Share2, Sheet, Slash, Smile, Square, SquareKanban,
   SquarePen, Target, Trash2, UserPlus, UserRound, Users, UsersRound, Workflow, Zap, type LucideIcon,
@@ -26,6 +26,7 @@ export const PALETTE_PLACE_ICONS: Readonly<Record<UiPlaceId | typeof TEAM_MAP_ID
   "sidebar.apps": Puzzle,
   "sidebar.account": UserRound,
   "sidebar.settings": Settings,
+  "sidebar.bug-reports": Bug,
   "sidebar.people": Users,
   "sidebar.people-invite": UserPlus,
   "sidebar.bots": Bot,

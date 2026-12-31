@@ -2054,6 +2054,7 @@
   "sidebar.menu.shortcuts": "キーボードショートカット",
   "sidebar.menu.help": "ヘルプセンター",
   "sidebar.menu.feedback": "フィードバックを送る",
+  "bugReports.title": "自分のレポート",
   "sidebar.menu.requestFeature": "機能をリクエスト",
   "sidebar.menu.usageUsed": "{percent}% 使用",
   "sidebar.menu.resets": "{when} にリセット",

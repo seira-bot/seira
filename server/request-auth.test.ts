@@ -131,6 +131,7 @@ describe("scopes", () => {
   it("lets a client read, send, dismiss and start its own @devs draft and nothing else under bug reports", () => {
     const id = "Ab3_dE-9xYz1";
     for (const [method, path] of [
+      ["GET", "/api/bug-reports"],
       ["POST", "/api/bug-reports/drafts"],
       ["GET", `/api/bug-reports/drafts/${id}`],
       ["POST", `/api/bug-reports/drafts/${id}/send`],
@@ -452,7 +453,7 @@ describe("resolveRequestAuth", () => {
     ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
     expect(check("POST", "/api/bug-reports/drafts/draft-ana-0001/send").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
     for (const [method, path] of [
-      ["POST", "/api/bug-reports/drafts"], ["GET", "/api/bug-reports/status"], ["POST", "/api/bug-reports/drafts/short/send"],
+      ["GET", "/api/bug-reports"], ["POST", "/api/bug-reports/drafts"], ["GET", "/api/bug-reports/status"], ["POST", "/api/bug-reports/drafts/short/send"],
       ["POST", "/api/bug-reports/drafts/draft-ana-0001/edit"],
     ]) expect(check(method, path).auth, `${method} ${path}`).toBeNull();
     expect(check("GET", "/api/phones/self/jobs").auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
@@ -588,7 +589,7 @@ describe("resolveRequestAuth", () => {
     );
     expect(connectorRefresh.auth).toBeNull();
     expect(connectorRefresh.status).toBe(403);
-    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok",
+    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok", "/api/bug-reports",
       "/api/local-computer", "/api/bots/bot-1/local-computer", "/api/usb-phones/PHONE1/stream", "/api/usb-phones/emulator-5554/stream", "/api/usb-phones/SM.G991B/stream",
       "/api/whatsapp/numbers", "/api/whatsapp/numbers/n1/connection", "/api/whatsapp/numbers/n1/activity",
       "/api/whatsapp/numbers/n1/chats", "/api/whatsapp/numbers/n1/chats/c_00000000000000000001/messages", "/api/whatsapp/links", "/api/whatsapp/links/l1"]) {

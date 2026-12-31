@@ -161,6 +161,7 @@ export const ROUTE_TEMPLATES: readonly string[] = `
 /api/browser-sites/import/profiles
 /api/browser-sites/import/sites
 /api/browser-sites/sign-out
+/api/bug-reports
 /api/bug-reports/drafts
 /api/bug-reports/drafts/:id
 /api/bug-reports/drafts/:id/dismiss

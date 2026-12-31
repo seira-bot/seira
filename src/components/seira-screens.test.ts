@@ -24,6 +24,7 @@ const SCREENS: Record<string, RegExp> = {
   "TriggersPage.tsx": /<SeiraCharacter state="sleep"/,
   "published-apps/PublishedAppsPage.tsx": /<SeiraCharacter state="sleep"/,
   "announcements/AnnouncementsPage.tsx": /<SeiraCharacter state="sleep"/,
+  "bug-reports/BugReportsPage.tsx": /<SeiraCharacter state="sleep"/,
   "whats-new/WhatsNewPopup.tsx": /<SeiraCharacter state="happy"/,
   "HomeScreen.tsx": /<SeiraCharacter state=\{homeCharacterState/,
   "LiveConnectionStrip.tsx": /<SeiraCharacter state=/,

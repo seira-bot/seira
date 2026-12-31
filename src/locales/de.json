@@ -1020,6 +1020,7 @@
   "about.connectedTo": "Verbunden mit {name} · Version {version}",
   "sidebar.menu.help": "Hilfecenter",
   "sidebar.menu.feedback": "Feedback senden",
+  "bugReports.title": "Meine Berichte",
   "sidebar.menu.requestFeature": "Eine Funktion vorschlagen",
   "sidebar.update.startingDownload": "Download startet…",
   "sidebar.update.downloading": "Lade… {percent}%",

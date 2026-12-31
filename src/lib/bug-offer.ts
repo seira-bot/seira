@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { api } from "@/state/api";
 import type { BugDraftView } from "../../shared/bug-offer";
+import type { BugReportList } from "../../shared/bug-report-list";
 
 export type { BugDraftView };
+
+export const fetchBugReports = () => api<BugReportList>("/api/bug-reports");
 
 export const fetchBugDraft = (id: string) => api<BugDraftView>(`/api/bug-reports/drafts/${encodeURIComponent(id)}`);
 

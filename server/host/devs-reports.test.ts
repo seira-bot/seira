@@ -2262,3 +2262,85 @@ describe("the consent digest that goes with a report", () => {
     fx.stop();
   });
 });
+
+describe("the list of a person's own reports", () => {
+  const twoPeople = (more: Parameters<typeof fixture>[0] = {}) => fixture({ reactorOf: (sender) => sender ?? null, ...more });
+  const ana = { sender: { id: "ana", name: "Ana" } }, budi = { sender: { id: "budi", name: "Budi" } };
+  const report = async (fx: ReturnType<typeof fixture>, threadId: string, text: string, extra: Partial<Message> = {}) => {
+    const message = fx.person(threadId, `@devs ${text}`, extra);
+    await fx.call("scout", threadId, { went_wrong: text, you_saw: "SECRET-DIAGNOSTIC" });
+    return message;
+  };
+
+  it("holds only the reader's own reports, before and after they are sent and once the draft is gone", async () => {
+    const fx = twoPeople();
+    const hers = await report(fx, "room", "Ana's picture is blank", ana);
+    const his = await report(fx, "room", "Budi's sheet is empty", budi);
+    expect(fx.reports.list("ana").map((row) => row.messageId)).toEqual([hers.id]);
+    expect(fx.reports.list("budi").map((row) => row.messageId)).toEqual([his.id]);
+    expect(fx.reports.list("user")).toEqual([]);
+    await fx.press("room", hers.id, "ana");
+    expect(fx.reports.list("ana")).toMatchObject([{ messageId: hers.id, state: "received" }]);
+    expect(fx.reports.list("budi")).toMatchObject([{ messageId: his.id, state: "draft" }]);
+    fx.advance(31 * 24 * 3_600_000);
+    await fx.settle();
+    expect(keptFile(fx).drafts).toEqual([]);
+    expect(fx.reports.list("ana")).toMatchObject([{ messageId: hers.id, state: "received", title: expect.stringContaining("picture is blank") }]);
+    expect(fx.reports.list("budi")).toEqual([]);
+    expect(fx.reports.list("user")).toEqual([]);
+  });
+
+  it("never holds the report's text, diagnostics or digest", async () => {
+    const fx = fixture();
+    await report(fx, "scout-main", "Pictures never load");
+    const [row] = fx.reports.list("user");
+    expect(Object.keys(row!).sort()).toEqual(["at", "id", "messageId", "state", "threadId", "title"]);
+    expect(JSON.stringify(row)).not.toContain("SECRET-DIAGNOSTIC");
+  });
+
+  it("puts the newest first and says what became of each", async () => {
+    let status: { status: "received" | "fixed"; fixedIn: string | null } = { status: "received", fixedIn: null };
+    const fx = fixture({ outcomes: [{ ok: false, retry: true, why: "offline" }, { ok: true, id: "r1", issue: 12 }],
+      answer: (question) => ({ notify: true, reports: question.ids.map((id) => ({ id, ...status })) }) });
+    const first = await report(fx, "scout-main", "The first problem");
+    expect(fx.reports.list("user")).toMatchObject([{ state: "draft" }]);
+    await fx.press("scout-main", first.id);
+    expect(fx.reports.list("user")).toMatchObject([{ messageId: first.id, state: "waiting" }]);
+    fx.advance(RETRY_MS[0]);
+    await fx.settle();
+    expect(fx.reports.list("user")).toMatchObject([{ messageId: first.id, state: "received", issue: 12 }]);
+    const second = await report(fx, "rover-main", "The second problem");
+    expect(fx.reports.list("user").map((row) => row.messageId)).toEqual([second.id, first.id]);
+    status = { status: "fixed", fixedIn: "9.0.0" };
+    fx.advance(STATUS_EVERY_MS);
+    await fx.settle();
+    const fixed = fx.reports.list("user").find((row) => row.messageId === first.id)!;
+    expect(fixed).toMatchObject({ state: "fixed", fixedIn: "9.0.0" });
+    expect(fixed.running).toBeUndefined();
+  });
+
+  it("still says fixed after the report is no longer followed, and never goes back to received", async () => {
+    const fx = fixture({ appVersion: "0.2.0", answer: (question) => ({ notify: true, reports: question.ids.map((id) => ({ id, status: "fixed", fixedIn: "0.1.9" })) }) });
+    const message = await report(fx, "scout-main", "Pictures never load");
+    await fx.press("scout-main", message.id);
+    fx.advance(STATUS_EVERY_MS);
+    await fx.settle();
+    fx.advance(8 * 24 * 3_600_000);
+    await fx.settle();
+    await report(fx, "rover-main", "Another problem");
+    expect(keptFile(fx).tracked).toEqual([]);
+    expect(fx.reports.list("user")).toMatchObject([{ state: "draft" }, { messageId: message.id, state: "fixed", fixedIn: "0.1.9", running: true }]);
+  });
+
+  it("marks a message that is on another branch, and lists a report the person opened on GitHub as only opened", async () => {
+    const fx = fixture({ outcomes: [{ ok: true, issueUrl: "https://github.com/seira-bot/seira/issues/new" }], direct: false });
+    const message = await report(fx, "scout-main", "Pictures never load");
+    await fx.press("scout-main", message.id);
+    expect(fx.reports.list("user")).toMatchObject([{ state: "opened" }]);
+    expect(fx.reports.list("user")[0]!.otherBranch).toBeUndefined();
+    fx.threads.set("scout-main", []);
+    expect(fx.reports.list("user")).toMatchObject([{ messageId: message.id, otherBranch: true }]);
+    fx.drop("scout-main");
+    expect(fx.reports.list("user")).toEqual([]);
+  });
+});

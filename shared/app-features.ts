@@ -906,9 +906,10 @@ export const APP_FEATURES: readonly AppFeature[] = [
   },
   {
     id: "bug-reports",
+    placeId: "sidebar.bug-reports",
     name: "Bug reports",
-    place: "under the reply that hit an error",
-    does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
+    place: "in the chat, under the message or the reply; all of them in My reports, under Help in the menu under your name",
+    does: "After an error of Seira's own, or a message with @devs, a draft report waits in the chat. It goes to the Seira team only when the person selects Send report. My reports lists the person's own reports, each with its status.",
     tools: ["report_bug"],
     releaseNotes: ["rareSecrets", "optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },

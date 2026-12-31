@@ -7,7 +7,7 @@ import { SettingsShellContext, type SettingsShell } from "../settings-shell";
 import type { SettingsContext } from "../settings-index";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ dispatch: vi.fn() }) }));
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: null }, dispatch: vi.fn() }) }));
 vi.mock("../../cloud-buy/CloudMascotScene", () => ({ CloudMascotScene: () => null }));
 vi.mock("../../AppSettingsRows", async (original) => ({
   ...(await original<typeof import("../../AppSettingsRows")>()),

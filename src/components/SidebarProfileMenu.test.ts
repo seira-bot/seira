@@ -309,6 +309,15 @@ describe("profileMenuItems", () => {
     expect(raised.find((item) => item.key === "support")!.submenu!.map((item) => item.key)).not.toContain("update");
   });
 
+  it("puts My reports after Send feedback in Help, lit while its page is open", () => {
+    const onSelect = vi.fn();
+    const help = build({ bugReports: { active: true, onSelect } }).find((item) => item.key === "support")!.submenu!;
+    expect(help.map((item) => item.key)).toEqual(["help", "shortcuts", "feedback", "bug-reports", "about"]);
+    expect(help[3]).toMatchObject({ label: "My reports", active: true, ui: "sidebar.bug-reports" });
+    help[3]!.onSelect();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
   it("opens Your account from the header, whether signed in or not", () => {
     const onOpen = vi.fn();
     for (const line of ["Pro · ada@example.com", "Not signed in"]) build({ header: { name: "Ada", line, avatar: null, onOpen } })[0]!.onSelect();

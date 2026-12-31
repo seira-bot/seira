@@ -65,6 +65,7 @@ const PAGE_ACTIONS: Readonly<Record<string, PageAction>> = {
   "sidebar.files": { action: { type: "showFiles" } },
   "sidebar.published-apps": { action: { type: "showPublishedApps" } },
   "sidebar.apps": { action: { type: "togglePlugins", open: true } },
+  "sidebar.bug-reports": { action: { type: "showBugReports" } },
   "sidebar.settings": { action: { type: "toggleAppSettings", open: true } },
   "page.team-map": { action: { type: "showTeamMap" } },
 };
