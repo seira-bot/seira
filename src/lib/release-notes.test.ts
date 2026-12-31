@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.249 and the chats of users without skills", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.249");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["userChatSkills", "skillsByAsk", "slashSkills", "readDraftAi"]);
+  it("starts with 0.1.250 and a few more secrets in Export diagnostics", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.250");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["rareSecrets"]);
+  });
+  it("keeps the chats of users without skills for 0.1.249", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.249")!.items.map(item => item.id)).toEqual(["userChatSkills", "skillsByAsk", "slashSkills", "readDraftAi"]);
   });
   it("keeps the human check that already passed for 0.1.248", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.248")!.items.map(item => item.id)).toEqual(["humanCheckPassed"]);

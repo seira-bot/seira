@@ -601,6 +601,8 @@
   "releaseNotes.allChanges": "Ver todas as mudanças",
   "releaseNotes.continue": "Continuar",
   "releaseNotes.close": "Fechar",
+  "releaseNotes.items.rareSecrets.title": "Exportar diagnóstico oculta mais algumas senhas",
+  "releaseNotes.items.rareSecrets.body": "No arquivo de Exportar diagnóstico, uma senha podia, em casos raros, ficar legível após um token oculto na mesma linha. Agora o Seira oculta mais desses casos, mas não encontra todas as senhas. Revise cada arquivo antes de compartilhar e troque as senhas que já compartilhou.",
   "releaseNotes.items.userChatSkills.title": "Conversas de usuários ficam sem habilidades no servidor",
   "releaseNotes.items.userChatSkills.body": "Em um servidor próprio, a conversa que um usuário abriu ou em que escreveu fica sem as habilidades do Seira: use as instruções do bot. Grok, Gemini, OpenCode e similares respondem e podem mostrar as instaladas ali. Sempre permitir, em Configurações → Pessoas, libera só esse usuário.",
   "releaseNotes.items.skillsByAsk.title": "Bots escolhem a habilidade pelo que você pede",

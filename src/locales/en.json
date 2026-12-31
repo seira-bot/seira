@@ -625,6 +625,8 @@
   "releaseNotes.allChanges": "See all changes",
   "releaseNotes.continue": "Continue",
   "releaseNotes.close": "Close",
+  "releaseNotes.items.rareSecrets.title": "Export diagnostics hides a few more passwords",
+  "releaseNotes.items.rareSecrets.body": "In the file from Export diagnostics, a password could in rare cases stay readable after a hidden token on the same line. Seira now hides more of these, but it cannot find every password. Read each file before you share it, and change any password you shared.",
   "releaseNotes.items.userChatSkills.title": "Users' chats get no skills on a self-hosted server",
   "releaseNotes.items.userChatSkills.body": "On a self-hosted server, a chat that a user opened or wrote in gets none of Seira's skills, so put what they need in the bot's instructions. Grok, Gemini, OpenCode and similar AIs still answer and can show skills installed there. Always allow in Settings → People lifts this for that user only.",
   "releaseNotes.items.skillsByAsk.title": "Bots pick a skill by what you ask",
