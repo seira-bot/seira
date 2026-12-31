@@ -80,7 +80,7 @@ describe("a turn on an OpenCode that starts slowly", () => {
 });
 
 describe("the list of an OpenCode that starts slowly", () => {
-  const ids = async (environment: Record<string, string>) => (await discoverOpenCodeModels(environment, FAKE_CLI)).options.map(({ id }) => id);
+  const ids = async (environment: Record<string, string>) => (await discoverOpenCodeModels({ ...process.env, ...environment }, FAKE_CLI)).options.map(({ id }) => id);
 
   it.each([[1_000, "5000"], [4_600, "4200"]])("waits %i ms for all models", async (loadingMs, looksMs) => {
     expect(await ids(slow(loadingMs, { FAKE_ACP_LOOKS_MS: looksMs }))).toEqual(WHOLE.split(","));
