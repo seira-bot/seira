@@ -1394,6 +1394,7 @@
   "sidebar.menu.shortcuts": "Phím tắt",
   "sidebar.menu.help": "Trung tâm trợ giúp",
   "sidebar.menu.feedback": "Gửi phản hồi",
+  "bugReports.title": "Báo cáo của tôi",
   "sidebar.menu.requestFeature": "Đề xuất tính năng",
   "sidebar.update.startingDownload": "Đang bắt đầu tải xuống…",
   "sidebar.update.downloading": "Đang tải xuống… {percent}%",

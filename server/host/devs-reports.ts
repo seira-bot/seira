@@ -52,6 +52,7 @@ import { isUntitledTitle } from "../thread-title.ts";
 import { type BotRecord, type Message, type Store, type StoreChange } from "../store.ts";
 import { draftLine, droppedLine, fullLine, laterLine, readyLine, refusedLine } from "./devs-report-words.ts";
 import { clip } from "./text-clip.ts";
+import { listReports } from "./devs-report-list.ts";
 import { TICK_MS, NO_ANSWER_MS, LONGEST_WAIT_MS, RETRY_MS, KEPT_MS, FRESH_MS, REPEAT_MS, ALREADY_PREPARED, NO_DRAFT, STATUS_FIRST_MS, STATUS_EVERY_MS, TRACKED_MS, TOLD_KEPT_MS, OFFER_KEPT_MS, SENT_KEPT_MS, MAX_DRAFTS_EACH, OWNER, OFFER_EVERY_MS, QUESTION_OPEN_MS } from "./devs-reports-limits.ts";
 
 export const DEVS_REPORTS_FILE = "devs-reports.json";
@@ -66,7 +67,7 @@ export type DraftRefusal = { error: "gone" } | { error: "changed"; view: BugDraf
 
 export interface DevsReportsDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "groups" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "appendMessage" | "patchMessage" | "onChange">;
+  store: Pick<Store, "bots" | "groups" | "sections" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "activePath" | "messagesFor" | "appendMessage" | "patchMessage" | "onChange">;
   installId: string;
   appVersion: string;
   /** Where this server runs, as the team reads it: desktop app, My Cloud, Team Cloud… */
@@ -124,9 +125,8 @@ export interface DevsReportContext {
 export { sentLine } from "./devs-report-words.ts";
 /** The one line in the chat once this app runs the fix, in the reporter's language (clients say it from `bugReport`). */
 export const fixedLine = (version: string, language?: string) => serverLine(language, "server.reports.fixed", { version });
-export { conversationProblems };
 export { MAX_DRAFTS, MAX_OUTBOX, MAX_TRACKED, withConsent } from "./devs-reports-schema.ts";
-export { publicDigest };
+export { conversationProblems, publicDigest };
 export function createDevsReports(deps: DevsReportsDeps) {
   const { store } = deps;
   const now = deps.now ?? Date.now;
@@ -942,6 +942,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
     draftThread(id: string): string | null {
       return drafts.find((draft) => draft.id === id)?.threadId ?? null;
     },
+    list: (person: string) => listReports({ drafts, tracked, person, reactorOf, activePath: (threadId) => store.activePath(threadId), messagesFor: (threadId) => store.messagesFor(threadId) }),
     viewDraft(id: string, person: string): BugDraftView | null {
       const draft = drafts.find((one) => one.id === id && one.for === person);
       return draft ? draftView(draft) : null;

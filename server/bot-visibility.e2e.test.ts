@@ -668,4 +668,36 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       entry.action === "room.audience-reset" && entry.target?.id === ids.roomMixed && entry.after?.audienceFloor === "everyone"), 3_000);
     expect(reset).toMatchObject({ who: BOSS, target: { id: ids.roomMixed }, before: { audienceFloor: { people: [ADA] } }, after: { audienceFloor: "everyone" } });
   });
+
+  it("lists each member's own bug reports only, in chats they may see, and none from a chat in Trash or deleted", async () => {
+    const list = async (as: string) => (await api("GET", "/api/bug-reports", undefined, as)).body.reports as Array<{ id: string; threadId: string; state: string }>;
+    const draft = async (as: string, threadId: string) => {
+      const made = await api("POST", "/api/bug-reports/drafts", { threadId, error: "TypeError: x is not a function" }, as);
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      return made.body.id as string;
+    };
+    const task = await api("POST", `/api/bots/${ids.pub}/tasks`, { title: "Broken pictures" }, BOSS);
+    expect(task.status, JSON.stringify(task.body)).toBe(201);
+    const thread = task.body.task.threadId as string;
+    const bobs = await draft(BOB, thread), adas = await draft(ADA, ids.hrThread);
+    expect(await list(BOB)).toMatchObject([{ id: bobs, threadId: thread, state: "draft" }]);
+    expect(await list(ADA)).toMatchObject([{ id: adas, threadId: ids.hrThread, state: "draft" }]);
+    expect(await list(BOSS)).toEqual([]);
+
+    // Ada may no longer see Payroll.
+    expect((await api("PATCH", `/api/bots/${ids.hr}`, { visibility: "admins" }, BOSS)).status).toBe(200);
+    expect(await list(ADA)).toEqual([]);
+    expect((await api("PATCH", `/api/bots/${ids.hr}`, { visibility: { people: [ADA] } }, BOSS)).status).toBe(200);
+    expect(await list(ADA)).toMatchObject([{ id: adas }]);
+
+    const path = `/api/bots/${ids.pub}/tasks/${thread}`;
+    expect((await api("DELETE", path, undefined, BOSS)).status).toBeLessThan(300);
+    expect(await list(BOB)).toEqual([]);
+    expect(await status("GET", `/api/bug-reports/drafts/${bobs}`, BOB)).toBe(404);
+    expect(await status("POST", `${path}/restore`, BOSS)).toBe(200);
+    expect(await list(BOB)).toMatchObject([{ id: bobs }]);
+    expect((await api("DELETE", path, undefined, BOSS)).status).toBeLessThan(300);
+    expect(await status("DELETE", `${path}/permanent`, BOSS)).toBe(200);
+    expect(await list(BOB)).toEqual([]);
+  });
 });

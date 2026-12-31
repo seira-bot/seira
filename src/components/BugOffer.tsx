@@ -254,12 +254,14 @@ export function BugDraftBody({ view, advanced, sending = false, failure = null, 
 }
 
 /** The draft, open in place under the line or banner it belongs to. It is not a dialog: nothing blocks the chat behind it. */
-export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
+export function BugDraftPanel({ id, create, initialView, onClose, onSettled, onDismissed }: {
   id?: string;
   create?: { threadId: string; error: string };
   initialView?: BugDraftView;
   onClose: () => void;
   onSettled?: (view: BugDraftView) => void;
+  /** "Not now" reached the server, or failed. */
+  onDismissed?: () => void;
 }) {
   const advanced = useAdvancedMode();
   const [view, setView] = useState<BugDraftView | null>(initialView ?? null);
@@ -304,7 +306,7 @@ export function BugDraftPanel({ id, create, initialView, onClose, onSettled }: {
     }
   };
   const notNow = () => {
-    if (view) void dismissBugDraft(view.id).catch(() => undefined);
+    if (view) void dismissBugDraft(view.id).catch(() => undefined).then(() => onDismissed?.());
     onClose();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {

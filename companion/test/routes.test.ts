@@ -311,6 +311,7 @@ describe("what it may not", () => {
     expect(allowed("GET", `/api/bug-reports/drafts/${"a".repeat(64)}`)).toBe(true);
     for (const [method, path] of [
       ["POST", "/api/bug-reports/drafts"],
+      ["GET", "/api/bug-reports"],
       ["GET", "/api/bug-reports/drafts"],
       ["GET", "/api/bug-reports/status"],
       ["POST", "/api/bug-reports/status"],

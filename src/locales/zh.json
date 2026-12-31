@@ -2284,6 +2284,7 @@
   "sidebar.menu.shortcuts": "键盘快捷键",
   "sidebar.menu.help": "帮助中心",
   "sidebar.menu.feedback": "发送反馈",
+  "bugReports.title": "我的报告",
   "sidebar.menu.requestFeature": "建议新功能",
   "sidebar.menu.usageUsed": "已用 {percent}%",
   "sidebar.menu.resets": "距重置 {when}",

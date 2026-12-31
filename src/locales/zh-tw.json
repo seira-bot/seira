@@ -2225,6 +2225,7 @@
   "sidebar.menu.shortcuts": "鍵盤快速鍵",
   "sidebar.menu.help": "說明中心",
   "sidebar.menu.feedback": "傳送意見回饋",
+  "bugReports.title": "我的回報",
   "sidebar.menu.requestFeature": "建議新功能",
   "sidebar.menu.usageUsed": "已使用 {percent}%",
   "sidebar.menu.resets": "{when} 重設",

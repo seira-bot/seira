@@ -195,6 +195,7 @@ describe("opening a Go to row", () => {
     ["place:sidebar.apps", { type: "togglePlugins", open: true }],
     ["place:sidebar.published-apps", { type: "showPublishedApps" }],
     ["place:page.team-map", { type: "showTeamMap" }],
+    ["place:sidebar.bug-reports", { type: "showBugReports" }],
   ])("%s runs its page action", (id, action) => {
     const e = env();
     expect(activateGoTo(item(id), e)).toBeNull();

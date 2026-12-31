@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowDownToLine,
   ArrowLeftRight,
+  Bug,
   Check,
   CreditCard,
   Cloud,
@@ -479,6 +480,7 @@ export function profileMenuItems({
   onAbout,
   onHelp,
   onFeedback,
+  bugReports = null,
   onRequestFeature,
   onWhatsNew,
   announcements = null,
@@ -506,6 +508,8 @@ export function profileMenuItems({
   onAbout: () => void;
   onHelp: () => void;
   onFeedback: () => void;
+  /** My reports, after Send feedback in Help */
+  bugReports?: { active: boolean; onSelect: () => void } | null;
   /** Request a feature, beside Announcements in both modes */
   onRequestFeature?: () => void;
   onWhatsNew?: () => void;
@@ -529,6 +533,7 @@ export function profileMenuItems({
     ...(onWhatsNew ? [{ key: "whats-new", label: t("sidebar.menu.whatsNew"), icon: <Sparkles size={16} />, onSelect: onWhatsNew }] : []),
     { key: "shortcuts", label: t("sidebar.menu.shortcuts"), icon: <Keyboard size={16} />, trailing: keyHint(shortcutLabel("shortcuts-cheat-sheet")), onSelect: onShortcuts },
     { key: "feedback", label: t("sidebar.menu.feedback"), icon: <MessageSquare size={16} />, onSelect: onFeedback },
+    ...(bugReports ? [{ key: "bug-reports", ui: ui("sidebar.bug-reports"), label: t("bugReports.title"), icon: <Bug size={16} />, active: bugReports.active, onSelect: bugReports.onSelect }] : []),
     ...(update && !raised ? [{ ...update, separatorBefore: true }] : []),
     { key: "about", label: t("sidebar.menu.aboutApp", { app: productName() }), icon: <Info size={16} />, separatorBefore: !(update && !raised), onSelect: onAbout },
   ];
@@ -664,6 +669,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     onAbout: () => setAboutOpen(true),
     onHelp: () => void openExternalLink(HELP_CENTER_URL),
     onFeedback: () => void openExternalLink(FEEDBACK_URL),
+    bugReports: state.config?.macAppStore ? null : { active: state.activeView === "bug-reports", onSelect: () => dispatch({ type: "showBugReports" }) },
     onRequestFeature: () => void openExternalLink(FEATURE_REQUEST_URL),
     onWhatsNew: () => {
       const action = whatsNewMenuAction(desktopAppVersion());

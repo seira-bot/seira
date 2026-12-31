@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { BugDraftView } from "../../shared/bug-offer.ts";
+import type { BugReportRow } from "../../shared/bug-report-list.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { DraftRefusal } from "../host/devs-reports.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -20,11 +21,14 @@ const view = (id: string, state: BugDraftView["state"] = "offer"): BugDraftView 
   included: { version: "0.1.179", platform: "linux x64", activity: 0 }, direct: true, formUrl: "https://github.com/seira-bot/seira/issues/new",
 });
 
+const row = (id: string, threadId: string): BugReportRow => ({ id, at: 1, title: "A turn stops", threadId, state: "draft" });
+
 /** Two members on one server: Ana asked for the report in the room, Budi sees the room too, and "private" is Ana's own chat. */
 function reports(options: { send?: BugDraftView | DraftRefusal; dismiss?: "ok" | "gone" | "busy" } = {}) {
   const calls: string[] = [];
   const digests: Array<string | undefined> = [];
   const fake: BugReportRoutesDeps["reports"] = {
+    list: (person) => { calls.push(`list ${person}`); return person === "ana" ? [row("draft-private1", "private"), row(ANA_DRAFT, "room"), row("draft-hidden01", "gone")] : []; },
     draftThread: (id) => (id === ANA_DRAFT ? "room" : id === "draft-private1" ? "private" : null),
     viewDraft: (id, person) => { calls.push(`view ${id} ${person}`); return person === "ana" ? view(id) : null; },
     sendDraft: async (id, person, digest) => { calls.push(`send ${id} ${person}`); digests.push(digest); return person === "ana" ? options.send ?? view(id, "sent") : { error: "gone" }; },
@@ -163,5 +167,18 @@ describe("a bug report draft through the route table (AC-11)", () => {
     const bad = await fetch(`${base}/api/bug-reports/drafts`, as("budi", { method: "POST", body: JSON.stringify({ threadId: "room", error: "TypeError", extra: 1 }) }));
     expect(bad.status).toBe(400);
     expect(calls).toEqual(["error room budi", "error room budi"]);
+  });
+});
+
+describe("the list of a person's own bug reports", () => {
+  it("asks for the reader's reports only, and leaves out a conversation the reader cannot see", async () => {
+    const { fake, calls } = reports();
+    const base = await serve(fake);
+    const ana = await fetch(`${base}/api/bug-reports`, as("ana"));
+    expect(ana.status).toBe(200);
+    expect(await ana.json()).toEqual({ reports: [row("draft-private1", "private"), row(ANA_DRAFT, "room")], kept: { draftDays: 7, sentDays: 90 } });
+    expect(await (await fetch(`${base}/api/bug-reports`, as("budi"))).json()).toMatchObject({ reports: [] });
+    expect(calls).toEqual(["list ana", "list budi"]);
+    expect((await fetch(`${base}/api/bug-reports`, as("ana", { method: "POST" }))).status).toBe(405);
   });
 });

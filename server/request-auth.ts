@@ -521,6 +521,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/ }, // display fields only: see clientGroupPatchViolation
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
   // a person's own @devs draft: the routes answer only for a conversation the reader sees, and only the person the draft is for
+  { methods: ["GET"], path: /^\/api\/bug-reports$/ },
   { methods: ["POST"], path: /^\/api\/bug-reports\/drafts$/ },
   { methods: ["GET"], path: /^\/api\/bug-reports\/drafts\/[A-Za-z0-9_-]{8,64}$/ },
   { methods: ["POST"], path: /^\/api\/bug-reports\/drafts\/[A-Za-z0-9_-]{8,64}\/(?:send|dismiss)$/ },
@@ -769,6 +770,8 @@ function mutatingPublicRoute(method: string, path: string): boolean {
   if (upper === "GET" && path === "/api/setup-import/grok") return true;
   // Hand out the person's WhatsApp numbers and messages, and the code that links a device to their number.
   if (upper === "GET" && /^\/api\/whatsapp\/(?:numbers|links)(?:\/|$)/.test(path)) return true;
+  // Hands out the ids of the person's bug report drafts, which open each draft with its diagnostics.
+  if (upper === "GET" && path === "/api/bug-reports") return true;
   // Drives a bot's browser: a WebSocket upgrade is a GET, but what it carries is input.
   if (/^\/api\/bots\/[\w-]+\/browser\/stream$/.test(path)) return true;
   // Shows the bots' USB phone: a WebSocket upgrade is a GET that a local process could send without an Origin.

@@ -1854,6 +1854,7 @@
   "sidebar.menu.shortcuts": "Сочетания клавиш",
   "sidebar.menu.help": "Центр помощи",
   "sidebar.menu.feedback": "Отправить отзыв",
+  "bugReports.title": "Мои отчёты",
   "sidebar.menu.requestFeature": "Предложить функцию",
   "sidebar.update.startingDownload": "Начинаем загрузку…",
   "sidebar.update.downloading": "Загрузка… {percent}%",

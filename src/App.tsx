@@ -40,7 +40,7 @@ import { ForkPanel } from "@/components/ForkPanel";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
-  ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
+  ActivityPanel, AnnouncementsPage, BotSettingsDialog, BugReportsPage, CloudAddDialog, ComputerPanel, FilesView, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
   BoardPage, PluginsPanel, preloadScreens, PublishedAppsPage, RemoteAgentSettingsPanel, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -457,6 +457,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <BoardPage />
       ) : state.activeView === "announcements" ? (
         <AnnouncementsPage />
+      ) : state.activeView === "bug-reports" ? (
+        <BugReportsPage />
       ) : state.activeView === "team-files" && state.config?.team ? (
         <TeamFilesPage />
       ) : state.activeView === "routines" ? (

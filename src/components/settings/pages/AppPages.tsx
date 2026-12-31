@@ -47,7 +47,7 @@ const elsewhere = (bridge: unknown, ctx: { desktop: boolean; here: boolean; home
 
 export function AppPage() {
   const { ctx, place, go } = useSettingsShell();
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const [about, setAbout] = useState(false);
   const desk = ctx.desktop && !ctx.client;
   const computer = useSwitchToComputer();
@@ -77,6 +77,7 @@ export function AppPage() {
       <SettingsRows>
         <SettingsLinkRow title={t("sidebar.menu.help")} external onClick={() => void openExternalLink(HELP_CENTER_URL)} />
         <SettingsLinkRow title={t("sidebar.menu.feedback")} external onClick={() => void openExternalLink(FEEDBACK_URL)} />
+        {!state.config?.macAppStore && <SettingsLinkRow title={t("bugReports.title")} onClick={() => dispatch({ type: "showBugReports" })} data={{ "data-settings-door": "bug-reports" }} />}
         <SettingsLinkRow title={t("sidebar.menu.shortcuts")} onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "toggleShortcuts", open: true }); }} />
         {!ctx.client && !ctx.team && <div data-settings-block="tour" className="contents"><ReplayTourRow /></div>}
         {desk && <div data-settings-block="diagnostics" className="contents">{window.ogb?.exportDiagnostics ? <DiagnosticsRow simple /> : <InertRow title={t("settings.app.diagnostics")}
