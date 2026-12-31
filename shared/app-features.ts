@@ -910,7 +910,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "under the reply that hit an error",
     does: "When Seira hits an error of its own, a draft report waits under the reply. It goes to the Seira team only when the person selects Send report.",
     tools: ["report_bug"],
-    releaseNotes: ["optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
+    releaseNotes: ["rareSecrets", "optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
