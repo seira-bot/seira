@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { classifyError } from "../retry.ts";
+import type { AcpModelCatalog } from "./model-catalog.ts";
 import { pickSessionModel, SessionModelControls } from "./session-model-controls.ts";
 
 const thought = (value = "low") => ({ id: "thought_level", type: "select", category: "thought_level", currentValue: value,
@@ -128,5 +130,81 @@ describe("picking the session model before the setter runs", () => {
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, reportedModel: "one", notice: expect.stringContaining("no longer offers retired") });
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, notice: null });
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
+  });
+});
+
+describe("the wait for a model that the session does not offer yet", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** An agent that knows "one" and "two", and looks for another model for `looksMs` before it refuses it. */
+  function wait(wanted: string | undefined, { looksMs = 0, late = true, fresh = true, unconfirmed = false, listed = ["one", "mine"], code = -32602 } = {}) {
+    let state: any = modern("one"), known: string[] = [];
+    const controls = new SessionModelControls({
+      selection: { configId: "model", ...(late ? { late } : {}) }, variants: false, displayName: "Agent", model: () => wanted, reportedModel: () => wanted,
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    const refresh = vi.fn(async () => {}), offers = (model: string) => ({ configOptions: [{ id: "model", type: "select", currentValue: model, options: [{ value: model, name: model }] }] });
+    const request = vi.fn(async (_method: string, params: any, _timeout: number, receive?: (result: any) => void) => {
+      if (looksMs) await new Promise((resolve) => { setTimeout(resolve, looksMs); });
+      if (!known.includes(params.value)) throw Object.assign(new Error("model not found"), { code });
+      receive?.(offers(params.value));
+    });
+    const catalog = { models: { default: "mine", options: listed.map((id) => ({ id, label: id })) }, accountModels: null, unconfirmed, refresh } as AcpModelCatalog;
+    const ended = controls.awaitModel(request, "s", 100, { catalog, requested: wanted, fresh }).then(() => "goes on", (error: Error) => error);
+    /** What has happened to the turn after so many seconds. */
+    const after = async (seconds: number) => { await vi.advanceTimersByTimeAsync(seconds * 1_000); return Promise.race([ended, Promise.resolve("waits")]); };
+    return { after, request, refresh, state: () => state, learn: (model: string) => { known = [model]; }, tell: (model: string) => controls.receive(offers(model)) };
+  }
+
+  it("asks nothing for a model that is there, and nothing of other agents", async () => {
+    for (const { after, request } of [wait("two"), wait("mine", { late: false })]) {
+      expect(await after(0)).toBe("goes on");
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([[undefined, 0.4], ["mine", 3]])("goes on once the agent knows the model or names it (%s)", async (wanted, seconds) => {
+    const asked = wait(wanted, { looksMs: 5_000 });
+    expect(await asked.after(30)).toBe("waits");
+    asked.learn("mine");
+    expect(await asked.after(6)).toBe("goes on");
+    expect(asked.state()).toMatchObject({ configOptions: [{ currentValue: "mine" }] });
+    const told = wait(wanted);
+    expect(await told.after(seconds)).toBe("waits");
+    told.tell("mine");
+    expect(await told.after(1)).toBe("goes on");
+  });
+
+  it("goes on at once for a model that neither the agent nor Seira's list has", async () => {
+    expect(await wait("retired").after(0)).toBe("goes on");
+    expect(await wait("mine", { fresh: false }).after(0)).toBe("goes on");
+  });
+
+  it.each([["mine", false], ["retired", true]])("ends the turn when the agent does not have %s, which Seira's list has or may have, and reads that list again", async (model, unconfirmed) => {
+    const { after, refresh } = wait(model, { unconfirmed });
+    expect(await after(14)).toBe("waits");
+    const error = await after(3);
+    expect(error).toMatchObject({ message: expect.stringContaining(`Agent does not offer ${model} at the moment`), acpSessionFailure: true });
+    expect(classifyError({ text: (error as Error).message }).transient).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on with another model half a second after the agent has loaded when the turn names none", async () => {
+    expect(await wait(undefined).after(0.6)).toBe("goes on");
+  });
+
+  it.each([["mine", true], ["retired", false]])("ends the turn after a minute of loading, and keeps the process (%s)", async (model, fresh) => {
+    const { after, refresh } = wait(model, { looksMs: 5_000, fresh });
+    expect(await after(59)).toBe("waits");
+    const error = await after(7);
+    expect(error).toMatchObject({ message: expect.stringContaining("Agent is still loading its models") });
+    expect(error).not.toHaveProperty("acpSessionFailure");
+    expect(classifyError({ text: (error as Error).message }).transient).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("passes on any other failure of the request", async () => {
+    expect(await wait("mine", { code: -32603 }).after(0)).toMatchObject({ message: "model not found", code: -32603 });
   });
 });

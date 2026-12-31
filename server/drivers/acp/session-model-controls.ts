@@ -3,6 +3,7 @@ import type { ModelCatalog, ModelVariantOption, SendTurnInput } from "../../cont
 import { decodeInjectId } from "../local-inject.ts";
 import { acpModelOption, acpVariantOption, offeredModels } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
+import type { AcpModelCatalog } from "./model-catalog.ts";
 import type { AcpSession } from "./turn-state.ts";
 
 export interface AcpModelSelection {
@@ -13,7 +14,15 @@ export interface AcpModelSelection {
   allowLegacy?: boolean;
   /** Ids a successful set confirms by leaving `currentValue` unset. Every other id still needs the string. */
   unsetIds?: readonly string[];
+  /** The agent can open a session before it knows all its models, and looks for one again when it is asked for it. */
+  late?: true;
 }
+
+/** How long a turn waits for its model: while the agent loads, and after that when Seira's own list has the model. */
+const LOADING_MS = 60_000, LISTED_MS = 15_000;
+/** While OpenCode 2 loads its settings it looks for an unknown model for five seconds (2.2.5, 2.5.1, 2.6.7). A refusal in less
+ * than this says that it has loaded them, and that the list it looked in is whole. */
+export const LOOKS_AGAIN_MS = 4_000;
 
 interface ModelControlsInput {
   selection?: AcpModelSelection;
@@ -60,6 +69,41 @@ export class SessionModelControls {
       options: option?.options ?? [],
       ...(option?.currentValue !== undefined ? { currentValue: option.currentValue } : {}),
     });
+  }
+
+  /** Waits until the session offers the model of the turn, or the first choice of Seira's list when the turn names none. It also
+   * ends when the agent has loaded and Seira's list does not have the model either, because then it is gone. `fresh`: the
+   * process started for this turn. Security: the turn does not start on another model while the agent may still find this one,
+   * because that can be another provider. */
+  async awaitModel(request: Request, sessionId: string, timeoutMs: number, seira: { catalog: AcpModelCatalog; requested: string | undefined; fresh: boolean }): Promise<void> {
+    const { selection, displayName } = this.input, { models, unconfirmed } = seira.catalog, wanted = this.input.model() ?? models.default;
+    if (!selection?.late || !wanted) return;
+    const listed = unconfirmed || models.options.some(({ id }) => id === wanted || id === seira.requested);
+    const started = Date.now();
+    let loaded: number | undefined;
+    while (!offeredModels(this.input.state(), selection.configId).includes(wanted)) {
+      const asked = Date.now();
+      try {
+        await request("session/set_config_option", { sessionId, configId: selection.configId, value: wanted }, timeoutMs, (response) => this.receive(response));
+        return;
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== -32602) throw error;
+      }
+      const answered = Date.now();
+      loaded = answered - asked < LOOKS_AGAIN_MS ? loaded ?? answered : undefined;
+      if (loaded === undefined) {
+        if (answered - started > LOADING_MS) throw new Error(`${displayName} is still loading its models, so this turn did not start. Send your message again in a moment.`);
+        continue;
+      }
+      if (!listed || !seira.fresh) return;
+      // Nobody chose this model. The agent's list can come just after its first refusal, so its second one decides.
+      if (this.input.model() === undefined && answered > loaded) return;
+      if (answered - loaded > LISTED_MS) {
+        void seira.catalog.refresh();
+        throw Object.assign(new Error(`${displayName} does not offer ${wanted} at the moment, so this turn did not start. Send your message again, or choose another model for this bot.`), { acpSessionFailure: true });
+      }
+      await new Promise((resolve) => { setTimeout(resolve, 500); });
+    }
   }
 
   confirms(model: string | undefined): boolean {

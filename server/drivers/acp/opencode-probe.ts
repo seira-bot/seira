@@ -8,10 +8,13 @@ import { DATA_DIR } from "../../config.ts";
 import { titleCaseModelId, type ModelCatalog, type ModelVariantOption } from "../../contracts.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
 import { offeredModels, surveyModelVariants } from "./config-options.ts";
+import { LOOKS_AGAIN_MS } from "./session-model-controls.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
 
 export const DISCOVERY_TIMEOUT_MS = 20_000;
 const EFFORT_SURVEY_MS = 8_000;
+/** How long OpenCode may take to load its settings once a session is open. */
+const LOADING_TIMEOUT_MS = 60_000;
 
 export function labelForModel(id: string): string {
   return titleCaseModelId(id, /[-_.]+/);
@@ -171,7 +174,8 @@ export async function probeOpenCodeSession(
   allowEnv: readonly string[] = [],
 ): Promise<OpenCodeSessionProbe> {
   const cwd = await discoveryDirectory();
-  const deadline = Date.now() + timeoutMs;
+  const started = Date.now();
+  let deadline = started + timeoutMs;
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawnCli>;
     try {
@@ -182,6 +186,8 @@ export async function probeOpenCodeSession(
     }
     let settled = false;
     let listed: OpenCodeSessionProbe | undefined;
+    /** The options that OpenCode sent after a session opened. */
+    let updated: unknown;
     let buffer = "";
     let nextId = 0;
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -204,10 +210,8 @@ export async function probeOpenCodeSession(
       if (result) resolve(result);
       else reject(error ?? new Error("OpenCode did not list its models"));
     };
-    const timer = setTimeout(
-      () => finish(Object.assign(new Error("OpenCode did not list its models in time"), { timedOut: true })),
-      timeoutMs,
-    );
+    const expire = () => finish(Object.assign(new Error("OpenCode did not list its models in time"), { timedOut: true }));
+    let timer = setTimeout(expire, timeoutMs);
     timer.unref?.();
     child.on("error", (error) => finish(error));
     child.on("close", (code) => finish(new Error(`OpenCode exited ${code} while listing its models`)));
@@ -229,6 +233,7 @@ export async function probeOpenCodeSession(
           write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "method not found" } });
           continue;
         }
+        if (message?.method === "session/update" && message.params?.update?.sessionUpdate === "config_option_update") updated = message.params.update.configOptions;
         const waiter = typeof message?.id === "number" ? pending.get(message.id) : undefined;
         if (!waiter) continue;
         pending.delete(message.id);
@@ -260,6 +265,25 @@ export async function probeOpenCodeSession(
       }
       return session;
     };
+    /** A session with all models of OpenCode. OpenCode 2 opens one after five seconds, also when it still loads its settings
+     * then (2.5.1, 2.6.7). So this asks for a model that does not exist until OpenCode has loaded them. The list that it read
+     * for the first of these answers is there before the second. */
+    const loadedSession = async () => {
+      const session = await openSession() as { sessionId?: unknown } | null;
+      let loading = false;
+      for (let answers = 0; answers < 2; ) {
+        const asked = Date.now();
+        await request("session/set_config_option", { sessionId: session?.sessionId, configId: "model", value: "seira/none" }).catch(() => {});
+        answers = Date.now() - asked < LOOKS_AGAIN_MS ? answers + 1 : 0;
+        if (answers || loading) continue;
+        loading = true;
+        clearTimeout(timer);
+        deadline = Date.now() + LOADING_TIMEOUT_MS;
+        timer = setTimeout(expire, LOADING_TIMEOUT_MS);
+        timer.unref?.();
+      }
+      return updated ? { ...session, configOptions: updated } : session;
+    };
     const cleanUp = () => deletesSessions ? deleteProbeSessions(request, cwd, opened, timeoutMs) : Promise.resolve();
     void (async () => {
       const initialized = await request("initialize", {
@@ -268,12 +292,12 @@ export async function probeOpenCodeSession(
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       });
       deletesSessions = deletesAcpSessions(initialized);
-      const session = await openSession();
+      const session = await loadedSession();
       listed = { session, efforts: new Map() };
       const budget = Math.min(EFFORT_SURVEY_MS, deadline - Date.now() - 1_000);
       const efforts = await surveyOpenCodeEfforts(request, session, budget);
       if (!settleMs) return { session, efforts };
-      const wait = Math.min(settleMs, timeoutMs - 2_000) - (Date.now() - (deadline - timeoutMs));
+      const wait = Math.min(settleMs, timeoutMs - 2_000) - (Date.now() - started);
       if (wait > 0) await new Promise((resolveWait) => setTimeout(resolveWait, wait));
       const later = await openSession();
       return { session: catalogFromOpenCodeSession(later) ? later : session, efforts };

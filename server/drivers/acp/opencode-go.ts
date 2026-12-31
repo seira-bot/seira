@@ -604,7 +604,7 @@ const support = (
     oneShotFolder: discoveryDirectory,
     shareProcess: true,
     credentialEnv: ["OPENCODE_API_KEY", ...OPENCODE_PROVIDER_ENV],
-    selectModel: { configId: "model" },
+    selectModel: { configId: "model", late: true },
     fallbackModel: (sessionConfig, catalogDefault, wanted) => {
       if (zaiPlanModel(wanted)) return null;
       const offered = offeredModels(sessionConfig, "model");
