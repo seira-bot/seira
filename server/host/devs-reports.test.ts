@@ -58,7 +58,7 @@ function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: Se
     groupByThread: (threadId: string) => groups.find((group) => group.threadId === threadId),
     projectBotForTask: () => null,
     activePath: (threadId: string) => threads.get(threadId) ?? [],
-    storedMessages: (threadId: string) => [...(threads.get(threadId) ?? []), ...(otherBranch.get(threadId) ?? [])],
+    messagesFor: (threadId: string) => [...(threads.get(threadId) ?? []), ...(otherBranch.get(threadId) ?? [])],
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }) => {
       const full = { id: `${threadId}:m${++ids}`, at: clock, ...message } as Message;
       threads.set(threadId, [...(threads.get(threadId) ?? []), full]);

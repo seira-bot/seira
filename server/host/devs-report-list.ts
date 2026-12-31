@@ -18,7 +18,7 @@ export interface ReportListInput {
   reactorOf(sender: string | undefined): string | null;
   activePath(threadId: string): readonly Message[];
   /** Every message of the conversation, on each branch. */
-  storedMessages(threadId: string): readonly Message[];
+  messagesFor(threadId: string): readonly Message[];
 }
 
 const named = (title: string, words: string | undefined) => clip((title && title !== GENERIC_REPORT_TITLE ? title : words || title).split("\n")[0]!.trim(), 200);
@@ -33,7 +33,7 @@ function teamSaid(said: { status: BugReportStatus["status"]; fixedIn?: string | 
 /** One person's own reports, newest first. A report that waits to be sent is listed by its draft alone: the outbox keeps no
  * reader, and it outlives a deleted conversation. Security invariant: a row is theirs only by the key the draft or the report was
  * stored with, and it names no report text, diagnostics or digest. An answer to the team's question is not a report. */
-export function listReports({ drafts, tracked, person, reactorOf, activePath, storedMessages }: ReportListInput): BugReportRow[] {
+export function listReports({ drafts, tracked, person, reactorOf, activePath, messagesFor }: ReportListInput): BugReportRow[] {
   const reader = (read: (threadId: string) => readonly Message[]) => {
     const kept = new Map<string, readonly Message[]>();
     return (threadId: string, messageId: string) => {
@@ -45,7 +45,7 @@ export function listReports({ drafts, tracked, person, reactorOf, activePath, st
       return lines.find((line) => line.id === messageId);
     };
   };
-  const onPath = reader(activePath), stored = reader(storedMessages);
+  const onPath = reader(activePath), stored = reader(messagesFor);
   const place = (threadId: string, messageId: string | undefined) => ({ threadId, ...(messageId === undefined ? {} : { messageId, ...(onPath(threadId, messageId) ? {} : { otherBranch: true as const }) }) });
   const followed = new Map(tracked.filter((entry) => reactorOf(entry.person) === person).map((entry) => [spot(entry.threadId, entry.messageId), entry]));
   const rows: BugReportRow[] = [];
