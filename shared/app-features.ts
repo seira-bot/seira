@@ -387,7 +387,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     placeId: "members",
     name: "Always allow a trusted user",
     place: "Settings → People, on a self-hosted server that users sign in to",
-    does: "A user's chats run in Ask without a shell, but some AIs can still show them the server's skills. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
+    does: "A user's chats run in Ask; only Claude Code, Codex and API models drop the shell. Some AIs can still show server skills. Always allow beside a listed user runs theirs at the bot's own level, as an admin's; Ask first again takes it back.",
     releaseNotes: ["userChatSkills", "trustedUsers"],
   },
   {
