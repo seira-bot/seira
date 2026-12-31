@@ -57,7 +57,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show side by side in a window at least 768 px wide; narrower, the bot list, the thread list and the chat show one at a time, and Back moves one level up. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it. In pane 2, a bar marks a running thread, and Unread answer one that finished with an answer you have not read",
     does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
-    releaseNotes: ["panelStatusContrast", "settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
+    releaseNotes: ["panelThreadMarks", "panelStatusContrast", "settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
   },
   {
     id: "panel-activity",
@@ -380,7 +380,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     name: "People and access",
     place: "On a self-hosted server with email sign-in, in a browser or in the desktop app through Connect to a server: Settings → People, or Invite to this department / Invite to this bot in a department's or bot's menu. On a Team Cloud: People in the sidebar → Invite someone, which opens the team's People page on Seira Cloud; in Settings → People → Bot access, By person (an admin) opens one member, where Change access limits them to departments and bots, and Set access before they join does the same for an address that has not joined. The desktop app's own computer: Settings → People has a Share this computer card; turn it on and the invite works from there",
     does: "An admin invites several people at once by email or @domain, as admin or user, on a Free or Premium seat. A bot can invite, change or remove people; the admin taps Apply.",
-    releaseNotes: ["usersServerCheck", "adminBotWords", "sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
+    releaseNotes: ["safeLibraries", "usersServerCheck", "adminBotWords", "sharedServerUpdate", "oldestImage", "envEveryCompose", "departmentAccess", "inviteChosen", "emailCodes", "removedStaysOut", "inviteAnywhere", "inviteSeats", "emailCodesSeira", "limitMemberAccess"],
   },
   {
     id: "trusted-users",
@@ -911,7 +911,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     place: "in the chat, under the message or the reply; all of them in My reports, under Help in the menu under your name",
     does: "After an error of Seira's own, or a message with @devs, a draft report waits in the chat. It goes to the Seira team only when the person selects Send report. My reports lists the person's own reports, each with its status.",
     tools: ["report_bug"],
-    releaseNotes: ["rareSecrets", "optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
+    releaseNotes: ["myReports", "rareSecrets", "optionSecrets", "databasePasswords", "googleMasked", "bugReport", "bugReportReadable"],
   },
   {
     id: "ai-import",
