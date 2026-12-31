@@ -16,6 +16,8 @@ export interface PanelThread {
   status: ThreadStatus;
   section: PanelSection;
   unread: boolean;
+  /** Finished, and its newest words are an answer the person has not read. */
+  unreadAnswer: boolean;
   pinned: boolean;
   at: number;
   current: boolean;
@@ -96,13 +98,15 @@ export function panelThreads(owner: Bot | Group, context: PanelThreadContext): P
   const messagesOf = context.messagesOf ?? knownMessages(owner, tasks);
   return tasks
     .map((task) => {
-      const status = panelThreadStatus(owner, task, context, messagesOf(task.threadId));
+      const messages = messagesOf(task.threadId);
+      const status = panelThreadStatus(owner, task, context, messages);
       return {
         threadId: task.threadId,
         title: localizedTaskTitle(task.title),
         status,
         section: panelSection({ archived: task.archivedAt !== undefined, snoozed: isSnoozed(task), pinned: task.pinned === true, status }),
         unread: task.unread === true,
+        unreadAnswer: task.unread === true && (status === "idle" || status === "closed") && lastPreviewable(messages)?.role !== "user",
         pinned: task.pinned === true,
         at: threadRecency(task),
         current: task.threadId === shown,

@@ -39,12 +39,15 @@ const nova = {
     thread("n-fail", "Deploy the site", { updatedAt: NOW - 300_000 }),
     thread("n-closed", "Old helper job", { updatedAt: NOW - 360_000, closedBy: { botId: "nova", name: "Nova", at: NOW - 360_000 } }),
     thread("n-pin", "Pinned plan", { updatedAt: NOW - 420_000, pinned: true, activity: "waiting-on-you" }),
+    thread("n-pinrun", "Pinned and running", { updatedAt: NOW - 430_000, pinned: true, busy: true }),
+    thread("n-answer", "Compare two hosts", { updatedAt: NOW - 440_000, unread: true }),
+    thread("n-asked", "Marked unread by hand", { updatedAt: NOW - 450_000, unread: true }),
     thread("n-arch", "Archived one", { updatedAt: NOW - 480_000, archivedAt: NOW - 400_000 }),
     thread("n-snooze", "Later please", { updatedAt: NOW - 540_000, snoozedUntil: 0 }),
     thread("n-routine", "Routine run", { updatedAt: NOW - 100, routineRunId: "run-1" }),
   ],
 } as unknown as Bot;
-const LISTED = ["n-idle", "n-run", "n-wait", "n-queue", "n-fail", "n-closed", "n-pin", "n-arch", "n-snooze"];
+const LISTED = ["n-idle", "n-run", "n-wait", "n-queue", "n-fail", "n-closed", "n-pin", "n-pinrun", "n-answer", "n-asked", "n-arch", "n-snooze"];
 
 const launch = {
   id: "room-1", threadId: "r-main", name: "Launch", memberIds: ["nova"], section: "Sales", unread: false, createdAt: 1, messages: [], members: [],
@@ -60,6 +63,8 @@ const PAGES: Record<string, Message[]> = {
   "n-run": [said("r1", "user", "Write the memo")],
   "n-wait": [said("w1", "assistant", "Which vendor should I pick?")],
   "n-fail": [said("f1", "user", "Deploy it"), failedStep("f2")],
+  "n-answer": [said("a1", "user", "Which one?"), said("a2", "assistant", "The second one")],
+  "n-asked": [said("q1", "user", "Remind me later")],
   "n-closed": [said("c1", "assistant", "Handed it back")],
 };
 
@@ -141,6 +146,31 @@ describe("Panel pane 2 status", () => {
     expect(row("n-idle").querySelector(".font-semibold")).toBeNull();
   });
 
+  it("marks a running row in every section, Pinned included, with a bar, an icon and a word", async () => {
+    await draw();
+    expect(rowsIn("pinned")).toContain("n-pinrun");
+    for (const id of ["n-run", "n-pinrun"]) {
+      expect(row(id).className, id).toContain("before:bg-success");
+      const status = row(id).querySelector<HTMLElement>("[data-panel-status]")!;
+      expect(status.textContent, id).toBe(t("panel.status.running"));
+      const icon = status.querySelector("svg")!.getAttribute("class");
+      expect(icon, id).toContain("animate-spin");
+      expect(icon, id).toContain("motion-reduce:animate-none");
+    }
+    for (const id of ["n-pin", "n-wait", "n-queue", "n-idle", "n-fail"]) {
+      expect(row(id).className, id).not.toContain("before:bg-success");
+      expect(row(id).querySelector(".animate-spin"), id).toBeNull();
+    }
+  });
+
+  it("marks a finished thread only while its answer is unread", async () => {
+    await draw();
+    expect(row("n-answer").querySelector("[data-panel-unread-answer]")?.textContent).toBe(t("panel.row.unreadAnswer"));
+    expect(row("n-answer").getAttribute("aria-label")).toContain(t("panel.row.unreadAnswer"));
+    for (const id of ["n-idle", "n-wait", "n-run", "n-asked"]) expect(row(id).querySelector("[data-panel-unread-answer]"), id).toBeNull();
+    expect(row("n-asked").getAttribute("aria-label")).toContain(t("panel.row.unread"));
+  });
+
   it("never says Done or Active on a row", async () => {
     await draw();
     unfold("archived");
@@ -183,10 +213,10 @@ describe("Panel pane 2 sections", () => {
     await draw();
     expect([...document.querySelectorAll<HTMLElement>("[data-panel-section]")].map((el) => el.dataset.panelSection))
       .toEqual(["pinned", "needsYou", "inProgress", "recent", "archived", "snoozed"]);
-    expect(rowsIn("pinned")).toEqual(["n-pin"]);
+    expect(rowsIn("pinned")).toEqual(["n-pin", "n-pinrun"]);
     expect(rowsIn("needsYou")).toEqual(["n-wait", "n-fail"]);
     expect(rowsIn("inProgress")).toEqual(["n-run", "n-queue"]);
-    expect(rowsIn("recent")).toEqual(["n-idle", "n-closed"]);
+    expect(rowsIn("recent")).toEqual(["n-idle", "n-closed", "n-answer", "n-asked"]);
     expect(rowsIn("archived")).toEqual([]);
     const fold = document.querySelector<HTMLElement>('[data-panel-section="archived"] button')!;
     expect(fold.getAttribute("aria-expanded")).toBe("false");
@@ -214,6 +244,15 @@ describe("Panel pane 2 sections", () => {
     expect(groups.map((group) => group.dataset.panelSection)).toEqual(["pinned", "needsYou", "inProgress", "recent"]);
     for (const group of groups) expect(group.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
     expect(document.querySelectorAll('[data-panel-pane="threads"] [role="radiogroup"], [data-panel-pane="threads"] [role="tablist"], [role="application"]')).toHaveLength(0);
+  });
+
+  it("gives each section an icon and the number of its threads", async () => {
+    await draw();
+    const labels = [...document.querySelectorAll<HTMLElement>("[data-panel-section] > [data-panel-section-label]")];
+    expect(labels.map((label) => label.querySelector("[data-panel-section-count]")?.textContent)).toEqual(["2", "2", "2", "4"]);
+    const icons = labels.map((label) => label.querySelector("svg")?.innerHTML);
+    expect(icons.every(Boolean)).toBe(true);
+    expect(new Set(icons).size).toBe(4);
   });
 
   it("draws no empty section", async () => {

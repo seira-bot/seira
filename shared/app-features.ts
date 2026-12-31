@@ -56,7 +56,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     placeId: "advanced-mode",
     name: "Panel mode",
     place: "Settings → Appearance → View, then Panel. Its panes show side by side in a window at least 768 px wide; narrower, the bot list, the thread list and the chat show one at a time, and Back moves one level up. Below 1280 px pane 1 folds to avatars. In pane 1, drag a bot to move it and double-click its name to rename it",
-    does: "Pane 1: bots and rooms by name, an amber pill for threads waiting on you, a muted icon; it stays on Board, Inbox and Automations. Pane 2: threads in Pinned, Needs you, In progress, Recent, then folded Archived and Snoozed. Then the chat.",
+    does: "Pane 1: bots and rooms, an amber pill for threads waiting on you; it stays on Board, Inbox and Automations. Pane 2: threads in sections from Pinned to Snoozed; a bar marks a running one, Unread answer a finished one. Then the chat.",
     releaseNotes: ["panelStatusContrast", "settingsViews", "viewSwitchMenu", "singleThreadList", "panelSections", "panelChat", "panelNarrow"],
   },
   {

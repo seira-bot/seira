@@ -91,7 +91,7 @@ beforeEach(() => {
 describe("Panel pane 2 as a listbox", () => {
   it("names each option with its title, status, time, unread and pinned", async () => {
     await draw();
-    expect(row("n-beta").getAttribute("aria-label")).toBe("beta plan, Idle, 12 minutes ago, unread");
+    expect(row("n-beta").getAttribute("aria-label")).toBe("beta plan, Idle, 12 minutes ago, Unread answer");
     expect(row("n-pin").getAttribute("aria-label")).toBe("Pinned plan, Idle, 1 minute ago, pinned");
     expect(row("n-run").getAttribute("aria-label")).toMatch(/^Drafting, Running, 4 minutes ago$/);
     expect(row("n-open").getAttribute("aria-selected")).toBe("true");

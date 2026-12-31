@@ -25,7 +25,7 @@ export const inProgress = (status: ThreadStatus): boolean => status === "running
 
 export type PanelSection = "pinned" | "needsYou" | "inProgress" | "recent" | "archived" | "snoozed";
 
-export const PANEL_SECTIONS: readonly PanelSection[] = ["pinned", "needsYou", "inProgress", "recent"];
+export const PANEL_SECTIONS = ["pinned", "needsYou", "inProgress", "recent"] as const satisfies readonly PanelSection[];
 
 /** The one list a thread sits in: Archived and Snoozed first, then Pinned, then by its state. */
 export function panelSection(thread: { archived: boolean; snoozed: boolean; pinned: boolean; status: ThreadStatus }): PanelSection {
