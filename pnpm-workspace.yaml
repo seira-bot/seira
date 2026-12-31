@@ -54,7 +54,7 @@ overrides:
   brace-expansion@1: 1.1.22
   brace-expansion@2: 2.1.8
   brace-expansion@5: 5.0.13
-  js-yaml@4: 4.3.2
+  js-yaml@4: 4.3.3
   sharp@0.35: 0.35.5
   # PDF.js draws in the browser only; its native canvas is for Node.
   "pdfjs-dist>@napi-rs/canvas": "-"
@@ -63,7 +63,7 @@ overrides:
   terser@5: 5.51.3
   undici@6: 6.29.1
   undici@7: 7.30.2
-  ws@8: 8.23.0
+  ws@8: 8.23.4
   zod@4: 4.6.7
 # electron-builder's AppImage AppRun adds --no-sandbox when user namespaces are blocked (Ubuntu 24.04).
 # The patch shows a message and stops instead, so the Chromium sandbox is never off.
