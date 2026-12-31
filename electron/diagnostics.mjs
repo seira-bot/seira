@@ -96,14 +96,40 @@ const GLUED_FLAG = /--(?:token|password|passwd|api-key|apikey|secret|access-key|
 
 // `<token>--token value`: once the token is masked, the flag stands against the mark. A value that is itself a
 // name (`password:`) stays, so that a later masker still finds what follows it. The flag is matched forwards
-// from the mark: a look back over the blanks would be read again at every blank of a long run.
-const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)[A-Za-z0-9._~+/=-]+/gi;
+// from the mark: a look back over the blanks would be read again at every blank of a long run. The value stops
+// before a private key's opening line or a flag glued to its end: a later masker needs those whole.
+const FLAG_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/=])(?![A-Za-z0-9._~+/=-]*["']?[ \t]*:)(?:(?!-----BEGIN |--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?![A-Za-z0-9._~+/=-]))[A-Za-z0-9._~+/=-])+/gi;
 
 // `<token>--token name=value`, `<token>--token name: value`: masking the name as the flag's value would leave
 // the value with no name for a later masker, and a line can carry a second such pair, so the rest is masked.
-// A name or flag that ends the line stays: its value is on the next one.
-const NAMED_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/-]+["']?[ \t]*[:=]+[ \t]*[^ \t=:])(.+)/gi;
-const NAME_AT_LINE_END = /(?:--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie)["']?[ \t]*[:=])[ \t]*$/i;
+const NAMED_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)[ \t]+["']?)(?=[A-Za-z0-9._~+/-]+["']?[ \t]*[:=][ \t:=]*[^ \t=:])(.+)/gi;
+const KEY_OPENING = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const KEY_CLOSING = /-----END [A-Z ]*PRIVATE KEY-----/g;
+const LINE_END_FILL = new Set([" ", "\t", '"', "'", ":", "="]);
+const WORD_AT_LINE_END = /(?:(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|bearer)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie|access[_-]?key|private[_-]?key)s?)$/i;
+
+// Masks the rest of a line, but keeps what a later masker reads to find a secret on the following lines: the
+// opening line of a private key that does not close here, or a flag or name that ends the line. An empty part is
+// marked too: the mark keeps FLAG_AFTER_MARK from reading a kept name as the flag's value.
+function maskRestOfLine(rest) {
+  const closed = [...rest.matchAll(KEY_CLOSING)].at(-1)?.index ?? 0;
+  KEY_OPENING.lastIndex = closed;
+  const opening = KEY_OPENING.exec(rest);
+  if (opening) {
+    return `${mask(rest.slice(0, opening.index))}${opening[0]}${mask(rest.slice(opening.index + opening[0].length))}`;
+  }
+  // Walked back one character at a time: any number of blanks can follow the word, and each is read once.
+  let end = rest.length;
+  let assigns = false;
+  while (end > 0 && LINE_END_FILL.has(rest[end - 1])) {
+    end -= 1;
+    assigns ||= rest[end] === ":" || rest[end] === "=";
+  }
+  const word = WORD_AT_LINE_END.exec(rest.slice(Math.max(0, end - 16), end));
+  // A flag and `Bearer` take their value after a blank; a name needs `:` or `=`.
+  const keep = word && (word[1] || assigns) ? end - word[0].length : rest.length;
+  return `${mask(rest.slice(0, keep))}${rest.slice(keep)}`;
+}
 
 // Mirrors trailingSecretName and userInfoHoldsNamedSecret in shared/redact.ts.
 const TRAILING_SECRET_NAME = new RegExp(
@@ -167,10 +193,7 @@ export function redactSecretsInLine(line) {
   }
   out = out.replace(LINK_CREDENTIALS, "$1«redacted credentials»@");
   out = out.replace(ADDRESS_PASSWORD, (_match, user, password) => `${user}${mask(password)}@`);
-  out = out.replace(NAMED_AFTER_MARK, (_match, flag, rest) => {
-    const name = NAME_AT_LINE_END.exec(rest.slice(-40))?.[0] ?? "";
-    return `${flag}${mask(rest.slice(0, rest.length - name.length))}${name}`;
-  });
+  out = out.replace(NAMED_AFTER_MARK, (_match, flag, rest) => `${flag}${maskRestOfLine(rest)}`);
   return out.replace(FLAG_AFTER_MARK, (found, flag) => `${flag}${mask(found.slice(flag.length))}`);
 }
 
