@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { ERROR_REF_FORMAT } from "../../shared/error-ref.ts";
 import { ONE_BOT_MCP_REFUSAL, WAPILOT_MCP_URL } from "../../shared/one-bot-mcp.ts";
 import { createServer, request as httpRequest, type RequestOptions, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -300,11 +300,15 @@ describe.skipIf(process.platform === "win32")("Test, where bots reach URL server
   });
 
   it("says a server that answers neither way can't be reached, as before", async () => {
-    mcp = await startFakeHttpMcp({});
-    const url = mcp.url;
-    await mcp.close();
-    mcp = undefined;
-    expect(await tested(await brokerPath(), url)).toEqual({ ok: false, error: "Could not reach this address. Check the URL and your network.", reason: "unreachable" });
+    // Kept open, not a closed server's port: another process can take a freed port and never answer.
+    const hangsUp = createNetServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => hangsUp.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(hangsUp.address() as AddressInfo).port}/mcp`;
+      expect(await tested(await brokerPath(), url)).toEqual({ ok: false, error: "Could not reach this address. Check the URL and your network.", reason: "unreachable" });
+    } finally {
+      await new Promise((resolve) => hangsUp.close(resolve));
+    }
   });
 });
 
