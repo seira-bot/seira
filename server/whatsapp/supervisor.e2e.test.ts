@@ -16,6 +16,9 @@ const fake = fileURLToPath(new URL("../testing/fake-seira-wa.mjs", import.meta.u
 const chat = "1555010001@s.whatsapp.net";
 const message = { chat, id: "MSG1", sender: chat, from_me: false, at: 1_700_000_000_000, kind: "text" as const, text: "hi" };
 
+/** Vitest waits one second on its own, and on a busy machine the child process alone takes longer to start. */
+const STARTED = { timeout: 10_000 };
+
 const folders: string[] = [];
 const drivers: WhatsAppDriver[] = [];
 
@@ -45,7 +48,7 @@ describe("seira-wa test double", () => {
     driver.register("n1");
     driver.start();
 
-    await expect.poll(() => driver.status("n1")?.state).toBe("signed_out");
+    await expect.poll(() => driver.status("n1")?.state, STARTED).toBe("signed_out");
     await expect(driver.request({ type: "send", number: "n1", chat, text: "x" })).resolves.toMatchObject({ error: "not_connected" });
 
     const linking = driver.request({ type: "link_qr", number: "n1" });
@@ -60,7 +63,7 @@ describe("seira-wa test double", () => {
     const { driver, received } = run("--numbers=n1");
     driver.register("n1");
     driver.start();
-    await expect.poll(() => driver.status("n1")?.state).toBe("connected");
+    await expect.poll(() => driver.status("n1")?.state, STARTED).toBe("connected");
     await expect(driver.request({ type: "send", number: "n1", chat, text: "hello" })).resolves.toEqual({ ok: true, message: "FAKE1" });
     expect(received().map((frame) => frame.type)).toEqual(["send"]);
   });
@@ -75,7 +78,7 @@ describe("seira-wa test double", () => {
     try {
       driver.register("n1");
       driver.start();
-      await expect.poll(() => driver.status("n1")?.state).toBe("connected");
+      await expect.poll(() => driver.status("n1")?.state, STARTED).toBe("connected");
       const file = await cache.file({ numberId: "n1", chat, id: "MSG1", sender: chat });
       expect(file.ok && readFileSync(file.path, "utf8")).toBe(bytes);
     } finally {
@@ -89,7 +92,7 @@ describe("seira-wa test double", () => {
     driver.register("ready");
     driver.register("n1", "linking");
     driver.start();
-    await expect.poll(() => driver.status("ready")?.state).toBe("connected");
+    await expect.poll(() => driver.status("ready")?.state, STARTED).toBe("connected");
     await expect(driver.request({ type: "link_code", number: "n1", phone: "15550100" })).resolves.toEqual({ ok: true });
     expect(events.filter(({ type }) => type !== "account")).toEqual([expect.objectContaining({ type: "pair_code", number: "n1", code: "ABCD-1234" })]);
     expect(driver.status("n1")).toEqual({ state: "connected" });
@@ -102,14 +105,14 @@ describe("seira-wa test double", () => {
       if (event.type === "msg") driver.acknowledge(event.ackToken, "stored");
     });
     driver.start();
-    await expect.poll(received).toEqual([{ type: "stored", event: "e1", outcome: "stored" }]);
+    await expect.poll(received, STARTED).toEqual([{ type: "stored", event: "e1", outcome: "stored" }]);
   });
 
   it("restarts a child that crashes and shows Reconnecting while it is down (AC-21)", async () => {
     const { driver, states } = run("--numbers=n1", "--exit-after=30");
     driver.register("n1");
     driver.start();
-    await expect.poll(() => states.filter(([, status]) => status?.state === "connected").length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => states.filter(([, status]) => status?.state === "connected").length, STARTED).toBeGreaterThanOrEqual(2);
     const history = states.map(([, status]) => status?.state);
     expect(history.slice(0, 4)).toEqual(["reconnecting", "connected", "reconnecting", "connected"]);
   }, 15_000);
@@ -118,7 +121,7 @@ describe("seira-wa test double", () => {
     const { driver, states } = run("--numbers=n1");
     driver.register("n1");
     driver.start();
-    await expect.poll(() => driver.status("n1")?.state).toBe("connected");
+    await expect.poll(() => driver.status("n1")?.state, STARTED).toBe("connected");
     await driver.stop();
     const count = states.length;
     expect(driver.status("n1")).toEqual({ state: "reconnecting" });
@@ -130,6 +133,6 @@ describe("seira-wa test double", () => {
     const { driver, states } = run("--numbers=n1", "--emit=" + JSON.stringify([{ type: "status", number: "n1", state: "bogus" }]));
     driver.register("n1");
     driver.start();
-    await expect.poll(() => states.slice(0, 3).map(([, status]) => status?.state)).toEqual(["reconnecting", "connected", "reconnecting"]);
+    await expect.poll(() => states.slice(0, 3).map(([, status]) => status?.state), STARTED).toEqual(["reconnecting", "connected", "reconnecting"]);
   });
 });
