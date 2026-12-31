@@ -42,8 +42,8 @@ async function start(environment: Record<string, string>, load: OpenCodeCatalogL
   const recorder = recordEvents(instance.adapter);
   Object.assign(open.at(-1)!, { instance, recorder });
   await instance.startupModelRefresh;
-  return async (model?: string) => {
-    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-slow", text: "hello", ...(model ? { model } : {}) });
+  return async (model?: string, exactModel?: boolean) => {
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-slow", text: "hello", ...(model === undefined ? {} : { model }), exactModel });
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 20_000);
     const events = recorder.events.filter((event) => event.turnId === turnId);
     return { done, events, notices: events.filter((event) => event.type === "runtime.notice") };
@@ -55,7 +55,7 @@ const prompted = (environment: Record<string, string>) => {
 };
 
 describe("a turn on an OpenCode that starts slowly", () => {
-  it.each([["the chosen model", MINE], ["a model that the person typed", `typed::${MINE}`], ["the first choice of Seira's list", undefined]])("runs on %s once OpenCode lists it", async (_what, model) => {
+  it.each([["the chosen model", MINE], ["a model that the person typed", `typed::${MINE}`], ["the first choice of Seira's list", undefined], ["that one for a model without a name", ""]])("runs on %s once OpenCode lists it", async (_what, model) => {
     const environment = slow(1_500), run = await start(environment, async () => catalog(WHOLE, MINE));
     const { done, events, notices } = await run(model);
     expect(done).toMatchObject({ ok: true });
@@ -77,6 +77,15 @@ describe("a turn on an OpenCode that starts slowly", () => {
     expect(notices).toMatchObject([{ message: expect.stringContaining(`no longer offers chutes/retired, so this conversation uses ${MINE}`) }]);
     expect(prompted(environment)).toEqual([MINE]);
   });
+});
+
+it("ends a routine's run instead of moving it to another model once nobody lists its model", async () => {
+  const environment = slow(1_000), run = await start(environment, async () => catalog(WHOLE, MINE));
+  const { done, events, notices } = await run("chutes/retired", true);
+  expect(done).toMatchObject({ ok: false });
+  expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("does not offer chutes/retired, so this run did not start") });
+  expect([notices, prompted(environment)]).toEqual([[], []]);
+  expect((await run(MINE, true)).done).toMatchObject({ ok: true });
 });
 
 describe("the list of an OpenCode that starts slowly", () => {

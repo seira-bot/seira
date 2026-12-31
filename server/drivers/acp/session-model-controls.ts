@@ -76,7 +76,7 @@ export class SessionModelControls {
    * process started for this turn. Security: the turn does not start on another model while the agent may still find this one,
    * because that can be another provider. */
   async awaitModel(request: Request, sessionId: string, timeoutMs: number, seira: { catalog: AcpModelCatalog; requested: string | undefined; fresh: boolean }): Promise<void> {
-    const { selection, displayName } = this.input, { models, unconfirmed } = seira.catalog, wanted = this.input.model() ?? models.default;
+    const { selection, displayName } = this.input, { models, unconfirmed } = seira.catalog, wanted = this.input.model() || models.default;
     if (!selection?.late || !wanted) return;
     const listed = unconfirmed || models.options.some(({ id }) => id === wanted || id === seira.requested);
     const started = Date.now();
@@ -97,7 +97,7 @@ export class SessionModelControls {
       }
       if (!listed || !seira.fresh) return;
       // Nobody chose this model. The agent's list can come just after its first refusal, so its second one decides.
-      if (this.input.model() === undefined && answered > loaded) return;
+      if (!this.input.model() && answered > loaded) return;
       if (answered - loaded > LISTED_MS) {
         void seira.catalog.refresh();
         throw Object.assign(new Error(`${displayName} does not offer ${wanted} at the moment, so this turn did not start. Send your message again, or choose another model for this bot.`), { acpSessionFailure: true });
@@ -168,7 +168,7 @@ export interface SessionModelPick {
 /** The model this turn asks the live session for, before the setter runs: a legacy id the driver maps
  * onto the session's catalog, or the driver's fallback for a model the session no longer offers. */
 export function pickSessionModel(
-  support: Pick<AcpSupport, "displayName" | "normalizeSessionSelection" | "fallbackModel" | "sessionModelEnv">,
+  support: Pick<AcpSupport, "displayName" | "normalizeSessionSelection" | "fallbackModel" | "sessionModelEnv"> & { selectModel?: Pick<AcpModelSelection, "late"> },
   input: {
     configId: string;
     session: Pick<AcpSession, "sessionConfigResult" | "launchModel" | "fallbackNotice">;
@@ -179,6 +179,8 @@ export function pickSessionModel(
     variant: string | undefined;
     reportedModel: string | undefined;
     catalog: ModelCatalog;
+    /** The engine itself gave this list, in this process. */
+    confirmed: boolean;
     launchedThisTurn: boolean;
   },
 ): SessionModelPick {
@@ -202,11 +204,15 @@ export function pickSessionModel(
       && !staleProcess && (!wanted || !offered.includes(wanted))) {
     const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default, wanted);
     if (fallback && fallback !== wanted && offered.includes(fallback)) {
-      const noticeKey = wanted ? `${wanted}\n${fallback}` : null;
+      // Security: the other model can be another provider's, and nobody is there to read a notice.
+      if (wanted && requested.exactModel) throw Object.assign(new Error(`${support.displayName} does not offer ${wanted}, so this run did not start. Choose another model for this bot or its routine.`), { acpSessionFailure: true });
+      // A bot without a chosen model runs on the first one of Seira's list. The ids of the two lists compare only for some agents.
+      const expected = wanted || (support.selectModel?.late && input.confirmed && catalog.default !== fallback ? catalog.default : undefined);
+      const noticeKey = expected ? `${expected}\n${fallback}` : null;
       if (noticeKey && session.fallbackNotice !== noticeKey) {
         session.fallbackNotice = noticeKey;
-        noticeText = { key: "chat.notice.acpModelFallback", params: { displayName: support.displayName, wanted: wanted!, fallback } };
-        notice = `${support.displayName} no longer offers ${wanted}, so this conversation uses ${fallback}. ` +
+        noticeText = { key: "chat.notice.acpModelFallback", params: { displayName: support.displayName, wanted: expected!, fallback } };
+        notice = `${support.displayName} no longer offers ${expected}, so this conversation uses ${fallback}. ` +
           "Choose another model for this bot to stop seeing this.";
       }
       turn = { ...turn, model: fallback };

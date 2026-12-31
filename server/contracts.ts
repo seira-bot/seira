@@ -164,6 +164,9 @@ export interface SendTurnInput {
   /** Images for this user turn only; kept out of replay transcripts. */
   images?: TurnImageInput[];
   model?: string;
+  /** A routine or a webhook started this turn, so nobody reads a notice: it ends with an error when the engine doesn't offer
+   * `model`, instead of running on another model. */
+  exactModel?: boolean;
   effort?: EffortLevel;
   variant?: string;
   resumeCursor?: unknown;

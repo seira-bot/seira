@@ -3912,7 +3912,7 @@ function startWorkflowRoomTurn(turn: WorkflowRoomTurn): void {
     operation.speaking = true;
     await runGroupMemberTurn(group.id, turn.threadId, bot.id, 0, new Set(), turn.prompt, (error) => { result.stopReason = error; }, () => operation.cancelled,
       () => groupProviderHandshakeStarted(operation), () => groupProviderHandshakeSettled(operation), undefined,
-      { systemInstructions: "", followMentions: false, result, goalRunId: turn.runId, automationCommand: turn.automationCommand }, operation);
+      { systemInstructions: "", followMentions: false, result, goalRunId: turn.runId, automationCommand: turn.automationCommand, exactModel: true }, operation);
   });
   const tracked = run.finally(() => finishGroupTurnOperation(group.id, operation));
   groupQueues.set(turn.threadId, tracked.catch(() => {}));
@@ -8327,7 +8327,7 @@ async function beginTurn(
         assertRoute: () => approvedRoutes.assert(actualSelection),
         threadId,
         botId: bot.id,
-        startupRecovery,
+        startupRecovery, exactModel: opts?.automationSource !== undefined,
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(dispatchContext.turnText, cwd, boxedConversation(bot.id, threadId)) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),
         images: dispatchContext.images,
@@ -9461,7 +9461,7 @@ const MAX_GROUP_HOPS = 3;
 
 type GroupMemberTurnOutcome = GoalStepOutcome;
 type GroupTurnOrchestration = {
-  automationCommand?: AutomationCommand;
+  automationCommand?: AutomationCommand; exactModel?: true;
   roomHandoffId?: string;
   resumed?: boolean;
   systemInstructions: string;
@@ -10248,7 +10248,7 @@ async function runClaimedGroupMemberTurn(
         assertRoute: () => roomRoutes.assert(preparedSelection),
         ...roomSession.send,
         threadId,
-        botId: readyBot.id,
+        botId: readyBot.id, exactModel: orchestration?.exactModel,
         text: roomSession.text,
         ...(roomRecalled ? { recalled: roomRecalled } : {}),
         images: turnImages,

@@ -113,9 +113,9 @@ describe("ACP session model controls", () => {
 
 describe("picking the session model before the setter runs", () => {
   const catalog = { default: "one", options: [{ id: "one", label: "One" }, { id: "two", label: "Two" }] };
-  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }) =>
-    pickSessionModel(support, { configId: "model", session, requested: { threadId: "t", text: "hi", model }, turn: { threadId: "t", text: "hi", model },
-      variant: undefined, reportedModel: model, catalog, launchedThisTurn: true });
+  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string | undefined, session: any = { sessionConfigResult: modern("one") }, { exactModel = false, first = "one", confirmed = true } = {}) =>
+    pickSessionModel(support, { configId: "model", session, requested: { threadId: "t", text: "hi", model, exactModel }, turn: { threadId: "t", text: "hi", model, exactModel },
+      variant: undefined, reportedModel: model, catalog: { ...catalog, default: first }, confirmed, launchedThisTurn: true });
 
   it("maps a legacy pick onto the live catalog before the stale and fallback checks", () => {
     const normalizeSessionSelection = vi.fn((turn, offered: readonly string[]) => offered.includes("two") ? { ...turn, model: "two", variant: "max" } : turn);
@@ -130,6 +130,21 @@ describe("picking the session model before the setter runs", () => {
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, reportedModel: "one", notice: expect.stringContaining("no longer offers retired") });
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, notice: null });
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
+  });
+
+  it("ends a run that nobody watches instead of moving it to another model", () => {
+    const support = { displayName: "Agent", fallbackModel: () => "one" };
+    expect(() => pick(support, "retired", undefined, { exactModel: true })).toThrow("does not offer retired, so this run did not start");
+    expect(pick(support, "two", undefined, { exactModel: true })).toMatchObject({ turn: { model: "two" }, notice: null });
+    for (const none of [undefined, ""]) expect(pick(support, none, undefined, { exactModel: true })).toMatchObject({ turn: { model: "one" } });
+  });
+
+  it.each([undefined, ""])("tells once that a bot without a chosen model left the first one of Seira's list (%j)", (none) => {
+    const session = { sessionConfigResult: modern("one") }, support = { displayName: "Agent", fallbackModel: () => "one", selectModel: { late: true as const } };
+    expect(pick(support, none, session, { first: "gone" })).toMatchObject({ turn: { model: "one" }, notice: expect.stringContaining("no longer offers gone, so this conversation uses one") });
+    expect(pick(support, none, session, { first: "gone" })).toMatchObject({ notice: null });
+    const quiet = [pick(support, none), pick(support, none, undefined, { first: "gone", confirmed: false }), pick({ ...support, selectModel: {} }, none, undefined, { first: "gone" })];
+    expect(quiet.map(({ notice }) => notice)).toEqual([null, null, null]);
   });
 });
 
@@ -164,7 +179,7 @@ describe("the wait for a model that the session does not offer yet", () => {
     }
   });
 
-  it.each([[undefined, 0.4], ["mine", 3]])("goes on once the agent knows the model or names it (%s)", async (wanted, seconds) => {
+  it.each([[undefined, 0.4], ["", 0.4], ["mine", 3]])("goes on once the agent knows the model or names it (%s)", async (wanted, seconds) => {
     const asked = wait(wanted, { looksMs: 5_000 });
     expect(await asked.after(30)).toBe("waits");
     asked.learn("mine");
@@ -190,8 +205,8 @@ describe("the wait for a model that the session does not offer yet", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("goes on with another model half a second after the agent has loaded when the turn names none", async () => {
-    expect(await wait(undefined).after(0.6)).toBe("goes on");
+  it.each([undefined, ""])("goes on with another model half a second after the agent has loaded when the turn names none (%j)", async (none) => {
+    expect(await wait(none).after(0.6)).toBe("goes on");
   });
 
   it.each([["mine", true], ["retired", false]])("ends the turn after a minute of loading, and keeps the process (%s)", async (model, fresh) => {
