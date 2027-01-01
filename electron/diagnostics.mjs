@@ -106,7 +106,7 @@ const NAMED_AFTER_MARK = /(»--(?:token|password|passwd|api-key|apikey|secret|ac
 const KEY_OPENING = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const KEY_CLOSING = /-----END [A-Z ]*PRIVATE KEY-----/g;
 const LINE_END_FILL = new Set([" ", "\t", '"', "'", ":", "="]);
-const WORD_AT_LINE_END = /(?:(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|bearer)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie|access[_-]?key|private[_-]?key)s?)$/i;
+const WORD_AT_LINE_END = /(?:(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)|\bbearer)|(?:password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|cookie|access[_-]?key|private[_-]?key)s?)$/i;
 
 // Masks the rest of a line, but keeps what a later masker reads to find a secret on the following lines: the
 // opening line of a private key that does not close here, or a flag or name that ends the line. An empty part is

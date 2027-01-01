@@ -176,6 +176,17 @@ describe("a name after a flag that stands against a masked token", () => {
     expect(chain(`${GOOGLE}--api-key SMTP_PASS--auth-token${" \t".repeat(40)}pwd:${SECRET}`)).not.toContain(SECRET);
   });
 
+  it.each([["ghp", GITHUB], ["ya29", GOOGLE]].flatMap(([kind, token]) =>
+    ["--auth-token ", "--access-key ", "pwd=--password "].map((next) => [kind, next, token])),
+  )("masks the next line when a longer word ends in bearer after a %s token: %s", (_kind, next, token) => {
+    expect(chain(`${token}--token grant: clientBearer\n${next}${SECRET}`)).not.toContain(SECRET);
+  });
+
+  it("keeps a standalone Bearer that ends the line", () => {
+    expect(redactSecretsInLine(`${GOOGLE}--token grant: Bearer\n${SECRET}`)).toContain("Bearer\n");
+    expect(chain(`${GOOGLE}--token grant: Bearer\n${SECRET}`)).not.toContain(SECRET);
+  });
+
   it("keeps the flag, and reads long runs after it in linear time", () => {
     expect(redactSecretsInLine(`${GOOGLE}--token pwd: ${SECRET}`)).toContain("»--token ");
     const run = 256 * 1024;
