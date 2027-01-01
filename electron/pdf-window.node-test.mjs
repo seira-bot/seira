@@ -72,6 +72,9 @@ test("the window loads its own page and nothing else: no server, no local file, 
     assert.equal(cancelled(log, url), true, url);
   }
   assert.deepEqual(log.languages, [], "a session with a language fetches its dictionary");
+  let stayed = false;
+  log.windows[0].webContents.emit("will-frame-navigate", { preventDefault: () => { stayed = true; } });
+  assert.equal(stayed, true, "a page that sends itself elsewhere stays");
 });
 
 test("makes one PDF at a time, and never shows one page in the place of another", async () => {
