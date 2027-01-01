@@ -20,7 +20,6 @@ minimumReleaseAge: 10080
 trustPolicy: no-downgrade
 minimumReleaseAgeExclude:
   - cross-spawn@7.1.0 || 7.1.1
-  - glob@14.0.6
 # semver@6.3.1 (Babel, through @vitejs/plugin-react) is the last 6.x release, published in July 2023 without
 # provenance, after 7.x releases that had it. pnpm then refuses it on any new resolve, so Dependabot security
 # updates fail (#930). The exclude names this one old version only; a new semver release stays checked.
@@ -39,10 +38,11 @@ ignoredBuiltDependencies:
   - core-js
   - workerd
 # Transitive packages whose parents still allow or pin a release with a published advisory. Force the patched
-# release. Some entries cross a major line on purpose (glob@7 to 14, @electron/asar@3 to 4); the others stay in the same line.
+# release. Some entries cross a major line on purpose (glob@7 and glob@14 to 15, @electron/asar@3 to 4); the others stay in the same line.
 overrides:
   cross-spawn@7: 7.1.1
-  glob@7: 14.0.6
+  glob@7: 15.0.14
+  glob@14: 15.0.14
   http-cache-semantics@4: 4.3.0
   parse5@7: 8.1.1
   domutils@3: 4.1.2
@@ -53,13 +53,14 @@ overrides:
   "@xmldom/xmldom@0.8": 0.8.15
   brace-expansion@1: 1.1.22
   brace-expansion@2: 2.1.8
-  brace-expansion@5: 5.0.13
+  brace-expansion@5: 5.1.6
   js-yaml@4: 4.3.3
   sharp@0.35: 0.35.5
   # PDF.js draws in the browser only; its native canvas is for Node.
   "pdfjs-dist>@napi-rs/canvas": "-"
   source-map-js@1: 1.2.4
-  tar@7: 8.1.9
+  minimatch@11: 11.0.26
+  tar@7: 8.2.1
   terser@5: 5.51.3
   undici@6: 6.29.1
   undici@7: 7.30.2
