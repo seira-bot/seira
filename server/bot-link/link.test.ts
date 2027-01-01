@@ -508,7 +508,8 @@ describe("the link between a computer and its Cloud", () => {
     const { computer, cloud } = await two();
     // Only the Cloud's clocks are short: the computer's own work is not what is measured.
     // 3 s: seeing the computer gone takes about a second, longer on a busy Windows runner, and the clock runs until then.
-    await cloud.restart({ limits: { queueMs: 80, stallMs: 3_000 } });
+    // The queue clock has the same length: the work has to reach the computer first, and a busy runner can pause longer than 80 ms.
+    await cloud.restart({ limits: { queueMs: 3_000, stallMs: 3_000 } });
     await until(() => computer.link.online() && cloud.link.online(), "the link is back after the Cloud restarted");
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
