@@ -51,6 +51,8 @@ export function createPdfMaker({ BrowserWindow, session, maxMs = MAX_MS }) {
     });
     windows.add(win);
     const contents = win.webContents;
+    // A page that sends itself elsewhere stays. Its request is refused anyway, but printing fails when that happens meanwhile.
+    contents.on("will-frame-navigate", (event) => event.preventDefault());
     let timer;
     try {
       page = html;
