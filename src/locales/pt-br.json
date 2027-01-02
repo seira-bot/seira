@@ -602,7 +602,7 @@
   "releaseNotes.continue": "Continuar",
   "releaseNotes.close": "Fechar",
   "releaseNotes.items.codeAddressOpens.title": "Abra um endereço da web que um bot escreveu como código",
-  "releaseNotes.items.codeAddressOpens.body": "Um clique em um endereço da web escrito como código só o copiava. Agora o clique o abre, e um pequeno botão depois do endereço o copia. Vale também nas suas mensagens. Outros códigos, como um comando, ainda são copiados com um clique. Blocos de código e os apps de celular não mudam.",
+  "releaseNotes.items.codeAddressOpens.body": "Um clique em um endereço da web escrito como código só o copiava. Agora o clique abre um endereço que começa com http ou https, e um botão depois dele o copia. Vale também nas suas mensagens. Outros códigos, como um comando, ainda são copiados. Blocos de código e os apps de celular não mudam.",
   "releaseNotes.items.openCodeSlowStart.title": "OpenCode mantém o modelo escolhido ao iniciar devagar",
   "releaseNotes.items.openCodeSlowStart.body": "Em um computador lento, um bot podia começar antes de o OpenCode 2 carregar e responder com outro modelo, às vezes de outro provedor. Agora o bot espera até um minuto pelo modelo escolhido. Se o OpenCode ainda estiver carregando depois disso, o chat pede que você envie a mensagem de novo.",
   "releaseNotes.items.automationModelGone.title": "Automações param quando o modelo escolhido some",

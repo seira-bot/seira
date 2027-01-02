@@ -626,7 +626,7 @@
   "releaseNotes.continue": "Continue",
   "releaseNotes.close": "Close",
   "releaseNotes.items.codeAddressOpens.title": "Open a web address that a bot wrote as code",
-  "releaseNotes.items.codeAddressOpens.body": "A click on a web address written as code only copied it. Now the click opens it, and a small button after the address copies it. This works in your own messages too. Other code, such as a command, still copies on a click. Code blocks and the phone apps do not change.",
+  "releaseNotes.items.codeAddressOpens.body": "A click on a web address written as code only copied it. Now a click opens an address that starts with http or https, and a button after it copies it. This works in your own messages too. Other code, such as a command, still copies on a click. Code blocks and the phone apps do not change.",
   "releaseNotes.items.openCodeSlowStart.title": "OpenCode keeps your chosen model on a slow start",
   "releaseNotes.items.openCodeSlowStart.body": "On a slow computer, a bot could start before OpenCode 2 had loaded and answer with another model, sometimes from another provider. Now the bot waits up to a minute for the chosen model. If OpenCode is still loading after that, the chat asks you to send your message again.",
   "releaseNotes.items.automationModelGone.title": "Automations stop when their chosen model is gone",
