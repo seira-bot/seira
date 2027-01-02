@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
-import { readSettings, said, settingsStamp, type Env, type Source } from "./opencode-settings.ts";
+import { allowLongMcpCalls, readSettings, said, settingsStamp, type Env, type Source } from "./opencode-settings.ts";
 
 let root: string, globalDir: string, cwd: string;
 beforeEach(() => {
@@ -274,5 +274,27 @@ describe("OpenCode's settings", () => {
     const seen = new Set([stamp()]);
     for (const path of [join(cwd, "docs", "a.md"), join(cwd, ".opencode", "agent", "a.md"), join(cwd, ".claude", "skills", "a", "SKILL.md")]) { put(path, "x"); seen.add(stamp()); }
     expect(seen.size).toBe(4);
+  });
+});
+
+describe("the time that OpenCode 1 gives an MCP tool call", () => {
+  const given = (OPENCODE_CONFIG_CONTENT?: string, more: Record<string, string> = {}) => {
+    const env = { OPENCODE_CONFIG_CONTENT, ...more };
+    allowLongMcpCalls(env, tmpdir(), 960_000);
+    return env.OPENCODE_CONFIG_CONTENT;
+  };
+
+  it("is added to what the variable holds", () => {
+    for (const none of [undefined, "", " "]) expect(JSON.parse(given(none)!)).toEqual({ experimental: { mcp_timeout: 960_000 } });
+    expect(JSON.parse(given('{"theme":"dark","experimental":{"batch_tool":true,},}')!)).toEqual({ theme: "dark", experimental: { mcp_timeout: 960_000, batch_tool: true } });
+    expect(JSON.parse(given('{"model":{env:MODEL}}', { MODEL: '"a/b"' })!)).toEqual({ model: "a/b", experimental: { mcp_timeout: 960_000 } });
+  });
+
+  it("stays as the person gave it there", () => {
+    expect(JSON.parse(given('{"experimental":{"mcp_timeout":5000}}')!)).toEqual({ experimental: { mcp_timeout: 5_000 } });
+  });
+
+  it.each(["{nope", '{"experimental":3}'])("leaves %s, which OpenCode refuses, for OpenCode to name", (content) => {
+    expect(given(content)).toBe(content);
   });
 });

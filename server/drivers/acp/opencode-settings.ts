@@ -361,3 +361,14 @@ export function settingsStamp(env: Env, { cwd, globalDir }: Place): string {
   for (const folder of new Set([home, ...above])) for (const name of [".claude", ".agents"]) look(join(folder, name, "skills"), MOST_FOLDERS, beside);
   return hash.digest("hex").slice(0, 16);
 }
+
+/** Lets a tool call of an MCP server run as long as `ms` on OpenCode 1, which otherwise ends one after 60 seconds (1.19.6)
+ * while the server is still at work. A server with a `timeout` of its own keeps it, and so does a time that the person gave
+ * in this variable. OpenCode 2 waits 12 hours (2.6.7) and needs nothing. */
+export function allowLongMcpCalls(env: Env, cwd: string, ms: number): void {
+  const content = env.OPENCODE_CONFIG_CONTENT ?? "";
+  const given = content.trim() ? object(parseJsonc(content)) ?? settingsIn(env, content, cwd) : {};
+  // OpenCode 1 does not start with a configuration that is no JSON, and says so itself.
+  if (!given || (given.experimental !== undefined && !object(given.experimental))) return;
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...given, experimental: { mcp_timeout: ms, ...object(given.experimental) } });
+}
