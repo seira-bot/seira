@@ -10,6 +10,7 @@ import { startGoogleFake, type GoogleFailure, type GoogleFake, type GoogleRoute 
 const REDIRECT = "http://127.0.0.1:49152/callback";
 const DRIVE = GOOGLE_SERVICES.drive.scopes[0];
 const MEET = GOOGLE_SERVICES.meet.scopes[0];
+const EMAIL = "https://www.googleapis.com/auth/userinfo.email";
 const FAILURES: GoogleFailure[] = [401, 403, 429, 500, 502, 503, 504, "invalid_grant", "invalid_client", "unauthorized_client", "admin_policy_enforced"];
 const statusOf = (failure: GoogleFailure) => (typeof failure === "number" ? failure : failure === "invalid_client" ? 401 : 400);
 
@@ -90,8 +91,13 @@ describe("Google fake", () => {
   it("grants only the scopes the person ticked", async () => {
     fake.declinedScopes = [MEET];
     const tokens = await signIn();
-    expect(tokens.scope.split(" ")).toEqual([...GOOGLE_IDENTITY_SCOPES, DRIVE]);
+    expect(tokens.scope.split(" ")).toEqual([...GOOGLE_IDENTITY_SCOPES, DRIVE, EMAIL]);
     expect((await refresh(tokens.refresh_token)).body.scope).toBe(tokens.scope);
+  });
+
+  it("names no address scope when the address is declined", async () => {
+    fake.declinedScopes = ["email"];
+    expect((await signIn()).scope.split(" ")).toEqual(["openid", DRIVE, MEET]);
   });
 
   it("reports a refusal when the person ticks nothing", async () => {
@@ -113,6 +119,7 @@ describe("Google fake", () => {
   it.each([
     ["state", null],
     ["code_challenge", null],
+    ["code_challenge", "too-short"],
     ["code_challenge_method", "plain"],
     ["redirect_uri", "http://app.invalid/callback"],
     ["client_id", "someone-else"],
@@ -127,6 +134,24 @@ describe("Google fake", () => {
     const code = (await fake.consent(first.url)).redirect!.searchParams.get("code")!;
     expect((await exchange(code, "wrong-verifier")).body).toEqual({ error: "invalid_grant" });
     expect((await exchange(code, first.verifier)).body).toEqual({ error: "invalid_grant" });
+  });
+
+  it.each(["", "v", "a".repeat(42), "a".repeat(129)])("refuses a verifier of the wrong length (%#)", async (verifier) => {
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const { redirect } = await fake.consent(authorization({ code_challenge: challenge }).url);
+    expect((await exchange(redirect!.searchParams.get("code")!, verifier)).body).toEqual({ error: "invalid_grant" });
+  });
+
+  it("can forge the claims of the next ID token", async () => {
+    fake.nextIdToken({ iss: "https://issuer.invalid", aud: "someone-else", exp: 1 });
+    expect(claims((await signIn()).id_token)).toMatchObject({ iss: "https://issuer.invalid", aud: "someone-else", exp: 1 });
+    expect(claims((await signIn()).id_token)).toMatchObject({ iss: GOOGLE_OAUTH.issuer, aud: fake.clientId });
+  });
+
+  it("does not follow the consent redirect off this computer", async () => {
+    const response = await fake.fetch(authorization({ redirect_uri: "https://app.invalid/callback" }).url);
+    expect(response.status).toBe(302);
+    expect(new URL(response.headers.get("location")!).hostname).toBe("app.invalid");
   });
 
   it("requires the client secret when it has one", async () => {
@@ -187,10 +212,12 @@ describe("Google hosts in the product", () => {
 
   it("are fixed", () => {
     expect(Object.isFrozen(GOOGLE_OAUTH)).toBe(true);
-    for (const endpoint of Object.values(GOOGLE_OAUTH)) {
-      expect(["accounts.google.com", "oauth2.googleapis.com"]).toContain(new URL(endpoint).hostname);
-      expect(new URL(endpoint).protocol).toBe("https:");
-    }
+    expect(GOOGLE_OAUTH).toEqual({
+      issuer: "https://accounts.google.com",
+      authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+      revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+    });
   });
 
   it("never load the fake outside tests", () => {

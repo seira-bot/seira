@@ -38,6 +38,8 @@ export interface GoogleFake {
   failNext(route: GoogleRoute, failure: GoogleFailure): void;
   /** Tamper with the next redirect: `iss: null` leaves it out. */
   nextRedirect(changes: { iss?: string | null; state?: string }): void;
+  /** Tamper with the claims of the next ID token. */
+  nextIdToken(claims: { iss?: string; aud?: string; exp?: number }): void;
   isValidAccessToken(token: string): boolean;
   hasGrant(sub: string): boolean;
   close(): Promise<void>;
@@ -53,6 +55,14 @@ interface Code extends Grant {
   challenge: string;
   redirectUri: string;
 }
+
+// RFC 7636: an S256 challenge is 43 characters, a verifier 43 to 128.
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
+
+// Google names the granted address scope in full, next to the short name that was asked for.
+const grantedScope = (scopes: string[]) =>
+  (scopes.includes("email") ? [...scopes, "https://www.googleapis.com/auth/userinfo.email"] : scopes).join(" ");
 
 // Google's documents give no status for these; this follows RFC 6749 §5.2.
 const errorStatus = (error: GoogleOAuthError) => (error === "invalid_client" ? 401 : 400);
@@ -81,17 +91,17 @@ function sendFailure(res: ServerResponse, failure: GoogleFailure): void {
 }
 
 /** Unsigned on purpose: a client that gets it straight from the token endpoint checks the claims. */
-function idToken(grant: Grant): string {
+function idToken(grant: Grant, changes: object): string {
   const now = Math.floor(Date.now() / 1000);
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const claims = { iss: GOOGLE_OAUTH.issuer, aud: grant.clientId, sub: grant.account.sub, email: grant.account.email, email_verified: true, iat: now, exp: now + 3600 };
+  const claims = { iss: GOOGLE_OAUTH.issuer, aud: grant.clientId, sub: grant.account.sub, email: grant.account.email, email_verified: true, iat: now, exp: now + 3600, ...changes };
   return `${part({ alg: "RS256", typ: "JWT" })}.${part(claims)}.fake-signature`;
 }
 
 function isRedirectUri(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
-  return !url.hash && (url.protocol === "https:" || (url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]")));
+  return !url.hash && (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)));
 }
 
 export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<GoogleFake> {
@@ -103,13 +113,14 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
   const accessTokens = new Map<string, { sub: string; expiresAt: number }>();
   const failures: Record<GoogleRoute, GoogleFailure[]> = { authorize: [], token: [], refresh: [], revoke: [] };
   let tamper: { iss?: string | null; state?: string } = {};
+  let tamperClaims = {};
   let base = "";
   const secret = (prefix: string) => `${prefix}${randomBytes(18).toString("base64url")}`;
 
   const accessResponse = (grant: Grant) => {
     const token = secret("ya29.fake-");
     accessTokens.set(token, { sub: grant.account.sub, expiresAt: Date.now() + expiresIn * 1000 });
-    return { access_token: token, expires_in: expiresIn, token_type: "Bearer", scope: grant.scopes.join(" ") };
+    return { access_token: token, expires_in: expiresIn, token_type: "Bearer", scope: grantedScope(grant.scopes) };
   };
 
   const clientRefused = (req: IncomingMessage, form: URLSearchParams): boolean => {
@@ -137,7 +148,7 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
     const state = params.get("state");
     const challenge = params.get("code_challenge");
     const requested = (params.get("scope") ?? "").split(" ").filter(Boolean);
-    if (params.get("response_type") !== "code" || !state || !challenge || params.get("code_challenge_method") !== "S256" || requested.length === 0) {
+    if (params.get("response_type") !== "code" || !state || !CHALLENGE.test(challenge ?? "") || params.get("code_challenge_method") !== "S256" || requested.length === 0) {
       return page(400, "invalid_request");
     }
     const redirect = new URL(redirectUri);
@@ -153,9 +164,9 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
       redirect.searchParams.set("error", refusal);
     } else {
       const code = secret("4/0fake-");
-      codes.set(code, { account: { ...fake.account }, clientId, scopes, challenge, redirectUri });
+      codes.set(code, { account: { ...fake.account }, clientId, scopes, challenge: challenge!, redirectUri });
       redirect.searchParams.set("code", code);
-      redirect.searchParams.set("scope", scopes.join(" "));
+      redirect.searchParams.set("scope", grantedScope(scopes));
     }
     res.writeHead(302, { location: redirect.toString() }).end();
   };
@@ -164,14 +175,17 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
     const code = form.get("code") ?? "";
     const pending = codes.get(code);
     codes.delete(code);
-    const challenge = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
-    if (!pending || pending.challenge !== challenge || pending.redirectUri !== form.get("redirect_uri")) {
+    const verifier = form.get("code_verifier") ?? "";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    if (!pending || !VERIFIER.test(verifier) || pending.challenge !== challenge || pending.redirectUri !== form.get("redirect_uri")) {
       return json(res, 400, { error: "invalid_grant" });
     }
     const grant: Grant = { account: pending.account, clientId: pending.clientId, scopes: pending.scopes };
     const refreshToken = secret("1//fake-");
     refreshTokens.set(refreshToken, grant);
-    json(res, 200, { ...accessResponse(grant), refresh_token: refreshToken, ...(grant.scopes.includes("openid") ? { id_token: idToken(grant) } : {}) });
+    const identity = grant.scopes.includes("openid") ? { id_token: idToken(grant, tamperClaims) } : {};
+    tamperClaims = {};
+    json(res, 200, { ...accessResponse(grant), refresh_token: refreshToken, ...identity });
   };
 
   // Revoking either kind of token ends everything the account granted to the project.
@@ -204,7 +218,7 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
     }
     if (req.method === "POST" && url.pathname === new URL(GOOGLE_OAUTH.revocationEndpoint).pathname) {
       const token = form.get("token") ?? url.searchParams.get("token") ?? "";
-      fake.requests.push({ route: "revoke", params: form });
+      fake.requests.push({ route: "revoke", params: new URLSearchParams({ token }) });
       const failure = failures.revoke.shift();
       return failure === undefined ? revoke(res, token) : sendFailure(res, failure);
     }
@@ -227,7 +241,8 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
       method: request.method,
       headers: request.headers,
       body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
-      redirect: request.redirect,
+      // Following a redirect would leave the fake, for whatever host the redirect names.
+      redirect: request.redirect === "follow" ? "manual" : request.redirect,
       signal: request.signal,
     });
   };
@@ -245,6 +260,7 @@ export async function startGoogleFake(options: GoogleFakeOptions = {}): Promise<
     },
     failNext: (route, failure) => { failures[route].push(failure); },
     nextRedirect: (changes) => { tamper = changes; },
+    nextIdToken: (claims) => { tamperClaims = claims; },
     isValidAccessToken: (token) => (accessTokens.get(token)?.expiresAt ?? 0) > Date.now(),
     hasGrant: (sub) => [...refreshTokens.values()].some((grant) => grant.account.sub === sub),
     close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
