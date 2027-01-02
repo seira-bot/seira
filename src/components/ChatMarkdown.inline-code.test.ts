@@ -96,6 +96,14 @@ describe("inline code copy", () => {
     expect(button.querySelector("[role=status]")?.textContent).toBe("Copied");
   });
 
+  it("copies an address in a table header without sorting the table", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await show("| `https://example.com/a` | n |\n| --- | --- |\n| b | 1 |\n| a | 2 |");
+    await click(host.querySelector("th button[aria-label='Copy link']")!);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("https://example.com/a");
+    expect(host.querySelector("[aria-sort=ascending]")).toBeNull();
+  });
+
   it.each(["curl https://example.com/a", "https://a.example https://b.example", "ftp://example.com/a", "src/a.ts"])("still copies %s on click", async (text) => {
     await show(`Use \`${text}\`.`);
     expect(host.querySelector("a")).toBeNull();

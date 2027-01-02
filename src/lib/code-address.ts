@@ -1,5 +1,5 @@
 const ADDRESS = /^https?:\/\/[^\s<>"`{}|\\^\p{Cc}\p{Cf}]+$/iu;
-const SECOND_ADDRESS = /[,;]https?:\/\//i;
+const SECOND_ADDRESS = /[,;、，；]https?:\/\//i;
 
 /** The web address a code span holds when it holds nothing else, or null. */
 export function codeAddress(text: string): string | null {

@@ -46,7 +46,9 @@ export function CopyAddressButton({ address }: { address: string }) {
   const label = t("task.copyLink");
   const Icon = state === "copied" ? Check : state === "failed" ? X : Copy;
   return (
-    <button type="button" aria-label={label} title={label} data-copy-state={state} onClick={copy}
+    <button type="button" aria-label={label} title={label} data-copy-state={state}
+      // A table header sorts on a click.
+      onClick={(event) => { event.stopPropagation(); copy(); }}
       className="relative ms-0.5 inline-flex size-4 cursor-pointer select-none items-center justify-center rounded align-text-bottom text-ink-secondary before:absolute before:-inset-y-1.5 before:-end-2 before:start-0 before:content-[''] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
       <Icon size={12} aria-hidden="true" className={state === "copied" ? "text-success" : state === "failed" ? "text-danger" : undefined} />
       {state !== "idle" && <span role="status" className="sr-only">{t(state === "copied" ? "code.copied" : "common.copyFailed")}</span>}
