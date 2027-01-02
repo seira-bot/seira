@@ -95,13 +95,20 @@ describe("a turn on OpenCode 1", () => {
     const { env, config, policy } = f.launched();
     expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBeUndefined();
     if (approvalMode === "full") {
-      expect(config).toBeUndefined();
+      expect(config).toEqual({ experimental: { mcp_timeout: 960_000 } });
       expect(policy).toMatchObject({ "*": "allow", external_directory: "allow" });
     } else {
       expect(Object.keys(config.agent)).toEqual(["plan", "explore"]);
       expect(Object.values(policy["external_director?"])).toContain("allow");
       expect(policy).toMatchObject({ "bas?": { "*": "ask" }, "edi?": { "*": "ask" }, "tas?": { "*": "deny" } });
     }
+  });
+
+  it.each(levels)("waits at %s as long as Seira's longest tool call for an MCP server, and keeps the person's settings", async (approvalMode) => {
+    const mine = { theme: "dark", experimental: { batch_tool: true }, mcp: { slow: { type: "local", command: ["slow"], timeout: 5_000 } } };
+    const f = await open(ONE, { OPENCODE_CONFIG_CONTENT: JSON.stringify(mine) });
+    expect((await f.run({ approvalMode })).done).toMatchObject({ ok: true });
+    expect(f.launched().config).toMatchObject({ ...mine, experimental: { batch_tool: true, mcp_timeout: 960_000 } });
   });
 
   it.each(levels)("starts at %s with limited and read-only folders, and gets the project's instruction files by name", async (approvalMode) => {

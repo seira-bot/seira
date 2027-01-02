@@ -24,7 +24,8 @@ import {
 } from "./opencode-model-refresh.ts";
 import { applyOpenCodeRules, limitsFolders } from "./opencode-folder-rules.ts";
 import { acceptOpenCodeSession, openCodeSessionParams, type EarlierSessions } from "./opencode-sessions.ts";
-import { settingsStamp } from "./opencode-settings.ts";
+import { allowLongMcpCalls, settingsStamp } from "./opencode-settings.ts";
+import { AGENTS_TOOL_TIMEOUT_SECONDS } from "../agents-tool-limit.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 import { OpenCodeProgram } from "./opencode-version.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
@@ -634,6 +635,7 @@ const support = (
     mutedCall: (update, env, fullAuto) => !fullAuto && program.madeFor1(env) && typeof update.rawInput?.subagent_type === "string" ? HELPER_MAY_WAIT : undefined,
     applyTurnEnv: async (env, { fullAuto, botId, cwd, folders }) => {
       const openCode1 = await program.startsOpenCode1(env), globalDir = opencodeConfigDir(env);
+      if (openCode1) allowLongMcpCalls(env, cwd, AGENTS_TOOL_TIMEOUT_SECONDS * 1000);
       applyOpenCodeRules(env, { openCode1, folders, cwd, fullAuto, globalDir, ownFolder: seiraOwnsWorkingFolder(cwd), owned: openCodeOwnedDirectories(botId, cwd) });
       if (openCode1) return;
       if (!fullAuto) settings.set(env, settingsStamp(env, { cwd, globalDir, openCode1 }));
