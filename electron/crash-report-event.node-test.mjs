@@ -128,6 +128,7 @@ test("AC-27: the package type comes from fixed rules", () => {
   assert.equal(detectPackageType({ ...base, platform: "linux", env: { FLATPAK_ID: "bot.seira.app" } }), "flatpak");
   assert.equal(detectPackageType({ ...base, platform: "linux", marker: "deb\n" }), "deb");
   assert.equal(detectPackageType({ ...base, platform: "linux", marker: "pacman" }), "pacman");
+  assert.equal(detectPackageType({ ...base, platform: "linux", marker: "aur\n" }), "aur");
   assert.equal(detectPackageType({ ...base, platform: "linux", marker: "rpm" }), "linux");
   assert.equal(detectPackageType({ ...base, platform: "linux" }), "linux");
 });
