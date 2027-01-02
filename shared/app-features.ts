@@ -470,7 +470,7 @@ export const APP_FEATURES: readonly AppFeature[] = [
     id: "chats",
     name: "Chats",
     place: "a conversation with a bot",
-    does: "Replies show code with a copy control, and an activity card with the tools the bot used. Long chats open at the newest messages and load older ones when the person scrolls up. Ctrl or Cmd with K finds threads by title.",
+    does: "Replies show code with a copy control; a web address written as code opens with a click. An activity card lists the tools used. Long chats open at the newest messages; scroll up for older ones. Ctrl or Cmd with K finds threads by title.",
     releaseNotes: ["newSessionSaid", "copyCode", "longChats", "turnActivity", "fullChat", "taskSuggestions", "formatShortcuts", "paletteThreads", "emojiShortcodes", "paletteNavigation", "paletteActions", "physicalShortcuts", "paletteIcons", "paletteMessageSearch", "runSummaryLine", "paletteAsk", "botTaskMarks", "forkPanel", "listFirst"],
   },
   {
