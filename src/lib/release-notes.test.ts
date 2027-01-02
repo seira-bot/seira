@@ -20,9 +20,12 @@ const NOTES: ReleaseNote[] = [
 ];
 
 describe("release notes data", () => {
-  it("starts with 0.1.252 and OpenCode on a slow start", () => {
-    expect(RELEASE_NOTES[0]!.version).toBe("0.1.252");
-    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["openCodeSlowStart", "automationModelGone"]);
+  it("starts with 0.1.253 and an address written as code", () => {
+    expect(RELEASE_NOTES[0]!.version).toBe("0.1.253");
+    expect(RELEASE_NOTES[0]!.items.map(item => item.id)).toEqual(["codeAddressOpens"]);
+  });
+  it("keeps OpenCode on a slow start for 0.1.252", () => {
+    expect(RELEASE_NOTES.find(note => note.version === "0.1.252")!.items.map(item => item.id)).toEqual(["openCodeSlowStart", "automationModelGone"]);
   });
   it("keeps the updated libraries for 0.1.251", () => {
     expect(RELEASE_NOTES.find(note => note.version === "0.1.251")!.items.map(item => item.id)).toEqual(["safeLibraries", "myReports", "panelThreadMarks"]);
