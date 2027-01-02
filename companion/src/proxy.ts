@@ -102,8 +102,9 @@ export interface CompanionEndpointSnapshot {
   endpoints: CompanionEndpoint[];
 }
 
-/** Headers only: an SSE stream deliberately never ends, so the body has no
- * deadline. */
+/** Headers only: an SSE stream deliberately never ends, so the response body
+ * has no deadline. Counted from the last byte of the request body: a phone may
+ * need minutes for a 100 MB video. */
 const HEADERS_TIMEOUT_MS = 30_000;
 // Must outlast the server's 90-second private-save deadline and stay inside
 // the hosted proxy's.
@@ -603,7 +604,7 @@ export function createProxyHandler(options: ProxyOptions) {
         headers: forwardHeaders(req, device?.id, mutationToken ?? undefined, bodiless),
       },
       (harness) => {
-        clearTimeout(headersDeadline);
+        stopWaiting();
         if (res.destroyed || res.writableEnded) return harness.destroy();
         const refusal = accessRefusal();
         if (refusal) {
@@ -867,9 +868,14 @@ export function createProxyHandler(options: ProxyOptions) {
       upstream.destroy(new Error("the harness sent no response headers"));
     }, headersTimeoutMs);
     headersDeadline.unref?.();
+    let waiting = true;
+    const stopWaiting = () => {
+      waiting = false;
+      clearTimeout(headersDeadline);
+    };
 
     upstream.on("error", () => {
-      clearTimeout(headersDeadline);
+      stopWaiting();
       // Headers already sent: writeHead would throw ERR_HTTP_HEADERS_SENT out
       // of an event handler and take the sidecar down, so drop the socket.
       if (res.writableEnded || res.destroyed) return;
@@ -926,6 +932,10 @@ export function createProxyHandler(options: ProxyOptions) {
       req.resume();
       upstream.end();
     } else {
+      // Only while it waits: `refresh` starts a cleared timer again.
+      req.on("data", () => {
+        if (waiting) headersDeadline.refresh();
+      });
       req.pipe(upstream);
     }
   };

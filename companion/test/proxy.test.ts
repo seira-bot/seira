@@ -783,6 +783,59 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
   });
 
+  it("waits for a slow upload, and gives up when the harness is quiet after it", async () => {
+    const harness = createServer((req, res) => {
+      let bytes = 0;
+      req.on("data", (chunk: Buffer) => (bytes += chunk.length));
+      req.on("end", () => {
+        if (!req.url?.includes("quiet")) res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ bytes }));
+      });
+    });
+    await new Promise<void>((r) => harness.listen(0, "127.0.0.1", r));
+    const relay = createServer(
+      createProxyHandler({
+        harnessPort: (harness.address() as { port: number }).port,
+        authenticate: () => ({ cloudDesktopAccess: true, browserControlAccess: false }),
+        redeem: () => ({ error: "no", code: "pairing_code_wrong" }),
+        serverName: () => "Test computer",
+        headersTimeoutMs: 600,
+      }),
+    );
+    await new Promise<void>((r) => relay.listen(0, "127.0.0.1", r));
+    const port = (relay.address() as { port: number }).port;
+    const upload = (name: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = request(
+          { hostname: "127.0.0.1", port, method: "POST", path: `/api/files?name=${name}`, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "video/mp4" } },
+          (res) => {
+            let body = "";
+            res.on("data", (chunk: Buffer) => (body += chunk.toString()));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+          },
+        );
+        req.on("error", reject);
+        let sent = 0;
+        const timer = setInterval(() => {
+          req.write(Buffer.alloc(1_000));
+          sent += 1;
+          if (sent < 15) return;
+          clearInterval(timer);
+          req.end();
+        }, 100);
+      });
+    try {
+      expect(await upload("clip.mp4")).toEqual({ status: 200, body: JSON.stringify({ bytes: 15_000 }) });
+      const quiet = await upload("quiet.mp4");
+      expect(quiet.status).toBe(504);
+      expect(quiet.body).toContain("did not respond");
+    } finally {
+      harness.closeAllConnections?.();
+      relay.closeAllConnections?.();
+      await new Promise<void>((r) => harness.close(() => r()));
+      await new Promise<void>((r) => relay.close(() => r()));
+    }
+  }, 20_000);
+
   it("hangs up on the harness when the device disappears", async () => {
     let upstreamClosed: () => void;
     let upstreamReached: () => void;
