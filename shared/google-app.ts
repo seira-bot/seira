@@ -10,6 +10,14 @@ export const GOOGLE_APP_TOOL_PREFIX = "GOOGLE_APP_";
 /** Asked at every sign-in, to tell one Google account from another. */
 export const GOOGLE_IDENTITY_SCOPES = ["openid", "email"] as const;
 
+/** Not configurable: whoever can repoint these receives the sign-in codes and tokens. Tests inject a fetch instead. */
+export const GOOGLE_OAUTH = Object.freeze({
+  issuer: "https://accounts.google.com",
+  authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+  tokenEndpoint: "https://oauth2.googleapis.com/token",
+  revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+} as const);
+
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
 
 export interface GoogleService {
