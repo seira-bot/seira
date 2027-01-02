@@ -86,6 +86,13 @@ describe("PersonMarkdown", () => {
     expect(out).toMatch(/<strong[^>]*>ask <span class="mention-highlight">@Kai<\/span><\/strong>/);
   });
 
+  it("opens an address written as code, and copies other code", () => {
+    const out = html("`https://example.com/a` and `curl https://example.com/b`");
+    expect(out.match(/<a /g)).toHaveLength(1);
+    expect(out).toMatch(/<a [^>]*href="https:\/\/example\.com\/a"[^>]*><code/);
+    expect(out).toMatch(/<code[^>]*role="button"[^>]*>curl /);
+  });
+
   it("shows whom a room message reaches once, at its end", () => {
     const peers = [{ id: "a", name: "Ada" }, { id: "k", name: "Kai" }];
     for (const text of ["@room please **read** this and @room reply", "@room\n- one\n- @room two"]) {

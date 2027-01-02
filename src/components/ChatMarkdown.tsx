@@ -30,7 +30,8 @@ import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFai
 import { ThreadLink, ThreadRefsContext, threadLinkFromProps, type ThreadRefsValue } from "./ThreadRefs";
 import { MarkdownTable } from "./MarkdownTable";
 import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
-import { InlineCode, InsideLinkContext } from "./InlineCode";
+import { codeAddress } from "@/lib/code-address";
+import { CopyAddressButton, InlineCode, InsideLinkContext, textOf } from "./InlineCode";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS, type CodeBlockProps } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
@@ -693,10 +694,17 @@ function MarkdownLinkBody({ href, children, ...rest }: { href?: string; children
   );
 }
 
+/** Inline code in a message. A web address alone opens like any other link; everything else copies on a click. */
+export function ChatInlineCode({ children }: { children?: ReactNode }) {
+  const address = use(InsideLinkContext) ? null : codeAddress(textOf(children));
+  if (!address) return <InlineCode>{children}</InlineCode>;
+  return <><MarkdownLink href={address}><InlineCode>{children}</InlineCode></MarkdownLink><CopyAddressButton address={address} /></>;
+}
+
 const MARKDOWN_COMPONENTS: Components = {
   pre: MarkdownCode,
   img: MarkdownImage,
-  code: InlineCode,
+  code: ChatInlineCode,
   span(props) {
     // SAFETY: react-markdown hands hast data-* attributes through as string props
     const link = threadLinkFromProps(props as Record<string, unknown>);

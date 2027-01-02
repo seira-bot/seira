@@ -4,9 +4,8 @@ import { parseFenceInfo } from "@/lib/code-block";
 import { mentionRanges, type EveryoneTags, type MentionPeer } from "@/lib/mentions";
 import { personBlocks, personInline, type PersonBlock, type PersonInline, type PersonListItem } from "@/lib/person-markdown";
 import { threadRefRanges } from "@/lib/thread-refs";
-import { chatUrlTransform, MarkdownLink, Spoiler } from "./ChatMarkdown";
+import { ChatInlineCode, chatUrlTransform, MarkdownLink, Spoiler } from "./ChatMarkdown";
 import { CodeBlock } from "./CodeBlock";
-import { InlineCode } from "./InlineCode";
 import { MentionGroupChips } from "./MentionText";
 import { ThreadRefText, useThreadRefs } from "./ThreadRefs";
 
@@ -25,7 +24,7 @@ function Inline({ text, ...tags }: Tags & { text: string }) {
   const draw = (part: PersonInline, key: number): ReactNode => {
     switch (part.kind) {
       case "text": return <ThreadRefText key={key} text={part.text} {...tags} />;
-      case "code": return <InlineCode key={key}>{part.text}</InlineCode>;
+      case "code": return <ChatInlineCode key={key}>{part.text}</ChatInlineCode>;
       case "strong": return <strong key={key} className="font-semibold">{part.children.map(draw)}</strong>;
       case "emphasis": return <em key={key}>{part.children.map(draw)}</em>;
       case "spoiler": return <Spoiler key={key}>{part.children.map(draw)}</Spoiler>;

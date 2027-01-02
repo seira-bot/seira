@@ -88,6 +88,12 @@ Select words in the message box and a small toolbar opens over them: bold, itali
 
 The buttons write Markdown, such as `**bold**`, in the message box. The bot gets the message with these marks. Your own message in the chat shows the format, so `**bold**` is drawn in bold. The rest of the message stays as you typed it: line breaks, spaces, headings, numbered lines, names such as `snake_case_name`, file patterns such as `src/*.ts`, and HTML. An image link stays text, so nothing is loaded from it. **Copy** and **Edit** give you the text with its marks.
 
+## Links and code in a message
+
+Click a link in a message to open it. A web address that the bot wrote as code, such as `https://example.com`, opens the same way, and the small button after it copies the address.
+
+Click any other short piece of code in a line, such as a command or a file name, to copy it. A command that contains an address is copied too. An address inside a code block stays text: use the block's copy button.
+
 ## See which message an answer belongs to
 
 In a chat with one bot, scroll through a long answer: once your message has left the screen, it stays on one line under the chat header. The line shows the start of your message, or the name or number of the files you sent without words. It changes when you scroll to another turn, and goes away while the message itself is on the screen.

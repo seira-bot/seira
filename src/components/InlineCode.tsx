@@ -1,11 +1,12 @@
 import { createContext, use, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
+import { Check, Copy, X } from "lucide-react";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 
 export const InsideLinkContext = createContext(false);
 
-const textOf = (node: ReactNode): string =>
+export const textOf = (node: ReactNode): string =>
   typeof node === "string" || typeof node === "number" ? String(node)
     : Array.isArray(node) ? node.map(textOf).join("")
       : node && typeof node === "object" && "props" in node ? textOf((node.props as { children?: ReactNode }).children) : "";
@@ -36,5 +37,21 @@ export function InlineCode({ children }: { children?: ReactNode }) {
       {note && <span aria-hidden="true" className="pointer-events-none absolute start-1/2 bottom-full z-[1] mb-1 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-1.5 py-1 font-sans text-[11px] leading-none text-canvas rtl:translate-x-1/2">{note}</span>}
       {note && <span role="status" className="sr-only">{note}</span>}
     </code>
+  );
+}
+
+/** Copies the web address of a code span that opens as a link. */
+export function CopyAddressButton({ address }: { address: string }) {
+  const { state, copy } = useCopyFeedback(address);
+  const label = t("task.copyLink");
+  const Icon = state === "copied" ? Check : state === "failed" ? X : Copy;
+  return (
+    <button type="button" aria-label={label} title={label} data-copy-state={state}
+      // A table header sorts on a click.
+      onClick={(event) => { event.stopPropagation(); copy(); }}
+      className="relative ms-0.5 inline-flex size-4 cursor-pointer select-none items-center justify-center rounded align-text-bottom text-ink-secondary before:absolute before:-inset-y-1.5 before:-end-2 before:start-0 before:content-[''] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+      <Icon size={12} aria-hidden="true" className={state === "copied" ? "text-success" : state === "failed" ? "text-danger" : undefined} />
+      {state !== "idle" && <span role="status" className="sr-only">{t(state === "copied" ? "code.copied" : "common.copyFailed")}</span>}
+    </button>
   );
 }
